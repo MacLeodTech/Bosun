@@ -178,7 +178,7 @@ jobs:
             tags=(-t "$IMAGE:test-$GITHUB_RUN_ID")
           fi
           docker buildx imagetools create "${tags[@]}" $(printf "$IMAGE@sha256:%s " *)
-          digest=$(docker buildx imagetools inspect "${tags[0]#-t }" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          digest=$(docker buildx imagetools inspect "${tags[1]}" --format '{{json .Manifest.Digest}}' | tr -d '"')
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           # Sign the digest, not the tag: a tag can be moved.
           cosign sign --yes "$IMAGE@$digest"

@@ -281,6 +281,42 @@ jobs:
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4
         with: {sarif_file: trivy-image.sarif, category: trivy-image}
 
+  # The same image under rootless Podman (the runner user is not root): built in Docker format so the HEALTHCHECK is
+  # kept, then started read-only with every capability dropped and a volume chowned with `:U`.
+  image-podman:
+    name: Container image (rootless Podman)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Build
+        run: podman build --format docker -t localhost/bosun:ci .
+      - name: Smoke test (starts as 65532, healthy, prints the setup code, data volume writable)
+        run: |
+          set -euo pipefail
+          podman run --rm localhost/bosun:ci --version
+          podman volume create bosun-data
+          podman run -d --name bosun --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -v bosun-data:/data:U -p 127.0.0.1:18090:8090 localhost/bosun:ci
+          for i in $(seq 1 30); do podman exec bosun /usr/local/bin/bosun healthcheck && break; sleep 1; done
+          podman exec bosun /usr/local/bin/bosun healthcheck
+          curl -sf http://127.0.0.1:18090/healthz
+          logs=$(podman logs bosun 2>&1)
+          grep -q "setup code" <<<"$logs"
+          podman healthcheck run bosun
+          # The data survives a restart (the volume is owned by the container user).
+          podman restart bosun
+          for i in $(seq 1 30); do podman exec bosun /usr/local/bin/bosun healthcheck && break; sleep 1; done
+          podman rm -f bosun
+      - name: The Quadlet unit parses
+        run: |
+          set -euo pipefail
+          # Quadlet's generator checks the unit and prints the systemd service it would create.
+          gen=$(find /usr/lib/systemd/user-generators /usr/libexec/podman -name '*quadlet*' -type f 2>/dev/null | head -1 || true)
+          if [ -z "$gen" ]; then echo "no quadlet generator on this runner; skipped"; exit 0; fi
+          d=$(mktemp -d); mkdir "$d/in" "$d/out"; cp deploy/podman/* "$d/in/"
+          QUADLET_UNIT_DIRS="$d/in" "$gen" -user -dryrun | tee "$d/out/dry.txt"
+          grep -q "ExecStart=.*podman run" "$d/out/dry.txt"
+
   # Drives the real UI in Chromium against a real `bosun serve` (a throw-away data directory and a stand-in
   # hostile target). Includes the check that the render view cannot run a hostile page's script.
   e2e:
@@ -318,6 +354,24 @@ jobs:
           name: playwright-traces
           path: e2e/test-results
           retention-days: 7
+
+  # The weekly run publishes a fresh SBOM (new CVEs are matched against it by whoever consumes it).
+  sbom:
+    name: SBOM (weekly)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Toolchain
+        run: *toolchain
+      - uses: ./.github/actions/sbom
+        with:
+          output: bosun-main.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sbom-weekly
+          path: bosun-main.cdx.json
+          retention-days: 90
 
   # Coverage-guided fuzzing of everything that parses hostile input. Short on pull requests (a smoke test: the
   # targets still build and nothing shallow breaks); longer in the weekly run. A crash prints the input.

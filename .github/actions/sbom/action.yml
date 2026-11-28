@@ -1,0 +1,31 @@
+# Generates the CycloneDX SBOM of the `bosun` binary (all crates it links, from Cargo.lock) into the given file.
+# Used by the release workflow and by the weekly scheduled CI run. The toolchain must already be installed.
+name: SBOM
+description: CycloneDX SBOM for bosun
+inputs:
+  output:
+    description: File to write
+    required: true
+runs:
+  using: composite
+  steps:
+    # A prebuilt release verified against a pinned SHA-256, kept in the job's temp dir.
+    - name: Install cargo-cyclonedx
+      shell: bash
+      env:
+        VERSION: 0.5.10
+        SHA256: 2e4ef64a53c0a38d4b7d805c593b5f47ecd29821e98d81e484d03abaa0edb95f
+      run: |
+        set -euo pipefail
+        f=cargo-cyclonedx-x86_64-unknown-linux-gnu
+        curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/cdx.tar.xz" \
+          "https://github.com/CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-$VERSION/$f.tar.xz"
+        echo "$SHA256  $RUNNER_TEMP/cdx.tar.xz" | sha256sum -c -
+        mkdir "$RUNNER_TEMP/cdx" && tar -xJf "$RUNNER_TEMP/cdx.tar.xz" -C "$RUNNER_TEMP/cdx" --strip-components=1
+        echo "$RUNNER_TEMP/cdx" >> "$GITHUB_PATH"
+    - name: Generate
+      shell: bash
+      run: |
+        set -euo pipefail
+        cargo cyclonedx --manifest-path crates/bosun/Cargo.toml --format json --spec-version 1.5 --override-filename sbom
+        mv crates/bosun/sbom.json "${{ inputs.output }}"

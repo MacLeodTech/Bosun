@@ -17,6 +17,8 @@ pub struct BrowserLauncher {
     pub explicit: Option<PathBuf>,
     /// Where the bundled browser lives (`<install>/browser`).
     pub bundled_dir: Option<PathBuf>,
+    /// Where a browser Bosun downloaded itself lives (`<data dir>/browser`).
+    pub provisioned_dir: Option<PathBuf>,
     pub profile_dir: PathBuf,
 }
 
@@ -49,79 +51,166 @@ fn per_user_candidates() -> Vec<PathBuf> {
     out
 }
 
+/// Where a browser was found, in the order they are tried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BrowserSource {
+    /// `browser.path` or `BOSUN_BROWSER`. When set, nothing else is tried.
+    Configured,
+    /// Shipped next to the program.
+    Bundled,
+    /// Downloaded by Bosun into the data directory.
+    Provisioned,
+    /// Installed system-wide (Program Files, /Applications).
+    System,
+    /// Installed for one user (`%LOCALAPPDATA%`, `~/Applications`).
+    PerUser,
+    /// A snap or flatpak package (Linux).
+    Packaged,
+    /// Found on `PATH`.
+    Path,
+}
+
+/// The executable inside an unpacked Chrome for Testing directory.
+fn in_unpacked(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    [
+        "chrome",
+        "chrome.exe",
+        "chrome-linux64/chrome",
+        "chrome-win64/chrome.exe",
+        "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+        "chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+        "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    ]
+    .into_iter()
+    .map(|rel| dir.join(rel))
+}
+
+/// Snap and flatpak Chromium on Linux. Their launchers sit in fixed directories that are often missing from `PATH`.
+fn packaged_candidates() -> Vec<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
+    }
+    let mut out: Vec<PathBuf> = [
+        "/snap/bin/chromium",
+        "/snap/bin/brave",
+        "/var/lib/flatpak/exports/bin/org.chromium.Chromium",
+        "/var/lib/flatpak/exports/bin/com.google.Chrome",
+        "/var/lib/flatpak/exports/bin/com.brave.Browser",
+        "/var/lib/flatpak/exports/bin/com.microsoft.Edge",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        for n in [
+            "org.chromium.Chromium",
+            "com.google.Chrome",
+            "com.brave.Browser",
+            "com.microsoft.Edge",
+        ] {
+            out.push(home.join(".local/share/flatpak/exports/bin").join(n));
+        }
+    }
+    out
+}
+
+fn path_candidates() -> Vec<PathBuf> {
+    let names = [
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "google-chrome-stable",
+        "brave-browser",
+        "microsoft-edge",
+    ];
+    let Some(path) = std::env::var_os("PATH") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for dir in std::env::split_paths(&path) {
+        for n in names {
+            out.push(dir.join(n));
+            if cfg!(windows) {
+                out.push(dir.join(format!("{n}.exe")));
+            }
+        }
+    }
+    out
+}
+
+fn system_candidates() -> Vec<PathBuf> {
+    let fixed: &[&str] = if cfg!(target_os = "macos") {
+        &[
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        ]
+    } else if cfg!(windows) {
+        &[
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Chromium\Application\chrome.exe",
+            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+        ]
+    } else {
+        &[]
+    };
+    fixed.iter().map(PathBuf::from).collect()
+}
+
 impl BrowserLauncher {
-    pub fn find(&self) -> Option<PathBuf> {
+    /// Every place a browser is looked for, in the order tried. An explicit setting is the only entry when set.
+    pub fn candidates(&self) -> Vec<(BrowserSource, PathBuf)> {
         if let Some(p) = self
             .explicit
             .clone()
             .or_else(|| std::env::var_os("BOSUN_BROWSER").map(PathBuf::from))
         {
-            return p.exists().then_some(p);
+            return vec![(BrowserSource::Configured, p)];
         }
-        if let Some(dir) = &self.bundled_dir {
-            for rel in [
-                "chrome",
-                "chrome.exe",
-                "chrome-linux64/chrome",
-                "chrome-win64/chrome.exe",
-                "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
-            ] {
-                let p = dir.join(rel);
-                if p.exists() {
-                    return Some(p);
-                }
+        let mut out = Vec::new();
+        for (src, dir) in [
+            (BrowserSource::Bundled, &self.bundled_dir),
+            (BrowserSource::Provisioned, &self.provisioned_dir),
+        ] {
+            if let Some(d) = dir {
+                out.extend(in_unpacked(d).map(|p| (src, p)));
             }
         }
-        let fixed: &[&str] = if cfg!(target_os = "macos") {
-            &[
-                "/Applications/Chromium.app/Contents/MacOS/Chromium",
-                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-                "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-            ]
-        } else if cfg!(windows) {
-            &[
-                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                r"C:\Program Files\Chromium\Application\chrome.exe",
-                r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
-            ]
-        } else {
-            &[]
-        };
-        for f in fixed {
-            if Path::new(f).exists() {
-                return Some(PathBuf::from(f));
+        out.extend(
+            system_candidates()
+                .into_iter()
+                .map(|p| (BrowserSource::System, p)),
+        );
+        out.extend(
+            per_user_candidates()
+                .into_iter()
+                .map(|p| (BrowserSource::PerUser, p)),
+        );
+        out.extend(
+            packaged_candidates()
+                .into_iter()
+                .map(|p| (BrowserSource::Packaged, p)),
+        );
+        out.extend(path_candidates().into_iter().map(|p| (BrowserSource::Path, p)));
+        out
+    }
+
+    /// The first candidate that exists, and where it came from (the settings page and `doctor` show this).
+    pub fn find_with_source(&self) -> Option<(BrowserSource, PathBuf)> {
+        self.candidates().into_iter().find(|(src, p)| {
+            if *src == BrowserSource::Path {
+                p.is_file()
+            } else {
+                p.exists()
             }
-        }
-        if let Some(p) = per_user_candidates().into_iter().find(|p| p.exists()) {
-            return Some(p);
-        }
-        let names = [
-            "chromium",
-            "chromium-browser",
-            "google-chrome",
-            "google-chrome-stable",
-            "brave-browser",
-            "microsoft-edge",
-        ];
-        let path = std::env::var_os("PATH")?;
-        for dir in std::env::split_paths(&path) {
-            for n in names {
-                let p = dir.join(n);
-                if p.is_file() {
-                    return Some(p);
-                }
-                if cfg!(windows) {
-                    let p = dir.join(format!("{n}.exe"));
-                    if p.is_file() {
-                        return Some(p);
-                    }
-                }
-            }
-        }
-        None
+        })
+    }
+
+    pub fn find(&self) -> Option<PathBuf> {
+        self.find_with_source().map(|(_, p)| p)
     }
 
     pub fn args(&self, proxy: SocketAddr, spki: &str) -> Vec<String> {
@@ -182,6 +271,7 @@ mod tests {
         let b = BrowserLauncher {
             explicit: None,
             bundled_dir: None,
+            provisioned_dir: None,
             profile_dir: "/tmp/p".into(),
         };
         let a = b.args("0.0.0.0:8080".parse().unwrap(), "abc=");
@@ -192,5 +282,76 @@ mod tests {
             a.iter().any(|x| x.starts_with("--user-data-dir=")),
             "the SPKI flag only works with a separate profile"
         );
+    }
+
+    fn launcher(
+        explicit: Option<PathBuf>,
+        bundled: Option<PathBuf>,
+        prov: Option<PathBuf>,
+    ) -> BrowserLauncher {
+        BrowserLauncher {
+            explicit,
+            bundled_dir: bundled,
+            provisioned_dir: prov,
+            profile_dir: "/tmp/p".into(),
+        }
+    }
+
+    fn touch(dir: &Path, rel: &str) -> PathBuf {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"").unwrap();
+        p
+    }
+
+    #[test]
+    fn an_explicit_browser_is_the_only_one_tried() {
+        let d = tempfile::tempdir().unwrap();
+        let bundled = touch(d.path(), "b/chrome");
+        let l = launcher(Some("/nonexistent/chrome".into()), Some(d.path().join("b")), None);
+        // Set but missing: no fallback to another browser (a typo must not silently launch something else).
+        assert_eq!(l.candidates().len(), 1);
+        assert_eq!(l.find(), None);
+        assert!(bundled.exists());
+    }
+
+    #[test]
+    fn bundled_comes_before_downloaded_and_both_before_the_system() {
+        let d = tempfile::tempdir().unwrap();
+        let bundled = touch(d.path(), "bundled/chrome-linux64/chrome");
+        let prov = touch(d.path(), "prov/chrome-linux64/chrome");
+        let l = launcher(None, Some(d.path().join("bundled")), Some(d.path().join("prov")));
+        if std::env::var_os("BOSUN_BROWSER").is_none() {
+            assert_eq!(l.find_with_source(), Some((BrowserSource::Bundled, bundled)));
+            let l = launcher(None, None, Some(d.path().join("prov")));
+            assert_eq!(l.find_with_source(), Some((BrowserSource::Provisioned, prov)));
+            let order: Vec<_> = launcher(None, Some("/b".into()), Some("/p".into()))
+                .candidates()
+                .into_iter()
+                .map(|(s, _)| s)
+                .collect();
+            let first = |s| order.iter().position(|x| *x == s);
+            assert!(first(BrowserSource::Bundled) < first(BrowserSource::Provisioned));
+            assert!(
+                first(BrowserSource::Provisioned)
+                    < first(BrowserSource::System)
+                        .or(first(BrowserSource::PerUser))
+                        .or(first(BrowserSource::Packaged))
+                        .or(first(BrowserSource::Path))
+            );
+        }
+    }
+
+    #[test]
+    fn snap_and_flatpak_chromium_are_searched_on_linux() {
+        let l = launcher(None, None, None);
+        let c = l.candidates();
+        if cfg!(target_os = "linux") && std::env::var_os("BOSUN_BROWSER").is_none() {
+            assert!(c.contains(&(BrowserSource::Packaged, "/snap/bin/chromium".into())));
+            assert!(
+                c.iter().any(|(s, p)| *s == BrowserSource::Packaged
+                    && p.ends_with("exports/bin/org.chromium.Chromium"))
+            );
+        }
     }
 }

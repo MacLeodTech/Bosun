@@ -1,0 +1,2 @@
+# The named volume for /data (the project database, the CA and the data key unless a secret holds it).
+[Volume]

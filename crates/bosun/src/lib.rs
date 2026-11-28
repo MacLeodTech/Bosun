@@ -224,6 +224,7 @@ impl Engine {
                 bundled_dir: std::env::current_exe()
                     .ok()
                     .and_then(|e| e.parent().map(|p| p.join("browser"))),
+                provisioned_dir: Some(paths.data.join("browser")),
                 profile_dir: paths.browser_profile(),
             };
             let api_cfg = bosun_api::ApiConfig {

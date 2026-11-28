@@ -1,0 +1,52 @@
+# Bosun under systemd-managed rootless Podman (Quadlet).
+#
+#   mkdir -p ~/.config/containers/systemd
+#   cp bosun.container bosun-data.volume ~/.config/containers/systemd/
+#   printf '%s' "$(head -c 32 /dev/urandom | base64)" | podman secret create bosun_data_key -   # optional
+#   systemctl --user daemon-reload && systemctl --user start bosun
+#   journalctl --user -u bosun | grep "setup code"        # the one-time admin setup code
+#   loginctl enable-linger "$USER"                        # keep it running after you log out
+#
+# See docs/containers.md.
+[Unit]
+Description=Bosun intercepting proxy and DAST toolkit
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=ghcr.io/macleodtech/bosun:latest
+ContainerName=bosun
+AutoUpdate=registry
+
+# Loopback only. To reach it from other machines add [proxy.auth] to the config and put a TLS reverse proxy in front.
+PublishPort=127.0.0.1:8080:8080
+PublishPort=127.0.0.1:8090:8090
+
+# The image runs as UID 65532. `:U` chowns the volume to that user inside the user namespace.
+Volume=bosun-data.volume:/data:U
+
+# Hardening (the same as compose.example.yaml).
+ReadOnly=true
+Tmpfs=/tmp:size=64m
+DropCapability=ALL
+NoNewPrivileges=true
+PidsLimit=256
+Memory=512m
+
+# Keep the data key out of the data volume. Create the secret first (above), then uncomment both lines.
+#Secret=bosun_data_key,type=mount,target=bosun_data_key
+#Environment=BOSUN_DATA_KEY_FILE=/run/secrets/bosun_data_key
+
+# Podman keeps the image's HEALTHCHECK only in Docker-format images, so say it here.
+HealthCmd=/usr/local/bin/bosun healthcheck
+HealthInterval=30s
+HealthStartPeriod=10s
+HealthOnFailure=kill
+
+[Service]
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

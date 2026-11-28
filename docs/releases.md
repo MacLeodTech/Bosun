@@ -7,6 +7,20 @@ There is no tagged release yet. The first public preview is v0.2, at the end of 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Release workflow and containers, written (branch `release-plumbing`, 2026-11-28; not yet run)
+
+- **WP-69 (written, unproven):** `release.yml` runs on a `vX.Y.Z[-rc.N]` tag or by hand. It re-runs CI, builds the web
+  UI once, builds the binary for Linux, macOS and Windows on x86_64 and aarch64 (native runners), packs each with the
+  licence and example config, builds the image per architecture on native runners and merges them into one multi-arch
+  tag (`latest` and the minor tag follow stable releases only), generates a CycloneDX 1.5 SBOM
+  (`.github/actions/sbom`, `cargo-cyclonedx` verified against a pinned SHA-256), writes `SHA256SUMS`, signs every file
+  and the image digest with keyless cosign, and publishes a GitHub release (pre-release for `-rc`). A manual run does
+  everything except publish. The weekly CI run uploads a fresh SBOM. `docs/releases-verify.md` says how to verify.
+- **WP-24 (most of it):** fully qualified base image names, `deploy/podman/bosun.container` and `bosun-data.volume`
+  (Quadlet: read-only, no capabilities, `:U` volume, health command, optional data-key secret, `AutoUpdate=registry`),
+  a rootless Podman CI job (Docker-format build, smoke test, restart, Quadlet dry run when the generator exists), and
+  `docs/containers.md` (Docker, rootless, Podman, SELinux, secrets, networking, reverse proxy).
+
 ## Technology fingerprints and known-vulnerable components (branch `wp-43`, 2026-11-27)
 
 - **WP-82 (first slice):** `bosun_checks::components` reads the `Server`, `X-Powered-By`, `X-AspNet-Version` and

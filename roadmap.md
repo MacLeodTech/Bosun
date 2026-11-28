@@ -21,14 +21,15 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ---
 
-## Where we are (updated 2026-11-25): resume here
+## Where we are (updated 2026-11-28): resume here
 
 - **Finished work** (the work packages, milestone items and what each phase delivered) is in `docs/releases.md`.
   This file lists only what is still to do.
-- **Code:** Phases 0, 1 and 2 are merged to `main` (PR #5, then PR #11). That is M0 and M1, the hardening packages
-  WP-01 to WP-09, the test harness (WP-36) and the foundation packages WP-10 to WP-17, WP-35 and WP-37. The Dependabot
-  updates open at the time (PRs #6 to #10) are merged too. `bosun-desktop` still needs the platform webview libraries
-  to build, so CI builds it on Linux only.
+- **Code:** everything on `main`: Phases 0 to 2, Phase 3 track A (the manual tools: Repeater, Decoder, Comparer,
+  passive scanner, issues and reports), and early work from Phases 4 to 6 (Intruder, the history query language, the
+  sequencer, active checks, content discovery, technology fingerprints). There is **no tagged release yet**: the
+  feature work is ahead of the release plumbing. `bosun-desktop` still needs the platform webview libraries to build,
+  so CI builds it on Linux only.
 - **Repo:** `MacLeodTech/Bosun` is **public**. `main` has branch protection with required status checks. CI runs on
   GitHub-hosted runners only (`ubuntu-latest`, plus `windows-latest` for the test job; the macOS test job is paused, see Housekeeping); never the homelab self-hosted
   pools for this repo, and no `RUNNER` variable. Every PR so far has gone in as one branch per phase.
@@ -38,12 +39,6 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   came from a dev machine. Compare them with the first numbers the CI `footprint` job prints on GitHub's runners and
   adjust. Consider a Dependabot group for `github/codeql-action/*`, because `init`, `analyze` and `upload-sarif`
   must be the same version and Dependabot opens them as three PRs.
-- **Merged to `main` (2026-11-25):** PR #22 (it combined #18 to #21; the fix in #17 went in before it) brought WP-40
-  (`bosun-http`), the first slice of WP-41 (the Repeater), the branding (icons, logo, banner, `icon.ico` for Windows,
-  `scripts/bosun.sh`), `docs/competitive-analysis.md` and WP-75 to WP-86. PR #23 brought the Rust side of WP-42
-  (`bosun-codec`, `/decoder/*`, `/comparer/diff`, the `codec` fuzz target). The desktop app builds on Linux and opens
-  on Windows; the sign-in logo, the Repeater page and first-run setup in the Windows window have not been checked
-  by eye.
 - **UI restructure merged (PR #25, 2026-11-25):** the Windows session's `ui-phase0` work is on `main`. `web/` is free
   again. The plan and what was built are in `docs/ui-ux-upgrade-plan.md`. It is a dockable workspace (own dock
   engine, saved layouts, browser pop-out windows), a strict type scale and colour tokens, a shortcut map and help
@@ -52,20 +47,18 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   **To add a tool page:** add its id to `web/src/lib/panelids.ts`, an entry in `web/src/lib/panels.ts`, and register
   its commands with `commands.register([...])` (see `builtin.ts`). Do not add a page to `App.svelte`.
   Items left out of PR #25 are under "UI follow-ups" below.
-- **In flight (2026-11-25), merge in this order:** #28 (Repeater tabs saved in the project, `/repeater/ws`), #29 (WP-44
-  message editor), #30 (Repeater page WebSocket mode), #31 (`bosun login`, `status`, `repeater send`; the start of WP-26).
-  #30 and #31 are stacked on the earlier ones. Then #32 (recorder under bursts), #33 (WP-75, stacked on #32), and the
-  `wp-43` branch (WP-43, WP-45, WP-77), which contains the commits of #28 to #33 until they merge. After each merge,
-  merge `main` into the next branch and regenerate `docs/openapi.json` and `web/src/lib/api-types.ts` if they conflict.
+- **In flight (2026-11-28), branch `release-plumbing`, not yet merged:** the release workflow (WP-69:
+  `.github/workflows/release.yml`, the SBOM action, `docs/releases-verify.md`) and the rest of WP-24 (qualified image
+  names, Quadlet units in `deploy/podman/`, a rootless Podman CI job, `docs/containers.md`). The workflow has never
+  run: rehearse it with a manual run (it publishes nothing), then cut `v0.2.0-rc.1`.
 - **Next, in order** (see the phase plan below):
-  1. **Phase 3, track A (M2):** WP-38 is the M1 follow-up. Intruder is in; its leftovers are under WP-47.
-  3. **Phase 3, tracks B to D:** server mode and the CLI (WP-23 to WP-26), the desktop shell (WP-18 to WP-22) and
-     release work (WP-69, WP-70). These can run in parallel sessions on separate branches. Windows desktop
-     is built with Tauri for now; WP-18 (WinUI 3) is still planned.
-  4. **Owner tasks before v0.2:** look up the pending BOSUN Class 9 filing; an Apple Developer account.
-  5. **After v0.2:** Phase 4 (Intruder, Sequencer, WP-76, WP-79), then Phase 5 and on as in the phase plan.
-     Order within a phase is by value: pick the package that unblocks the most others (WP-49 unblocks the scanner;
-     WP-47 unblocks WP-59 and WP-81).
+  1. **Finish Phase 3 for v0.2:** WP-69 and WP-24 (above), then the desktop shell (WP-19, WP-21, WP-22), the docs
+     site (WP-70) (the CLI keychain, WP-26, is already done). Then the v0.2 security review and the tag.
+  2. **Owner tasks before v0.2:** look up the pending BOSUN Class 9 filing (serial 98940487); an Apple Developer
+     account; decide whether WP-18 (WinUI 3) is still wanted now that Tauri runs on Windows.
+  3. **Hold new scanner work** (WP-54 to WP-57) until v0.2 ships: each feature raises the cost of a first release.
+     Order within a phase is by value: pick the package that unblocks the most others (WP-24 and WP-69 gate WP-53,
+     WP-58, WP-61 and the signed feed of WP-82).
 - **UI follow-ups (from PR #25; owner: the Linux session unless noted):**
   1. **Scanner and Intruder panels** when WP-47 and WP-49 land: reuse the shared viewer (`MessageView`, `CodeView`,
      `DiffView`). The Decoder and Comparer panels are on `main` (PR #26).
@@ -194,15 +187,14 @@ valid in the "Depends on" column.
 | Status | WP | Title | Phase | Size | Depends on |
 |---|---|---|---|---|---|
 | [x] | WP-41 | Repeater | 3 | L | WP-40, WP-12, WP-13, WP-35 |
-| [ ] | WP-24 | Docker and Podman support | 3 | M | WP-23 |
-| [ ] | WP-21 | Browser provisioning | 3 | M | WP-01 |
+| [~] | WP-24 | Docker and Podman support (rest: run the Podman job and Quadlet unit on real runners and a VM, compose checked under `podman compose`) | 3 | M | WP-23 |
+| [~] | WP-21 | Browser provisioning (search order and snap/flatpak/per-user locations done; left: the download, which needs a zip dependency and a way to check the hash, see the WP) | 3 | M | WP-01 |
 | [ ] | WP-18 | Windows desktop app (WinUI 3) | 3 | L | WP-09, WP-13, WP-15 |
 | [ ] | WP-19 | Tauri shell on the child-process model | 3 | M | WP-15 |
 | [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
-| [ ] | WP-69 | Release workflow | 3 | M | WP-09, WP-24 |
+| [~] | WP-69 | Release workflow (written, not yet run: rehearse by hand, then a test tag; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [ ] | WP-70 | Docs site | 3 | M | WP-13 |
 | [ ] | WP-47 | Intruder (rest) | 4 | M | WP-40, WP-41 |
-| [ ] | WP-26 | CLI: keychain (rest) | 3 | S | WP-14 |
 | [ ] | WP-33 | Protocol gaps (only header case left) | 4 | S | |
 | [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
 | [ ] | WP-50 | `bosun-checks`: more ZAP ports and library entries | 5 | S | WP-49 |
@@ -289,6 +281,12 @@ Open packages only; finished ones are in `docs/releases.md`.
   - Search more locations: per-user Chrome on Windows (`%LOCALAPPDATA%`), snap and flatpak Chromium on Linux.
   - The settings page shows which browser will be used.
 - **Done when:** tests cover the hash check (refuses a wrong hash) and the search order.
+- **Progress (2026-11-28, `release-plumbing`):** `BrowserLauncher::candidates` lists the search order (configured only,
+  else bundled, downloaded into `<data>/browser`, system, per-user, snap/flatpak, `PATH`), `find_with_source` says
+  which one won, and `doctor` prints it; tested. **Open questions for the owner:** (1) the Chrome for Testing JSON
+  lists URLs but no SHA-256, so "verify its hash" needs either hashes pinned in our own signed feed (WP-69) or a
+  download over HTTPS from `storage.googleapis.com` only with the size and a hash we publish; (2) unpacking the zip
+  needs a new dependency (`zip`), which needs your approval; (3) the settings page row.
 - **Replaces:** M1 "Bundle Chrome for Testing with the desktop installers".
 
 #### WP-22 Desktop packaging and updates · Phase 3 · L
@@ -339,11 +337,6 @@ Open packages only; finished ones are in `docs/releases.md`.
     in front.
 - **Done when:** CI builds and smoke-tests the image under Docker and rootless Podman, and the Quadlet unit starts,
   passes its health check and restarts on failure in a test VM or runner.
-
-#### WP-26 CLI: client commands: what is left · Phase 3 · S
-
-- **Do:** keep the token in the OS keychain (today a 0600 profiles file). `scan` arrives with M5.
-- **Done when:** the keychain is used where one exists, with the file as the fallback.
 
 ### WP-27 to WP-33: performance and depth
 

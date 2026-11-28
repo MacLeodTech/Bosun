@@ -2,20 +2,23 @@
 
 What has been delivered, moved here from `roadmap.md` once it landed. `roadmap.md` lists only what is still to do.
 
-There is no tagged release yet. The first public preview is v0.2, at the end of Phase 3. Until then everything below is on
-`main`. Work packages (WP-nn) keep their numbers, so the roadmap's "Depends on" column still refers to them.
+**v0.2.0 was released on 2026-11-28** (rc.1 the same day). It ships the CLI, the Docker and Podman images and binaries for
+Linux, macOS and Windows on x86_64 and aarch64, with a CycloneDX SBOM, `SHA256SUMS` and keyless cosign signatures. It
+went out without the desktop shell (WP-19), the docs site (WP-70) and the browser download (WP-21); the roadmap lists
+them as carried over. Everything below is on `main`. Work packages (WP-nn) keep their numbers, so the roadmap's "Depends on" column still refers to them.
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
-## Release workflow and containers, written (branch `release-plumbing`, 2026-11-28; not yet run)
+## Release workflow and containers (PRs #47 to #49, 2026-11-28; v0.2.0)
 
-- **WP-69 (written, unproven):** `release.yml` runs on a `vX.Y.Z[-rc.N]` tag or by hand. It re-runs CI, builds the web
+- **WP-69 (done):** `release.yml` runs on a `vX.Y.Z[-rc.N]` tag or by hand. It re-runs CI, builds the web
   UI once, builds the binary for Linux, macOS and Windows on x86_64 and aarch64 (native runners), packs each with the
   licence and example config, builds the image per architecture on native runners and merges them into one multi-arch
   tag (`latest` and the minor tag follow stable releases only), generates a CycloneDX 1.5 SBOM
   (`.github/actions/sbom`, `cargo-cyclonedx` verified against a pinned SHA-256), writes `SHA256SUMS`, signs every file
   and the image digest with keyless cosign, and publishes a GitHub release (pre-release for `-rc`). A manual run does
-  everything except publish. The weekly CI run uploads a fresh SBOM. `docs/releases-verify.md` says how to verify.
+  everything except publish. The weekly CI run uploads a fresh SBOM. `docs/releases-verify.md` says how to verify. Proven by the `v0.2.0-rc.1` and `v0.2.0` runs, which produced six
+  binary archives, the SBOM, checksums and signatures.
 - **WP-24 (most of it):** fully qualified base image names, `deploy/podman/bosun.container` and `bosun-data.volume`
   (Quadlet: read-only, no capabilities, `:U` volume, health command, optional data-key secret, `AutoUpdate=registry`),
   a rootless Podman CI job (Docker-format build, smoke test, restart, Quadlet dry run when the generator exists), and

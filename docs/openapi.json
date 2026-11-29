@@ -13731,7 +13731,37 @@
           },
           {
             "type": "object",
-            "description": "Values taken from the results of an earlier attack in the same project: the payloads it used or the values\nits grep extract rules pulled out, optionally only from rows with a given status or a matching grep rule,\neach value once, in the order it first appeared. The API replaces this with a `List` before the plan is\nbuilt, so the engine itself never reads results (compiling it here is an error).",
+            "description": "Values taken from the results of an earlier attack in the same project: the payloads it used or the values\nits grep extract rules pulled out, optionally only from rows with a given status or a matching grep rule,\neach value once, in the order it first appeared. The API replaces this with a `List` before the plan is\nbuilt, so the engine itself never reads results (compiling it here is an error).\nA chain: the first request uses `initial`, each later one the value grep extract rule `extract` (0-based)\nfound in the previous response (for a token, a cursor or a next-page link). The attack sends one request at\na time and ends when a response has no such value or after `count` requests. Not for cluster bomb.",
+            "required": [
+              "initial",
+              "extract",
+              "count",
+              "type"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "extract": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "initial": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "recursive_grep"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "required": [
               "attack_id",
               "type"

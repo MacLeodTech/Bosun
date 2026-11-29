@@ -428,3 +428,23 @@ async fn a_payload_set_can_draw_on_the_results_of_an_earlier_attack() {
     );
     assert_eq!(cl.intruder_plan(&missing).await.unwrap_err().status(), Some(400));
 }
+
+#[tokio::test]
+async fn a_recursive_grep_set_needs_a_grep_extract_rule_to_follow() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let port = origin(0).await;
+    let cl = signed_in(&s).await;
+    let chain = json!([{ "source": {
+        "type": "recursive_grep", "initial": "a", "extract": 1, "count": 3
+    }}]);
+    // The helper's greps hold one extract rule: rule 1 does not exist.
+    let body = attack(port, "GET /§a§ HTTP/1.1\r\n\r\n", "battering_ram", chain.clone());
+    assert_eq!(cl.intruder_plan(&body).await.unwrap_err().status(), Some(400));
+    let mut ok = body.clone();
+    ok["payload_sets"][0]["source"]["extract"] = json!(0);
+    assert_eq!(cl.intruder_plan(&ok).await.unwrap()["total"], 3);
+    let sniper = attack(port, "GET /§a§ HTTP/1.1\r\n\r\n", "sniper", chain);
+    assert_eq!(cl.intruder_plan(&sniper).await.unwrap_err().status(), Some(400));
+}

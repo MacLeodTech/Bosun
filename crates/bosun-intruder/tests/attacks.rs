@@ -472,3 +472,87 @@ async fn bad_options_are_refused() {
     .await;
     assert!(r.is_err());
 }
+
+fn chain(count: u64) -> PayloadSet {
+    PayloadSet {
+        source: PayloadSource::RecursiveGrep {
+            initial: "a".into(),
+            extract: 0,
+            count,
+        },
+        processing: vec![],
+    }
+}
+
+fn chain_attack(srv: &Server, count: u64, pattern: &str) -> Attack {
+    let mut a = attack(
+        gate(),
+        srv.addr,
+        AttackType::BatteringRam,
+        "GET /§x§ HTTP/1.1\r\n\r\n",
+        &[chain(count)],
+        // More than one at a time is asked for; a chain still sends them one by one.
+        Options {
+            concurrency: 8,
+            ..Options::default()
+        },
+    );
+    a.greps = Greps {
+        matches: vec![],
+        extracts: vec![GrepExtract {
+            pattern: pattern.into(),
+        }],
+    };
+    a
+}
+
+#[tokio::test]
+async fn a_recursive_grep_chain_feeds_each_response_into_the_next_request() {
+    let srv = server(Duration::from_millis(30)).await;
+    let (s, rows) = go(chain_attack(&srv, 4, r"token=(\w+)")).await;
+    assert_eq!((s.finish, s.done, s.skipped), (Finish::Completed, 4, 0));
+    // The server answers `token=T<length of the target>`: "/a" gives T2, "/T2" gives T3, and so on.
+    let arrived: Vec<String> = srv.seen.lock().unwrap().iter().map(|(t, _)| t.clone()).collect();
+    assert_eq!(arrived, ["/a", "/T2", "/T3", "/T3"]);
+    let used: Vec<_> = rows.iter().map(|r| r.payloads[0].as_str()).collect();
+    assert_eq!(used, ["a", "T2", "T3", "T3"]);
+    // One at a time: each request arrived after the previous one had been answered.
+    let seen = srv.seen.lock().unwrap();
+    assert!(
+        seen.windows(2)
+            .all(|w| w[1].1 - w[0].1 >= Duration::from_millis(30))
+    );
+}
+
+#[tokio::test]
+async fn a_recursive_grep_chain_ends_when_a_response_has_nothing_to_follow() {
+    let srv = server(Duration::ZERO).await;
+    let (s, rows) = go(chain_attack(&srv, 5, r"token=(Z\w+)")).await;
+    assert_eq!((s.finish, s.done, s.skipped), (Finish::Completed, 1, 4));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(paths(&srv), ["/a"]);
+}
+
+#[tokio::test]
+async fn a_recursive_grep_chain_needs_its_extract_rule_and_a_fitting_attack_type() {
+    let srv = server(Duration::ZERO).await;
+    let mut a = chain_attack(&srv, 3, "x");
+    a.greps = Greps::default();
+    let err = run(
+        a,
+        Arc::new(Collect::default()),
+        Arc::new(Progress::default()),
+        Stop::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("extract rule"), "{err}");
+    for kind in [AttackType::Sniper, AttackType::ClusterBomb] {
+        let r = Plan::new(
+            Template::parse(b"GET /\xc2\xa7x\xc2\xa7 HTTP/1.1\r\n\r\n").unwrap(),
+            kind,
+            &[chain(3)],
+        );
+        assert!(r.is_err(), "{kind:?}");
+    }
+}

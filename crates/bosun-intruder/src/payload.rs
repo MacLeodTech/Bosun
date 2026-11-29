@@ -66,6 +66,14 @@ pub enum PayloadSource {
     /// its grep extract rules pulled out, optionally only from rows with a given status or a matching grep rule,
     /// each value once, in the order it first appeared. The API replaces this with a `List` before the plan is
     /// built, so the engine itself never reads results (compiling it here is an error).
+    /// A chain: the first request uses `initial`, each later one the value grep extract rule `extract` (0-based)
+    /// found in the previous response (for a token, a cursor or a next-page link). The attack sends one request at
+    /// a time and ends when a response has no such value or after `count` requests. Not for cluster bomb.
+    RecursiveGrep {
+        initial: String,
+        extract: u32,
+        count: u64,
+    },
     PreviousAttack {
         attack_id: i64,
         #[serde(default)]
@@ -264,6 +272,11 @@ enum Source {
         count: u64,
     },
     Null(u64),
+    Recursive {
+        initial: Vec<u8>,
+        extract: u32,
+        count: u64,
+    },
 }
 
 enum Step {
@@ -480,6 +493,20 @@ impl PayloadSet {
                     count: total,
                 }
             }
+            PayloadSource::RecursiveGrep {
+                initial,
+                extract,
+                count,
+            } => {
+                if *count == 0 || *count > MAX_REQUESTS {
+                    return invalid("a recursive grep chain is 1 to a million requests long");
+                }
+                Source::Recursive {
+                    initial: initial.as_bytes().to_vec(),
+                    extract: *extract,
+                    count: *count,
+                }
+            }
             PayloadSource::Null { count } => {
                 if *count > MAX_REQUESTS {
                     return invalid("null payloads are limited to a million");
@@ -517,6 +544,15 @@ impl CompiledSet {
             Source::Numbers { count, .. } => *count,
             Source::Brute { count, .. } => *count,
             Source::Null(n) => *n,
+            Source::Recursive { count, .. } => *count,
+        }
+    }
+
+    /// The grep extract rule whose value feeds the next request, for a recursive-grep set.
+    pub fn recursive_extract(&self) -> Option<u32> {
+        match &self.source {
+            Source::Recursive { extract, .. } => Some(*extract),
+            _ => None,
         }
     }
 
@@ -524,7 +560,7 @@ impl CompiledSet {
         self.len() == 0
     }
 
-    fn raw(&self, i: u64) -> Option<Vec<u8>> {
+    fn raw(&self, i: u64, seed: Option<&[u8]>) -> Option<Vec<u8>> {
         if i >= self.len() {
             return None;
         }
@@ -559,13 +595,26 @@ impl CompiledSet {
                 out.into_iter().collect::<String>().into_bytes()
             }
             Source::Null(_) => Vec::new(),
+            Source::Recursive { initial, .. } => {
+                if i == 0 {
+                    initial.clone()
+                } else {
+                    seed?.to_vec()
+                }
+            }
         })
     }
 
     /// The `i`-th payload after processing. `None` when it is out of range, skipped by a rule, or cannot be
     /// processed (an encoding that fails): the request is left out.
     pub fn get(&self, i: u64) -> Option<Vec<u8>> {
-        let mut p = self.raw(i)?;
+        self.get_with(i, None)
+    }
+
+    /// Like [`get`](Self::get); `seed` is what a recursive-grep set takes after its first payload (the value found in
+    /// the previous response). Other sets ignore it.
+    pub fn get_with(&self, i: u64, seed: Option<&[u8]>) -> Option<Vec<u8>> {
+        let mut p = self.raw(i, seed)?;
         for s in &self.steps {
             match s {
                 Step::Prefix(x) => {

@@ -74,6 +74,13 @@ impl Plan {
             _ => {}
         }
         let sets: Vec<CompiledSet> = sets.iter().map(PayloadSet::compile).collect::<Result<_, _>>()?;
+        let chains = sets.iter().filter(|s| s.recursive_extract().is_some()).count();
+        if chains > 1 {
+            return invalid("only one payload set can be a recursive grep chain");
+        }
+        if chains == 1 && !matches!(kind, AttackType::BatteringRam | AttackType::Pitchfork) {
+            return invalid("a recursive grep chain works with battering ram and pitchfork attacks only");
+        }
         let too_big = || PlanError::Invalid(format!("that is more than {MAX_REQUESTS} requests"));
         let total = match kind {
             AttackType::Sniper => sets[0].len().checked_mul(n as u64).ok_or_else(too_big)?,
@@ -100,6 +107,12 @@ impl Plan {
         self.total
     }
 
+    /// The grep extract rule that feeds the next request, when a set is a recursive grep chain. Such an attack
+    /// sends one request at a time, each built with [`job_with`](Self::job_with) from the previous response.
+    pub fn recursive_extract(&self) -> Option<u32> {
+        self.sets.iter().find_map(CompiledSet::recursive_extract)
+    }
+
     pub fn kind(&self) -> AttackType {
         self.kind
     }
@@ -110,6 +123,11 @@ impl Plan {
 
     /// The `i`-th request, or `None` if `i` is out of range or a payload was skipped.
     pub fn job(&self, i: u64) -> Option<Job> {
+        self.job_with(i, None)
+    }
+
+    /// The `i`-th request with `seed`, the value found in the previous response, for a recursive grep chain.
+    pub fn job_with(&self, i: u64, seed: Option<&[u8]>) -> Option<Job> {
         if i >= self.total {
             return None;
         }
@@ -120,8 +138,14 @@ impl Plan {
                 let len = self.sets[0].len();
                 (Some((i / len) as usize), vec![self.sets[0].get(i % len)?])
             }
-            AttackType::BatteringRam => (None, vec![self.sets[0].get(i)?]),
-            AttackType::Pitchfork => (None, self.sets.iter().map(|s| s.get(i)).collect::<Option<_>>()?),
+            AttackType::BatteringRam => (None, vec![self.sets[0].get_with(i, seed)?]),
+            AttackType::Pitchfork => (
+                None,
+                self.sets
+                    .iter()
+                    .map(|s| s.get_with(i, seed))
+                    .collect::<Option<_>>()?,
+            ),
             AttackType::ClusterBomb => {
                 // Mixed radix, the last position changing fastest.
                 let mut rest = i;

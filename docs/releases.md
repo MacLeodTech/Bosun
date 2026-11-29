@@ -21,6 +21,16 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   `bosun intruder run` takes it in the plan file. Tests: `previous_values` and the refusal in `bosun-intruder`, and
   `a_payload_set_can_draw_on_the_results_of_an_earlier_attack` in `crates/bosun-api/tests/intruder.rs`.
 
+## Intruder: recursive grep (branch `intruder-earlier-results`, 2026-11-29)
+
+- **WP-47 (part):** a `recursive_grep` payload source (`{"initial":"a","extract":0,"count":50}`) chains requests: the
+  first uses `initial`, each later one the value grep extract rule `extract` found in the previous response. The
+  attack sends one request at a time whatever its concurrency, and the chain ends (the rest counted as skipped) when
+  a response has no value or a request fails. Battering ram and pitchfork only; one chain per attack; the API and the
+  engine both refuse a rule number that does not exist. The preview of `/intruder/plan` shows only the first payload,
+  since the rest depend on responses. Tests: three in `crates/bosun-intruder/tests/attacks.rs` (chaining and order,
+  early end, refusals) and one API test.
+
 ## Release workflow and containers (PRs #47 to #49, 2026-11-28; v0.2.0)
 
 - **WP-69 (done):** `release.yml` runs on a `vX.Y.Z[-rc.N]` tag or by hand. It re-runs CI, builds the web

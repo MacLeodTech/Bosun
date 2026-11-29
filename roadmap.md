@@ -403,7 +403,7 @@ Open packages only; finished ones are in `docs/releases.md`.
 
 - **Do:** the engine, API, panel, "Send to Intruder", the dates, character-substitution and built-in sources and
   `bosun intruder run` are done (see `docs/releases.md`). Left:
-  - Payload sources: recursive grep and SecLists support (the results of earlier attacks are done, see
+  - Payload sources: SecLists support (recursive grep and the results of earlier attacks are done, see
     `docs/releases.md`).
   - A server-side export and the query bar's reuse for Intruder results (WP-75).
 - **Done when:** tests cover each new source; the CLI runs an attack from a file.

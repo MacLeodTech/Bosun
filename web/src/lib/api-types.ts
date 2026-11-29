@@ -3207,6 +3207,14 @@ export interface components {
             type: "builtin";
         } | {
             /** Format: int64 */
+            count: number;
+            /** Format: int32 */
+            extract: number;
+            initial: string;
+            /** @enum {string} */
+            type: "recursive_grep";
+        } | {
+            /** Format: int64 */
             attack_id: number;
             field?: components["schemas"]["PreviousField"];
             /**

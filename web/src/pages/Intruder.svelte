@@ -303,7 +303,7 @@
               <option value="list">List</option><option value="numbers">Numbers</option><option value="brute_force">Brute force</option>
               <option value="null">Null payloads</option><option value="case_changes">Case changes</option>
               <option value="dates">Dates</option><option value="char_substitution">Character substitution</option><option value="builtin">Built-in wordlist</option>
-              <option value="previous_attack">Earlier attack</option>
+              <option value="previous_attack">Earlier attack</option><option value="recursive_grep">Recursive grep</option>
             </select>
           </label>
           {#if set.source === 'numbers'}
@@ -325,6 +325,11 @@
             <label>Format <input class="code" bind:value={set.dateFormat} placeholder="%Y-%m-%d" aria-label="Date format {i + 1}" /></label>
           {:else if set.source === 'builtin'}
             <label>Wordlist <select bind:value={set.builtin} aria-label="Built-in wordlist {i + 1}">{#each BUILTIN_LISTS as n (n)}<option value={n}>{n}</option>{/each}</select></label>
+          {:else if set.source === 'recursive_grep'}
+            <label class="grow">First payload <input class="code" bind:value={set.recInitial} aria-label="Recursive grep first payload {i + 1}" /></label>
+            <label>Extract rule <input type="number" min="0" bind:value={set.recExtract} aria-label="Recursive grep extract rule {i + 1}" /></label>
+            <label>Requests <input type="number" min="1" bind:value={set.recCount} aria-label="Recursive grep length {i + 1}" /></label>
+            <span class="muted">Sends one at a time; each uses the value the extract rule (counting from 0) found in the last response. Battering ram or pitchfork only.</span>
           {:else if set.source === 'previous_attack'}
             <label>Attack
               <select bind:value={set.prevAttack} aria-label="Earlier attack {i + 1}">

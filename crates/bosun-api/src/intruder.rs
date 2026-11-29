@@ -290,6 +290,14 @@ fn build(b: &StartBody, sets: &[PayloadSet]) -> Result<(Template, Plan, Vec<u8>)
     b.options.validate().map_err(|e| bad(&e.to_string()))?;
     b.greps.validate().map_err(|e| bad(&e.to_string()))?;
     let plan = Plan::new(template.clone(), b.attack_type, sets).map_err(|e| bad(&e.to_string()))?;
+    if plan
+        .recursive_extract()
+        .is_some_and(|e| e as usize >= b.greps.extracts.len())
+    {
+        return Err(bad(
+            "the recursive grep set names a grep extract rule that does not exist: add the rule first",
+        ));
+    }
     Ok((template, plan, raw))
 }
 

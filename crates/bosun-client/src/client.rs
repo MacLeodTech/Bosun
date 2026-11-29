@@ -767,6 +767,12 @@ impl Client {
             .await
     }
 
+    /// The wordlist files the server offers as an Intruder payload source (`enabled` is false without a
+    /// `api.wordlist_dir`).
+    pub async fn intruder_wordlists(&self) -> Result<serde_json::Value> {
+        self.json(self.req(Method::GET, "/intruder/wordlists")).await
+    }
+
     /// The project's Intruder attacks, newest first.
     pub async fn intruder_attacks(&self) -> Result<serde_json::Value> {
         self.json(self.req(Method::GET, "/intruder/attacks")).await

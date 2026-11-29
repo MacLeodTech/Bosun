@@ -303,6 +303,7 @@
               <option value="list">List</option><option value="numbers">Numbers</option><option value="brute_force">Brute force</option>
               <option value="null">Null payloads</option><option value="case_changes">Case changes</option>
               <option value="dates">Dates</option><option value="char_substitution">Character substitution</option><option value="builtin">Built-in wordlist</option>
+              <option value="previous_attack">Earlier attack</option>
             </select>
           </label>
           {#if set.source === 'numbers'}
@@ -324,6 +325,19 @@
             <label>Format <input class="code" bind:value={set.dateFormat} placeholder="%Y-%m-%d" aria-label="Date format {i + 1}" /></label>
           {:else if set.source === 'builtin'}
             <label>Wordlist <select bind:value={set.builtin} aria-label="Built-in wordlist {i + 1}">{#each BUILTIN_LISTS as n (n)}<option value={n}>{n}</option>{/each}</select></label>
+          {:else if set.source === 'previous_attack'}
+            <label>Attack
+              <select bind:value={set.prevAttack} aria-label="Earlier attack {i + 1}">
+                <option value={null}>Choose…</option>
+                {#each attacks as a (a.id)}<option value={a.id}>#{a.id} {a.name}</option>{/each}
+              </select>
+            </label>
+            <label>Take
+              <select bind:value={set.prevField} aria-label="Earlier attack value {i + 1}"><option value="payload">payload</option><option value="extract">grep extract</option></select>
+            </label>
+            <label>Number <input type="number" min="0" bind:value={set.prevIndex} aria-label="Earlier attack value number {i + 1}" /></label>
+            <label>Status <input type="number" min="100" max="599" bind:value={set.prevStatus} placeholder="any" aria-label="Earlier attack status {i + 1}" /></label>
+            <label>Grep match <input type="number" min="0" bind:value={set.prevMatched} placeholder="any" aria-label="Earlier attack grep match {i + 1}" /></label>
           {:else}
             <label class="filebtn">Load file… <input type="file" onchange={(e) => loadFile(set, e)} /></label>
           {/if}

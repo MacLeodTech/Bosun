@@ -62,6 +62,67 @@ pub enum PayloadSource {
     },
     /// A small wordlist that ships with Bosun: `passwords`, `usernames`, `paths` or `numbers-0-99`.
     Builtin { name: String },
+    /// Values taken from the results of an earlier attack in the same project: the payloads it used or the values
+    /// its grep extract rules pulled out, optionally only from rows with a given status or a matching grep rule,
+    /// each value once, in the order it first appeared. The API replaces this with a `List` before the plan is
+    /// built, so the engine itself never reads results (compiling it here is an error).
+    PreviousAttack {
+        attack_id: i64,
+        #[serde(default)]
+        field: PreviousField,
+        /// Only rows with this response status.
+        #[serde(default)]
+        status: Option<u16>,
+        /// Only rows where this grep match rule (0-based) matched.
+        #[serde(default)]
+        matched: Option<u32>,
+    },
+}
+
+/// Which value of an earlier attack's row to take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PreviousField {
+    /// The payload used at this position (0-based; 0 for sniper and battering ram).
+    Payload { index: u32 },
+    /// The value this grep extract rule (0-based) pulled out; rows where it found nothing are left out.
+    Extract { index: u32 },
+}
+
+/// The payloads an earlier attack's `rows` give a [`PayloadSource::PreviousAttack`]: each distinct value once, in
+/// the order it first appeared.
+pub fn previous_values(
+    rows: &[crate::Row],
+    field: PreviousField,
+    status: Option<u16>,
+    matched: Option<u32>,
+) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for r in rows {
+        if status.is_some_and(|s| r.status != Some(s)) {
+            continue;
+        }
+        if matched.is_some_and(|m| !r.matches.get(m as usize).copied().unwrap_or(false)) {
+            continue;
+        }
+        let value = match field {
+            PreviousField::Payload { index } => r.payloads.get(index as usize).cloned(),
+            PreviousField::Extract { index } => r.extracts.get(index as usize).cloned().flatten(),
+        };
+        if let Some(v) = value
+            && seen.insert(v.clone())
+        {
+            out.push(v);
+        }
+    }
+    out
+}
+
+impl Default for PreviousField {
+    fn default() -> Self {
+        Self::Payload { index: 0 }
+    }
 }
 
 /// One character-substitution rule.
@@ -331,6 +392,9 @@ impl PayloadSet {
                         .collect(),
                 )
             }
+            PayloadSource::PreviousAttack { .. } => {
+                return invalid("results of an earlier attack must be resolved before the plan is built");
+            }
             PayloadSource::Builtin { name } => {
                 let text = match name.as_str() {
                     "passwords" => PASSWORDS,
@@ -529,6 +593,59 @@ impl CompiledSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row(index: u64, payload: &str, status: u16, hit: bool, extract: Option<&str>) -> crate::Row {
+        crate::Row {
+            index,
+            position: None,
+            payloads: vec![payload.into()],
+            status: Some(status),
+            length: 0,
+            time_ms: 0,
+            flow_id: None,
+            error: None,
+            matches: vec![hit],
+            extracts: vec![extract.map(String::from)],
+            attempts: 1,
+        }
+    }
+
+    #[test]
+    fn previous_attack_values_filter_and_deduplicate() {
+        let rows = [
+            row(0, "a", 200, true, Some("t1")),
+            row(1, "b", 404, false, None),
+            row(2, "a", 200, false, Some("t1")),
+            row(3, "c", 200, true, Some("t2")),
+        ];
+        let any = PreviousField::default();
+        assert_eq!(previous_values(&rows, any, None, None), ["a", "b", "c"]);
+        assert_eq!(previous_values(&rows, any, Some(200), None), ["a", "c"]);
+        assert_eq!(previous_values(&rows, any, None, Some(0)), ["a", "c"]);
+        assert_eq!(
+            previous_values(&rows, any, Some(404), Some(0)),
+            Vec::<String>::new()
+        );
+        let ex = PreviousField::Extract { index: 0 };
+        assert_eq!(previous_values(&rows, ex, None, None), ["t1", "t2"]);
+        // A rule or position that does not exist gives nothing rather than an error.
+        assert!(previous_values(&rows, PreviousField::Extract { index: 5 }, None, None).is_empty());
+        assert!(previous_values(&rows, any, None, Some(9)).is_empty());
+    }
+
+    #[test]
+    fn an_unresolved_previous_attack_source_is_refused() {
+        let s = PayloadSet {
+            source: PayloadSource::PreviousAttack {
+                attack_id: 1,
+                field: PreviousField::default(),
+                status: None,
+                matched: None,
+            },
+            processing: vec![],
+        };
+        assert!(s.compile().is_err());
+    }
 
     fn set(source: PayloadSource, processing: Vec<Processing>) -> CompiledSet {
         PayloadSet { source, processing }.compile().unwrap()

@@ -18,7 +18,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use bosun_http::Exchange;
 use bosun_intruder::{
-    Attack, AttackType, Finish, Greps, Options, PayloadSet, Plan, Progress, Row, Sink, Stop, Template,
+    Attack, AttackType, Finish, Greps, Options, PayloadSet, PayloadSource, Plan, Progress, Row, Sink, Stop,
+    Template, previous_values,
 };
 use bosun_model::{FlowSource, Scheme, Target, now_ms};
 use bosun_proxy::ProxyEvent;
@@ -36,6 +37,8 @@ type R = Result<Response, Response>;
 const MAX_RUNNING: usize = 3;
 /// Results returned in one page.
 const MAX_PAGE: u64 = 5_000;
+/// Rows read from an earlier attack to make a payload list.
+const MAX_PREVIOUS_ROWS: u64 = 1_000_000;
 /// How often results are written and progress is reported while an attack runs.
 const FLUSH_EVERY: Duration = Duration::from_millis(250);
 
@@ -235,8 +238,47 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
     tokio::task::spawn_blocking(f).await.map_err(internal)
 }
 
+/// Replace each set that draws on an earlier attack with the list of values that attack's results give now.
+/// The stored configuration keeps the original source; only the plan is built from the resolved copy.
+async fn resolve_sets(st: &AppState, sets: &[PayloadSet]) -> Result<Vec<PayloadSet>, Response> {
+    let mut out = Vec::with_capacity(sets.len());
+    for set in sets {
+        let PayloadSource::PreviousAttack {
+            attack_id,
+            field,
+            status,
+            matched,
+        } = &set.source
+        else {
+            out.push(set.clone());
+            continue;
+        };
+        let (id, p) = (*attack_id, st.project());
+        let rows = blocking(move || match p.intruder_attack(id)? {
+            None => Ok(None),
+            Some(_) => p.intruder_rows(id, 0, MAX_PREVIOUS_ROWS).map(Some),
+        })
+        .await?
+        .map_err(internal)?
+        .ok_or_else(|| {
+            reject(
+                StatusCode::BAD_REQUEST,
+                "an earlier attack in a payload set does not exist",
+            )
+        })?;
+        let rows: Vec<Row> = rows.into_iter().map(row_out).collect();
+        out.push(PayloadSet {
+            source: PayloadSource::List {
+                items: previous_values(&rows, *field, *status, *matched),
+            },
+            processing: set.processing.clone(),
+        });
+    }
+    Ok(out)
+}
+
 /// The checks every start and preview share. Nothing is sent.
-fn build(b: &StartBody) -> Result<(Template, Plan, Vec<u8>), Response> {
+fn build(b: &StartBody, sets: &[PayloadSet]) -> Result<(Template, Plan, Vec<u8>), Response> {
     let bad = |m: &str| reject(StatusCode::BAD_REQUEST, m);
     if b.host.is_empty() || b.host.len() > 255 || b.port == 0 {
         return Err(bad("that target is not valid"));
@@ -247,8 +289,7 @@ fn build(b: &StartBody) -> Result<(Template, Plan, Vec<u8>), Response> {
     let template = Template::parse(&raw).map_err(|e| bad(&e.to_string()))?;
     b.options.validate().map_err(|e| bad(&e.to_string()))?;
     b.greps.validate().map_err(|e| bad(&e.to_string()))?;
-    let plan =
-        Plan::new(template.clone(), b.attack_type, &b.payload_sets).map_err(|e| bad(&e.to_string()))?;
+    let plan = Plan::new(template.clone(), b.attack_type, sets).map_err(|e| bad(&e.to_string()))?;
     Ok((template, plan, raw))
 }
 
@@ -259,13 +300,14 @@ pub struct PlanQuery {
 }
 
 pub async fn plan(
-    State(_st): State<AppState>,
+    State(st): State<AppState>,
     caller: Caller,
     Query(q): Query<PlanQuery>,
     Json(b): Json<StartBody>,
 ) -> R {
     caller.require(Role::Tester)?;
-    let (_, plan, _) = build(&b)?;
+    let sets = resolve_sets(&st, &b.payload_sets).await?;
+    let (_, plan, _) = build(&b, &sets)?;
     let total = plan.total().min(b.options.max_requests.unwrap_or(u64::MAX));
     let limit = q.limit.unwrap_or(10).clamp(1, 1000) as usize;
     let mut preview = Vec::new();
@@ -427,7 +469,8 @@ async fn drive(
 
 pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<StartBody>) -> R {
     caller.require(Role::Tester)?;
-    let (_, plan, raw) = build(&b)?;
+    let sets = resolve_sets(&st, &b.payload_sets).await?;
+    let (_, plan, raw) = build(&b, &sets)?;
     let total = plan.total().min(b.options.max_requests.unwrap_or(u64::MAX));
     if total == 0 {
         return Err(reject(

@@ -9,6 +9,18 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Intruder: earlier-attack payloads (branch `intruder-earlier-results`, 2026-11-29)
+
+- **WP-47 (part):** a payload set can take its values from an earlier attack in the same project
+  (`{"type":"previous_attack","attack_id":N,"field":{"type":"payload"|"extract","index":0},"status":200,"matched":0}`):
+  the payloads that attack used or the values its grep extract rules pulled out, optionally only from rows with one
+  status or where one grep match rule hit, each value once, in first-seen order. The API resolves it to a list when
+  the plan is built (`/intruder/plan` and `/intruder/start`); the stored configuration keeps the original source, so
+  the attack opens and re-runs against the earlier attack's results as they are then. The engine refuses an
+  unresolved source. An attack that does not exist is a 400. The Intruder panel has an "Earlier attack" source, and
+  `bosun intruder run` takes it in the plan file. Tests: `previous_values` and the refusal in `bosun-intruder`, and
+  `a_payload_set_can_draw_on_the_results_of_an_earlier_attack` in `crates/bosun-api/tests/intruder.rs`.
+
 ## Release workflow and containers (PRs #47 to #49, 2026-11-28; v0.2.0)
 
 - **WP-69 (done):** `release.yml` runs on a `vX.Y.Z[-rc.N]` tag or by hand. It re-runs CI, builds the web

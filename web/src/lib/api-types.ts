@@ -3205,6 +3205,22 @@ export interface components {
             name: string;
             /** @enum {string} */
             type: "builtin";
+        } | {
+            /** Format: int64 */
+            attack_id: number;
+            field?: components["schemas"]["PreviousField"];
+            /**
+             * Format: int32
+             * @description Only rows where this grep match rule (0-based) matched.
+             */
+            matched?: number | null;
+            /**
+             * Format: int32
+             * @description Only rows with this response status.
+             */
+            status?: number | null;
+            /** @enum {string} */
+            type: "previous_attack";
         };
         /** @enum {string} */
         Phase: "request" | "response";
@@ -3246,6 +3262,18 @@ export interface components {
             top_char: string;
             /** Format: double */
             top_share: number;
+        };
+        /** @description Which value of an earlier attack's row to take. */
+        PreviousField: {
+            /** Format: int32 */
+            index: number;
+            /** @enum {string} */
+            type: "payload";
+        } | {
+            /** Format: int32 */
+            index: number;
+            /** @enum {string} */
+            type: "extract";
         };
         /** @description A step applied to every payload, in order. */
         Processing: {

@@ -52,6 +52,9 @@ tls = false
 # tls_key  = "/etc/bosun/ui.key"
 # secure_cookies = true   # set when a TLS reverse proxy sits in front
 # trusted_proxies = ["10.0.0.0/8"]   # the reverse proxy's network: trust its X-Forwarded-For/-Proto
+# A directory of wordlist files (a SecLists checkout, say) that the Intruder may read by name. Off when unset.
+# Testers can read any file below it, so keep nothing secret there. Links that point outside it are not followed.
+# wordlist_dir = "/opt/SecLists"
 session_hours = 12          # idle timeout
 session_max_hours = 168     # absolute lifetime
 

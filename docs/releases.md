@@ -31,6 +31,15 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   since the rest depend on responses. Tests: three in `crates/bosun-intruder/tests/attacks.rs` (chaining and order,
   early end, refusals) and one API test.
 
+## Intruder: wordlist files (branch `intruder-earlier-results`, 2026-11-29)
+
+- **WP-47 (part, SecLists support):** `api.wordlist_dir` names a directory of wordlist files; a `wordlist` payload
+  source (`{"type":"wordlist","name":"Discovery/Web-Content/common.txt","limit":1000}`) uses the lines of one of its
+  files, and `GET /intruder/wordlists` lists them (the panel shows a file picker when the server has the directory).
+  The API reads the file and turns it into a list when the plan is built. Path rules, size limits and the remaining
+  gap are in `docs/threat-model.md` ("Intruder wordlist files"). Tests: `bosun-api/src/wordlists.rs` (listing,
+  blanks, limits, `..`, absolute paths, symlinks) and two API tests.
+
 ## Release workflow and containers (PRs #47 to #49, 2026-11-28; v0.2.0)
 
 - **WP-69 (done):** `release.yml` runs on a `vX.Y.Z[-rc.N]` tag or by hand. It re-runs CI, builds the web

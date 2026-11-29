@@ -35,6 +35,7 @@ pub mod sso;
 pub mod totp;
 pub mod vault;
 pub mod web;
+pub mod wordlists;
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -102,6 +103,8 @@ pub struct ApiConfig {
     pub header_timeout_secs: u64,
     /// Sign-in with an OpenID Connect provider and Edge SSO; off unless this table is present.
     pub sso: Option<sso::SsoConfig>,
+    /// A directory of wordlist files (SecLists, say) the Intruder may read by name. Off when unset.
+    pub wordlist_dir: Option<std::path::PathBuf>,
 }
 
 impl Default for ApiConfig {
@@ -121,6 +124,7 @@ impl Default for ApiConfig {
             max_connections: 256,
             header_timeout_secs: 30,
             sso: None,
+            wordlist_dir: None,
         }
     }
 }
@@ -191,6 +195,7 @@ pub struct Inner {
     pub repeater: bosun_http::Engine,
     /// The Intruder attacks running now.
     pub intruder: intruder::Attacks,
+    pub wordlist_dir: Option<std::path::PathBuf>,
     pub ca: Arc<CertificateAuthority>,
     pub events: EventSender,
     pub limiter: auth::Limiter,
@@ -351,6 +356,7 @@ impl AppState {
             repeater: bosun_http::Engine::new(d.gate.clone(), d.proxy.budget())
                 .with_connector(d.proxy.tool_connector()),
             intruder: intruder::Attacks::default(),
+            wordlist_dir: cfg.wordlist_dir.clone(),
             proxy: d.proxy,
             gate: d.gate,
             ca: d.ca,
@@ -521,6 +527,7 @@ pub fn router(st: AppState) -> Router {
         .route("/scan/scans/{id}/pause", post(scan::pause))
         .route("/scan/scans/{id}/resume", post(scan::resume))
         .route("/intruder/plan", post(intruder::plan))
+        .route("/intruder/wordlists", get(intruder::wordlists))
         .route("/intruder/attacks", get(intruder::list).post(intruder::start))
         .route(
             "/intruder/attacks/{id}",

@@ -74,6 +74,14 @@ pub enum PayloadSource {
         extract: u32,
         count: u64,
     },
+    /// The lines of a wordlist file in the server's wordlist directory (SecLists and the like), named by its path
+    /// below that directory. Without a `limit` a list longer than the per-set maximum is refused; with one, its first
+    /// `limit` lines are used. The API reads the file and replaces this with a `List` before the plan is built.
+    Wordlist {
+        name: String,
+        #[serde(default)]
+        limit: Option<u64>,
+    },
     PreviousAttack {
         attack_id: i64,
         #[serde(default)]
@@ -404,6 +412,9 @@ impl PayloadSet {
                         .map(String::into_bytes)
                         .collect(),
                 )
+            }
+            PayloadSource::Wordlist { .. } => {
+                return invalid("a wordlist must be read by the server before the plan is built");
             }
             PayloadSource::PreviousAttack { .. } => {
                 return invalid("results of an earlier attack must be resolved before the plan is built");

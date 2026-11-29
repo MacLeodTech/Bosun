@@ -448,3 +448,80 @@ async fn a_recursive_grep_set_needs_a_grep_extract_rule_to_follow() {
     let sniper = attack(port, "GET /§a§ HTTP/1.1\r\n\r\n", "sniper", chain);
     assert_eq!(cl.intruder_plan(&sniper).await.unwrap_err().status(), Some(400));
 }
+
+#[tokio::test]
+async fn a_payload_set_can_read_a_wordlist_from_the_servers_wordlist_directory() {
+    let lists = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(lists.path().join("Discovery")).unwrap();
+    std::fs::write(
+        lists.path().join("Discovery/common.txt"),
+        "admin\nlogin\n\nbackup\n",
+    )
+    .unwrap();
+    let path = lists.path().to_path_buf();
+    let s = common::stack_with(true, move |c| c.wordlist_dir = Some(path)).await;
+    let (c, _csrf) = s.admin().await;
+    let cl = signed_in(&s).await;
+
+    let listing: Value = c
+        .get(s.url("/intruder/wordlists"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listing["enabled"], true);
+    assert_eq!(listing["wordlists"][0]["name"], "Discovery/common.txt");
+
+    let set = |name: &str, limit: Value| json!([{ "source": { "type": "wordlist", "name": name, "limit": limit } }]);
+    let req = "GET /§a§ HTTP/1.1\r\n\r\n";
+    let plan = cl
+        .intruder_plan(&attack(
+            80,
+            req,
+            "sniper",
+            set("Discovery/common.txt", Value::Null),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(plan["total"], 3);
+    assert_eq!(plan["preview"][2]["payloads"], json!(["backup"]));
+    let two = cl
+        .intruder_plan(&attack(80, req, "sniper", set("Discovery/common.txt", json!(2))))
+        .await
+        .unwrap();
+    assert_eq!(two["total"], 2);
+
+    // Names that leave the directory, or that do not exist, are a 400 and read nothing.
+    for bad in ["../outside", "/etc/passwd", "Discovery", "nope.txt"] {
+        let r = cl
+            .intruder_plan(&attack(80, req, "sniper", set(bad, Value::Null)))
+            .await
+            .unwrap_err();
+        assert_eq!(r.status(), Some(400), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn without_a_wordlist_directory_the_wordlist_source_is_refused() {
+    let s = stack(true).await;
+    let (c, _csrf) = s.admin().await;
+    let cl = signed_in(&s).await;
+    let listing: Value = c
+        .get(s.url("/intruder/wordlists"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listing["enabled"], false);
+    let body = attack(
+        80,
+        "GET /§a§ HTTP/1.1\r\n\r\n",
+        "sniper",
+        json!([{ "source": { "type": "wordlist", "name": "x.txt" } }]),
+    );
+    assert_eq!(cl.intruder_plan(&body).await.unwrap_err().status(), Some(400));
+}

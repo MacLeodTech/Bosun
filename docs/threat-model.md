@@ -185,6 +185,20 @@ This document says what is protected, from whom, and how. Code comments refer ba
   `bosun-proxy/src/mapping.rs`, and through a real proxy in `tests/mapping.rs`). Remaining gap: the file is opened by
   its canonical path after the check, so someone who can already write into that directory could swap a link between
   the check and the read; the directory is the user's own choice and is treated as trusted for writes.
+- *Intruder wordlist files (WP-47).* With `api.wordlist_dir` set (off by default), the Intruder's `wordlist` payload
+  source makes the server read a file from that operator-chosen directory on behalf of a tester, and
+  `GET /intruder/wordlists` lists the files (both need the tester role). The client sends a relative path and gets
+  the file's lines back as payloads in the attack, so it can read any text file below the directory and nothing else:
+  the name must be a plain relative path (no `..`, backslash, NUL or absolute path), the file's canonical path
+  (symlinks resolved) must stay inside the directory's canonical path and be a regular file, otherwise the answer is
+  a 400 that does not say which check failed; listing does not follow symlinks. Lines over 4096 bytes are dropped, and
+  a list of more than 200 000 lines is refused unless a `limit` is given, so a huge file is never held whole. The
+  contents reach the attacker only as payloads of an attack they could have typed, and the attack is audited
+  (`intruder.start`). Unit tests cover `..`, absolute paths, NUL, backslash and symlinks to a file and to a
+  directory (`bosun-api/src/wordlists.rs`); API tests cover the refusals through the router. Remaining gap: as with
+  Map Local, the file is opened by its canonical path after the check, so someone who can already write into the
+  directory could swap a link in between; the directory is the operator's and is treated as trusted for writes.
+  Do not point it at a directory that holds secrets.
 - *Map Remote.* A rule sends matching requests to another origin (`http(s)://host[:port]`, nothing else). That is a
   new outbound target chosen by configuration, so it goes through `Gate::check` (as an automated source, which never
   leaves scope and never reaches private addresses unless a scope rule allows them): when the rule is saved (a 400

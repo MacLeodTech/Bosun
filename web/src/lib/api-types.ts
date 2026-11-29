@@ -970,6 +970,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/intruder/wordlists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The wordlist files an attack can use as a payload source (`wordlist`), named by their path below the server's `api.wordlist_dir`; `enabled` is false when the server has none. Links are not followed. Needs the tester role or above. */
+        get: operations["intruder_wordlists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/issues": {
         parameters: {
             query?: never;
@@ -3215,6 +3232,12 @@ export interface components {
             type: "recursive_grep";
         } | {
             /** Format: int64 */
+            limit?: number | null;
+            name: string;
+            /** @enum {string} */
+            type: "wordlist";
+        } | {
+            /** Format: int64 */
             attack_id: number;
             field?: components["schemas"]["PreviousField"];
             /**
@@ -4087,6 +4110,19 @@ export interface components {
         };
         /** @enum {string} */
         Verdict: "not_random" | "poor" | "good" | "excellent";
+        WordlistInfo: {
+            /** @description The path below the wordlist directory, with `/` between parts. */
+            name: string;
+            /** Format: int64 */
+            size: number;
+        };
+        WordlistList: {
+            /** @description False when the server has no `api.wordlist_dir`. */
+            enabled: boolean;
+            /** @description True when the listing stopped at its limit. */
+            truncated: boolean;
+            wordlists: components["schemas"]["WordlistInfo"][];
+        };
         WsBody: {
             /** @description Frames to send, in order, once the server has answered `101`. */
             frames?: components["schemas"]["WsFrameIn"][];
@@ -7997,6 +8033,44 @@ export interface operations {
             };
             /** @description No such item */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    intruder_wordlists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WordlistList"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

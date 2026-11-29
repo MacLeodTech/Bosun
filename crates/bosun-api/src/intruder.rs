@@ -30,6 +30,7 @@ use utoipa::ToSchema;
 use crate::AppState;
 use crate::auth::Caller;
 use crate::security::reject;
+use crate::wordlists;
 
 type R = Result<Response, Response>;
 
@@ -243,6 +244,30 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 async fn resolve_sets(st: &AppState, sets: &[PayloadSet]) -> Result<Vec<PayloadSet>, Response> {
     let mut out = Vec::with_capacity(sets.len());
     for set in sets {
+        if let PayloadSource::Wordlist { name, limit } = &set.source {
+            let Some(dir) = st.inner.wordlist_dir.clone() else {
+                return Err(reject(
+                    StatusCode::BAD_REQUEST,
+                    "this server has no wordlist directory (api.wordlist_dir)",
+                ));
+            };
+            let (name, limit) = (name.clone(), *limit);
+            let items = blocking(move || wordlists::read(&dir, &name, limit, bosun_intruder::MAX_ITEMS))
+                .await?
+                .map_err(|e| match e {
+                    wordlists::Refused::NoSuchList => reject(StatusCode::BAD_REQUEST, "no such wordlist"),
+                    wordlists::Refused::TooLong(n) => reject(
+                        StatusCode::BAD_REQUEST,
+                        &format!("that wordlist has more than {n} lines: set a limit"),
+                    ),
+                    wordlists::Refused::Io(m) => internal(m),
+                })?;
+            out.push(PayloadSet {
+                source: PayloadSource::List { items },
+                processing: set.processing.clone(),
+            });
+            continue;
+        }
         let PayloadSource::PreviousAttack {
             attack_id,
             field,
@@ -299,6 +324,21 @@ fn build(b: &StartBody, sets: &[PayloadSet]) -> Result<(Template, Plan, Vec<u8>)
         ));
     }
     Ok((template, plan, raw))
+}
+
+/// The wordlist files the Intruder can read (none when the server has no `api.wordlist_dir`).
+pub async fn wordlists(State(st): State<AppState>, caller: Caller) -> R {
+    caller.require(Role::Tester)?;
+    let Some(dir) = st.inner.wordlist_dir.clone() else {
+        return Ok(Json(wordlists::WordlistList {
+            enabled: false,
+            wordlists: Vec::new(),
+            truncated: false,
+        })
+        .into_response());
+    };
+    let list = blocking(move || wordlists::list(&dir)).await?;
+    Ok(Json(list).into_response())
 }
 
 #[derive(Debug, Deserialize)]

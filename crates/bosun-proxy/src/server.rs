@@ -113,7 +113,8 @@ async fn written_names(headers: &HeaderMap, ext: &http::Extensions) -> Vec<Strin
     hm.remove(header::CONTENT_LENGTH);
     hm.remove(header::TRANSFER_ENCODING);
     let (c, s) = tokio::io::duplex(64 * 1024);
-    let Ok((mut send, conn)) = hyper::client::conn::http1::handshake::<_, Empty<Bytes>>(TokioIo::new(c)).await
+    let Ok((mut send, conn)) =
+        hyper::client::conn::http1::handshake::<_, Empty<Bytes>>(TokioIo::new(c)).await
     else {
         return Vec::new();
     };
@@ -122,7 +123,9 @@ async fn written_names(headers: &HeaderMap, ext: &http::Extensions) -> Vec<Strin
     *req.headers_mut() = hm;
     *req.extensions_mut() = ext.clone();
     let send = tokio::spawn(async move { send.send_request(req).await });
-    let head = tokio::time::timeout(Duration::from_secs(2), read_head(s)).await.unwrap_or_default();
+    let head = tokio::time::timeout(Duration::from_secs(2), read_head(s))
+        .await
+        .unwrap_or_default();
     send.abort();
     conn.abort();
     String::from_utf8_lossy(&head)
@@ -148,7 +151,10 @@ async fn edited_case_extensions(
     for (i, line) in head.split_inclusive("\r\n").enumerate() {
         match line.split_once(':') {
             Some((name, rest)) if i > 0 && name == name.to_ascii_lowercase() => {
-                let was = written.iter().find(|w| w.eq_ignore_ascii_case(name)).map_or(name, |w| w.as_str());
+                let was = written
+                    .iter()
+                    .find(|w| w.eq_ignore_ascii_case(name))
+                    .map_or(name, |w| w.as_str());
                 text.push_str(was);
                 text.push(':');
                 text.push_str(rest);

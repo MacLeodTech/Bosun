@@ -40,6 +40,16 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   gap are in `docs/threat-model.md` ("Intruder wordlist files"). Tests: `bosun-api/src/wordlists.rs` (listing,
   blanks, limits, `..`, absolute paths, symlinks) and two API tests.
 
+## Proxy: header-name case after an edit (branch `intruder-earlier-results`, 2026-11-29)
+
+An intercepted request that is edited before forwarding now goes out with the header names as the edit wrote them
+(a header the edit adds as `X-Added-By-EDIT` keeps that case), and names the edit left in lower case get the casing
+the client used. The editor shows names in lower case because the proxy builds the text from parsed headers, and
+hyper keeps the real casing in a private map. So the edited head is run through hyper's own parser, and the
+client's casing is read back by serialising its headers with hyper's client. No new dependency. WP-33 is finished
+apart from the items that depend on other work packages (client certificates, SNI in `bosun_http::Engine`, Repeater
+WebSocket inflation).
+
 ## Release workflow and containers (PRs #47 to #49, 2026-11-28; v0.2.0)
 
 - **WP-69 (done):** `release.yml` runs on a `vX.Y.Z[-rc.N]` tag or by hand. It re-runs CI, builds the web

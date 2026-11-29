@@ -93,6 +93,88 @@ type Finished = (
     Option<Arc<Tail>>,
 );
 
+/// Reads bytes up to the end of a message head from the other end of an in-memory pipe.
+async fn read_head(mut r: tokio::io::DuplexStream) -> Vec<u8> {
+    let mut got = Vec::new();
+    let mut b = [0u8; 1024];
+    while !got.windows(4).any(|w| w == b"\r\n\r\n") && got.len() < 256 * 1024 {
+        match r.read(&mut b).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => got.extend_from_slice(&b[..n]),
+        }
+    }
+    got
+}
+
+/// The header names of the client's request as it wrote them, in lower case to written case. Hyper keeps the
+/// casing in a private map, so the headers are serialised by its own client to read it back.
+async fn written_names(headers: &HeaderMap, ext: &http::Extensions) -> Vec<String> {
+    let mut hm = headers.clone();
+    hm.remove(header::CONTENT_LENGTH);
+    hm.remove(header::TRANSFER_ENCODING);
+    let (c, s) = tokio::io::duplex(64 * 1024);
+    let Ok((mut send, conn)) = hyper::client::conn::http1::handshake::<_, Empty<Bytes>>(TokioIo::new(c)).await
+    else {
+        return Vec::new();
+    };
+    let conn = tokio::spawn(conn);
+    let mut req = Request::new(Empty::<Bytes>::new());
+    *req.headers_mut() = hm;
+    *req.extensions_mut() = ext.clone();
+    let send = tokio::spawn(async move { send.send_request(req).await });
+    let head = tokio::time::timeout(Duration::from_secs(2), read_head(s)).await.unwrap_or_default();
+    send.abort();
+    conn.abort();
+    String::from_utf8_lossy(&head)
+        .split("\r\n")
+        .skip(1)
+        .filter_map(|l| l.split_once(':').map(|(n, _)| n.to_string()))
+        .collect()
+}
+
+/// The extensions hyper's parser attaches to an edited request head, which is how its HTTP/1 client learns each
+/// header name's exact casing. A name the edit wrote in lower case that the client wrote differently gets the
+/// client's casing; a name with capitals in the edit keeps them. `None` when hyper does not accept the head.
+async fn edited_case_extensions(
+    raw: &[u8],
+    headers: &HeaderMap,
+    ext: &http::Extensions,
+) -> Option<http::Extensions> {
+    use tokio::io::AsyncWriteExt;
+    let end = raw.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4)?;
+    let written = written_names(headers, ext).await;
+    let head = String::from_utf8_lossy(&raw[..end]);
+    let mut text = String::with_capacity(end);
+    for (i, line) in head.split_inclusive("\r\n").enumerate() {
+        match line.split_once(':') {
+            Some((name, rest)) if i > 0 && name == name.to_ascii_lowercase() => {
+                let was = written.iter().find(|w| w.eq_ignore_ascii_case(name)).map_or(name, |w| w.as_str());
+                text.push_str(was);
+                text.push(':');
+                text.push_str(rest);
+            }
+            _ => text.push_str(line),
+        }
+    }
+    let (mut client, server) = tokio::io::duplex(text.len().max(1024));
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let tx = Mutex::new(Some(tx));
+    let svc = service_fn(move |req: Request<Incoming>| {
+        if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
+            let _ = tx.send(req.into_parts().0.extensions);
+        }
+        async { Ok::<_, Infallible>(Response::new(Empty::<Bytes>::new())) }
+    });
+    let conn = hyper::server::conn::http1::Builder::new()
+        .preserve_header_case(true)
+        .serve_connection(TokioIo::new(server), svc);
+    let task = tokio::spawn(conn);
+    client.write_all(text.as_bytes()).await.ok()?;
+    let got = tokio::time::timeout(Duration::from_secs(2), rx).await.ok()?.ok();
+    task.abort();
+    got
+}
+
 /// A streamed request body's captured bytes and whether the upload has ended.
 struct Tail {
     data: std::sync::Mutex<Vec<u8>>,
@@ -1484,8 +1566,15 @@ impl Shared {
         *out.uri_mut() = uri;
         *out.headers_mut() = headers;
         // Keeps the client's header-name casing for HTTP/1 (hyper stores it in the extensions). After an edit
-        // the names that are still there keep their casing; a name the edit added goes out in lower case.
-        *out.extensions_mut() = parts.extensions;
+        // every name goes out as the edit wrote it (the edited text is parsed again to find out).
+        *out.extensions_mut() = if req_state.original.is_some()
+            && !wants_upgrade
+            && let Some(ext) = edited_case_extensions(&req_state.raw, &parts.headers, &parts.extensions).await
+        {
+            ext
+        } else {
+            parts.extensions
+        };
         let client = if wants_upgrade {
             &self.ws_client
         } else {

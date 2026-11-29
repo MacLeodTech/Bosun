@@ -198,7 +198,7 @@ valid in the "Depends on" column.
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [ ] | WP-70 | Docs site | 3 | M | WP-13 |
 | [ ] | WP-47 | Intruder (rest) | 4 | M | WP-40, WP-41 |
-| [ ] | WP-33 | Protocol gaps (only header case left) | 4 | S | |
+| [ ] | WP-33 | Protocol gaps (rest: client certificates need WP-20; SNI in `bosun_http::Engine`; Repeater WebSocket inflation) | 4 | S | |
 | [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
 | [ ] | WP-50 | `bosun-checks`: more ZAP ports and library entries | 5 | S | WP-49 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
@@ -370,7 +370,7 @@ Open packages only; finished ones are in `docs/releases.md`.
 #### WP-33 Protocol gaps · Phase 4 · M
 
 - **Do:**
-  - Exact header-name case for headers added by an edit needs a raw HTTP/1 send.
+  - Exact header-name case for headers added by an edit: done (see `docs/releases.md`).
 
 #### WP-41 Repeater · Phase 3 · L
 

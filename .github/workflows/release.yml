@@ -195,7 +195,8 @@ jobs:
           else
             tags=(-t "$IMAGE:test-$GITHUB_RUN_ID")
           fi
-          docker buildx imagetools create "${tags[@]}" $(printf "$IMAGE@sha256:%s " *)
+          refs=(); for d in *; do refs+=("$IMAGE@sha256:$d"); done
+          docker buildx imagetools create "${tags[@]}" "${refs[@]}"
           digest=$(docker buildx imagetools inspect "${tags[1]}" --format '{{json .Manifest.Digest}}' | tr -d '"')
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           # Sign the digest, not the tag: a tag can be moved.

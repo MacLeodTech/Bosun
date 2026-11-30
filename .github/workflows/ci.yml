@@ -261,7 +261,7 @@ jobs:
         # The full 1,000,000-flow run is `cargo bench -p bosun-store` (minutes); this is the CI-sized mode.
         run: |
           BOSUN_BENCH_FLOWS=50000 BOSUN_BENCH_OUT=store-bench.txt cargo bench --locked -p bosun-store
-          python3 scripts/footprint.py check $(cat store-bench.txt)
+          xargs python3 scripts/footprint.py check < store-bench.txt
 
   image:
     name: Container image (build + Trivy)
@@ -287,7 +287,7 @@ jobs:
           set -euo pipefail
           docker run --rm bosun:ci --version
           docker run -d --name bosun --read-only --cap-drop ALL -p 127.0.0.1:18090:8090 bosun:ci
-          for i in $(seq 1 30); do docker exec bosun /usr/local/bin/bosun healthcheck && break; sleep 1; done
+          for _ in $(seq 1 30); do docker exec bosun /usr/local/bin/bosun healthcheck && break; sleep 1; done
           docker exec bosun /usr/local/bin/bosun healthcheck
           curl -sf http://127.0.0.1:18090/healthz
           # Capture first: `grep -q` quits at the first match, and with pipefail the writer's SIGPIPE (141) fails the step.
@@ -302,7 +302,7 @@ jobs:
           docker run -d --name bosun --read-only --cap-drop ALL -p 127.0.0.1:18090:8090 -v "$d:/run/secrets:ro" \
             -e BOSUN_ADMIN_USER=admin -e BOSUN_ADMIN_PASSWORD_FILE=/run/secrets/pw \
             -e BOSUN_BOOTSTRAP_TOKEN_FILE=/run/secrets/tok -e BOSUN_LOG_FORMAT=json bosun:ci
-          for i in $(seq 1 30); do docker exec bosun /usr/local/bin/bosun healthcheck && break; sleep 1; done
+          for _ in $(seq 1 30); do docker exec bosun /usr/local/bin/bosun healthcheck && break; sleep 1; done
           curl -sf -H "Authorization: Bearer $(cat "$d/tok")" http://127.0.0.1:18090/api/v1/auth/me | grep -q '"admin"'
           docker rm -f bosun
       - name: Trivy image (a fixable HIGH or CRITICAL fails)
@@ -340,7 +340,7 @@ jobs:
           podman volume create bosun-data
           podman run -d --name bosun --read-only --cap-drop ALL --security-opt no-new-privileges \
             -v bosun-data:/data:U -p 127.0.0.1:18090:8090 localhost/bosun:ci
-          for i in $(seq 1 30); do podman exec bosun /usr/local/bin/bosun healthcheck && break; sleep 1; done
+          for _ in $(seq 1 30); do podman exec bosun /usr/local/bin/bosun healthcheck && break; sleep 1; done
           podman exec bosun /usr/local/bin/bosun healthcheck
           curl -sf http://127.0.0.1:18090/healthz
           logs=$(podman logs bosun 2>&1)
@@ -348,7 +348,7 @@ jobs:
           podman healthcheck run bosun
           # The data survives a restart (the volume is owned by the container user).
           podman restart bosun
-          for i in $(seq 1 30); do podman exec bosun /usr/local/bin/bosun healthcheck && break; sleep 1; done
+          for _ in $(seq 1 30); do podman exec bosun /usr/local/bin/bosun healthcheck && break; sleep 1; done
           podman rm -f bosun
       - name: The Quadlet unit parses
         run: |

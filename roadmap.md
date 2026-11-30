@@ -184,7 +184,7 @@ These rules apply to every package:
 
 ### Index (in phase order)
 
-Open work packages only. Finished ones (WP-01 to WP-17, WP-34 to WP-37, WP-40, WP-23, WP-25, WP-26, WP-28, WP-32, WP-39, WP-42, WP-43, WP-45, WP-48, WP-75, WP-77) are in `docs/releases.md`; their numbers stay
+Open work packages only. Finished ones (WP-01 to WP-17, WP-34 to WP-37, WP-40, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-39, WP-42, WP-43, WP-45, WP-48, WP-75, WP-77) are in `docs/releases.md`; their numbers stay
 valid in the "Depends on" column.
 
 | Status | WP | Title | Phase | Size | Depends on |
@@ -198,7 +198,6 @@ valid in the "Depends on" column.
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [ ] | WP-70 | Docs site | 3 | M | WP-13 |
 | [ ] | WP-47 | Intruder (rest) | 4 | M | WP-40, WP-41 |
-| [ ] | WP-33 | Protocol gaps (rest: client certificates need WP-20; SNI in `bosun_http::Engine`; Repeater WebSocket inflation) | 4 | S | |
 | [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
 | [ ] | WP-50 | `bosun-checks`: more ZAP ports and library entries | 5 | S | WP-49 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
@@ -341,7 +340,7 @@ Open packages only; finished ones are in `docs/releases.md`.
 - **Done when:** CI builds and smoke-tests the image under Docker and rootless Podman, and the Quadlet unit starts,
   passes its health check and restarts on failure in a test VM or runner.
 
-### WP-27 to WP-33: performance and depth
+### WP-29 and WP-30: depth
 
 #### WP-29 Encrypted projects · Phase 5 · L
 
@@ -366,11 +365,6 @@ Open packages only; finished ones are in `docs/releases.md`.
   - Intercept queues per user, or claiming an item so others can't act on it.
   - Rate-limit failed proxy authentication.
 - **Relates to:** M8 multi-user hardening.
-
-#### WP-33 Protocol gaps · Phase 4 · M
-
-- **Do:**
-  - Exact header-name case for headers added by an edit: done (see `docs/releases.md`).
 
 #### WP-41 Repeater · Phase 3 · L
 

@@ -184,7 +184,7 @@ These rules apply to every package:
 
 ### Index (in phase order)
 
-Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-47, WP-48, WP-50, WP-75, WP-77) are in `docs/releases.md`; their numbers stay
+Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-47, WP-48, WP-50, WP-75, WP-77, WP-87) are in `docs/releases.md`; their numbers stay
 valid in the "Depends on" column.
 
 | Status | WP | Title | Phase | Size | Depends on |
@@ -198,7 +198,6 @@ valid in the "Depends on" column.
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [ ] | WP-70 | Docs site | 3 | M | WP-13 |
 | [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
-| [ ] | WP-87 | Check language: look-around and size matchers, then the last three ZAP rules | 5 | S | WP-50 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
 | [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
@@ -391,15 +390,6 @@ Open packages only; finished ones are in `docs/releases.md`.
 - **Done when:** a feature-gated test reaches a TLS 1.0 test server; default builds still contain no OpenSSL.
 
 ### WP-49 to WP-51: M4 passive scanning and reports
-
-### WP-87: check language gaps
-
-#### WP-87 Check language: look-around and size matchers · Phase 5 · S
-
-- **Do:** add the matchers the check language lacks (a regex with look-around, or a size test on the body or a
-  header), then port the three ZAP passive rules WP-50 left: password autocomplete, Sub Resource Integrity missing
-  and big redirects. Keep the attribution in `NOTICE`.
-- **Done when:** each rule has a fixture that fires it and one that does not; the built-in count assertion is updated.
 
 ### WP-52 to WP-57, WP-68 and WP-72: M5 active scanning
 

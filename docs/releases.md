@@ -9,6 +9,33 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Content and parameter discovery, the rest (branch `worktree-agent-ad3e19426d4f32aaa`, 2026-11-30)
+
+- **WP-81 (rest, now done).** Original brief: a forced-browsing tool for paths, files and parameters from wordlists,
+  with recursion, soft-404 detection and response clustering, bounded by scope and the gate's per-host rate limit,
+  with a stop switch. Done when a run against the testbed finds planted hidden paths and parameters and ignores
+  soft-404s.
+- **Signed-in runs:** `session` on `POST /discover/runs` is the same login request as for scans and crawls (vault
+  placeholders `{{vault:ID}}`, `|url`, `|json`). Every request carries the session's cookie or token, a sign-in is
+  repeated when an answer says the session ended, and a failed sign-in ends the run. The login goes through the gate
+  and is not recorded as a flow. The testbed has `/app/ledger`, which exists only for a signed-in session.
+- **A wordlist from a file or the vault:** `wordlist` (`name`, `limit`) reads a file below `api.wordlist_dir` with the
+  Intruder's rules (plain relative path, symlinks resolved, regular files only); `vault_wordlist` takes one word per
+  line from a vault entry's secret. Lines that are not single tokens are left out; a list with no usable word is a
+  400 (it never falls back to the built-in list silently). Both add to `words`; at most 100000 in all. The audit
+  entry says that a file, a vault entry (by id) or a login was used, never what it held.
+- **A bigger built-in list:** about 700 paths (leftover files, dotfiles, backups, admin and API endpoints,
+  framework and monitoring consoles, CMS and CI paths) and about 400 parameter names.
+- **Parameter batches:** `batch` (1 to 100) sends that many names in one request. A batch whose answer differs from
+  the baseline (made of random names, as many as the batch) is split in halves until single names are left, so only
+  single-name requests become hits and a 60-name list with one real name takes a fraction of the requests. The UI
+  panel has fields for the batch size, a wordlist file, a vault wordlist and a login.
+- **Fixed on the way:** a name shorter than three characters, or a parameter name that is also part of the page
+  (`body`), was taken out of the answer before comparing and made every answer differ from the baseline; names are now
+  only taken out when the page echoes the request.
+- Left: the tool still has its own small sender rather than reusing Intruder's engine and the crawler's queue (no
+  behaviour depends on it).
+
 ## Pipeline improvements (branch `ci-improvements`, 2026-11-30)
 
 - **Speed:** a build cache (`actions/cache`, per job and per lockfile, no incremental builds) on the Rust, Windows, desktop, footprint, e2e, fuzz and coverage jobs; `cargo-fuzz` and the

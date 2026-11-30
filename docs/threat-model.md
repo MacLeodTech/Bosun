@@ -240,8 +240,18 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - *Content and parameter discovery (WP-81).* Wordlist runs can send thousands of requests, so every one goes through
   `Gate::check` (scope, kill switch, per-host rate limit), the run is capped (`max_requests`, 200000 at most; words
   at most 100000; two runs at once), and a refused request ends the run instead of being asked again for every word.
-  Words cannot hold spaces, line breaks, `#`, `?`, `&` or `=`, so a word cannot change the request line. Only hits are
-  recorded as flows. Starting and stopping are audited.
+  Words cannot hold spaces, line breaks, `#`, `?`, `&` or `=`, so a word cannot change the request line (a line of a
+  file or vault list that does would be skipped, not sent). Parameter batches are the same requests with several
+  names in one query or body, still one gate check each. Only hits are recorded as flows. Starting and stopping are
+  audited.
+  A wordlist file is the one place this tool makes the server read its disk: it is held to the Intruder's rules (below
+  `api.wordlist_dir`, plain relative path, symlinks resolved and kept inside, regular file, bounded line length and
+  count). A vault wordlist is opened on the server and its words go to the target as paths or parameter names, so a
+  vault entry chosen as a list is sent to the target by design; the audit entry names the entry's id and nothing of its
+  content. A signed-in run uses the session handling of WP-56 (see below): the login goes through the gate, is not
+  recorded as a flow, and the session cookie or token is sent with every word, so a wordlist run signed in is
+  authenticated traffic to that host under the usual scope and rate limit. A failed sign-in ends the run, so a wrong
+  password is not tried for every word.
 - *Signed-in scans and crawls (WP-56).* A `session` on a scan or crawl names a login request whose body and headers may
   hold `{{vault:ID}}` placeholders. The secrets are opened on the server and appear only in the login request, which
   goes through the scope gate like every request. The login exchange is not recorded as a flow, so the password is not

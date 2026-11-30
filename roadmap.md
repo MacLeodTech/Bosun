@@ -122,8 +122,7 @@ Sizes: **S** is about a session, **M** a few sessions, **L** should be split int
 
 **Phase 6: active scanning. Release v0.5.**
 - WP-52, WP-68, WP-53, then WP-54 (with the testbed), then WP-55 and WP-56, then WP-57; WP-72.
-- From the gap analysis: WP-81 (content and parameter discovery), WP-82 (fingerprints and known-vulnerable
-  components).
+- From the gap analysis: WP-82 (fingerprints and known-vulnerable components). WP-81 is done.
 
 **Phase 7: OAST and imports. Release v0.6.**
 - WP-58, then WP-59; WP-60; WP-85.
@@ -184,7 +183,7 @@ These rules apply to every package:
 
 ### Index (in phase order)
 
-Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-47, WP-48, WP-50, WP-75, WP-77) are in `docs/releases.md`; their numbers stay
+Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-47, WP-48, WP-50, WP-75, WP-77, WP-81) are in `docs/releases.md`; their numbers stay
 valid in the "Depends on" column.
 
 | Status | WP | Title | Phase | Size | Depends on |
@@ -208,7 +207,6 @@ valid in the "Depends on" column.
 | [ ] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls; a scan panel in the UI with session fields) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-57 | `bosun scan` (rest: consume `scan_*` events in the client, drive a `--no-ui` engine, scope SARIF to the scan, container recipes untested in CI) | 6 | S | WP-25, WP-26, WP-51, WP-54 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP | 6 | M | WP-55 |
-| [ ] | WP-81 | Content and parameter discovery (rest: signed-in runs, a wordlist from a file or the vault, a bigger built-in list, parameter batches) | 6 | M | WP-47, WP-52 |
 | [ ] | WP-82 | Technology fingerprint and known-vulnerable components (rest: a published, regularly updated feed and its signing key in the release workflow (WP-69), a UI panel, back-port awareness for distro versions) | 6 | M | WP-49, WP-69 |
 | [ ] | WP-58 | Lookout, the OAST server | 7 | L | WP-23, WP-24 |
 | [ ] | WP-59 | OAST client, payloads and checks | 7 | M | WP-58, WP-41, WP-47, WP-54 |
@@ -613,14 +611,6 @@ fuzz target; ones that send traffic go through the gate.
   tabs that can be reordered, grouped and moved by drag and drop, and the shared viewer are built, with Playwright
   tests. Still open: Repeater, Intruder results and Findings using the shared viewer when those panels land.
 
-#### WP-81 Content and parameter discovery · Phase 6 · M
-
-- **Do:**
-  - A tool for forced browsing of paths, files and parameters from wordlists, with recursion, soft-404 detection and
-    response clustering, reusing Intruder's engine (WP-47) and the crawler's queue (WP-52).
-  - Bounded by scope and the gate's per-host rate limit; a stop switch.
-- **Done when:** a run against the testbed finds planted hidden paths and parameters and ignores soft-404s.
-
 #### WP-82 Technology fingerprint and known-vulnerable components · Phase 6 · M
 
 - **Do:**
@@ -745,7 +735,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [ ] `bosun scan` CLI: headless CI scan from a URL or an API definition, exit code from a severity
   threshold, SARIF output → **WP-57**
 - [ ] An in-repo `testbed` crate with known vulnerabilities, so scanner tests in CI are deterministic → **WP-54**
-- [ ] Content and parameter discovery (forced browsing) → **WP-81**
+- [x] Content and parameter discovery (forced browsing) → **WP-81**
 - [ ] Scheduled scans and a diff between two runs → **WP-84**
 
 ### M6 OAST server and API imports

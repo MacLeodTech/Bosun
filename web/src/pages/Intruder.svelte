@@ -38,6 +38,8 @@
   let plan = $state<S['PlanReply'] | null>(null);
 
   let attacks = $state<AttackInfo[]>([]);
+  /** Wordlist files the server offers (none unless it has `api.wordlist_dir`). */
+  let wordlists = $state<S['WordlistList']>({ enabled: false, wordlists: [], truncated: false });
   let current = $state<number | null>(null);
   let rows = $state.raw<Row[]>([]);
   let loadedFor = $state<number | null>(null);
@@ -109,6 +111,7 @@
     takeInbox();
     window.addEventListener(INBOX_EVENT, takeInbox);
     void loadAttacks();
+    api.get<S['WordlistList']>('/intruder/wordlists').then((w) => { wordlists = w; }, () => {});
     let pending: Row[] = [];
     let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
@@ -303,6 +306,8 @@
               <option value="list">List</option><option value="numbers">Numbers</option><option value="brute_force">Brute force</option>
               <option value="null">Null payloads</option><option value="case_changes">Case changes</option>
               <option value="dates">Dates</option><option value="char_substitution">Character substitution</option><option value="builtin">Built-in wordlist</option>
+              <option value="previous_attack">Earlier attack</option><option value="recursive_grep">Recursive grep</option>
+              {#if wordlists.enabled}<option value="wordlist">Wordlist file</option>{/if}
             </select>
           </label>
           {#if set.source === 'numbers'}
@@ -324,6 +329,33 @@
             <label>Format <input class="code" bind:value={set.dateFormat} placeholder="%Y-%m-%d" aria-label="Date format {i + 1}" /></label>
           {:else if set.source === 'builtin'}
             <label>Wordlist <select bind:value={set.builtin} aria-label="Built-in wordlist {i + 1}">{#each BUILTIN_LISTS as n (n)}<option value={n}>{n}</option>{/each}</select></label>
+          {:else if set.source === 'wordlist'}
+            <label class="grow">File
+              <select bind:value={set.wlName} aria-label="Wordlist file {i + 1}">
+                <option value="">Choose…</option>
+                {#each wordlists.wordlists as w (w.name)}<option value={w.name}>{w.name}</option>{/each}
+              </select>
+            </label>
+            <label>First lines <input type="number" min="1" bind:value={set.wlLimit} placeholder="all" aria-label="Wordlist line limit {i + 1}" /></label>
+            {#if wordlists.truncated}<span class="muted">The list of files is cut short.</span>{/if}
+          {:else if set.source === 'recursive_grep'}
+            <label class="grow">First payload <input class="code" bind:value={set.recInitial} aria-label="Recursive grep first payload {i + 1}" /></label>
+            <label>Extract rule <input type="number" min="0" bind:value={set.recExtract} aria-label="Recursive grep extract rule {i + 1}" /></label>
+            <label>Requests <input type="number" min="1" bind:value={set.recCount} aria-label="Recursive grep length {i + 1}" /></label>
+            <span class="muted">Sends one at a time; each uses the value the extract rule (counting from 0) found in the last response. Battering ram or pitchfork only.</span>
+          {:else if set.source === 'previous_attack'}
+            <label>Attack
+              <select bind:value={set.prevAttack} aria-label="Earlier attack {i + 1}">
+                <option value={null}>Choose…</option>
+                {#each attacks as a (a.id)}<option value={a.id}>#{a.id} {a.name}</option>{/each}
+              </select>
+            </label>
+            <label>Take
+              <select bind:value={set.prevField} aria-label="Earlier attack value {i + 1}"><option value="payload">payload</option><option value="extract">grep extract</option></select>
+            </label>
+            <label>Number <input type="number" min="0" bind:value={set.prevIndex} aria-label="Earlier attack value number {i + 1}" /></label>
+            <label>Status <input type="number" min="100" max="599" bind:value={set.prevStatus} placeholder="any" aria-label="Earlier attack status {i + 1}" /></label>
+            <label>Grep match <input type="number" min="0" bind:value={set.prevMatched} placeholder="any" aria-label="Earlier attack grep match {i + 1}" /></label>
           {:else}
             <label class="filebtn">Load file… <input type="file" onchange={(e) => loadFile(set, e)} /></label>
           {/if}

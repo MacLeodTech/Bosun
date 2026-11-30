@@ -368,6 +368,12 @@ pub async fn run(
     } = attack;
     opts.validate()?;
     let greps = Arc::new(greps.compile()?);
+    // A recursive grep chain feeds each response into the next request, so it sends one at a time.
+    let chain = plan.recursive_extract();
+    if chain.is_some_and(|e| e as usize >= greps.extracts.len()) {
+        return invalid("the recursive grep set names a grep extract rule that does not exist");
+    }
+    let last: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let total = plan.total().min(opts.max_requests.unwrap_or(u64::MAX));
     let send_opts = SendOptions {
         source: FlowSource::Intruder,
@@ -380,7 +386,11 @@ pub async fn run(
         reuse: false,
     };
     let fatal: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-    let slots = Arc::new(Semaphore::new(opts.concurrency as usize));
+    let slots = Arc::new(Semaphore::new(if chain.is_some() {
+        1
+    } else {
+        opts.concurrency as usize
+    }));
     let delay = Duration::from_millis(opts.delay_ms);
     let mut next_start = Instant::now();
     let mut tasks: JoinSet<()> = JoinSet::new();
@@ -389,13 +399,25 @@ pub async fn run(
         if stop.is_stopped() {
             break;
         }
-        let Some(job) = plan.job(i) else {
-            progress.skipped.fetch_add(1, Ordering::SeqCst);
-            continue;
-        };
         let permit = tokio::select! {
             p = slots.clone().acquire_owned() => match p { Ok(p) => p, Err(_) => break 'dispatch },
             _ = stop.stopped() => break 'dispatch,
+        };
+        // With the permit, the previous request of a chain has finished and left its value in `last`.
+        let job = if chain.is_some() {
+            let seed = last.lock().unwrap_or_else(|p| p.into_inner()).take();
+            if i > 0 && seed.is_none() {
+                // The chain ends where a response has nothing to follow.
+                progress.skipped.fetch_add(total - i, Ordering::SeqCst);
+                break 'dispatch;
+            }
+            plan.job_with(i, seed.as_deref().map(str::as_bytes))
+        } else {
+            plan.job(i)
+        };
+        let Some(job) = job else {
+            progress.skipped.fetch_add(1, Ordering::SeqCst);
+            continue;
         };
         if !delay.is_zero() {
             let now = Instant::now();
@@ -410,7 +432,7 @@ pub async fn run(
         }
         // Keep the set small: collect what has finished.
         while tasks.try_join_next().is_some() {}
-        let (engine, target, send_opts, greps, sink, progress, fatal, stop2) = (
+        let (engine, target, send_opts, greps, sink, progress, fatal, stop2, last) = (
             engine.clone(),
             target.clone(),
             send_opts.clone(),
@@ -419,6 +441,7 @@ pub async fn run(
             progress.clone(),
             fatal.clone(),
             stop.clone(),
+            last.clone(),
         );
         let retries = opts.retries;
         tasks.spawn(async move {
@@ -434,6 +457,10 @@ pub async fn run(
                     row = row_of(&job, attempts);
                     let flow_id = sink.record(&ex);
                     fill(&mut row, &ex, flow_id, &greps);
+                    if let Some(e) = chain {
+                        *last.lock().unwrap_or_else(|p| p.into_inner()) =
+                            row.extracts.get(e as usize).cloned().flatten();
+                    }
                     if ex.status.is_none() {
                         progress.errors.fetch_add(1, Ordering::SeqCst);
                     }

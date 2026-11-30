@@ -27,15 +27,17 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   This file lists only what is still to do.
 - **Code:** everything on `main`: Phases 0 to 2, Phase 3 track A (the manual tools: Repeater, Decoder, Comparer,
   passive scanner, issues and reports), and early work from Phases 4 to 6 (Intruder, the history query language, the
-  sequencer, active checks, content discovery, technology fingerprints). There is **no tagged release yet**: the
-  feature work is ahead of the release plumbing. `bosun-desktop` still needs the platform webview libraries to build,
-  so CI builds it on Linux only.
+  sequencer, active checks, content discovery, technology fingerprints). **v0.2.0 is released (2026-11-28)**, with
+  signed binaries for six targets, a multi-arch image, an SBOM and checksums (`docs/releases-verify.md`). It shipped
+  without the desktop shell, the docs site and the browser download (see "Next"). `bosun-desktop` still needs the
+  platform webview libraries to build, so CI builds it on Linux only.
 - **Repo:** `MacLeodTech/Bosun` is **public**. `main` has branch protection with required status checks. CI runs on
   GitHub-hosted runners only (`ubuntu-latest`, plus `windows-latest` for the test job; the macOS test job is paused, see Housekeeping); never the homelab self-hosted
-  pools for this repo, and no `RUNNER` variable. Every PR so far has gone in as one branch per phase.
+  pools for this repo, and no `RUNNER` variable. Every PR so far has gone in as one branch per phase. Open: PR #46
+  (`build-size`, trims dev debug info; needs a merge of `main`).
 - **Gates:** the Phase 1 and Phase 2 security reviews are done. The Phase 2 review found nothing to fix; its one note
   (an imported project's scope can carry `allow_private` rules) is by design and in `docs/threat-model.md`.
-- **Open follow-ups from Phase 2:** the footprint baselines in `footprint-budgets.json` (idle 17.0 MB, image 40.0 MB)
+- **Open follow-ups from Phase 2:** the footprint baselines in `footprint-budgets.json` (idle 21.7 MB, image 40.0 MB; budgets 50 and 60)
   came from a dev machine. Compare them with the first numbers the CI `footprint` job prints on GitHub's runners and
   adjust. Consider a Dependabot group for `github/codeql-action/*`, because `init`, `analyze` and `upload-sarif`
   must be the same version and Dependabot opens them as three PRs.
@@ -47,18 +49,19 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   **To add a tool page:** add its id to `web/src/lib/panelids.ts`, an entry in `web/src/lib/panels.ts`, and register
   its commands with `commands.register([...])` (see `builtin.ts`). Do not add a page to `App.svelte`.
   Items left out of PR #25 are under "UI follow-ups" below.
-- **In flight (2026-11-28), branch `release-plumbing`, not yet merged:** the release workflow (WP-69:
-  `.github/workflows/release.yml`, the SBOM action, `docs/releases-verify.md`) and the rest of WP-24 (qualified image
-  names, Quadlet units in `deploy/podman/`, a rootless Podman CI job, `docs/containers.md`). The workflow has never
-  run: rehearse it with a manual run (it publishes nothing), then cut `v0.2.0-rc.1`.
+- **Released (2026-11-28):** WP-69 and most of WP-24 landed in PRs #47 to #49; `v0.2.0-rc.1` and `v0.2.0` ran the
+  workflow end to end. Left of WP-24: run the Podman job and Quadlet unit on a real runner and VM, and check compose
+  under `podman compose`.
 - **Next, in order** (see the phase plan below):
-  1. **Finish Phase 3 for v0.2:** WP-69 and WP-24 (above), then the desktop shell (WP-19, WP-21, WP-22), the docs
-     site (WP-70) (the CLI keychain, WP-26, is already done). Then the v0.2 security review and the tag.
-  2. **Owner tasks before v0.2:** look up the pending BOSUN Class 9 filing (serial 98940487); an Apple Developer
-     account; decide whether WP-18 (WinUI 3) is still wanted now that Tauri runs on Windows.
-  3. **Hold new scanner work** (WP-54 to WP-57) until v0.2 ships: each feature raises the cost of a first release.
-     Order within a phase is by value: pick the package that unblocks the most others (WP-24 and WP-69 gate WP-53,
-     WP-58, WP-61 and the signed feed of WP-82).
+  1. **Carried over from v0.2** (the gate named them, the tag went without them): WP-19 (Tauri shell on the
+     child-process model), WP-70 (docs site), WP-21 (the browser download, waiting on the `zip` approval and a hash
+     source), the macOS test job (Housekeeping), and then WP-22 (packaging) and WP-18 if still wanted. Confirm that the
+     v0.2 security review (security review 3) was done and recorded; I found no record of it.
+  2. **Owner tasks:** look up the pending BOSUN Class 9 filing (serial 98940487); an Apple Developer account; decide
+     whether WP-18 (WinUI 3) is still wanted now that Tauri runs on Windows.
+  3. **Phase 4 (v0.3):** the hold on new scanner work (WP-54 to WP-57) is over now v0.2 has shipped. First WP-47 (rest
+     of Intruder) and WP-33. Order within a phase is by value: WP-54 gates the most (WP-55 to WP-57, WP-59, WP-63,
+     WP-72, WP-83).
 - **UI follow-ups (from PR #25; owner: the Linux session unless noted):**
   1. **Scanner and Intruder panels** when WP-47 and WP-49 land: reuse the shared viewer (`MessageView`, `CodeView`,
      `DiffView`). The Decoder and Comparer panels are on `main` (PR #26).
@@ -192,10 +195,10 @@ valid in the "Depends on" column.
 | [ ] | WP-18 | Windows desktop app (WinUI 3) | 3 | L | WP-09, WP-13, WP-15 |
 | [ ] | WP-19 | Tauri shell on the child-process model | 3 | M | WP-15 |
 | [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
-| [~] | WP-69 | Release workflow (written, not yet run: rehearse by hand, then a test tag; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
+| [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [ ] | WP-70 | Docs site | 3 | M | WP-13 |
 | [ ] | WP-47 | Intruder (rest) | 4 | M | WP-40, WP-41 |
-| [ ] | WP-33 | Protocol gaps (only header case left) | 4 | S | |
+| [ ] | WP-33 | Protocol gaps (rest: client certificates need WP-20; SNI in `bosun_http::Engine`; Repeater WebSocket inflation) | 4 | S | |
 | [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
 | [ ] | WP-50 | `bosun-checks`: more ZAP ports and library entries | 5 | S | WP-49 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
@@ -367,7 +370,7 @@ Open packages only; finished ones are in `docs/releases.md`.
 #### WP-33 Protocol gaps · Phase 4 · M
 
 - **Do:**
-  - Exact header-name case for headers added by an edit needs a raw HTTP/1 send.
+  - Exact header-name case for headers added by an edit: done (see `docs/releases.md`).
 
 #### WP-41 Repeater · Phase 3 · L
 
@@ -400,7 +403,7 @@ Open packages only; finished ones are in `docs/releases.md`.
 
 - **Do:** the engine, API, panel, "Send to Intruder", the dates, character-substitution and built-in sources and
   `bosun intruder run` are done (see `docs/releases.md`). Left:
-  - Payload sources: recursive grep, the results of earlier attacks and SecLists support.
+  - Payload sources are done (earlier attacks, recursive grep, wordlist files; see `docs/releases.md`).
   - A server-side export and the query bar's reuse for Intruder results (WP-75).
 - **Done when:** tests cover each new source; the CLI runs an attack from a file.
 

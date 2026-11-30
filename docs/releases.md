@@ -2,20 +2,64 @@
 
 What has been delivered, moved here from `roadmap.md` once it landed. `roadmap.md` lists only what is still to do.
 
-There is no tagged release yet. The first public preview is v0.2, at the end of Phase 3. Until then everything below is on
-`main`. Work packages (WP-nn) keep their numbers, so the roadmap's "Depends on" column still refers to them.
+**v0.2.0 was released on 2026-11-28** (rc.1 the same day). It ships the CLI, the Docker and Podman images and binaries for
+Linux, macOS and Windows on x86_64 and aarch64, with a CycloneDX SBOM, `SHA256SUMS` and keyless cosign signatures. It
+went out without the desktop shell (WP-19), the docs site (WP-70) and the browser download (WP-21); the roadmap lists
+them as carried over. Everything below is on `main`. Work packages (WP-nn) keep their numbers, so the roadmap's "Depends on" column still refers to them.
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
-## Release workflow and containers, written (branch `release-plumbing`, 2026-11-28; not yet run)
+## Intruder: earlier-attack payloads (branch `intruder-earlier-results`, 2026-11-29)
 
-- **WP-69 (written, unproven):** `release.yml` runs on a `vX.Y.Z[-rc.N]` tag or by hand. It re-runs CI, builds the web
+- **WP-47 (part):** a payload set can take its values from an earlier attack in the same project
+  (`{"type":"previous_attack","attack_id":N,"field":{"type":"payload"|"extract","index":0},"status":200,"matched":0}`):
+  the payloads that attack used or the values its grep extract rules pulled out, optionally only from rows with one
+  status or where one grep match rule hit, each value once, in first-seen order. The API resolves it to a list when
+  the plan is built (`/intruder/plan` and `/intruder/start`); the stored configuration keeps the original source, so
+  the attack opens and re-runs against the earlier attack's results as they are then. The engine refuses an
+  unresolved source. An attack that does not exist is a 400. The Intruder panel has an "Earlier attack" source, and
+  `bosun intruder run` takes it in the plan file. Tests: `previous_values` and the refusal in `bosun-intruder`, and
+  `a_payload_set_can_draw_on_the_results_of_an_earlier_attack` in `crates/bosun-api/tests/intruder.rs`.
+
+## Intruder: recursive grep (branch `intruder-earlier-results`, 2026-11-29)
+
+- **WP-47 (part):** a `recursive_grep` payload source (`{"initial":"a","extract":0,"count":50}`) chains requests: the
+  first uses `initial`, each later one the value grep extract rule `extract` found in the previous response. The
+  attack sends one request at a time whatever its concurrency, and the chain ends (the rest counted as skipped) when
+  a response has no value or a request fails. Battering ram and pitchfork only; one chain per attack; the API and the
+  engine both refuse a rule number that does not exist. The preview of `/intruder/plan` shows only the first payload,
+  since the rest depend on responses. Tests: three in `crates/bosun-intruder/tests/attacks.rs` (chaining and order,
+  early end, refusals) and one API test.
+
+## Intruder: wordlist files (branch `intruder-earlier-results`, 2026-11-29)
+
+- **WP-47 (part, SecLists support):** `api.wordlist_dir` names a directory of wordlist files; a `wordlist` payload
+  source (`{"type":"wordlist","name":"Discovery/Web-Content/common.txt","limit":1000}`) uses the lines of one of its
+  files, and `GET /intruder/wordlists` lists them (the panel shows a file picker when the server has the directory).
+  The API reads the file and turns it into a list when the plan is built. Path rules, size limits and the remaining
+  gap are in `docs/threat-model.md` ("Intruder wordlist files"). Tests: `bosun-api/src/wordlists.rs` (listing,
+  blanks, limits, `..`, absolute paths, symlinks) and two API tests.
+
+## Proxy: header-name case after an edit (branch `intruder-earlier-results`, 2026-11-29)
+
+An intercepted request that is edited before forwarding now goes out with the header names as the edit wrote them
+(a header the edit adds as `X-Added-By-EDIT` keeps that case), and names the edit left in lower case get the casing
+the client used. The editor shows names in lower case because the proxy builds the text from parsed headers, and
+hyper keeps the real casing in a private map. So the edited head is run through hyper's own parser, and the
+client's casing is read back by serialising its headers with hyper's client. No new dependency. WP-33 is finished
+apart from the items that depend on other work packages (client certificates, SNI in `bosun_http::Engine`, Repeater
+WebSocket inflation).
+
+## Release workflow and containers (PRs #47 to #49, 2026-11-28; v0.2.0)
+
+- **WP-69 (done):** `release.yml` runs on a `vX.Y.Z[-rc.N]` tag or by hand. It re-runs CI, builds the web
   UI once, builds the binary for Linux, macOS and Windows on x86_64 and aarch64 (native runners), packs each with the
   licence and example config, builds the image per architecture on native runners and merges them into one multi-arch
   tag (`latest` and the minor tag follow stable releases only), generates a CycloneDX 1.5 SBOM
   (`.github/actions/sbom`, `cargo-cyclonedx` verified against a pinned SHA-256), writes `SHA256SUMS`, signs every file
   and the image digest with keyless cosign, and publishes a GitHub release (pre-release for `-rc`). A manual run does
-  everything except publish. The weekly CI run uploads a fresh SBOM. `docs/releases-verify.md` says how to verify.
+  everything except publish. The weekly CI run uploads a fresh SBOM. `docs/releases-verify.md` says how to verify. Proven by the `v0.2.0-rc.1` and `v0.2.0` runs, which produced six
+  binary archives, the SBOM, checksums and signatures.
 - **WP-24 (most of it):** fully qualified base image names, `deploy/podman/bosun.container` and `bosun-data.volume`
   (Quadlet: read-only, no capabilities, `:U` volume, health command, optional data-key secret, `AutoUpdate=registry`),
   a rootless Podman CI job (Docker-format build, smoke test, restart, Quadlet dry run when the generator exists), and

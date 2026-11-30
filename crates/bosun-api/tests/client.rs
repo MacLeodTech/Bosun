@@ -954,6 +954,7 @@ fn the_client_covers_every_documented_operation() {
         ("get", "/issues/{id}", "issue"),
         ("patch", "/issues/{id}", "change_issue"),
         ("post", "/intruder/plan", "intruder_plan"),
+        ("get", "/intruder/wordlists", "intruder_wordlists"),
         ("get", "/intruder/attacks", "intruder_attacks"),
         ("post", "/intruder/attacks", "intruder_start"),
         ("get", "/intruder/attacks/{id}", "intruder_attack"),

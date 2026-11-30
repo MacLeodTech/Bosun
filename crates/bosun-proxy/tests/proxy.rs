@@ -1068,6 +1068,48 @@ async fn header_name_case_survives_an_edit_of_the_request() {
 }
 
 #[tokio::test]
+async fn header_names_an_edit_adds_keep_their_case() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let up = raw_target(seen.clone()).await;
+    let h = start(ProxyConfig::default(), &["127.0.0.1"]).await;
+    h.proxy.intercept().set(InterceptSettings {
+        requests: true,
+        responses: false,
+        in_scope_only: true,
+        timeout_secs: None,
+    });
+    let mut s = TcpStream::connect(h.addr).await.unwrap();
+    s.write_all(
+        format!("GET http://{up}/original HTTP/1.1\r\nHost: {up}\r\nX-Custom-CASE: yes\r\nConnection: close\r\n\r\n")
+            .as_bytes(),
+    )
+    .await
+    .unwrap();
+    let item = loop {
+        if let Some(i) = h.proxy.intercept().list().first() {
+            break h.proxy.intercept().get(i.id).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    let edited = String::from_utf8(item.raw.clone())
+        .unwrap()
+        .replace("/original", "/edited")
+        .replace("connection: close", "X-Added-By-EDIT: 1\r\nconnection: close");
+    assert!(h.proxy.intercept().resolve(
+        item.summary.id,
+        Decision::Forward {
+            raw: Some(edited.into_bytes())
+        }
+    ));
+    let mut resp = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut resp)).await;
+    let got = seen.lock().unwrap().first().cloned().unwrap();
+    assert!(got.starts_with("GET /edited"), "{got}");
+    assert!(got.contains("X-Custom-CASE: yes"), "{got}");
+    assert!(got.contains("X-Added-By-EDIT: 1"), "{got}");
+}
+
+#[tokio::test]
 async fn upstream_sni_override_is_sent_to_the_target() {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
     let cfg = Arc::new(

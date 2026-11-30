@@ -62,6 +62,83 @@ pub enum PayloadSource {
     },
     /// A small wordlist that ships with Bosun: `passwords`, `usernames`, `paths` or `numbers-0-99`.
     Builtin { name: String },
+    /// Values taken from the results of an earlier attack in the same project: the payloads it used or the values
+    /// its grep extract rules pulled out, optionally only from rows with a given status or a matching grep rule,
+    /// each value once, in the order it first appeared. The API replaces this with a `List` before the plan is
+    /// built, so the engine itself never reads results (compiling it here is an error).
+    /// A chain: the first request uses `initial`, each later one the value grep extract rule `extract` (0-based)
+    /// found in the previous response (for a token, a cursor or a next-page link). The attack sends one request at
+    /// a time and ends when a response has no such value or after `count` requests. Not for cluster bomb.
+    RecursiveGrep {
+        initial: String,
+        extract: u32,
+        count: u64,
+    },
+    /// The lines of a wordlist file in the server's wordlist directory (SecLists and the like), named by its path
+    /// below that directory. Without a `limit` a list longer than the per-set maximum is refused; with one, its first
+    /// `limit` lines are used. The API reads the file and replaces this with a `List` before the plan is built.
+    Wordlist {
+        name: String,
+        #[serde(default)]
+        limit: Option<u64>,
+    },
+    PreviousAttack {
+        attack_id: i64,
+        #[serde(default)]
+        field: PreviousField,
+        /// Only rows with this response status.
+        #[serde(default)]
+        status: Option<u16>,
+        /// Only rows where this grep match rule (0-based) matched.
+        #[serde(default)]
+        matched: Option<u32>,
+    },
+}
+
+/// Which value of an earlier attack's row to take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PreviousField {
+    /// The payload used at this position (0-based; 0 for sniper and battering ram).
+    Payload { index: u32 },
+    /// The value this grep extract rule (0-based) pulled out; rows where it found nothing are left out.
+    Extract { index: u32 },
+}
+
+/// The payloads an earlier attack's `rows` give a [`PayloadSource::PreviousAttack`]: each distinct value once, in
+/// the order it first appeared.
+pub fn previous_values(
+    rows: &[crate::Row],
+    field: PreviousField,
+    status: Option<u16>,
+    matched: Option<u32>,
+) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for r in rows {
+        if status.is_some_and(|s| r.status != Some(s)) {
+            continue;
+        }
+        if matched.is_some_and(|m| !r.matches.get(m as usize).copied().unwrap_or(false)) {
+            continue;
+        }
+        let value = match field {
+            PreviousField::Payload { index } => r.payloads.get(index as usize).cloned(),
+            PreviousField::Extract { index } => r.extracts.get(index as usize).cloned().flatten(),
+        };
+        if let Some(v) = value
+            && seen.insert(v.clone())
+        {
+            out.push(v);
+        }
+    }
+    out
+}
+
+impl Default for PreviousField {
+    fn default() -> Self {
+        Self::Payload { index: 0 }
+    }
 }
 
 /// One character-substitution rule.
@@ -203,6 +280,11 @@ enum Source {
         count: u64,
     },
     Null(u64),
+    Recursive {
+        initial: Vec<u8>,
+        extract: u32,
+        count: u64,
+    },
 }
 
 enum Step {
@@ -331,6 +413,12 @@ impl PayloadSet {
                         .collect(),
                 )
             }
+            PayloadSource::Wordlist { .. } => {
+                return invalid("a wordlist must be read by the server before the plan is built");
+            }
+            PayloadSource::PreviousAttack { .. } => {
+                return invalid("results of an earlier attack must be resolved before the plan is built");
+            }
             PayloadSource::Builtin { name } => {
                 let text = match name.as_str() {
                     "passwords" => PASSWORDS,
@@ -416,6 +504,20 @@ impl PayloadSet {
                     count: total,
                 }
             }
+            PayloadSource::RecursiveGrep {
+                initial,
+                extract,
+                count,
+            } => {
+                if *count == 0 || *count > MAX_REQUESTS {
+                    return invalid("a recursive grep chain is 1 to a million requests long");
+                }
+                Source::Recursive {
+                    initial: initial.as_bytes().to_vec(),
+                    extract: *extract,
+                    count: *count,
+                }
+            }
             PayloadSource::Null { count } => {
                 if *count > MAX_REQUESTS {
                     return invalid("null payloads are limited to a million");
@@ -453,6 +555,15 @@ impl CompiledSet {
             Source::Numbers { count, .. } => *count,
             Source::Brute { count, .. } => *count,
             Source::Null(n) => *n,
+            Source::Recursive { count, .. } => *count,
+        }
+    }
+
+    /// The grep extract rule whose value feeds the next request, for a recursive-grep set.
+    pub fn recursive_extract(&self) -> Option<u32> {
+        match &self.source {
+            Source::Recursive { extract, .. } => Some(*extract),
+            _ => None,
         }
     }
 
@@ -460,7 +571,7 @@ impl CompiledSet {
         self.len() == 0
     }
 
-    fn raw(&self, i: u64) -> Option<Vec<u8>> {
+    fn raw(&self, i: u64, seed: Option<&[u8]>) -> Option<Vec<u8>> {
         if i >= self.len() {
             return None;
         }
@@ -495,13 +606,26 @@ impl CompiledSet {
                 out.into_iter().collect::<String>().into_bytes()
             }
             Source::Null(_) => Vec::new(),
+            Source::Recursive { initial, .. } => {
+                if i == 0 {
+                    initial.clone()
+                } else {
+                    seed?.to_vec()
+                }
+            }
         })
     }
 
     /// The `i`-th payload after processing. `None` when it is out of range, skipped by a rule, or cannot be
     /// processed (an encoding that fails): the request is left out.
     pub fn get(&self, i: u64) -> Option<Vec<u8>> {
-        let mut p = self.raw(i)?;
+        self.get_with(i, None)
+    }
+
+    /// Like [`get`](Self::get); `seed` is what a recursive-grep set takes after its first payload (the value found in
+    /// the previous response). Other sets ignore it.
+    pub fn get_with(&self, i: u64, seed: Option<&[u8]>) -> Option<Vec<u8>> {
+        let mut p = self.raw(i, seed)?;
         for s in &self.steps {
             match s {
                 Step::Prefix(x) => {
@@ -529,6 +653,59 @@ impl CompiledSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row(index: u64, payload: &str, status: u16, hit: bool, extract: Option<&str>) -> crate::Row {
+        crate::Row {
+            index,
+            position: None,
+            payloads: vec![payload.into()],
+            status: Some(status),
+            length: 0,
+            time_ms: 0,
+            flow_id: None,
+            error: None,
+            matches: vec![hit],
+            extracts: vec![extract.map(String::from)],
+            attempts: 1,
+        }
+    }
+
+    #[test]
+    fn previous_attack_values_filter_and_deduplicate() {
+        let rows = [
+            row(0, "a", 200, true, Some("t1")),
+            row(1, "b", 404, false, None),
+            row(2, "a", 200, false, Some("t1")),
+            row(3, "c", 200, true, Some("t2")),
+        ];
+        let any = PreviousField::default();
+        assert_eq!(previous_values(&rows, any, None, None), ["a", "b", "c"]);
+        assert_eq!(previous_values(&rows, any, Some(200), None), ["a", "c"]);
+        assert_eq!(previous_values(&rows, any, None, Some(0)), ["a", "c"]);
+        assert_eq!(
+            previous_values(&rows, any, Some(404), Some(0)),
+            Vec::<String>::new()
+        );
+        let ex = PreviousField::Extract { index: 0 };
+        assert_eq!(previous_values(&rows, ex, None, None), ["t1", "t2"]);
+        // A rule or position that does not exist gives nothing rather than an error.
+        assert!(previous_values(&rows, PreviousField::Extract { index: 5 }, None, None).is_empty());
+        assert!(previous_values(&rows, any, None, Some(9)).is_empty());
+    }
+
+    #[test]
+    fn an_unresolved_previous_attack_source_is_refused() {
+        let s = PayloadSet {
+            source: PayloadSource::PreviousAttack {
+                attack_id: 1,
+                field: PreviousField::default(),
+                status: None,
+                matched: None,
+            },
+            processing: vec![],
+        };
+        assert!(s.compile().is_err());
+    }
 
     fn set(source: PayloadSource, processing: Vec<Processing>) -> CompiledSet {
         PayloadSet { source, processing }.compile().unwrap()

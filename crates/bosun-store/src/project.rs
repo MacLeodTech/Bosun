@@ -1569,7 +1569,7 @@ impl Message<'_> {
     }
 
     /// The head (through its blank line) and the number of bytes it takes. Without a blank line in the first
-    /// [`MAX_HEAD`] bytes, that much (or the whole message, if shorter) counts as the head.
+    /// `MAX_HEAD` bytes, that much (or the whole message, if shorter) counts as the head.
     pub fn head(&self) -> Result<Vec<u8>, StoreError> {
         if let Some(h) = &self.head {
             return Ok(h.clone());

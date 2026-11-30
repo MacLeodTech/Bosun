@@ -3,10 +3,12 @@ updates:
   - package-ecosystem: cargo
     directory: /
     schedule: {interval: weekly}
+    cooldown: {default-days: 7}   # a release is a week old before a PR proposes it
     groups: {cargo: {patterns: ["*"]}}
   - package-ecosystem: npm
     directory: /web
     schedule: {interval: weekly}
+    cooldown: {default-days: 7}   # a release is a week old before a PR proposes it
     ignore:
       # TypeScript 7 is the native port and has no JS API; svelte-check 4.x crashes loading it. Revisit when
       # svelte-check supports it.
@@ -16,16 +18,20 @@ updates:
   - package-ecosystem: npm
     directory: /e2e
     schedule: {interval: weekly}
+    cooldown: {default-days: 7}   # a release is a week old before a PR proposes it
     groups: {npm: {patterns: ["*"]}}
   - package-ecosystem: cargo
     directory: /fuzz
     schedule: {interval: weekly}
+    cooldown: {default-days: 7}   # a release is a week old before a PR proposes it
     groups: {cargo: {patterns: ["*"]}}
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}
+    cooldown: {default-days: 7}   # a release is a week old before a PR proposes it
     # init, analyze and upload-sarif must run the same release ("Loaded a configuration file for version ...").
     groups: {codeql-action: {patterns: ["github/codeql-action/*"]}}
   - package-ecosystem: docker
     directory: /
     schedule: {interval: weekly}
+    cooldown: {default-days: 7}   # a release is a week old before a PR proposes it

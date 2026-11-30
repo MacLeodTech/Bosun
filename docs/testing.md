@@ -9,6 +9,10 @@ Everything below runs in CI (`.github/workflows/ci.yml`). Run the same things lo
 | End-to-end (Playwright) | `e2e/` | `cargo build -p bosun`, then `cd e2e && npm ci && npx playwright install chromium && npm test` |
 | Layout model, tokeniser, pretty-printer, diff, hex helpers (`node --test`) | `web/tests/*.test.ts` | `cd web && npm test` |
 | Fuzzing (`cargo-fuzz`) | `fuzz/` | `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=30` |
+| Docs (`cargo doc`, warnings are errors) | all default members | `RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked` |
+| Unused dependencies (`cargo-machete`) | every `Cargo.toml` | `cargo install cargo-machete --locked && cargo machete` |
+| The workflows themselves (`actionlint`, `zizmor`) | `.github/` | `actionlint` and `zizmor .` (settings in `.github/zizmor.yml`) |
+| Line coverage (`cargo-llvm-cov`, reported not enforced) | the default members, on main and weekly | `cargo llvm-cov --summary-only` |
 
 ## Property tests
 
@@ -66,3 +70,22 @@ Pull requests fuzz each target for 30 seconds; the weekly run does 10 minutes. A
 log. Reproduce with `cargo +nightly fuzz run <target> <path-to-input>`, fix it, and add a regression test next to the
 parser (the first find, the status line `HTTP/2 024`, is `a_status_below_100_is_written_with_three_digits`).
 New parsers of untrusted input get a target (the roadmap requires it).
+
+
+## The pipeline
+
+`ci.yml` runs on pull requests, on main and weekly. Notes for working on it:
+
+- **Caching.** Rust jobs use `Swatinem/rust-cache`; the fuzz jobs also keep the installed `cargo-fuzz` and, per target,
+  the corpus (saved by runs on main and the weekly run, restored by every run, so a 30-second pull-request run starts
+  from what the 10-minute weekly run found). Nothing a pull request writes is restored by a release build.
+- **Cancelling.** A newer push to a pull request cancels the older run. Runs on main, tags and the schedule never are.
+- **Time limits.** Every job has `timeout-minutes`; a hung browser or fuzz job stops in minutes, not hours.
+- **A crash or a failed e2e run keeps its evidence:** the fuzz input (30 days), the Playwright traces and the engine's
+  own output (`bosun-server.log`, 7 days).
+- **Coverage** is in the run summary of the main and weekly runs, and `lcov.info` is kept as an artifact. There is no
+  floor yet; set one once the trend is known.
+- **OpenAPI drift** is a test (`cargo test -p bosun-api --test api openapi`), so it fails in the `rust` job; the
+  generated TypeScript types are checked in the `web` job.
+- **Not covered, on purpose:** macOS tests (paused, see the `portable` job; the release job still runs each built
+  binary with `--version`), and a second toolchain (`rust-version` equals the pinned 1.100.0).

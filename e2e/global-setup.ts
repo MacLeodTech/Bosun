@@ -21,12 +21,17 @@ export default async function globalSetup() {
     { stdio: ['ignore', 'ignore', 'pipe'], env: { PATH: process.env.PATH ?? '', BOSUN_LOG: 'warn' } },
   );
 
+  // Everything the engine prints is also kept in a file: a failed CI run uploads it next to the traces.
+  const logDir = path.join(root, 'e2e', 'test-results');
+  fs.mkdirSync(logDir, { recursive: true });
+  const logFile = fs.createWriteStream(path.join(logDir, 'bosun-server.log'));
   let log = '';
   const code = await new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`bosun did not print a setup code in 30 s:\n${log}`)), 30_000);
     child.once('exit', (c) => reject(new Error(`bosun exited early (${c}):\n${log}`)));
     child.stderr!.on('data', (d: Buffer) => {
       log += d.toString();
+      logFile.write(d);
       const m = /setup code: (\S+)/.exec(log);
       if (m) {
         clearTimeout(timer);
@@ -39,6 +44,7 @@ export default async function globalSetup() {
   return async () => {
     child.removeAllListeners('exit');
     child.kill('SIGTERM');
+    logFile.end();
     await new Promise((r) => setTimeout(r, 300));
     await new Promise((r) => target.close(r));
     fs.rmSync(dataDir, { recursive: true, force: true });

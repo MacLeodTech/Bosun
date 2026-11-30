@@ -9,6 +9,19 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Pipeline improvements (branch `ci-improvements`, 2026-11-30)
+
+- **Speed:** Rust build cache on the Rust, Windows, desktop, footprint, e2e, fuzz and coverage jobs; `cargo-fuzz` and the
+  fuzz workspace build are cached; per-target fuzz corpora are kept between runs; a newer push to a pull request cancels
+  the older run; every job has a time limit.
+- **Checks added:** rustdoc with warnings as errors (two broken doc links fixed), `cargo-machete` (removed the unused
+  `http-body-util` and `thiserror` from `bosun-api` and `tracing` from `bosun-desktop`; `md-5` is ignored because its
+  library is `md5`), dependency review on pull requests, line coverage on main and weekly, `actionlint` and `zizmor` on
+  the workflows, an OpenSSF Scorecard run, and a `--version` run of every release binary on its own runner.
+- **Hardening found by zizmor:** `persist-credentials: false` on every checkout, no template expansion of step outputs
+  in shell, no package-manager cache in the release UI build, a seven-day Dependabot cooldown.
+- **Evidence kept on failure:** the fuzz crash input, and the engine's output next to the Playwright traces.
+
 ## More ZAP-derived passive checks and library entries (branch `wp-50-more-checks`, 2026-11-30)
 
 - **WP-50 (rest, done):** eight more passive checks in the existing YAML check language, each with a positive and a

@@ -19,7 +19,6 @@ bosun.workspace = true
 tauri = { version = "2.12", features = [] }
 tokio.workspace = true
 anyhow.workspace = true
-tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

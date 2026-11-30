@@ -80,6 +80,43 @@ async fn deflated_messages_are_recorded_inflated() {
     assert!(!m.truncated);
 }
 
+/// Answers `101` with the extension, then one frame that inflates to 16 MiB of zeros.
+async fn bomb_server() -> std::net::SocketAddr {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        let mut b = [0u8; 1024];
+        let _ = s.read(&mut b).await;
+        let mut c = flate2::Compress::new(flate2::Compression::best(), false);
+        let mut z = Vec::with_capacity(64 * 1024);
+        c.compress_vec(&vec![0u8; 16 << 20], &mut z, flate2::FlushCompress::Sync)
+            .unwrap();
+        z.truncate(z.len() - 4);
+        assert!(z.len() < 60_000, "the bomb must be small on the wire");
+        let mut out = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nsec-websocket-extensions: permessage-deflate\r\n\r\n".to_vec();
+        out.extend([0xC2, 126]);
+        out.extend((z.len() as u16).to_be_bytes());
+        out.extend(&z);
+        s.write_all(&out).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    });
+    addr
+}
+
+#[tokio::test]
+async fn a_decompression_bomb_is_cut_at_the_record_limit_and_flagged() {
+    let (f, mut rec) = first(bomb_server().await).await;
+    assert!(f.payload.len() < 60_000, "the wire frame is small and untouched");
+    let m = rec.message(Direction::ServerToClient, &f, usize::MAX).unwrap();
+    assert!(m.truncated);
+    assert!(
+        m.payload.len() <= bosun_proxy::ws::RECORD_LIMIT,
+        "{} bytes stored",
+        m.payload.len()
+    );
+}
+
 #[tokio::test]
 async fn without_the_extension_nothing_is_inflated() {
     let (f, mut rec) = first(server(false).await).await;

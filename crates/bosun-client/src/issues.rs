@@ -93,6 +93,9 @@ pub struct IssueQuery {
     pub flow_id: Option<FlowId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub q: Option<String>,
+    /// Only the issues this active scan found (reports only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scan: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
 }

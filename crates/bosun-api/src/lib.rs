@@ -105,6 +105,10 @@ pub struct ApiConfig {
     pub sso: Option<sso::SsoConfig>,
     /// A directory of wordlist files (SecLists, say) the Intruder may read by name. Off when unset.
     pub wordlist_dir: Option<std::path::PathBuf>,
+    /// Serve the embedded web UI. Off for an engine driven only through the API (`bosun scan`): every path outside
+    /// `/api/v1` is then a 404. Not a setting of `bosun.toml`.
+    #[serde(skip)]
+    pub no_web_ui: bool,
 }
 
 impl Default for ApiConfig {
@@ -125,6 +129,7 @@ impl Default for ApiConfig {
             header_timeout_secs: 30,
             sso: None,
             wordlist_dir: None,
+            no_web_ui: false,
         }
     }
 }
@@ -232,6 +237,8 @@ pub struct Inner {
     pub discoveries: discover::Runs,
     /// Active scans.
     pub scans: scan::Scans,
+    /// The web UI is not served (see `ApiConfig::no_web_ui`).
+    pub no_web_ui: bool,
 }
 
 pub struct Deps {
@@ -390,6 +397,7 @@ impl AppState {
             crawls: crawl::Crawls::default(),
             discoveries: discover::Runs::default(),
             scans: scan::Scans::default(),
+            no_web_ui: cfg.no_web_ui,
         };
         Ok((
             Self {

@@ -171,3 +171,81 @@ async fn the_scan_routes_need_a_session_and_the_tester_role() {
         assert_eq!(code, StatusCode::BAD_REQUEST);
     }
 }
+
+#[tokio::test]
+async fn a_report_of_one_scan_holds_only_that_scans_issues() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let run = |target: String| {
+        let (s, c, csrf) = (&s, &c, &csrf);
+        async move {
+            let (st, v) = post(
+                s,
+                c,
+                csrf,
+                "/scan/scans",
+                json!({ "targets": [{ "url": target }] }),
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK, "{v}");
+            let id = v["id"].as_u64().unwrap();
+            for _ in 0..300 {
+                if get(s, c, &format!("/scan/scans/{id}")).await["state"] == "done" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            id
+        }
+    };
+    let sqli = run(format!("{base}/item?id=1")).await;
+    let xss = run(format!("{base}/search?q=boat")).await;
+    let report = |id: u64| {
+        let (s, c) = (&s, &c);
+        async move {
+            let r = c
+                .get(s.url(&format!("/issues/report?format=json&scan={id}")))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), StatusCode::OK);
+            r.text().await.unwrap()
+        }
+    };
+    let a = report(sqli).await;
+    assert!(a.contains("active-sqli-error"), "{a}");
+    assert!(!a.contains("active-xss-reflected"), "{a}");
+    let b = report(xss).await;
+    assert!(b.contains("active-xss-reflected"), "{b}");
+    assert!(!b.contains("active-sqli-error"), "{b}");
+    // The project holds both, and an unknown scan is not found (not "everything").
+    let all = get(&s, &c, "/issues").await.to_string();
+    assert!(all.contains("active-sqli-error") && all.contains("active-xss-reflected"));
+    let r = c.get(s.url("/issues/report?scan=999")).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_engine_without_the_web_ui_still_serves_the_api() {
+    let s = common::stack_with(true, |cfg| cfg.no_web_ui = true).await;
+    let anon = client();
+    for path in ["/", "/index.html", "/assets/app.js"] {
+        let r = anon
+            .get(format!("http://127.0.0.1:{}{path}", s.api.port()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(
+        anon.get(format!("http://127.0.0.1:{}/healthz", s.api.port()))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+}

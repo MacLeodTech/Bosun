@@ -48,6 +48,13 @@ async fn a_ci_scan_of_the_testbed_fails_on_its_high_severity_issue_and_passes_a_
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&sarif).unwrap()).unwrap();
     assert_eq!(v["version"], "2.1.0");
     assert!(v.to_string().contains("active-sqli-error"), "{v}");
+    // ... and only the scan's: the passive scanner's findings on the scan traffic are not in it.
+    let results = v["runs"][0]["results"].as_array().unwrap();
+    assert!(!results.is_empty());
+    for r in results {
+        let rule = r["ruleId"].as_str().unwrap();
+        assert!(rule.starts_with("active-"), "{rule} is not a finding of the scan");
+    }
 
     // Only the medium-severity reflected XSS: a high threshold passes, a medium one fails, `none` never fails.
     let xss = format!("{base}/search?q=boat");

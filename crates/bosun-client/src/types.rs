@@ -495,6 +495,49 @@ pub enum Event {
         extracts: Vec<Option<String>>,
         attempts: u32,
     },
+    /// A crawl was accepted and is running.
+    CrawlStarted {
+        id: u64,
+        start: Vec<String>,
+    },
+    /// A running crawl has more pages.
+    CrawlProgress {
+        id: u64,
+        pages: u64,
+        requests: u64,
+    },
+    /// A crawl ended: `state` is `done`, `stopped` or `failed`.
+    CrawlDone {
+        id: u64,
+        state: String,
+        pages: u64,
+        requests: u64,
+        error: Option<String>,
+    },
+    /// An active scan was accepted and is running.
+    ScanStarted {
+        id: u64,
+        targets: u64,
+    },
+    /// A running active scan moved on (at most four a second).
+    ScanProgress {
+        id: u64,
+        units_done: u64,
+        units_total: u64,
+        requests: u64,
+        findings: u64,
+    },
+    /// An active scan ended: `state` is `done`, `stopped` or `failed`.
+    ScanDone {
+        id: u64,
+        state: String,
+        requests: u64,
+        findings: u64,
+        error: Option<String>,
+    },
+    /// An event of a kind this client does not know (a newer engine). Ignore it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The project that is open.
@@ -662,4 +705,36 @@ pub struct HostAnalysis {
     pub endpoints: Vec<EndpointStat>,
     pub params: Vec<ParamStat>,
     pub truncated: bool,
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::Event;
+
+    #[test]
+    fn scan_events_parse_and_a_kind_this_client_does_not_know_is_not_an_error() {
+        let done: Event = serde_json::from_str(
+            r#"{"type":"scan_done","seq":7,"id":3,"state":"done","requests":10,"findings":2,"error":null}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            done,
+            Event::ScanDone {
+                id: 3,
+                findings: 2,
+                ..
+            }
+        ));
+        let p: Event = serde_json::from_str(
+            r#"{"type":"scan_progress","id":3,"units_done":1,"units_total":4,"requests":9,"findings":0}"#,
+        )
+        .unwrap();
+        assert!(matches!(p, Event::ScanProgress { units_total: 4, .. }));
+        let c: Event =
+            serde_json::from_str(r#"{"type":"crawl_done","id":1,"state":"done","pages":2,"requests":3}"#)
+                .unwrap();
+        assert!(matches!(c, Event::CrawlDone { pages: 2, .. }));
+        let u: Event = serde_json::from_str(r#"{"type":"from_the_future","x":1}"#).unwrap();
+        assert!(matches!(u, Event::Unknown));
+    }
 }

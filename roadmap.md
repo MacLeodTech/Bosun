@@ -205,7 +205,7 @@ valid in the "Depends on" column.
 | [~] | WP-54 | Active scan engine and the testbed (rest: checks in WP-50's language, persistent queue, `scan_*` events, live progress) | 6 | L | WP-40, WP-49, WP-50 |
 | [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, JWT key confusion and `jwk`/`jku` headers, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [ ] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls; a scan panel in the UI with session fields) | 6 | M | WP-54, WP-68 |
-| [ ] | WP-57 | `bosun scan` (rest: consume `scan_*` events in the client, drive a `--no-ui` engine, scope SARIF to the scan, container recipes untested in CI) | 6 | S | WP-25, WP-26, WP-51, WP-54 |
+| [x] | WP-57 | `bosun scan` | 6 | S | WP-25, WP-26, WP-51, WP-54 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP | 6 | M | WP-55 |
 | [ ] | WP-81 | Content and parameter discovery (rest: signed-in runs, a wordlist from a file or the vault, a bigger built-in list, parameter batches) | 6 | M | WP-47, WP-52 |
 | [ ] | WP-82 | Technology fingerprint and known-vulnerable components (rest: a published, regularly updated feed and its signing key in the release workflow (WP-69), a UI panel, back-port awareness for distro versions) | 6 | M | WP-49, WP-69 |
@@ -391,7 +391,7 @@ Open packages only; finished ones are in `docs/releases.md`.
 
 ### WP-49 to WP-51: M4 passive scanning and reports
 
-### WP-52 to WP-57, WP-68 and WP-72: M5 active scanning
+### WP-52 to WP-56, WP-68 and WP-72: M5 active scanning
 
 #### WP-53 Browser crawler and the `BrowserEngine` trait · Phase 6 · L
 
@@ -437,15 +437,6 @@ Open packages only; finished ones are in `docs/releases.md`.
 - **Left:** API endpoints and a UI panel for the matrix; a login macro in the scan and crawl requests that takes
   its credentials from the vault (`vault::open_secret`); recording a login from the browser; matrix findings
   saved as issues; fuzz is not needed (nothing here parses untrusted input beyond HTTP responses already handled).
-
-#### WP-57 `bosun scan` for CI · Phase 6 · M
-
-- **Do:**
-  - A headless scan from a URL or an API definition (WP-60 later adds more import formats), with the exit code
-    set by a severity threshold and SARIF output (WP-51).
-  - Runs without the UI (`serve --no-ui` from WP-25) or against a remote engine (WP-26).
-  - Documented recipes for GitHub Actions and GitLab CI, and use as a container image (WP-24).
-- **Done when:** a CI job scans the testbed and fails on its planted high-severity issue.
 
 #### WP-72 Scanner benchmarks against ZAP · Phase 6 · M
 
@@ -734,7 +725,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [ ] `bosun-auth`: session handling (login macros, token refresh, recorded browser logins, re-auth on expiry) →
   **WP-56**
 - [ ] Multi-user authorisation matrix (IDOR and access-control testing across accounts) → **WP-56**
-- [ ] `bosun scan` CLI: headless CI scan from a URL or an API definition, exit code from a severity
+- [x] `bosun scan` CLI: headless CI scan from a URL or an API definition, exit code from a severity
   threshold, SARIF output → **WP-57**
 - [ ] An in-repo `testbed` crate with known vulnerabilities, so scanner tests in CI are deterministic → **WP-54**
 - [ ] Content and parameter discovery (forced browsing) → **WP-81**

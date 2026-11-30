@@ -66,7 +66,7 @@ pub(crate) fn clean_header(k: &str, v: &str) -> bool {
     clean(k) && clean(v) && !k.is_empty() && !k.contains([':', ' '])
 }
 
-fn enc(s: &str) -> String {
+pub(crate) fn enc(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
@@ -535,6 +535,13 @@ impl Req {
         r.body = Body::Raw(body.as_bytes().to_vec());
         r.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
         r.headers.push(("Content-Type".into(), content_type.into()));
+        r
+    }
+
+    /// This request as a body-less `GET` of the same path with the query `name=value`.
+    pub fn with_query(&self, name: &str, value: &str) -> Req {
+        let mut r = self.page(None);
+        r.query = Some(vec![(name.into(), value.into())]);
         r
     }
 

@@ -9,6 +9,28 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Wider JWT, GraphQL and XXE checks (branch `wp-55-wider-checks`, 2026-11-30)
+
+- **WP-55 (more):** in-band only (out-of-band variants stay with WP-59).
+  - `active-xxe`: XInclude (`xxe:xinclude`, for parsers that refuse a DOCTYPE), a parameter entity that makes the parser
+    load a missing file (`xxe:parameter-entity-error`, Medium and High strength) and a JSON or form body sent again as
+    `application/xml` (`xxe:content-type-switch`; only a system file in the answer counts).
+  - `active-jwt`: `kid` read as a path (`jwt:kid-injection`): the token is re-signed with an empty key and a `kid` of
+    `../../../../../../../../dev/null`, and reported only if the server answers as it did for the original.
+  - `active-graphql`: queries over GET (`graphql:get`) and as `application/x-www-form-urlencoded`
+    (`graphql:form-post`), both CSRF channels; unlimited directives (`graphql:directives`); stack traces in the error of a
+    syntax error (`graphql:debug-errors`).
+  - **Prototype pollution is now opt-in.** It is not destructive (one inert property with a random name), but it
+    cannot be undone short of a restart and a bad recursive merge can break other requests, so an unnamed scan skips
+    it. Name `active-prototype-pollution` in `checks` to run it (`bosun_active::OPT_IN`). Destructive checks (stored
+    XSS, file upload) are unchanged: off unless named.
+  - Testbed: `/xml/import-xinclude`, `/xml/import-param`, `/api/convert` (and `-safe`), `/api/jwt-kid` (and `-safe`),
+    and the GraphQL endpoint answers GET and form posts, repeated directives and syntax errors with a trace (twin: none
+    of them). Tests: each new finding on its target, none on the twin; Low strength skips the parameter entity; an
+    unnamed scan does not touch `/api/settings`. The XML probe builders and the token finder run in the existing fuzz
+    target `active_bodies`.
+  - Left: JWT key confusion and `jwk` headers, GraphQL depth and cost limits, out-of-band variants (see `roadmap.md`).
+
 ## Pipeline improvements (branch `ci-improvements`, 2026-11-30)
 
 - **Speed:** a build cache (`actions/cache`, per job and per lockfile, no incremental builds) on the Rust, Windows, desktop, footprint, e2e, fuzz and coverage jobs; `cargo-fuzz` and the

@@ -123,7 +123,7 @@ pub struct ScanTarget {
 pub struct ScanStartBody {
     /// The requests to test (1 to 2000).
     pub targets: Vec<ScanTarget>,
-    /// Check ids (see scan_checks); empty runs every check that is not destructive, and a destructive one (it saves data in the target) runs only when named.
+    /// Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target) and the opt-in prototype pollution run only when named.
     #[serde(default)]
     pub checks: Vec<String>,
     /// `low`, `medium` (default) or `high`: more insertion points and probes.

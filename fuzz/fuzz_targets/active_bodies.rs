@@ -1,6 +1,6 @@
 //! The body readers behind the scanner's insertion points (WP-54): XML values, multipart parts, GraphQL variables
-//! and values with a Base64 or JSON layer. Whatever the bytes, reading them, listing the points and writing the
-//! request again with a value in each must not panic, and the work must stay bounded.
+//! and values with a Base64 or JSON layer, plus the XXE probe documents and the JWT finder (WP-55). Whatever the
+//! bytes, reading them, listing the points and writing the request again with a value in each must not panic, and the work must stay bounded.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 
@@ -9,6 +9,7 @@ fuzz_target!(|data: &[u8]| {
     let (first, body) = text.split_once('\n').unwrap_or((&text, ""));
     // The first line stands in for a query value, a cookie value and a multipart boundary.
     let boundary: String = first.chars().filter(|c| c.is_ascii_alphanumeric()).take(20).collect();
+    let _ = bosun_active::fuzz_probes(&text);
     let multipart = format!("multipart/form-data; boundary={boundary}");
     let query = first.replace(['&', '#', ' ', '\r', '\n', '\0'], "");
     for content_type in [

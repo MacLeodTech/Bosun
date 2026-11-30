@@ -21,6 +21,7 @@ use utoipa::ToSchema;
 use crate::AppState;
 use crate::auth::Caller;
 use crate::security::reject;
+use crate::wordlists;
 
 type R = Result<Response, Response>;
 
@@ -83,9 +84,24 @@ pub struct StartBody {
     /// `paths` (default) or `params`.
     #[serde(default)]
     pub mode: Option<String>,
-    /// Names to try (at most 100000). Empty: the built-in list for the mode.
+    /// Names to try (at most 100000). Empty (and no `wordlist` or `vault_wordlist`): the built-in list for the mode.
     #[serde(default)]
     pub words: Vec<String>,
+    /// More names, from a file below the server's `api.wordlist_dir` (the same files the Intruder can read). A line
+    /// that is not a single token (spaces, `#`, `?`, `&`, `=`) is left out.
+    #[serde(default)]
+    pub wordlist: Option<WordlistRef>,
+    /// More names, one per line, from the secret of this vault entry (a wordlist kept out of the project's plain
+    /// data). Lines that are not a single token are left out.
+    #[serde(default)]
+    pub vault_wordlist: Option<i64>,
+    /// Params: names sent in one request (1 to 100, default 1). An answer that differs is split in halves until
+    /// single names are left.
+    #[serde(default)]
+    pub batch: Option<u32>,
+    /// Sign in first and stay signed in: the login request may name vault entries as `{{vault:ID}}`.
+    #[serde(default)]
+    pub session: Option<crate::sessionspec::SessionSpec>,
     /// Paths: also try each word with these endings, written without the dot (`php`, `bak`).
     #[serde(default)]
     pub extensions: Vec<String>,
@@ -109,6 +125,72 @@ pub struct StartBody {
     pub headers: Vec<String>,
     #[serde(default)]
     pub verify_tls: bool,
+}
+
+/// A wordlist file below `api.wordlist_dir`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[schema(as = DiscoverWordlistRef)]
+pub struct WordlistRef {
+    /// The path below the wordlist directory (see `GET /intruder/wordlists`).
+    pub name: String,
+    /// Read at most this many lines.
+    #[serde(default)]
+    pub limit: Option<u64>,
+}
+
+/// Keep the lines that are single tokens, as the engine requires of a word.
+fn tokens(lines: impl IntoIterator<Item = String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .map(|l| l.trim().to_string())
+        .filter(|w| !w.is_empty() && !w.contains(['\r', '\n', '\0', ' ', '#', '?', '&', '=']))
+        .collect()
+}
+
+/// Add the words of the wordlist file and of the vault entry, if the request names them.
+async fn load_words(st: &AppState, b: &StartBody, o: &mut Options) -> Result<(), Response> {
+    let bad = |m: &str| reject(StatusCode::BAD_REQUEST, m);
+    if let Some(w) = &b.wordlist {
+        let Some(dir) = st.inner.wordlist_dir.clone() else {
+            return Err(bad("this server has no wordlist directory (api.wordlist_dir)"));
+        };
+        let (name, limit) = (w.name.clone(), w.limit);
+        let lines = tokio::task::spawn_blocking(move || wordlists::read(&dir, &name, limit, MAX_WORDS))
+            .await
+            .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not read the wordlist"))?
+            .map_err(|e| match e {
+                wordlists::Refused::NoSuchList => bad("no such wordlist"),
+                wordlists::Refused::TooLong(n) => {
+                    bad(&format!("that wordlist has more than {n} lines: set a limit"))
+                }
+                wordlists::Refused::Io(m) => {
+                    tracing::error!(error = %m, "a discovery wordlist could not be read");
+                    reject(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal error (see the server log)",
+                    )
+                }
+            })?;
+        o.words.extend(tokens(lines));
+    }
+    if let Some(id) = b.vault_wordlist {
+        let (p, key) = (st.project(), st.inner.data_key.clone());
+        let secret = tokio::task::spawn_blocking(move || crate::vault::open_secret(&p, &key, id))
+            .await
+            .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not open the vault"))?
+            .map_err(|e| bad(&e.to_string()))?
+            .ok_or_else(|| bad("no such vault entry"))?;
+        let text = String::from_utf8_lossy(&secret).into_owned();
+        o.words.extend(tokens(text.lines().map(str::to_string)));
+    }
+    if o.words.len() > MAX_WORDS {
+        return Err(bad("at most 100000 words"));
+    }
+    if o.words.is_empty() && (b.wordlist.is_some() || b.vault_wordlist.is_some()) {
+        // Falling back to the built-in list would be a different run from the one asked for.
+        return Err(bad("the wordlist has no usable words (one token per line)"));
+    }
+    Ok(())
 }
 
 fn options(b: &StartBody) -> Result<Options, Response> {
@@ -139,6 +221,11 @@ fn options(b: &StartBody) -> Result<Options, Response> {
         concurrency: b.concurrency.unwrap_or(d.concurrency),
         delay_ms: b.delay_ms.unwrap_or(0).min(60_000),
         post: b.post && mode == Mode::Params,
+        batch: if mode == Mode::Params {
+            b.batch.unwrap_or(1)
+        } else {
+            1
+        },
         headers,
         verify_tls: b.verify_tls,
         ..d
@@ -263,12 +350,13 @@ impl Sink for ApiSink {
     }
 }
 
-async fn run(st: AppState, job: Arc<Job>, opts: Options) {
+async fn run(st: AppState, job: Arc<Job>, opts: Options, session: Option<Arc<bosun_auth::Session>>) {
     let sink = ApiSink {
         st: st.clone(),
         job: job.clone(),
     };
-    let result = bosun_discover::discover(&st.inner.repeater, &opts, &sink, &job.stop).await;
+    let result =
+        bosun_discover::discover_with_session(&st.inner.repeater, &opts, &sink, &job.stop, session).await;
     let mut g = lock(&job.inner);
     match result {
         Ok(r) => {
@@ -292,7 +380,12 @@ async fn run(st: AppState, job: Arc<Job>, opts: Options) {
 
 pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<StartBody>) -> R {
     caller.require(Role::Tester)?;
-    let opts = options(&b)?;
+    let mut opts = options(&b)?;
+    load_words(&st, &b, &mut opts).await?;
+    let session = match &b.session {
+        Some(s) => Some(crate::sessionspec::build(&st, s).await?),
+        None => None,
+    };
     let job = {
         let mut jobs = lock(&st.inner.discoveries.jobs);
         if jobs.iter().filter(|j| state_of(j) == RunState::Running).count() >= MAX_RUNNING {
@@ -330,7 +423,7 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sta
             &st,
             "discover.start",
             &format!(
-                "discovery {}: {} {} ({} words, up to {} requests)",
+                "discovery {}: {} {} ({} words{}{}{}, up to {} requests)",
                 job.id,
                 if opts.mode == Mode::Params {
                     "parameters of"
@@ -343,12 +436,24 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sta
                 } else {
                     opts.words.len().to_string()
                 },
+                if b.wordlist.is_some() {
+                    ", from a wordlist file"
+                } else {
+                    ""
+                },
+                if let Some(id) = b.vault_wordlist {
+                    format!(", from vault entry {id}")
+                } else {
+                    String::new()
+                },
+                // Only the fact that a login was used, never its content.
+                if b.session.is_some() { ", signed in" } else { "" },
                 opts.max_requests
             ),
         )
         .await;
     let out = info(&job);
-    tokio::spawn(run(st.clone(), job, opts));
+    tokio::spawn(run(st.clone(), job, opts, session));
     Ok(Json(out).into_response())
 }
 

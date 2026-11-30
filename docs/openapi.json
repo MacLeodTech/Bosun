@@ -2455,7 +2455,7 @@
         "tags": [
           "discover"
         ],
-        "description": "Start content or parameter discovery (forced browsing). Mode paths tries a wordlist (and optional extensions) below a directory URL and probes the directories it finds; mode params tries parameter names on one page. Before probing, random names that cannot exist are requested to learn what not found looks like, so a site that answers 200 to everything gives no hits, and many hits with the same answer are dropped as a wildcard (counted in noise). Every request goes through the scope gate and the per-host rate limit; only hits are recorded as flows (source intruder). Two runs at once. Needs the tester role or above; audited.",
+        "description": "Start content or parameter discovery (forced browsing). Mode paths tries a wordlist (and optional extensions) below a directory URL and probes the directories it finds; mode params tries parameter names on one page. Before probing, random names that cannot exist are requested to learn what not found looks like, so a site that answers 200 to everything gives no hits, and many hits with the same answer are dropped as a wildcard (counted in noise). Every request goes through the scope gate and the per-host rate limit; only hits are recorded as flows (source intruder). The words can come from the request, from a file below api.wordlist_dir (wordlist) or from a vault entry (vault_wordlist); a built-in list of a few hundred names is used when none is given. Params mode can send names in batches (batch) and split a batch that answers differently. A session signs in first (login request with optional vault placeholders) and stays signed in. Two runs at once. Needs the tester role or above; audited (the audit entry says a list or login was used, never what it held).",
         "operationId": "discover_start",
         "requestBody": {
           "content": {
@@ -11807,6 +11807,15 @@
             "type": "string",
             "description": "Paths: the directory to probe (`http://host/app/`). Params: the page whose parameters to find."
           },
+          "batch": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Params: names sent in one request (1 to 100, default 1). An answer that differs is split in halves until\nsingle names are left.",
+            "minimum": 0
+          },
           "concurrency": {
             "type": [
               "integer",
@@ -11868,15 +11877,45 @@
             "type": "boolean",
             "description": "Params: send the names in a `POST` body instead of the query."
           },
+          "session": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionSpec",
+                "description": "Sign in first and stay signed in: the login request may name vault entries as `{{vault:ID}}`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vault_wordlist": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "More names, one per line, from the secret of this vault entry (a wordlist kept out of the project's plain\ndata). Lines that are not a single token are left out."
+          },
           "verify_tls": {
             "type": "boolean"
+          },
+          "wordlist": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiscoverWordlistRef",
+                "description": "More names, from a file below the server's `api.wordlist_dir` (the same files the Intruder can read). A line\nthat is not a single token (spaces, `#`, `?`, `&`, `=`) is left out."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "words": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Names to try (at most 100000). Empty: the built-in list for the mode."
+            "description": "Names to try (at most 100000). Empty (and no `wordlist` or `vault_wordlist`): the built-in list for the mode."
           }
         }
       },
@@ -11898,6 +11937,28 @@
           "stopped": {
             "type": "boolean",
             "description": "False when the run was not running."
+          }
+        }
+      },
+      "DiscoverWordlistRef": {
+        "type": "object",
+        "description": "A wordlist file below `api.wordlist_dir`.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Read at most this many lines.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "The path below the wordlist directory (see `GET /intruder/wordlists`)."
           }
         }
       },

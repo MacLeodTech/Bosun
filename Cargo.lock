@@ -843,6 +843,7 @@ dependencies = [
 name = "bosun-discover"
 version = "0.2.0"
 dependencies = [
+ "bosun-auth",
  "bosun-crawl",
  "bosun-http",
  "bosun-model",

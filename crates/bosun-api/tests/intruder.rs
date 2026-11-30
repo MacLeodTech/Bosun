@@ -525,3 +525,151 @@ async fn without_a_wordlist_directory_the_wordlist_source_is_refused() {
     );
     assert_eq!(cl.intruder_plan(&body).await.unwrap_err().status(), Some(400));
 }
+
+#[tokio::test]
+async fn results_can_be_filtered_with_a_history_query_and_exported() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let port = origin(0).await;
+    let cl = signed_in(&s).await;
+    let body = attack(
+        port,
+        "GET /§a§/§b§ HTTP/1.1\r\nHost: x\r\n\r\n",
+        "cluster_bomb",
+        json!([list(&["one", "two", "=cmd"]), list(&["x", "y"])]),
+    );
+    let id = cl.intruder_start(&body).await.unwrap()["id"].as_i64().unwrap();
+    assert_eq!(finished(&cl, id).await["state"], "completed");
+    s.state.inner.proxy.flush();
+
+    // The query runs on the flow recorded for each result.
+    let two = cl.intruder_results_query(id, 0, 100, "path:/two/").await.unwrap();
+    let rows = two["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r["payloads"][0] == "two"));
+    let ors = cl
+        .intruder_results_query(id, 0, 100, "path:/one/x or path:/two/y")
+        .await
+        .unwrap();
+    assert_eq!(ors["rows"].as_array().unwrap().len(), 2);
+    let not = cl
+        .intruder_results_query(id, 0, 100, "source:intruder -path:/two/")
+        .await
+        .unwrap();
+    assert_eq!(not["rows"].as_array().unwrap().len(), 4);
+    // Words from the response body are found too; nothing matches a status the server never sent.
+    let text = cl
+        .intruder_results_query(id, 0, 100, "\"hello /one/y\"")
+        .await
+        .unwrap();
+    assert_eq!(text["rows"].as_array().unwrap().len(), 1);
+    let none = cl.intruder_results_query(id, 0, 100, "status:5xx").await.unwrap();
+    assert!(none["rows"].as_array().unwrap().is_empty());
+    // Paging applies after the filter.
+    let page = cl.intruder_results_query(id, 1, 100, "status:200").await.unwrap();
+    assert_eq!(page["rows"].as_array().unwrap().len(), 5);
+    // `payload:` and `length:` read the result itself and mix with the history keys.
+    let both = cl
+        .intruder_results_query(id, 0, 100, "payload:TWO status:200")
+        .await
+        .unwrap();
+    assert_eq!(both["rows"].as_array().unwrap().len(), 2);
+    let cmd = cl
+        .intruder_results_query(id, 0, 100, "payload:=cmd")
+        .await
+        .unwrap();
+    assert_eq!(cmd["rows"].as_array().unwrap().len(), 2);
+    let long = cl.intruder_results_query(id, 0, 100, "length:>=1").await.unwrap();
+    assert_eq!(long["rows"].as_array().unwrap().len(), 6);
+    let huge = cl.intruder_results_query(id, 0, 100, "length:>1m").await.unwrap();
+    assert!(huge["rows"].as_array().unwrap().is_empty());
+    let err = cl
+        .intruder_results_query(id, 0, 100, "length:big")
+        .await
+        .unwrap_err();
+    assert_eq!(err.status(), Some(400));
+    // A mistake in the query is a 400 that says what.
+    let err = cl
+        .intruder_results_query(id, 0, 100, "status:abc")
+        .await
+        .unwrap_err();
+    assert_eq!(err.status(), Some(400));
+    assert!(err.to_string().contains("status"), "{err}");
+
+    // Export: CSV by default, in request order, with a formula defused.
+    let (csv, cut) = cl.intruder_export(id, "csv", None).await.unwrap();
+    assert!(!cut);
+    let csv = String::from_utf8(csv).unwrap();
+    let lines: Vec<_> = csv.lines().collect();
+    assert_eq!(lines.len(), 7, "{csv}");
+    assert!(lines[0].starts_with(
+        "index,position,payloads,status,length,time_ms,attempts,flow_id,error,matches,extracts"
+    ));
+    assert!(lines[1].starts_with("0,,one|x,200,"), "{csv}");
+    assert!(lines.iter().any(|l| l.contains("'=cmd|x")), "{csv}");
+    // JSON and NDJSON, filtered.
+    let (json_file, _) = cl.intruder_export(id, "json", Some("path:/two/")).await.unwrap();
+    let rows: Value = serde_json::from_slice(&json_file).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    let (nd, _) = cl
+        .intruder_export(id, "ndjson", Some("path:/two/x"))
+        .await
+        .unwrap();
+    let nd = String::from_utf8(nd).unwrap();
+    assert_eq!(nd.lines().count(), 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(nd.lines().next().unwrap()).unwrap()["payloads"],
+        json!(["two", "x"])
+    );
+    // Headers say it is a download.
+    let r = c
+        .get(s.url(&format!("/intruder/attacks/{id}/export?format=csv")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()["content-type"], "text/csv; charset=utf-8");
+    assert!(
+        r.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains(&format!("intruder-{id}.csv"))
+    );
+    // Bad format, bad query, unknown attack.
+    assert_eq!(
+        cl.intruder_export(id, "xml", None).await.unwrap_err().status(),
+        Some(400)
+    );
+    assert_eq!(
+        cl.intruder_export(id, "csv", Some("status:abc"))
+            .await
+            .unwrap_err()
+            .status(),
+        Some(400)
+    );
+    assert_eq!(
+        cl.intruder_export(id + 99, "csv", None)
+            .await
+            .unwrap_err()
+            .status(),
+        Some(404)
+    );
+}
+
+#[tokio::test]
+async fn an_unauthenticated_caller_cannot_export() {
+    let s = stack(true).await;
+    let r = client()
+        .get(s.url("/intruder/attacks/1/export"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    let r = client()
+        .get(s.url("/intruder/attacks/1/results?q=status:200"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+}

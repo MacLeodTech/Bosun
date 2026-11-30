@@ -793,6 +793,37 @@ impl Client {
         .await
     }
 
+    /// Like [`Client::intruder_results`], keeping only the results whose recorded flow matches a history query
+    /// (`docs/query-language.md`). A mistake in the query is an [`Error::Api`] with status 400.
+    pub async fn intruder_results_query(
+        &self,
+        id: i64,
+        offset: u64,
+        limit: u64,
+        q: &str,
+    ) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::GET, &format!("/intruder/attacks/{id}/results"))
+                .query(&[("offset", offset.to_string()), ("limit", limit.to_string())])
+                .query(&[("q", q)]),
+        )
+        .await
+    }
+
+    /// An attack's results as a file, built by the engine: `format` is `csv`, `json` or `ndjson`, and `q` an optional
+    /// history query. Returns the file and whether more results matched than the engine's cap (250000 rows).
+    pub async fn intruder_export(&self, id: i64, format: &str, q: Option<&str>) -> Result<(Vec<u8>, bool)> {
+        let mut rb = self
+            .req(Method::GET, &format!("/intruder/attacks/{id}/export"))
+            .query(&[("format", format)]);
+        if let Some(q) = q {
+            rb = rb.query(&[("q", q)]);
+        }
+        let r = self.check(rb.send().await?).await?;
+        let truncated = r.headers().contains_key("x-bosun-truncated");
+        Ok((r.bytes().await?.to_vec(), truncated))
+    }
+
     /// Throw the stop switch of an attack. False if it was not running.
     pub async fn intruder_stop(&self, id: i64) -> Result<bool> {
         #[derive(serde::Deserialize)]

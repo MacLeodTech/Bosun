@@ -9,6 +9,55 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## More ZAP-derived passive checks and library entries (branch `wp-50-more-checks`, 2026-11-30)
+
+- **WP-50 (rest, done):** eight more passive checks in the existing YAML check language, each with a positive and a
+  negative fixture and a `source` block naming the ZAP rule (Apache-2.0, credited in `NOTICE`): `x-aspnet-version-header`,
+  `x-debug-token-header`, `backend-server-disclosure`, `java-serialized-object` (response body or request),
+  `application-error-disclosure` (PHP and ASP.NET errors), `server-page-source-disclosure` (ASP and JSP),
+  `git-metadata-disclosure` (`.git/config`, `.git/HEAD`) and `loosely-scoped-cookie`. Seven entries added to the
+  vulnerable-library table, in the same `Lib` format: jquery-validation (<1.20.0), knockout (<3.5.0), chartjs
+  (<2.9.4), marked (<4.0.10), datatables (<1.11.3), mathjax (<2.7.10) and prism (<1.25.0), with the ranges checked against
+  the upstream Retire.js data; the version-range test
+  covers a vulnerable and a fixed version of each. Not ported because the check language cannot express them
+  (no look-around or size matchers): password autocomplete, Sub Resource Integrity missing, big redirects (now WP-87).
+
+## Scanner insertion points (branch `wp-54-insertion-points`, 2026-11-30)
+
+- **WP-54 (insertion points):** the scan engine reads four more places for values, all through the same request
+  path (`Gate::check`, request cap, `scanner` flows) and with no new dependency:
+  - **XML bodies** (`application/xml`, `text/xml`, `*+xml`): every text node and attribute value (`xml:#n`). Entities
+    are resolved when read and a payload is escaped (`&`, `<`, `>`, and quotes in attributes) when written, as a real
+    client would. Comments, CDATA, processing instructions, the DOCTYPE and `xmlns` are left alone.
+  - **Multipart bodies** (`multipart/form-data`): every text part (`multipart:<name>`); file parts and part headers are
+    untouched. The body is written again with CRLF; the file-upload check is unchanged.
+  - **Nested encodings:** a value in a query, form, JSON, GraphQL, XML, multipart or cookie point that is Base64
+    (standard or URL-safe, padded or not) of text, a JSON document, or Base64 of a JSON document gets a point per layer
+    or JSON leaf, such as `query:token>base64` or `cookie:s>base64>json:/user/name`; the payload is put in and the value
+    encoded again in the same style. The encoded value itself is not tested then. Short values and Base64 that does not
+    decode to clean text are not layers, so ordinary words are not decoded.
+  - **GraphQL variables:** a JSON body (or batch) whose `query` starts like a GraphQL document gets
+    `graphql:/variables/...` points; the query text and operation name are not values. A GET request's `variables`
+    parameter is covered by the nested JSON point. A numeric variable is replaced by a string, so a typed schema may
+    refuse it.
+  - Limits: bodies over 1 MiB stay raw; 64 values or parts per body; 64 KiB per nested value; 40 points per request
+    as before.
+  - Testbed: `POST /xml/echo`, `POST /multipart/echo`, `GET /nested/b64`, `/nested/json`, `/nested/b64json` and
+    `POST /graphql-vars` (reflected XSS after decoding), each with a `-safe` twin. `tests/bodies.rs` finds all seven
+    points, keeps the twins quiet, shows the gate refuses every kind outside the scope, and checks escaping, files,
+    GraphQL text and plain values. Fuzz target `active_bodies` (CI matrix and `fuzz/Cargo.toml`).
+
+## Intruder results: query and export (branch `wp-47-intruder-rest`, 2026-11-30)
+
+- **WP-47 (part: server-side export and WP-75 reuse):** `GET /intruder/attacks/{id}/results` takes `q=`, a history query
+  (WP-75) run on the flow recorded for each result; `GET /intruder/attacks/{id}/export?format=csv|json|ndjson&q=` builds the
+  file on the server (viewer role, up to 250,000 rows, `x-bosun-truncated` when cut, formula cells defused). `bosun-client`
+  has `intruder_results_query` and `intruder_export`; the CLI has `bosun intruder export ID` and `--query` on `intruder run`;
+  the Intruder panel has a query line and "Download CSV/NDJSON". Tests: store, API (filter, export, errors, 401), CLI and an
+  e2e step. Intruder queries also take `payload:` (a payload contains the text) and `length:` (the recorded response
+  length); `bosun intruder run` writes the engine's file instead of building its own CSV (it now has a `position` column).
+  Documented in `docs/query-language.md`. With the payload sources of the branch below, WP-47 is done.
+
 ## Intruder: earlier-attack payloads (branch `intruder-earlier-results`, 2026-11-29)
 
 - **WP-47 (part):** a payload set can take its values from an earlier attack in the same project
@@ -127,7 +176,7 @@ WebSocket inflation).
 - **WP-50 Custom checks** (`wp-43`, 2026-11-26). Migration 7 adds `checks`; `/checks` routes to list, add, validate, replace, enable and delete (tester, audited, at most 200 per project); the scanner reloads them on change; a Checks panel with a "Rescan history" button. New built-ins: `jwt-weak-secret` (never copies the secret), Referrer-Policy and Permissions-Policy checks. Left: more ZAP ports and a larger library table.
 - **WP-60 Import panel** (`wp-43`, 2026-11-26). Import panel with dry-run preview (plain text only); Repeater tabs refresh after an import. Left: live GraphQL introspection through the gate, HAR and Burp responses.
 - **WP-27 Storage layout v2 and benchmarks** (`wp-43`, 2026-11-27). Migration 11: generated `ext` column with an index. Migration 12: each message's head is stored compressed on the flow row and only the body in `blobs`, shared by hash and counted in `blobs.refs`, so `delete_flows` touches only the deleted flows' blobs; flows written earlier keep their whole-message blob and still read. `host:` stays "contains" with no index. `cargo bench -p bosun-store` (1M flows; `BOSUN_BENCH_FLOWS=50000` in the CI `footprint` job, budgets in `footprint-budgets.json`): latest 100 in 0.12 ms, extension filter 0.8 ms, one flow 0.04 ms, delete 1,000 flows 0.3 s, flat from 20k to 1M. Messages 314 bytes per flow against 582 before (46% less); the file is 5.6 KB per flow because the full-text index holds about 4.7 KB. Left: old flows are not repacked, and the full-text index size (WP-29 decides whether it becomes optional).
-- **WP-33 (part): protocol gaps** (`wp-43`, 2026-11-26). `permessage-deflate` WebSocket messages are recorded inflated (bomb-capped, corrupt data kept raw and flagged); `proxy.upstream_sni` overrides the upstream server name per host (restart-only); edited requests keep the client's header-name case. Left: client certificates (need WP-20), SNI in `bosun_http::Engine`, Repeater WebSocket inflation.
+- **WP-33 protocol gaps** (`wp-43`, 2026-11-26, finished 2026-11-30). `permessage-deflate` WebSocket messages are recorded inflated (bomb-capped, corrupt data kept raw and flagged); `proxy.upstream_sni` overrides the upstream server name per host (restart-only); client certificates, SNI in `bosun_http::Engine` and Repeater WebSocket inflation (`bosun_http::ws::WsRecorder`) are in; edited requests keep header-name case (see "Proxy: header-name case after an edit" above). Last addition: a test that sends a 16 MiB decompression bomb through the Repeater's recording (cut at 1 MiB, flagged). WP-33 is done.
 - **WP-79 gRPC, Protobuf and GraphQL views and rules** (`wp-79`, 2026-11-27). New Decoder operations: `protobuf_decode`/`protobuf_encode` (field numbers and wire types as text, like `protoc --decode_raw`, and back), `grpc_decode`/`grpc_encode` (frames as `@message`, `@message compressed gzip|deflate|zstd`, `@message compressed` (unknown algorithm, as hex), `@raw` and `@trailers` sections, and back) and `graphql_decode` (query and variables apart). Compressed gRPC messages are unpacked (bomb-capped) and shown as fields, and packed again with the same algorithm on the way back. A `.proto` schema (`bosun_codec::Schema`: messages, nested types, enums, `oneof`, `map<,>`, `service`/`rpc`; imports and unknown types are skipped, so those fields stay numbered) gives fields their names and types: `id: -7`, `tier: GOLD`, `home { city: "Oslo" }`, and a field can be written by name when encoding. `POST /decoder/apply` takes `schema`, and `message` or `rpc` (a call path like `/pkg.Service/Method`, with `response` for the reply's message); `GET`/`PUT /proto/schema` keep one schema in the project (tester, audited). The message viewer's Pretty view shows gRPC, gRPC-Web and GraphQL bodies this way, with names when the project has a schema; the Repeater editor has a `gRPC` view that edits the messages as text and rebuilds the frames (Content-Length is the existing "Update Content-Length" option); the Decoder page has a schema box with "Save to project". A body rule takes an optional GraphQL operation name (`operationName`, or the name in the query) and fires only on that operation; the Rules page has a column for it. Fuzz target `grpc_graphql` (also schemas and typed text); property tests that typed text reads back. Tests: API (schema by call and direction, bad schema and unknown message are 400, gzip round trip), e2e (a recorded gRPC response in the viewer, a saved schema naming its fields, a Repeater edit rebuilding the frames).
 - **WP-56 signed-in scans and crawls, matrix issues, Send to matrix** (`wp-43`, 2026-11-27). `session` on `POST /scan/scans` and `POST /crawl/crawls` signs in with a login request whose body or headers may name vault entries (`{{vault:ID}}`, `|url`, `|json`), keeps the session's cookies or token on every request, signs in again when an answer looks expired, and ends the run on a failed sign-in. The crawler gained `crawl_with_session`. `save_issues` on the matrix saves findings as issues. History's menu has "Access matrix", the Spider has a "Sign in first" row, and the Access matrix panel has "Save findings as issues". Tests: the API test crawls and scans the logged-in testbed area with a vault password and stops on a wrong one; the matrix test saves one issue once; an e2e test sends a flow to the matrix.
 - **WP-56 API and UI** (`wp-43`, 2026-11-27). `POST /auth-matrix` runs the matrix over recorded flows; an account's header can come from a vault entry (opened on the server, never returned). The Access matrix panel takes accounts and `flow-id owner [allowed] [label]` lines and shows findings and the grid. The matrix types carry `Authz` schema names, because plain `Row`, `Cell` and `Finding` collided with existing schemas. Test: the planted IDOR is found with one account's cookie from the vault and the safe twin is not.

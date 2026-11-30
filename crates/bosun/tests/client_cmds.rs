@@ -171,7 +171,7 @@ fn login_status_and_repeater_send_work_against_a_running_engine() {
     let got = srv.join().unwrap();
     assert!(got.starts_with("GET /x HTTP/1.1\r\nHost:"), "{got:?}");
 
-    // `intruder run`: a one-request attack from a plan file, results as CSV.
+    // `intruder run`: a one-request attack from a plan file, results as the engine's CSV.
     let (iport, isrv) = target();
     std::fs::write(
         cdir.path().join("ireq.txt"),
@@ -194,9 +194,43 @@ fn login_status_and_repeater_send_work_against_a_running_engine() {
     let ierr = String::from_utf8_lossy(&run.stderr);
     assert_eq!(run.status.code(), Some(0), "{ierr}");
     let csv = String::from_utf8_lossy(&run.stdout);
-    assert!(csv.starts_with("index,payloads,status"), "{csv}");
-    assert!(csv.lines().nth(1).unwrap().starts_with("0,one,200,"), "{csv}");
+    assert!(csv.starts_with("index,position,payloads,status"), "{csv}");
+    assert!(csv.lines().nth(1).unwrap().starts_with("0,0,one,200,"), "{csv}");
     assert!(isrv.join().unwrap().starts_with("GET /one HTTP/1.1"));
+
+    // `intruder export`: the engine builds the file; a query keeps only matching results.
+    let ex = bosun(data.path(), cdir.path())
+        .args(["intruder", "export", "1", "--format", "ndjson"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        ex.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ex.stderr)
+    );
+    let nd = String::from_utf8_lossy(&ex.stdout);
+    assert_eq!(nd.lines().count(), 1, "{nd}");
+    assert!(nd.contains("\"one\""), "{nd}");
+    let none = bosun(data.path(), cdir.path())
+        .args([
+            "intruder",
+            "export",
+            "1",
+            "--format",
+            "json",
+            "--query",
+            "status:5xx",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(none.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&none.stdout).trim(), "[]");
+    let bad = bosun(data.path(), cdir.path())
+        .args(["intruder", "export", "1", "--query", "status:abc"])
+        .output()
+        .unwrap();
+    assert_ne!(bad.status.code(), Some(0));
 
     drop(engine.stdin.take());
     let _ = engine.wait();

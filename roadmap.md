@@ -2,7 +2,7 @@
 
 The plan for Bosun: a free, Rust-based replacement for Burp Suite Professional and OWASP ZAP, for
 homelabbers, hobbyists and individual security testers. This file holds all planned work. The implementation
-strategy (phases, and work packages WP-01 to WP-86) sets the order; the milestone checklists list the features.
+strategy (phases, and work packages WP-01 to WP-87) sets the order; the milestone checklists list the features.
 Each phase ends with something usable and tested. Tick items off as they land, and add new work here as a work
 package rather than in issues alone.
 
@@ -184,7 +184,7 @@ These rules apply to every package:
 
 ### Index (in phase order)
 
-Open work packages only. Finished ones (WP-01 to WP-17, WP-34 to WP-37, WP-40, WP-23, WP-25, WP-26, WP-28, WP-32, WP-39, WP-42, WP-43, WP-45, WP-48, WP-75, WP-77) are in `docs/releases.md`; their numbers stay
+Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-47, WP-48, WP-50, WP-75, WP-77) are in `docs/releases.md`; their numbers stay
 valid in the "Depends on" column.
 
 | Status | WP | Title | Phase | Size | Depends on |
@@ -197,15 +197,13 @@ valid in the "Depends on" column.
 | [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [ ] | WP-70 | Docs site | 3 | M | WP-13 |
-| [ ] | WP-47 | Intruder (rest) | 4 | M | WP-40, WP-41 |
-| [ ] | WP-33 | Protocol gaps (rest: client certificates need WP-20; SNI in `bosun_http::Engine`; Repeater WebSocket inflation) | 4 | S | |
 | [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
-| [ ] | WP-50 | `bosun-checks`: more ZAP ports and library entries | 5 | S | WP-49 |
+| [ ] | WP-87 | Check language: look-around and size matchers, then the last three ZAP rules | 5 | S | WP-50 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
 | [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
 | [ ] | WP-53 | Browser crawler and the `BrowserEngine` trait | 6 | L | WP-01, WP-21, WP-24 |
-| [ ] | WP-54 | Active scan engine and the testbed | 6 | L | WP-40, WP-49, WP-50 |
+| [~] | WP-54 | Active scan engine and the testbed (rest: checks in WP-50's language, persistent queue, `scan_*` events, live progress) | 6 | L | WP-40, WP-49, WP-50 |
 | [ ] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, wider JWT/GraphQL/XXE coverage, prototype pollution is non-destructive by default, decide) | 6 | S | WP-54 |
 | [ ] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls; a scan panel in the UI with session fields) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-57 | `bosun scan` (rest: consume `scan_*` events in the client, drive a `--no-ui` engine, scope SARIF to the scan, container recipes untested in CI) | 6 | S | WP-25, WP-26, WP-51, WP-54 |
@@ -341,7 +339,7 @@ Open packages only; finished ones are in `docs/releases.md`.
 - **Done when:** CI builds and smoke-tests the image under Docker and rootless Podman, and the Quadlet unit starts,
   passes its health check and restarts on failure in a test VM or runner.
 
-### WP-27 to WP-33: performance and depth
+### WP-29 and WP-30: depth
 
 #### WP-29 Encrypted projects · Phase 5 · L
 
@@ -366,11 +364,6 @@ Open packages only; finished ones are in `docs/releases.md`.
   - Intercept queues per user, or claiming an item so others can't act on it.
   - Rate-limit failed proxy authentication.
 - **Relates to:** M8 multi-user hardening.
-
-#### WP-33 Protocol gaps · Phase 4 · M
-
-- **Do:**
-  - Exact header-name case for headers added by an edit: done (see `docs/releases.md`).
 
 #### WP-41 Repeater · Phase 3 · L
 
@@ -397,23 +390,16 @@ Open packages only; finished ones are in `docs/releases.md`.
   - A `cargo-deny` exception scoped to the feature; it is not in default builds or the published images.
 - **Done when:** a feature-gated test reaches a TLS 1.0 test server; default builds still contain no OpenSSL.
 
-### WP-47: M3 Intruder (what is left)
-
-#### WP-47 Intruder: what is left · Phase 4 · M
-
-- **Do:** the engine, API, panel, "Send to Intruder", the dates, character-substitution and built-in sources and
-  `bosun intruder run` are done (see `docs/releases.md`). Left:
-  - Payload sources are done (earlier attacks, recursive grep, wordlist files; see `docs/releases.md`).
-  - A server-side export and the query bar's reuse for Intruder results (WP-75).
-- **Done when:** tests cover each new source; the CLI runs an attack from a file.
-
 ### WP-49 to WP-51: M4 passive scanning and reports
 
-#### WP-50 `bosun-checks`: what is left · Phase 5 · S
+### WP-87: check language gaps
 
-- **Do:** the language, importer, built-in and custom checks, API and UI are done. Left: more ZAP ports and a
-  larger Retire.js-style library table.
-- **Done when:** each new check has a positive and a negative fixture.
+#### WP-87 Check language: look-around and size matchers · Phase 5 · S
+
+- **Do:** add the matchers the check language lacks (a regex with look-around, or a size test on the body or a
+  header), then port the three ZAP passive rules WP-50 left: password autocomplete, Sub Resource Integrity missing
+  and big redirects. Keep the attribution in `NOTICE`.
+- **Done when:** each rule has a fixture that fires it and one that does not; the built-in count assertion is updated.
 
 ### WP-52 to WP-57, WP-68 and WP-72: M5 active scanning
 
@@ -431,8 +417,7 @@ Open packages only; finished ones are in `docs/releases.md`.
 
 - **Do:** the testbed (`bosun-testbed`), the engine (`bosun-active`), the `/scan/*` API, query/form/JSON/cookie/
   path/header insertion points, strength levels, pause and resume, and SQLi and reflected-XSS checks are done (see
-  `docs/releases.md`). Left:
-  - Insertion points: XML, multipart, nested encodings (Base64 or JSON inside a parameter), GraphQL variables.
+  `docs/releases.md`; XML, multipart, nested-encoding and GraphQL-variable points landed too). Left:
   - Checks written in WP-50's language, a persistent scan queue, `scan_*` events and a live progress view.
 - **Done when:** a scan of the testbed finds its planted issues, pauses and resumes, and stays in scope.
 
@@ -712,13 +697,13 @@ the phase plan above sets the order. Tick an item here when its package lands.
 
 ### M3 Intruder and Sequencer
 
-- [ ] **Intruder** attack types: sniper, battering ram, pitchfork, cluster bomb → **WP-47**
-- [ ] Payload sources: simple lists, files, numbers, dates, brute-forcer, character substitution, case
+- [x] **Intruder** attack types: sniper, battering ram, pitchfork, cluster bomb → **WP-47**
+- [x] Payload sources: simple lists, files, numbers, dates, brute-forcer, character substitution, case
   modification, null payloads, recursive grep, results of earlier attacks → **WP-47**
-- [ ] Payload processing: prefix and suffix, encode and decode, hash, regex replace, skip rules → **WP-47**
-- [ ] Bundled wordlists and support for SecLists → **WP-47**
-- [ ] Results table: grep match, grep extract, status, length and timing columns, sorting, filtering, export → **WP-47**
-- [ ] Resource pools: concurrency, delays, throttling, retries → **WP-47**
+- [x] Payload processing: prefix and suffix, encode and decode, hash, regex replace, skip rules → **WP-47**
+- [x] Bundled wordlists and support for SecLists → **WP-47**
+- [x] Results table: grep match, grep extract, status, length and timing columns, sorting, filtering, export → **WP-47**
+- [x] Resource pools: concurrency, delays, throttling, retries → **WP-47**
 - [ ] **Sequencer**: live capture (from a request and a token location) and manual load → **WP-48**
 - [ ] Analysis: FIPS 140-2 tests (monobit, poker, runs, long runs), character-level and bit-level analysis,
   entropy estimate, a verdict, exportable results → **WP-48**
@@ -731,7 +716,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [ ] `bosun-checks`: a YAML check language (request templates, matchers, extractors, OAST hooks), versioned and
   validated → **WP-50**
 - [ ] Import a compatible subset of Nuclei templates (MIT; keep their notices) → **WP-50**
-- [ ] Port ZAP's passive rules where useful (Apache-2.0; attribution in `NOTICE`) → **WP-50**
+- [x] Port ZAP's passive rules where useful (Apache-2.0; attribution in `NOTICE`) → **WP-50**
 - [ ] Passive checks for: security headers, cookie flags, CSP weaknesses, CORS, information disclosure (stack
   traces, versions, private IPs, keys), mixed content, vulnerable JS libraries (Retire.js-style data), JWT
   issues, cacheable sensitive responses, open redirect hints, and directory listings → **WP-50**
@@ -746,8 +731,8 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [ ] Browser crawler: chrome-headless-shell pooled over CDP (`bosun-browser`), one context per task, started on
   demand and stopped when idle, sandbox on, a seccomp profile in the container. Working name: "Deckhand". → **WP-53**
 - [ ] A `BrowserEngine` trait so other engines can be added (see M8) → **WP-53**
-- [ ] Insertion points: query, body (form, JSON, XML, multipart), headers, cookies, path segments, nested
-  encodings (Base64 or JSON inside a parameter), GraphQL variables → **WP-54**
+- [x] Insertion points: query, body (form, JSON, XML, multipart), headers, cookies, path segments, nested
+  encodings (Base64 or JSON inside a parameter), GraphQL variables (WP-54, see `docs/releases.md`)
 - [ ] Scan policies (checks, strength, thresholds), scan queue, pause/resume, a live progress view → **WP-54**
 - [ ] Core active checks: SQL injection (error, boolean, time), reflected and stored XSS, SSTI, OS command
   injection, path traversal and LFI, XXE, open redirect, CRLF and header injection, Host header attacks, CORS

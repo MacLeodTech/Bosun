@@ -79,6 +79,10 @@ pub enum Term {
     Since(When),
     Until(When),
     Has(Has),
+    /// Intruder results only: a payload of the request contains this text (case-insensitive).
+    Payload(String),
+    /// Intruder results only: the length of the response the attack recorded.
+    Length(Range),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,6 +198,8 @@ struct P<'a> {
     terms: Vec<TermSpan>,
     errors: Vec<QueryError>,
     count: usize,
+    /// Parsing the query of an Intruder results list: `payload:` and `length:` are keys.
+    intruder: bool,
 }
 
 impl P<'_> {
@@ -356,7 +362,7 @@ impl P<'_> {
             return None;
         }
         let parsed = match split {
-            Some((k, v)) => match key_of(k) {
+            Some((k, v)) => match key_of(k, self.intruder) {
                 Some(key) => self.keyed(key, v, &label, start, end),
                 None => Some(("text", Term::Text(text.to_string()))),
             },
@@ -517,14 +523,21 @@ impl P<'_> {
                 "response" => Term::Has(Has::Response),
                 _ => return bad(self, "has: expects note, error, edited or response"),
             },
+            "payload" => Term::Payload(v.to_string()),
+            "length" => match parse_size_range(v) {
+                Some(r) => Term::Length(r),
+                None => return bad(self, "length: expects >10k, <=2m, 500 or 1k-1m"),
+            },
             _ => return None,
         };
         Some((key, term))
     }
 }
 
-fn key_of(k: &str) -> Option<&'static str> {
+fn key_of(k: &str, intruder: bool) -> Option<&'static str> {
     Some(match k.to_ascii_lowercase().as_str() {
+        "payload" if intruder => "payload",
+        "length" if intruder => "length",
         "host" | "h" => "host",
         "method" | "m" => "method",
         "status" | "s" => "status",
@@ -664,6 +677,15 @@ fn parse_when(v: &str) -> Option<When> {
 
 /// Parse a query. Total: never fails, never panics.
 pub fn parse(query: &str) -> Parsed {
+    parse_with(query, false)
+}
+
+/// Parse the query of an Intruder results list: the history language plus `payload:` and `length:`.
+pub fn parse_intruder(query: &str) -> Parsed {
+    parse_with(query, true)
+}
+
+fn parse_with(query: &str, intruder: bool) -> Parsed {
     let mut cut = query.len().min(MAX_QUERY);
     while !query.is_char_boundary(cut) {
         cut -= 1;
@@ -676,6 +698,7 @@ pub fn parse(query: &str) -> Parsed {
         terms: Vec::new(),
         errors: Vec::new(),
         count: 0,
+        intruder,
     };
     if cut < query.len() {
         p.err(
@@ -718,7 +741,17 @@ pub enum Param {
 pub fn compile(e: &Expr, now_ms: i64) -> (String, Vec<Param>) {
     let mut sql = String::new();
     let mut args = Vec::new();
-    expr(e, now_ms, &mut sql, &mut args);
+    expr(e, now_ms, false, &mut sql, &mut args);
+    (sql, args)
+}
+
+/// The SQL condition (over the `intruder_results` table) for the query of an Intruder results list. Each term of
+/// the history language is looked for in the flow recorded for the result, so a result with no flow fails it;
+/// `payload:` and `length:` read the result itself.
+pub fn compile_intruder(e: &Expr, now_ms: i64) -> (String, Vec<Param>) {
+    let mut sql = String::new();
+    let mut args = Vec::new();
+    expr(e, now_ms, true, &mut sql, &mut args);
     (sql, args)
 }
 
@@ -739,7 +772,7 @@ fn phrase(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
-fn expr(e: &Expr, now: i64, sql: &mut String, args: &mut Vec<Param>) {
+fn expr(e: &Expr, now: i64, intr: bool, sql: &mut String, args: &mut Vec<Param>) {
     match e {
         Expr::And(v) | Expr::Or(v) => {
             let op = if matches!(e, Expr::And(_)) {
@@ -752,18 +785,22 @@ fn expr(e: &Expr, now: i64, sql: &mut String, args: &mut Vec<Param>) {
                 if i > 0 {
                     sql.push_str(op);
                 }
-                expr(x, now, sql, args);
+                expr(x, now, intr, sql, args);
             }
             sql.push(')');
         }
         Expr::Not(x) => {
             sql.push_str("NOT ");
-            expr(x, now, sql, args);
+            expr(x, now, intr, sql, args);
         }
         Expr::Term(t) => {
             // COALESCE so that NOT (status >= 400) keeps the flows that have no status at all.
             sql.push_str("COALESCE(");
-            term(t, now, sql, args);
+            if intr {
+                intruder_term(t, now, sql, args);
+            } else {
+                term(t, now, sql, args);
+            }
             sql.push_str(", 0)");
         }
     }
@@ -806,6 +843,26 @@ fn when_ms(w: When, now: i64) -> i64 {
     match w {
         When::Ago(d) => now.saturating_sub(d),
         When::At(t) => t,
+    }
+}
+
+/// One term over `intruder_results`.
+fn intruder_term(t: &Term, now: i64, sql: &mut String, args: &mut Vec<Param>) {
+    match t {
+        Term::Payload(p) => {
+            sql.push_str(
+                "EXISTS (SELECT 1 FROM json_each(intruder_results.payloads) WHERE value LIKE ? ESCAPE '\\')",
+            );
+            args.push(Param::Text(like(p)));
+        }
+        Term::Length(r) => range("intruder_results.length", r, sql, args),
+        flow => {
+            sql.push_str(
+                "(intruder_results.flow_id IS NOT NULL AND intruder_results.flow_id IN (SELECT id FROM flows WHERE ",
+            );
+            term(flow, now, sql, args);
+            sql.push_str("))");
+        }
     }
 }
 
@@ -879,6 +936,8 @@ fn term(t: &Term, now: i64, sql: &mut String, args: &mut Vec<Param>) {
             sql.push_str("started_ms <= ?");
             args.push(Param::Int(when_ms(*w, now)));
         }
+        // Intruder-only terms: the parser makes them only for an Intruder query, so here nothing matches.
+        Term::Payload(_) | Term::Length(_) => sql.push('0'),
         Term::Has(h) => sql.push_str(match h {
             Has::Note => "(note IS NOT NULL AND note != '')",
             Has::Error => "error IS NOT NULL",

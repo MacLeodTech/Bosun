@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api } from '../lib/api';
+  import { api, qs } from '../lib/api';
   import { session } from '../lib/session.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import { historyView } from '../lib/historyView.svelte';
@@ -46,6 +46,9 @@
   let sortKey = $state<SortKey>('index');
   let asc = $state(true);
   let filter = $state('');
+  /** A history query (docs/query-language.md) the server runs on each result's flow: the line being typed, and the one applied. */
+  let serverQuery = $state('');
+  let appliedQuery = $state('');
   let activeRow = $state(-1);
   /** The labels of the grep rules of the shown attack, for the column heads. */
   let matchLabels = $state<string[]>([]);
@@ -94,7 +97,7 @@
       extractLabels = (cfg.greps?.extracts ?? []).map((m) => m.pattern);
       const all: Row[] = [];
       for (let off = 0; off < 1_000_000; off += 5000) {
-        const r = await api.get<S['ResultsReply']>(`/intruder/attacks/${id}/results?offset=${off}&limit=5000`);
+        const r = await api.get<S['ResultsReply']>(`/intruder/attacks/${id}/results${qs({ offset: off, limit: 5000, q: appliedQuery || undefined })}`);
         all.push(...r.rows);
         if (r.rows.length < 5000) break;
         if (current !== id) return;
@@ -239,6 +242,41 @@
     else { sortKey = k; asc = k === 'payload' || k === 'index'; }
   }
   const arrow = (k: SortKey) => (sortKey === k ? (asc ? ' ▲' : ' ▼') : '');
+
+  /** Apply the query line: the results are read again, now only the ones whose flow matches. A mistake is shown and nothing changes. */
+  async function applyQuery() {
+    const q = serverQuery.trim();
+    if (q === appliedQuery || current == null) return;
+    const before = appliedQuery;
+    appliedQuery = q;
+    error = '';
+    await show(current);
+    if (error) {
+      // Keep the results of the query that worked, and say what was wrong with the new one.
+      const msg = error;
+      appliedQuery = before;
+      await show(current);
+      error = msg;
+    }
+  }
+
+  /** The engine builds the file (every result, or the ones the applied query keeps). */
+  async function exportServer(format: 'csv' | 'ndjson') {
+    if (current == null) return;
+    try {
+      const r = await fetch(`/api/v1/intruder/attacks/${current}/export${qs({ format, q: appliedQuery || undefined })}`, { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+      if (!r.ok) {
+        const t = await r.text();
+        let m = '';
+        try { m = (JSON.parse(t) as { error?: string }).error ?? ''; } catch { /* not JSON */ }
+        throw new Error(m || r.statusText || `HTTP ${r.status}`);
+      }
+      if (r.headers.has('x-bosun-truncated')) note = 'The file was cut at 250000 rows: narrow the query.';
+      save(await r.text(), `bosun-intruder-${current}.${format}`, format === 'csv' ? 'text/csv' : 'application/x-ndjson');
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+  }
 
   function openFlow(id: number) {
     historyView.select([id], id);
@@ -467,6 +505,9 @@
       {/if}
       <span class="spacer"></span>
       <input class="grow" bind:value={filter} placeholder="Filter: words, status:404, length:>1000, time:>500, match, error" aria-label="Filter results" />
+      <input class="grow" bind:value={serverQuery} onkeydown={(e) => { if (e.key === 'Enter') void applyQuery(); }} placeholder="Query: status:5xx header:set-cookie path:/admin payload:admin length:>1000 (Enter)" aria-label="Server query" data-testid="intruder-query" />
+      <button disabled={current == null} onclick={() => exportServer('csv')} title="The engine writes every result, or the ones the query keeps">Download CSV</button>
+      <button disabled={current == null} onclick={() => exportServer('ndjson')}>Download NDJSON</button>
       <button disabled={!shown.length} onclick={exportCsv}>Export CSV</button>
       <button disabled={!shown.length} onclick={exportJson}>Export JSON</button>
     </div>

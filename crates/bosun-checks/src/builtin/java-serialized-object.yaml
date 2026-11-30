@@ -1,0 +1,26 @@
+version: 1
+id: java-serialized-object
+info:
+  name: Serialized Java object in a message
+  severity: medium
+  confidence: tentative
+  description: A request or response carries a serialized Java object (the stream magic `AC ED 00 05`, seen in base64 as `rO0AB`). A server that deserializes data it receives this way can be made to run code.
+  remediation: Do not accept serialized objects from clients. Use a data format such as JSON, or an allow-list deserialization filter.
+  cwe: [502]
+  owasp: ["A08:2021 Software and Data Integrity Failures"]
+  tags: [deserialization]
+source:
+  origin: zap
+  id: "Java Serialization Object"
+  license: Apache-2.0
+  notice: Ported in spirit from the ZAP passive rule set, Copyright the ZAP Dev Team, Apache License 2.0.
+passive:
+  matchers:
+    - type: regex
+      part: body
+      regex:
+        - 'rO0AB[A-Za-z0-9+/]{20,}'
+    - type: regex
+      part: request
+      regex:
+        - 'rO0AB[A-Za-z0-9+/]{20,}'

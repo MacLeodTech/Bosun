@@ -16,6 +16,7 @@
 //! The checks here are Rust checks ([`CHECKS`]). Active checks written in the check language arrive with the next
 //! package.
 
+mod bodies;
 mod checks;
 mod extra;
 mod points;
@@ -31,6 +32,7 @@ use bosun_scope::ScopeError;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
+pub use bodies::Layer;
 pub use points::{Point, Req};
 
 /// The checks this engine has: `(id, what it looks for)`.

@@ -534,6 +534,7 @@ pub fn router(st: AppState) -> Router {
             get(intruder::get).delete(intruder::delete),
         )
         .route("/intruder/attacks/{id}/results", get(intruder::results))
+        .route("/intruder/attacks/{id}/export", get(intruder::export))
         .route("/intruder/attacks/{id}/stop", post(intruder::stop))
         .route("/client-certs", get(clientcerts::list).post(clientcerts::add))
         .route("/client-certs/{id}", axum::routing::delete(clientcerts::delete))

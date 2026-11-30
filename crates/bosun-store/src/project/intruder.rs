@@ -206,31 +206,78 @@ impl Project {
         offset: u64,
         limit: u64,
     ) -> Result<Vec<StoredRow>, StoreError> {
-        let conn = self.db.read()?;
-        let mut stmt = conn.prepare_cached(
+        self.intruder_rows_matching(attack_id, offset, limit, None)
+    }
+
+    /// Like [`Project::intruder_rows`], keeping only the results whose recorded flow matches a history query
+    /// (WP-75). A result with no flow (an error before anything was sent, a skipped request) never matches.
+    pub fn intruder_rows_matching(
+        &self,
+        attack_id: i64,
+        offset: u64,
+        limit: u64,
+        query: Option<&crate::query::Expr>,
+    ) -> Result<Vec<StoredRow>, StoreError> {
+        use rusqlite::types::Value as V;
+        let mut sql = String::from(
             "SELECT idx, position, payloads, status, length, time_ms, flow_id, error, matches, extracts, attempts
-             FROM intruder_results WHERE attack_id = ?1 ORDER BY idx LIMIT ?2 OFFSET ?3",
-        )?;
-        let rows = stmt.query_map(params![attack_id, limit as i64, offset as i64], |r| {
-            let text = |i: usize| r.get::<_, String>(i);
-            let bad = |e: serde_json::Error| {
-                rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-            };
-            Ok(StoredRow {
-                index: r.get::<_, i64>(0)? as u64,
-                position: r.get(1)?,
-                payloads: serde_json::from_str(&text(2)?).map_err(bad)?,
-                status: r.get(3)?,
-                length: r.get::<_, i64>(4)? as u64,
-                time_ms: r.get::<_, i64>(5)? as u64,
-                flow_id: r.get(6)?,
-                error: r.get(7)?,
-                matches: serde_json::from_str(&text(8)?).map_err(bad)?,
-                extracts: serde_json::from_str(&text(9)?).map_err(bad)?,
-                attempts: r.get(10)?,
+             FROM intruder_results WHERE attack_id = ?",
+        );
+        let mut args = vec![V::Integer(attack_id)];
+        if let Some(q) = query {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+            let (cond, params) = crate::query::compile_intruder(q, now);
+            sql.push_str(" AND (");
+            sql.push_str(&cond);
+            sql.push(')');
+            args.extend(params.into_iter().map(|p| match p {
+                crate::query::Param::Text(t) => V::Text(t),
+                crate::query::Param::Int(i) => V::Integer(i),
+            }));
+        }
+        sql.push_str(" ORDER BY idx LIMIT ? OFFSET ?");
+        args.push(V::Integer(limit.min(i64::MAX as u64) as i64));
+        args.push(V::Integer(offset.min(i64::MAX as u64) as i64));
+        let mut conn = self.db.read()?;
+        // As for the history list: a query may not hold the connection for long.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        conn.progress_handler(20_000, Some(move || std::time::Instant::now() > deadline))?;
+        let rows = conn.prepare(&sql).and_then(|mut stmt| {
+            stmt.query_map(rusqlite::params_from_iter(args), |r| {
+                let text = |i: usize| r.get::<_, String>(i);
+                let bad = |e: serde_json::Error| {
+                    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+                };
+                Ok(StoredRow {
+                    index: r.get::<_, i64>(0)? as u64,
+                    position: r.get(1)?,
+                    payloads: serde_json::from_str(&text(2)?).map_err(bad)?,
+                    status: r.get(3)?,
+                    length: r.get::<_, i64>(4)? as u64,
+                    time_ms: r.get::<_, i64>(5)? as u64,
+                    flow_id: r.get(6)?,
+                    error: r.get(7)?,
+                    matches: serde_json::from_str(&text(8)?).map_err(bad)?,
+                    extracts: serde_json::from_str(&text(9)?).map_err(bad)?,
+                    attempts: r.get(10)?,
+                })
             })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+            .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+        });
+        let _ = conn.progress_handler(20_000, None::<fn() -> bool>);
+        match rows {
+            Ok(r) => Ok(r),
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == rusqlite::ErrorCode::OperationInterrupted =>
+            {
+                Err(StoreError::Conflict(
+                    "the query took longer than 5 seconds; narrow it down".into(),
+                ))
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Delete an attack and its results. False if there is no such attack.
@@ -289,6 +336,32 @@ mod tests {
         p.intruder_add_rows(id, &[row(1), row(0)]).unwrap();
         assert_eq!(p.intruder_rows(id, 0, 10).unwrap(), [row(0), row(1)]);
         assert_eq!(p.intruder_rows(id, 1, 10).unwrap(), [row(1)]);
+        // A query is run on the recorded flows; these rows point at flows that do not exist, so none match.
+        let q = crate::query::parse("status:2xx").expr.unwrap();
+        assert!(p.intruder_rows_matching(id, 0, 10, Some(&q)).unwrap().is_empty());
+        assert_eq!(p.intruder_rows_matching(id, 0, 10, None).unwrap().len(), 2);
+        // `payload:` and `length:` read the result itself, so they match without a flow; a flow term still needs one.
+        let by = |q: &str| {
+            let e = crate::query::parse_intruder(q).expr.unwrap();
+            p.intruder_rows_matching(id, 0, 10, Some(&e))
+                .unwrap()
+                .iter()
+                .map(|r| r.index)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(by("payload:P1"), [1]);
+        assert_eq!(by("payload:p"), [0, 1]);
+        assert_eq!(by("length:>=10 payload:p0"), [0]);
+        assert_eq!(by("length:<10"), Vec::<u64>::new());
+        assert_eq!(by("not payload:p1"), [0]);
+        assert!(by("payload:p1 status:2xx").is_empty());
+        // History queries do not know the keys: they are free text there.
+        assert_eq!(
+            crate::query::parse("payload:p1").expr,
+            Some(crate::query::Expr::Term(crate::query::Term::Text(
+                "payload:p1".into()
+            )))
+        );
         p.intruder_finish(id, "completed", None, 9, 2, 0, 0).unwrap();
         let a = p.intruder_attack(id).unwrap().unwrap();
         assert_eq!(

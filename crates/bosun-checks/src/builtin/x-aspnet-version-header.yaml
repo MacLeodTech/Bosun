@@ -1,0 +1,22 @@
+version: 1
+id: x-aspnet-version-header
+info:
+  name: ASP.NET version in a response header
+  severity: low
+  confidence: certain
+  description: The response has an X-AspNet-Version or X-AspNetMvc-Version header, which names the framework version and helps an attacker choose exploits.
+  remediation: Remove the header (`<httpRuntime enableVersionHeader="false"/>`, and remove `X-AspNetMvc-Version` in the application start).
+  cwe: [200]
+  owasp: ["A05:2021 Security Misconfiguration"]
+  tags: [disclosure]
+source:
+  origin: zap
+  id: "X-AspNet-Version Response Header"
+  license: Apache-2.0
+  notice: Ported in spirit from the ZAP passive rule set, Copyright the ZAP Dev Team, Apache License 2.0.
+passive:
+  matchers:
+    - type: regex
+      part: header
+      regex:
+        - '(?im)^x-aspnet(?:mvc)?-version:[ \t]*[^\r\n]+'

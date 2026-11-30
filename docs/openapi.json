@@ -4458,12 +4458,103 @@
         }
       }
     },
+    "/intruder/attacks/{id}/export": {
+      "get": {
+        "tags": [
+          "intruder"
+        ],
+        "description": "Download an attack's results as a file: `format` csv (default; payloads joined by |, formula-looking cells defused), json or ndjson, in request order. `q` is a history query that keeps only the results whose flow matches (as for the results listing). At most 250000 rows; when more matched, the header `x-bosun-truncated: true` is set. Needs the viewer role or above.",
+        "operationId": "intruder_export",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Attack id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "csv, json or ndjson.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "History query over each result's flow.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad format or query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such attack",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/intruder/attacks/{id}/results": {
       "get": {
         "tags": [
           "intruder"
         ],
-        "description": "An attack's results in request order, up to 5000 per page (?offset and ?limit).",
+        "description": "An attack's results in request order, up to 5000 per page (?offset and ?limit). `q` is a history query (see docs/query-language.md) run on the flow recorded for each result, so `status:5xx`, `header:set-cookie`, `path:/admin` or a word from the response body all work; a result with no flow (an error, a skipped request) matches no query. A mistake in the query is a 400.",
         "operationId": "intruder_results",
         "parameters": [
           {
@@ -4492,6 +4583,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "History query over each result's flow.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],

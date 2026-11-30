@@ -526,36 +526,6 @@ fn csv_field(s: &str) -> String {
     }
 }
 
-/// Rows as CSV: index, payloads (joined by `|`), status, length, time, flow, error, matches, extracts.
-pub fn rows_csv(rows: &[Value]) -> String {
-    let mut out = String::from("index,payloads,status,length,time_ms,flow_id,error,matches,extracts\n");
-    for r in rows {
-        let payloads: Vec<&str> = r["payloads"]
-            .as_array()
-            .map_or(vec![], |a| a.iter().filter_map(Value::as_str).collect());
-        let matches: Vec<String> = r["matches"]
-            .as_array()
-            .map_or(vec![], |a| a.iter().map(|m| m.to_string()).collect());
-        let extracts: Vec<&str> = r["extracts"]
-            .as_array()
-            .map_or(vec![], |a| a.iter().map(|e| e.as_str().unwrap_or("")).collect());
-        let cols = [
-            r["index"].to_string(),
-            payloads.join("|"),
-            r["status"].as_u64().map_or(String::new(), |v| v.to_string()),
-            r["length"].to_string(),
-            r["time_ms"].to_string(),
-            r["flow_id"].as_i64().map_or(String::new(), |v| v.to_string()),
-            r["error"].as_str().unwrap_or("").to_string(),
-            matches.join("|"),
-            extracts.join("|"),
-        ];
-        out.push_str(&cols.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(","));
-        out.push('\n');
-    }
-    out
-}
-
 /// Run an Intruder attack from a plan file, wait for it, and write the results (CSV or JSON) to `out` or stdout.
 /// Exit code 0 when it completed, 4 when it failed or was stopped.
 pub async fn intruder_run(
@@ -565,6 +535,7 @@ pub async fn intruder_run(
     exact: bool,
     format: &str,
     out: Option<&std::path::Path>,
+    query: Option<&str>,
 ) -> Result<ExitCode> {
     let body = load_plan(plan, exact)?;
     let (url, token) = resolve(server, profile)?;
@@ -581,31 +552,47 @@ pub async fn intruder_run(
         }
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     };
-    let mut rows: Vec<Value> = Vec::new();
-    loop {
-        let page = c.intruder_results(id, rows.len() as u64, 1000).await?;
-        let got = page["rows"].as_array().cloned().unwrap_or_default();
-        if got.is_empty() {
-            break;
-        }
-        rows.extend(got);
-    }
-    let text = if format == "json" {
-        serde_json::to_string_pretty(&rows)? + "\n"
-    } else {
-        rows_csv(&rows)
-    };
+    // The engine builds the file, so the command and the panel's download are the same code.
+    let (bytes, truncated) = c.intruder_export(id, format, query).await?;
     match out {
-        Some(p) => std::fs::write(p, text).with_context(|| format!("could not write {}", p.display()))?,
-        None => std::io::stdout().lock().write_all(text.as_bytes())?,
+        Some(p) => std::fs::write(p, &bytes).with_context(|| format!("could not write {}", p.display()))?,
+        None => std::io::stdout().lock().write_all(&bytes)?,
     }
     let state = last["state"].as_str().unwrap_or("?");
-    eprintln!("attack {id} {state}: {} results", rows.len());
+    eprintln!("attack {id} {state}");
+    if truncated {
+        eprintln!("the file was cut at the engine's row cap: narrow the query");
+        return Ok(ExitCode::from(4));
+    }
     Ok(if state == "completed" {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(4)
     })
+}
+
+/// Write the stored results of an attack, built by the engine (`GET /intruder/attacks/{id}/export`).
+/// Exit code 0 on success, 4 when the engine cut the file at its row cap.
+pub async fn intruder_export(
+    server: Option<&str>,
+    profile: Option<&str>,
+    id: i64,
+    format: &str,
+    query: Option<&str>,
+    out: Option<&std::path::Path>,
+) -> Result<ExitCode> {
+    let (url, token) = resolve(server, profile)?;
+    let c = client(&url, token)?;
+    let (bytes, truncated) = c.intruder_export(id, format, query).await?;
+    match out {
+        Some(p) => std::fs::write(p, &bytes).with_context(|| format!("could not write {}", p.display()))?,
+        None => std::io::stdout().lock().write_all(&bytes)?,
+    }
+    if truncated {
+        eprintln!("the file was cut at the engine's row cap: narrow the query");
+        return Ok(ExitCode::from(4));
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Run a crawl, wait for it, and write the pages found (CSV or JSON) to `out` or stdout.
@@ -796,7 +783,7 @@ mod tests {
     }
 
     #[test]
-    fn plan_files_and_csv() {
+    fn plan_files() {
         let dir = std::env::temp_dir().join(format!("bosun-plan-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("req.txt"), "GET /x HTTP/1.1\nHost: x\n\n").unwrap();
@@ -807,12 +794,6 @@ mod tests {
         std::fs::write(dir.join("bad.json"), "{}").unwrap();
         assert!(load_plan(&dir.join("bad.json"), false).is_err());
         let _ = std::fs::remove_dir_all(&dir);
-        let rows = vec![
-            json!({"index":0,"payloads":["=a,b","x"],"status":200,"length":5,"time_ms":3,
-            "flow_id":null,"matches":[true],"extracts":[null]}),
-        ];
-        let csv = rows_csv(&rows);
-        assert_eq!(csv.lines().nth(1).unwrap(), "0,\"'=a,b|x\",200,5,3,,,true,");
     }
 
     #[derive(Default)]

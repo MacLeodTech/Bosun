@@ -1,0 +1,22 @@
+version: 1
+id: loosely-scoped-cookie
+info:
+  name: Cookie set for a whole domain
+  severity: info
+  confidence: tentative
+  description: A cookie is set with a Domain attribute, so the browser also sends it to every subdomain. A weaker or compromised sibling site can then read or overwrite it.
+  remediation: Leave out the Domain attribute so the cookie is limited to the exact host, unless subdomains need it.
+  cwe: [565]
+  owasp: ["A05:2021 Security Misconfiguration"]
+  tags: [cookies]
+source:
+  origin: zap
+  id: "Loosely Scoped Cookie"
+  license: Apache-2.0
+  notice: Ported in spirit from the ZAP passive rule set, Copyright the ZAP Dev Team, Apache License 2.0.
+passive:
+  matchers:
+    - type: regex
+      part: header
+      regex:
+        - '(?im)^set-cookie:[^\r\n]*;[ \t]*domain=[^;\r\n]+'

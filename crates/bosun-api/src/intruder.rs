@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -160,7 +160,19 @@ pub struct Page {
     #[serde(default)]
     offset: u64,
     limit: Option<u64>,
+    /// A history query (WP-75), run on the flow recorded for each result.
+    q: Option<String>,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct ExportQuery {
+    /// `csv` (the default), `json` or `ndjson`.
+    format: Option<String>,
+    q: Option<String>,
+}
+
+/// Rows in one export; more are cut off and the response says so.
+const MAX_EXPORT: usize = 250_000;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct StopReply {
@@ -648,6 +660,37 @@ pub async fn get(State(st): State<AppState>, caller: Caller, Path(id): Path<i64>
     .into_response())
 }
 
+/// Parse the optional `q` of a results request: a history query that must be free of mistakes.
+fn parse_q(q: Option<&str>) -> Result<Option<bosun_store::query::Expr>, Response> {
+    match q.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(text) => {
+            let parsed = bosun_store::query::parse_intruder(text);
+            if let Some(e) = parsed.errors.first() {
+                return Err(reject(StatusCode::BAD_REQUEST, &format!("query: {}", e.message)));
+            }
+            Ok(parsed.expr)
+        }
+    }
+}
+
+async fn rows_matching(
+    st: &AppState,
+    id: i64,
+    offset: u64,
+    limit: u64,
+    query: Option<bosun_store::query::Expr>,
+) -> Result<Vec<StoredRow>, Response> {
+    let p = st.project();
+    blocking(move || p.intruder_rows_matching(id, offset, limit, query.as_ref()))
+        .await?
+        .map_err(|e| match e {
+            // Only the time limit is a Conflict here: say so rather than "internal error".
+            bosun_store::StoreError::Conflict(m) => reject(StatusCode::BAD_REQUEST, &m),
+            e => internal(e),
+        })
+}
+
 pub async fn results(
     State(st): State<AppState>,
     caller: Caller,
@@ -655,16 +698,128 @@ pub async fn results(
     Query(q): Query<Page>,
 ) -> R {
     caller.require(Role::Viewer)?;
+    let query = parse_q(q.q.as_deref())?;
     find(&st, id).await?;
     let limit = q.limit.unwrap_or(1000).clamp(1, MAX_PAGE);
-    let p = st.project();
-    let rows = blocking(move || p.intruder_rows(id, q.offset, limit))
-        .await?
-        .map_err(internal)?;
+    let rows = rows_matching(&st, id, q.offset, limit, query).await?;
     Ok(Json(ResultsReply {
         rows: rows.into_iter().map(row_out).collect(),
     })
     .into_response())
+}
+
+/// A CSV field: quoted when needed, and a leading `=`, `+`, `-`, `@`, tab or CR is defused so a spreadsheet does
+/// not run a payload as a formula.
+fn csv_field(s: &str) -> String {
+    let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{s}")
+    } else {
+        s.to_string()
+    };
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s
+    }
+}
+
+/// Results as CSV: index, position, payloads (joined by `|`), status, length, time, attempts, flow, error,
+/// matches, extracts.
+pub fn rows_csv(rows: &[Row]) -> String {
+    let mut out = String::from(
+        "index,position,payloads,status,length,time_ms,attempts,flow_id,error,matches,extracts\n",
+    );
+    for r in rows {
+        let cols = [
+            r.index.to_string(),
+            r.position.map_or(String::new(), |p| p.to_string()),
+            r.payloads.join("|"),
+            r.status.map_or(String::new(), |v| v.to_string()),
+            r.length.to_string(),
+            r.time_ms.to_string(),
+            r.attempts.to_string(),
+            r.flow_id.map_or(String::new(), |v| v.to_string()),
+            r.error.clone().unwrap_or_default(),
+            r.matches
+                .iter()
+                .map(|m| m.to_string())
+                .collect::<Vec<_>>()
+                .join("|"),
+            r.extracts
+                .iter()
+                .map(|e| e.clone().unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join("|"),
+        ];
+        out.push_str(&cols.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(","));
+        out.push('\n');
+    }
+    out
+}
+
+/// Every result of an attack (the ones matching `q`, if given) as one download. Capped at [`MAX_EXPORT`] rows;
+/// when more matched, `x-bosun-truncated: true` says so.
+pub async fn export(
+    State(st): State<AppState>,
+    caller: Caller,
+    Path(id): Path<i64>,
+    Query(q): Query<ExportQuery>,
+) -> R {
+    caller.require(Role::Viewer)?;
+    let format = q.format.as_deref().unwrap_or("csv").to_ascii_lowercase();
+    let (mime, ext) = match format.as_str() {
+        "csv" => ("text/csv; charset=utf-8", "csv"),
+        "json" => ("application/json", "json"),
+        "ndjson" => ("application/x-ndjson", "ndjson"),
+        _ => {
+            return Err(reject(
+                StatusCode::BAD_REQUEST,
+                "format: expects csv, json or ndjson",
+            ));
+        }
+    };
+    let query = parse_q(q.q.as_deref())?;
+    find(&st, id).await?;
+    let mut rows: Vec<Row> = Vec::new();
+    let mut truncated = false;
+    loop {
+        let page = rows_matching(&st, id, rows.len() as u64, MAX_PAGE, query.clone()).await?;
+        let n = page.len() as u64;
+        rows.extend(page.into_iter().map(row_out));
+        if rows.len() >= MAX_EXPORT {
+            // One more row tells whether anything was left out.
+            truncated = !rows_matching(&st, id, rows.len() as u64, 1, query.clone())
+                .await?
+                .is_empty();
+            rows.truncate(MAX_EXPORT);
+            break;
+        }
+        if n < MAX_PAGE {
+            break;
+        }
+    }
+    let body = match format.as_str() {
+        "csv" => rows_csv(&rows),
+        "json" => serde_json::to_string_pretty(&rows).map_err(internal)? + "\n",
+        _ => {
+            let mut t = String::new();
+            for r in &rows {
+                t.push_str(&serde_json::to_string(r).map_err(internal)?);
+                t.push('\n');
+            }
+            t
+        }
+    };
+    let mut resp = (StatusCode::OK, body).into_response();
+    let h = resp.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"intruder-{id}.{ext}\"")) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    if truncated {
+        h.insert("x-bosun-truncated", HeaderValue::from_static("true"));
+    }
+    Ok(resp)
 }
 
 pub async fn stop(State(st): State<AppState>, caller: Caller, Path(id): Path<i64>) -> R {

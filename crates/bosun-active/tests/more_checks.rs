@@ -8,7 +8,7 @@ use bosun_active::{Control, Options, Report, Strength, Target, scan};
 use bosun_http::Engine;
 use bosun_proxy::budget::MemoryBudget;
 use bosun_scope::{Gate, RuleSpec, Scope, ScopeSpec};
-use bosun_testbed::{STRONG_SECRET, TlsKind, jwt_hs256};
+use bosun_testbed::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid};
 
 type Found = Vec<(String, String, String)>;
 
@@ -131,6 +131,68 @@ async fn xxe_is_found_by_file_read_and_by_error_and_not_in_the_twin() {
     assert!(r.findings.iter().any(|f| f.detail.contains("/etc/passwd")));
 }
 
+#[tokio::test]
+async fn wider_xxe_finds_xinclude_parameter_entities_and_a_content_type_switch_and_not_the_twin() {
+    let json = r#"{"a":"b"}"#;
+    let (got, r, _) = run(&["active-xxe"], Strength::Medium, |b| {
+        vec![
+            post(format!("{b}/xml/import-xinclude"), "application/xml", ORDER),
+            post(format!("{b}/xml/import-param"), "application/xml", ORDER),
+            post(format!("{b}/xml/import-safe"), "application/xml", ORDER),
+            post(format!("{b}/api/convert"), "application/json", json),
+            post(format!("{b}/api/convert-safe"), "application/json", json),
+        ]
+    })
+    .await;
+    assert_eq!(
+        got,
+        want(&[
+            ("active-xxe", "/api/convert", "xxe:content-type-switch"),
+            ("active-xxe", "/xml/import-param", "xxe:parameter-entity-error"),
+            ("active-xxe", "/xml/import-xinclude", "xxe:xinclude"),
+        ])
+    );
+    assert!(r.findings.iter().any(|f| f.detail.contains("XInclude")));
+    // Low strength tries neither the parameter entity nor the Windows file.
+    let (got, ..) = run(&["active-xxe"], Strength::Low, |b| {
+        vec![post(format!("{b}/xml/import-param"), "application/xml", ORDER)]
+    })
+    .await;
+    assert!(got.is_empty(), "{got:?}");
+}
+
+#[tokio::test]
+async fn jwt_kid_path_is_found_and_not_in_the_twin() {
+    let claims = r#"{"sub":"alice"}"#;
+    let tok = jwt_hs256_kid(STRONG_SECRET, "k1", claims);
+    let (got, ..) = run(&["active-jwt"], Strength::Medium, |b| {
+        vec![
+            bearer(format!("{b}/api/jwt-kid"), &tok),
+            bearer(format!("{b}/api/jwt-kid-safe"), &tok),
+        ]
+    })
+    .await;
+    assert_eq!(got, want(&[("active-jwt", "/api/jwt-kid", "jwt:kid-injection")]));
+}
+
+#[tokio::test]
+async fn prototype_pollution_is_opt_in() {
+    assert!(bosun_active::is_opt_in("active-prototype-pollution"));
+    assert!(!bosun_active::is_destructive("active-prototype-pollution"));
+    let make = |b: &str| {
+        vec![post(
+            format!("{b}/api/settings"),
+            "application/json",
+            r#"{"theme":"light"}"#,
+        )]
+    };
+    // Nothing named: it does not run, and nothing was written to the target.
+    let (got, ..) = run(&[], Strength::Medium, make).await;
+    assert!(got.is_empty(), "{got:?}");
+    let (got, ..) = run(&["active-prototype-pollution"], Strength::Medium, make).await;
+    assert_eq!(got.len(), 1, "{got:?}");
+}
+
 fn upload_body(name: &str) -> String {
     format!(
         "--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\
@@ -235,6 +297,10 @@ async fn graphql_issues_are_found_and_not_in_the_twin() {
         want(&[
             ("active-graphql", "/graphql", "graphql:aliases"),
             ("active-graphql", "/graphql", "graphql:batching"),
+            ("active-graphql", "/graphql", "graphql:debug-errors"),
+            ("active-graphql", "/graphql", "graphql:directives"),
+            ("active-graphql", "/graphql", "graphql:form-post"),
+            ("active-graphql", "/graphql", "graphql:get"),
             ("active-graphql", "/graphql", "graphql:introspection"),
             ("active-graphql", "/graphql", "graphql:suggestions"),
         ])
@@ -366,9 +432,12 @@ async fn a_default_scan_finds_exactly_the_planted_issues_of_the_new_checks() {
             ("active-jwt", "/api/jwt", "jwt:weak-secret"),
             ("active-jwt", "/api/jwt-unsigned", "jwt:signature-not-verified"),
             ("active-deserialization", "/session/restore", "query:data"),
-            ("active-prototype-pollution", "/api/settings", "json:__proto__"),
             ("active-graphql", "/graphql", "graphql:aliases"),
             ("active-graphql", "/graphql", "graphql:batching"),
+            ("active-graphql", "/graphql", "graphql:debug-errors"),
+            ("active-graphql", "/graphql", "graphql:directives"),
+            ("active-graphql", "/graphql", "graphql:form-post"),
+            ("active-graphql", "/graphql", "graphql:get"),
             ("active-graphql", "/graphql", "graphql:introspection"),
             ("active-graphql", "/graphql", "graphql:suggestions"),
             ("active-session", "/session/start", "cookie:sid"),

@@ -574,12 +574,15 @@ This document says what is protected, from whom, and how. Code comments refer ba
   the scanner's choosing, and the hosts it plants end in `.invalid`. Redirects are read, never followed. A line break
   is sent only in query, form and path values, never in a cookie or request header. The check that saves data in
   the target (stored XSS and file upload, flagged `destructive` in `/scan/checks`) is off unless a scan names it in
-  `checks`; the upload sends one text file named with a script extension and nothing else. The other core checks
+  `checks`, and so is prototype pollution (not destructive, but its inert property cannot be removed without restarting
+  the target and a bad recursive merge can disturb other requests: opt-in, decided in WP-55); the upload sends one text file named with a script extension and nothing else. The other core checks
   (XXE, JWT, deserialization, prototype pollution, GraphQL, session cookies, TLS) stay in-band: XXE asks for a
-  system file or a missing one, never an outside host; JWT forging and weak-secret guessing use only tokens the
-  request already carries (the guess runs offline, a forged token is sent only to the URL it came from);
-  deserialization probes are cut-off objects that cannot run code; GraphQL probes read `__typename`, the schema and
-  25 aliases of `__typename`; prototype pollution sets one inert property with a random name, which stays in the
+  system file or a missing one, never an outside host (the probes are an external entity, an XInclude, a parameter
+  entity, and a JSON or form body sent again as XML); JWT forging and weak-secret guessing use only tokens the
+  request already carries (the guess runs offline, a forged token is sent only to the URL it came from; a `kid` probe signs with an empty key and
+  names `/dev/null`, a file that only holds nothing);
+  deserialization probes are cut-off objects that cannot run code; GraphQL probes read `__typename`, the schema, 25 aliases and 25 directives of `__typename`, one query over GET, one as a
+  form post and one with a syntax error (never a mutation); prototype pollution (opt-in) sets one inert property with a random name, which stays in the
   target until it restarts. The TLS check sends bare ClientHello messages (no key exchange) and one ordinary
   handshake that accepts any certificate to read it; both go through `Gate::check` as source `scanner` and count
   against the request cap. Findings of these checks carry a point of their own (`jwt:alg-none`, `tls:rc4`) so that
@@ -588,7 +591,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   target (`active_targets`). The readers for XML values, multipart parts, GraphQL variables and Base64 or JSON layers
   inside a value (WP-54) are hand-written with fixed bounds (1 MiB per XML or multipart body, 64 values or parts, 64 KiB
   per nested value, no entity or DOCTYPE expansion, nothing fetched) and share a second fuzz target
-  (`active_bodies`); a payload put into XML is escaped, so it cannot change the document's structure. The testbed (`bosun-testbed`) is intentionally vulnerable: it listens on loopback
+  (`active_bodies`, which also runs the XXE probe builders and the JWT finder); a payload put into XML is escaped, so it cannot change the document's structure. The testbed (`bosun-testbed`) is intentionally vulnerable: it listens on loopback
   only by default, holds no data and is a test dependency, never part of the shipped binary.
 - *Target content served by the API.* The body endpoints return raw stored bytes as `application/octet-stream`
   with `Content-Disposition: attachment` and `nosniff`, so a browser never interprets them in the UI's origin;

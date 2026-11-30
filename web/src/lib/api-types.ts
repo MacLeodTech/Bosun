@@ -3714,7 +3714,7 @@ export interface components {
             scans: components["schemas"]["ScanInfo"][];
         };
         ScanStartBody: {
-            /** @description Check ids (see scan_checks); empty runs every check that is not destructive, and a destructive one (it saves data in the target) runs only when named. */
+            /** @description Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target) and the opt-in prototype pollution run only when named. */
             checks?: string[];
             /**
              * Format: int32

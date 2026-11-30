@@ -22,7 +22,10 @@
 //! `POST /upload` (any file type; `/upload-safe`), `GET /api/jwt` (accepts `alg: none`, signed with a weak secret),
 //! `/api/jwt-unsigned` (never checks the signature; `/api/jwt-safe`), `GET /session/restore?data=` (deserialization
 //! errors; `/session/restore-safe`), `POST /api/settings` (prototype pollution; `/api/settings-safe`),
-//! `POST /graphql` (introspection, suggestions, batching, aliases; `/graphql-safe`), `GET /session/start` (cookie
+//! `POST /xml/import-param` (parameter entities only, error shown), `/xml/import-xinclude` (no DOCTYPE, XInclude
+//! included), `POST /api/convert` (JSON, but XML with entities when the `Content-Type` says so; `/api/convert-safe`),
+//! `GET /api/jwt-kid` (the `kid` is read as a path; `/api/jwt-kid-safe`),
+//! `POST /graphql` (introspection, suggestions, batching, aliases, directives, GET and form requests, stack traces in errors; `/graphql-safe`), `GET /session/start` (cookie
 //! without flags, adopts a client's session id; `/session/start-safe`), and [`start_tls`] servers (expired,
 //! self-signed, legacy protocols and ciphers; `Good` is the twin).
 //! - Other body formats (WP-54), each reflecting a decoded value unescaped, with a `-safe` twin that escapes:
@@ -41,7 +44,7 @@ mod bodies;
 mod extra;
 mod found;
 
-pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, start_tls};
+pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

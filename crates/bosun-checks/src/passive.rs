@@ -35,6 +35,9 @@ static BUILTIN: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
         include_str!("builtin/server-page-source-disclosure.yaml"),
         include_str!("builtin/git-metadata-disclosure.yaml"),
         include_str!("builtin/loosely-scoped-cookie.yaml"),
+        include_str!("builtin/password-autocomplete.yaml"),
+        include_str!("builtin/sri-missing.yaml"),
+        include_str!("builtin/big-redirect.yaml"),
     ]
     .iter()
     .filter_map(|t| parse(t).ok())
@@ -1027,6 +1030,25 @@ mod tests {
                 flow(200, "", "/p", "Set-Cookie: sid=1; Path=/; Secure\r\n", "x"),
             ),
             (
+                "password-autocomplete",
+                html(r#"<form><input type="password" name="p"></form>"#),
+                html(
+                    r#"<form><input name="p" type="password" autocomplete="new-password"><input type="text"></form>"#,
+                ),
+            ),
+            (
+                "sri-missing",
+                html(r#"<script src="https://cdn.test/a.js"></script>"#),
+                html(
+                    r#"<script src="/a.js"></script><script src="https://cdn.test/a.js" integrity="sha384-x" crossorigin="anonymous"></script><link rel="icon" href="//cdn.test/i.png">"#,
+                ),
+            ),
+            (
+                "big-redirect",
+                flow(302, "", "/go", "Location: /home\r\n", &"x".repeat(1500)),
+                flow(302, "", "/go", "Location: /home\r\n", "Moved"),
+            ),
+            (
                 "mixed-content-active",
                 html(r#"<script src="http://cdn.test/a.js"></script>"#),
                 html(r#"<script src="https://cdn.test/a.js"></script>"#),
@@ -1129,7 +1151,7 @@ mod tests {
 
     #[test]
     fn every_builtin_check_parses_and_is_passive() {
-        assert_eq!(builtin().len(), 17);
+        assert_eq!(builtin().len(), 20);
         assert!(builtin().iter().all(Compiled::is_passive));
     }
 

@@ -17,12 +17,20 @@
 //! passive:                   # a check on recorded flows ...
 //!   matchers-condition: or   # and | or (default or)
 //!   matchers:
-//!     - type: regex          # word | regex | status
+//!     - type: regex          # word | regex | status | size
 //!       part: body           # body | header | all | request (default body)
 //!       regex: ['Traceback \(most recent call last\)']
 //!       condition: or        # for several words or regexes (default or)
 //!       negative: false      # the matcher holds when nothing matched
 //!       case-insensitive: false
+//!       # Look-around on a regex matcher (the `regex` crate has none, so it is done around each match):
+//!       followed-by: ['[^>]*\ssrc=']      # each must match straight after the match
+//!       not-followed-by: ['[^>]*integrity'] # none may match straight after it
+//!       preceded-by: []                     # each must match straight before it (ends at the match start)
+//!       not-preceded-by: []
+//!     - type: size           # a length test: `min` and/or `max` bytes of the part (stored size, even if compressed)
+//!       part: body
+//!       min: 1000
 //!   extractors:
 //!     - type: regex          # regex | kval
 //!       regex: ['File "([^"]+)"']
@@ -65,6 +73,10 @@ const REGEX_SIZE: usize = 1 << 20;
 /// How much of a body is matched.
 const BODY_LIMIT: usize = 1 << 20;
 const MAX_EXTRACTED: usize = 8;
+/// How far a look-around test reads on either side of a match.
+const AROUND_WINDOW: usize = 2048;
+/// How many matches of one regex are tried against its look-around tests.
+const MAX_CANDIDATES: usize = 4096;
 
 /// The variables a request template may use.
 pub const VARIABLES: &[&str] = &[
@@ -199,6 +211,7 @@ pub enum MatcherKind {
     Word,
     Regex,
     Status,
+    Size,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -214,6 +227,18 @@ pub struct Matcher {
     pub regex: Vec<String>,
     #[serde(default)]
     pub status: Vec<u16>,
+    #[serde(default)]
+    pub min: Option<u64>,
+    #[serde(default)]
+    pub max: Option<u64>,
+    #[serde(default, rename = "followed-by")]
+    pub followed_by: Vec<String>,
+    #[serde(default, rename = "not-followed-by")]
+    pub not_followed_by: Vec<String>,
+    #[serde(default, rename = "preceded-by")]
+    pub preceded_by: Vec<String>,
+    #[serde(default, rename = "not-preceded-by")]
+    pub not_preceded_by: Vec<String>,
     #[serde(default)]
     pub condition: Cond,
     #[serde(default)]
@@ -318,8 +343,38 @@ pub struct Message<'a> {
 
 enum Test {
     Words { words: Vec<Vec<u8>>, nocase: bool },
-    Regex(Vec<Regex>),
+    Regex(Vec<Regex>, Around),
     Status(Vec<u16>),
+    Size { min: Option<u64>, max: Option<u64> },
+}
+
+/// Look-around for a regex matcher: tests on the bytes just after or before a match, within `AROUND_WINDOW`.
+#[derive(Default)]
+struct Around {
+    followed: Vec<Regex>,
+    not_followed: Vec<Regex>,
+    preceded: Vec<Regex>,
+    not_preceded: Vec<Regex>,
+}
+
+impl Around {
+    fn is_empty(&self) -> bool {
+        self.followed.is_empty()
+            && self.not_followed.is_empty()
+            && self.preceded.is_empty()
+            && self.not_preceded.is_empty()
+    }
+
+    /// Whether the match at `s..e` of `hay` passes. A look-ahead pattern must match at the very start of the
+    /// text after the match, a look-behind one must end at the very start of the match.
+    fn allows(&self, hay: &[u8], s: usize, e: usize) -> bool {
+        let after = &hay[e..hay.len().min(e + AROUND_WINDOW)];
+        let before = &hay[s.saturating_sub(AROUND_WINDOW)..s];
+        self.followed.iter().all(|r| r.is_match(after))
+            && !self.not_followed.iter().any(|r| r.is_match(after))
+            && self.preceded.iter().all(|r| r.is_match(before))
+            && !self.not_preceded.iter().any(|r| r.is_match(before))
+    }
 }
 
 struct CMatcher {
@@ -567,6 +622,12 @@ fn regex(p: &str, nocase: bool) -> Result<Regex, CheckError> {
         })
 }
 
+#[derive(Clone, Copy)]
+enum Anchor {
+    Start,
+    End,
+}
+
 fn build_set(cond: Cond, ms: &[Matcher], es: &[Extractor], active: bool) -> Result<Set, CheckError> {
     if ms.is_empty() || ms.len() > MAX_MATCHERS {
         return err(format!("a check needs 1 to {MAX_MATCHERS} matchers"));
@@ -579,12 +640,25 @@ fn build_set(cond: Cond, ms: &[Matcher], es: &[Extractor], active: bool) -> Resu
         if is_oast(m.part) && !active {
             return err("interactsh parts are only valid in `requests`");
         }
+        let looks = [
+            &m.followed_by,
+            &m.not_followed_by,
+            &m.preceded_by,
+            &m.not_preceded_by,
+        ];
+        if m.kind != MatcherKind::Regex && looks.iter().any(|v| !v.is_empty()) {
+            return err(
+                "followed-by, not-followed-by, preceded-by and not-preceded-by are only for regex matchers",
+            );
+        }
         let test = match m.kind {
             MatcherKind::Word => {
                 if m.words.is_empty()
                     || m.words.len() > MAX_PATTERNS
                     || !m.regex.is_empty()
                     || !m.status.is_empty()
+                    || m.min.is_some()
+                    || m.max.is_some()
                 {
                     return err(format!(
                         "a word matcher needs 1 to {MAX_PATTERNS} words and nothing else"
@@ -615,16 +689,39 @@ fn build_set(cond: Cond, ms: &[Matcher], es: &[Extractor], active: bool) -> Resu
                     || m.regex.len() > MAX_PATTERNS
                     || !m.words.is_empty()
                     || !m.status.is_empty()
+                    || m.min.is_some()
+                    || m.max.is_some()
                 {
                     return err(format!(
                         "a regex matcher needs 1 to {MAX_PATTERNS} regexes and nothing else"
                     ));
                 }
+                let many = |v: &[String], anchor: Anchor| -> Result<Vec<Regex>, CheckError> {
+                    if v.len() > MAX_PATTERNS {
+                        return err(format!("at most {MAX_PATTERNS} look-around patterns"));
+                    }
+                    v.iter()
+                        .map(|r| {
+                            // `\A(?:..)` for what follows a match, `(?:..)\z` for what precedes it.
+                            let p = match anchor {
+                                Anchor::Start => format!("\\A(?:{r})"),
+                                Anchor::End => format!("(?:{r})\\z"),
+                            };
+                            regex(&p, m.case_insensitive)
+                        })
+                        .collect()
+                };
                 Test::Regex(
                     m.regex
                         .iter()
                         .map(|r| regex(r, m.case_insensitive))
                         .collect::<Result<_, _>>()?,
+                    Around {
+                        followed: many(&m.followed_by, Anchor::Start)?,
+                        not_followed: many(&m.not_followed_by, Anchor::Start)?,
+                        preceded: many(&m.preceded_by, Anchor::End)?,
+                        not_preceded: many(&m.not_preceded_by, Anchor::End)?,
+                    },
                 )
             }
             MatcherKind::Status => {
@@ -632,11 +729,29 @@ fn build_set(cond: Cond, ms: &[Matcher], es: &[Extractor], active: bool) -> Resu
                     || m.status.len() > MAX_PATTERNS
                     || !m.words.is_empty()
                     || !m.regex.is_empty()
+                    || m.min.is_some()
+                    || m.max.is_some()
                     || m.status.iter().any(|s| !(100..=599).contains(s))
                 {
                     return err("a status matcher needs statuses from 100 to 599 and nothing else");
                 }
                 Test::Status(m.status.clone())
+            }
+            MatcherKind::Size => {
+                if !m.words.is_empty()
+                    || !m.regex.is_empty()
+                    || !m.status.is_empty()
+                    || (m.min.is_none() && m.max.is_none())
+                    || m.min.zip(m.max).is_some_and(|(a, b)| a > b)
+                {
+                    return err(
+                        "a size matcher needs `min` and/or `max` (min not above max) and nothing else",
+                    );
+                }
+                Test::Size {
+                    min: m.min,
+                    max: m.max,
+                }
             }
         };
         matchers.push(CMatcher {
@@ -700,6 +815,19 @@ struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
+    /// The length of a part as stored (a compressed body counts by its compressed size).
+    fn size(&self, p: Part) -> Option<u64> {
+        let r = self.msg.response;
+        let head = self.rh.body.min(r.len());
+        Some(match p {
+            Part::Body => (r.len() - head) as u64,
+            Part::Header => head as u64,
+            Part::All => r.len() as u64,
+            Part::Request => self.msg.request.len() as u64,
+            Part::InteractshProtocol | Part::InteractshRequest => self.view(p)?.bytes.len() as u64,
+        })
+    }
+
     fn view(&self, p: Part) -> Option<View<'a>> {
         let r = self.msg.response;
         Some(match p {
@@ -773,6 +901,13 @@ fn test_one(m: &CMatcher, ctx: &Ctx<'_>) -> (bool, Vec<Evidence>) {
     if let Test::Status(v) = &m.test {
         return (v.contains(&ctx.msg.status), Vec::new());
     }
+    if let Test::Size { min, max } = &m.test {
+        let Some(len) = ctx.size(m.part) else {
+            return (false, Vec::new());
+        };
+        let raw = min.is_none_or(|n| len >= n) && max.is_none_or(|n| len <= n);
+        return (raw != m.negative, Vec::new());
+    }
     // A part that cannot be read (a compressed body, no interaction) never matches, negative or not: not knowing
     // is not the same as not finding.
     let Some(view) = ctx.view(m.part) else {
@@ -791,16 +926,23 @@ fn test_one(m: &CMatcher, ctx: &Ctx<'_>) -> (bool, Vec<Evidence>) {
                 }
             }
         }
-        Test::Regex(res) => {
+        Test::Regex(res, around) => {
             total = res.len();
             for re in res {
-                if let Some(x) = re.find(view.bytes) {
+                let found = if around.is_empty() {
+                    re.find(view.bytes)
+                } else {
+                    re.find_iter(view.bytes)
+                        .take(MAX_CANDIDATES)
+                        .find(|x| around.allows(view.bytes, x.start(), x.end()))
+                };
+                if let Some(x) = found {
                     hits += 1;
                     ranges.push((x.start(), x.end()));
                 }
             }
         }
-        Test::Status(_) => unreachable!(),
+        Test::Status(_) | Test::Size { .. } => unreachable!(),
     }
     let raw = match m.cond {
         Cond::Or => hits > 0,
@@ -904,6 +1046,62 @@ mod tests {
     }
 
     const RESP: &[u8] = b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.1\r\nContent-Type: text/html\r\n\r\n<h1>Hello World</h1> v=1.2.3";
+
+    #[test]
+    fn look_around_tests_the_text_next_to_a_match() {
+        let m = |extra: &str| {
+            check(&format!(
+                "passive:\n  matchers:\n    - {{type: regex, regex: ['[0-9]+'], {extra}}}\n"
+            ))
+            .unwrap()
+        };
+        let hit = |c: &Compiled, body: &str| {
+            let r = format!("HTTP/1.1 200 OK\r\n\r\n{body}");
+            c.eval_passive(&msg(r.as_bytes(), 200)).map(|h| {
+                let e = h.evidence[0];
+                r.as_bytes()[e.start as usize..e.end as usize].to_vec()
+            })
+        };
+        let c = m("followed-by: ['px']");
+        assert_eq!(hit(&c, "12 34px").unwrap(), b"34");
+        assert!(hit(&c, "12 34").is_none());
+        let c = m("not-followed-by: ['px']");
+        assert_eq!(hit(&c, "12px 34").unwrap(), b"34");
+        assert!(hit(&c, "12px").is_none());
+        let c = m("preceded-by: ['\\$']");
+        assert_eq!(hit(&c, "5 $7").unwrap(), b"7");
+        assert!(hit(&c, "5 7").is_none());
+        let c = m("not-preceded-by: ['\\$']");
+        assert_eq!(hit(&c, "$5 7").unwrap(), b"7");
+        assert!(hit(&c, "$5").is_none());
+        // Past the window the text is not looked at.
+        let far = format!("1{}px", " ".repeat(AROUND_WINDOW));
+        assert!(hit(&m("followed-by: ['\\s*px']"), &far).is_none());
+        // Only for regex matchers.
+        assert!(
+            check("passive:\n  matchers:\n    - {type: word, words: [a], followed-by: ['b']}\n").is_err()
+        );
+        assert!(
+            check("passive:\n  matchers:\n    - {type: regex, regex: ['a'], followed-by: ['(']}\n").is_err()
+        );
+    }
+
+    #[test]
+    fn size_tests_the_stored_length() {
+        let r = b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n0123456789";
+        let c = |s: &str| check(&format!("passive:\n  matchers:\n    - {{type: size, {s}}}\n")).unwrap();
+        // A compressed body is measured as stored.
+        assert!(c("min: 10").eval_passive(&msg(r, 200)).is_some());
+        assert!(c("min: 11").eval_passive(&msg(r, 200)).is_none());
+        assert!(c("max: 9").eval_passive(&msg(r, 200)).is_none());
+        assert!(c("min: 5, max: 10").eval_passive(&msg(r, 200)).is_some());
+        assert!(c("part: header, max: 100").eval_passive(&msg(r, 200)).is_some());
+        assert!(c("min: 10, negative: true").eval_passive(&msg(r, 200)).is_none());
+        assert!(check("passive:\n  matchers:\n    - {type: size}\n").is_err());
+        assert!(check("passive:\n  matchers:\n    - {type: size, min: 5, max: 1}\n").is_err());
+        assert!(check("passive:\n  matchers:\n    - {type: size, min: 1, words: [a]}\n").is_err());
+        assert!(check("passive:\n  matchers:\n    - {type: status, status: [200], min: 1}\n").is_err());
+    }
 
     #[test]
     fn words_regexes_and_status() {

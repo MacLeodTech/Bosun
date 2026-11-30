@@ -1,0 +1,38 @@
+version: 1
+id: sri-missing
+info:
+  name: Sub Resource Integrity attribute missing
+  severity: low
+  confidence: tentative
+  description: A page loads a script or stylesheet from an absolute or protocol-relative URL without an `integrity` attribute. If that host is compromised, its code runs in this page. The check cannot tell the page's own origin from another one, so a file on the same host given by a full URL is also reported.
+  remediation: Add an `integrity` attribute with the file's hash (and `crossorigin="anonymous"`), or serve the file from your own origin.
+  cwe: [345]
+  owasp: ["A08:2021 Software and Data Integrity Failures"]
+  tags: [html]
+source:
+  origin: zap
+  id: "Sub Resource Integrity Attribute Missing"
+  license: Apache-2.0
+  notice: Ported in spirit from the ZAP passive rule set, Copyright the ZAP Dev Team, Apache License 2.0.
+passive:
+  matchers-condition: or
+  matchers:
+    - type: regex
+      part: body
+      case-insensitive: true
+      regex:
+        - '<script\b'
+      followed-by:
+        - '[^>]*\ssrc\s*=\s*["'']?(?:https?:)?//'
+      not-followed-by:
+        - '[^>]*\sintegrity\s*='
+    - type: regex
+      part: body
+      case-insensitive: true
+      regex:
+        - '<link\b'
+      followed-by:
+        - '[^>]*\srel\s*=\s*["'']?stylesheet\b'
+        - '[^>]*\shref\s*=\s*["'']?(?:https?:)?//'
+      not-followed-by:
+        - '[^>]*\sintegrity\s*='

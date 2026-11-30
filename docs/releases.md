@@ -9,6 +9,24 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Check language: look-around and size matchers (branch `worktree-agent-a3d3b02803f411541`, 2026-11-30)
+
+- **WP-87 (done).** Brief: add the matchers the check language lacks (a regex with look-around, or a size test on the
+  body or a header), then port the three ZAP passive rules WP-50 left, keeping the attribution in `NOTICE`. Done when
+  each rule has a fixture that fires it and one that does not, and the built-in count assertion is updated.
+- **Look-around, with no new dependency.** The `regex` crate has none, so a regex matcher takes four optional lists,
+  `followed-by`, `not-followed-by`, `preceded-by` and `not-preceded-by`. Each match of the main regex is tested against
+  them on the text next to it (up to 2048 bytes each side; the patterns are anchored to the match edge). Everything
+  stays linear time; at most 4096 candidate matches per regex are tried.
+- **Size matcher:** `type: size` with `min` and/or `max` over a `part` (body, header, all or request), measuring the
+  stored bytes (a compressed body counts by its stored size); `negative` works as for other matchers.
+- **Three built-in checks** (20 in all, ZAP rules under Apache-2.0, credited in `NOTICE`): `password-autocomplete`
+  (a password `<input>` without `autocomplete` off or new-password; form-level settings are not read), `sri-missing`
+  (a `<script src>` or stylesheet `<link>` with an absolute or protocol-relative URL and no `integrity`; it cannot tell
+  the page's own origin, so it is tentative) and `big-redirect` (a 301, 302, 303, 307 or 308 with a body of 1000 bytes
+  or more; ZAP compares with the Location length, this uses a fixed size). Each has a fire and a no-fire fixture, and
+  the built-in count assertion is 20. Unit tests cover the new matchers and their validation.
+
 ## Pipeline improvements (branch `ci-improvements`, 2026-11-30)
 
 - **Speed:** a build cache (`actions/cache`, per job and per lockfile, no incremental builds) on the Rust, Windows, desktop, footprint, e2e, fuzz and coverage jobs; `cargo-fuzz` and the
@@ -36,7 +54,7 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   (<2.9.4), marked (<4.0.10), datatables (<1.11.3), mathjax (<2.7.10) and prism (<1.25.0), with the ranges checked against
   the upstream Retire.js data; the version-range test
   covers a vulnerable and a fixed version of each. Not ported because the check language cannot express them
-  (no look-around or size matchers): password autocomplete, Sub Resource Integrity missing, big redirects (now WP-87).
+  (no look-around or size matchers) at the time: password autocomplete, Sub Resource Integrity missing and big redirects, done in WP-87 below.
 
 ## Scanner insertion points (branch `wp-54-insertion-points`, 2026-11-30)
 

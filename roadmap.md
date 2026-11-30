@@ -701,13 +701,13 @@ the phase plan above sets the order. Tick an item here when its package lands.
 
 ### M3 Intruder and Sequencer
 
-- [ ] **Intruder** attack types: sniper, battering ram, pitchfork, cluster bomb → **WP-47**
-- [ ] Payload sources: simple lists, files, numbers, dates, brute-forcer, character substitution, case
+- [x] **Intruder** attack types: sniper, battering ram, pitchfork, cluster bomb → **WP-47**
+- [x] Payload sources: simple lists, files, numbers, dates, brute-forcer, character substitution, case
   modification, null payloads, recursive grep, results of earlier attacks → **WP-47**
-- [ ] Payload processing: prefix and suffix, encode and decode, hash, regex replace, skip rules → **WP-47**
-- [ ] Bundled wordlists and support for SecLists → **WP-47**
-- [ ] Results table: grep match, grep extract, status, length and timing columns, sorting, filtering, export → **WP-47**
-- [ ] Resource pools: concurrency, delays, throttling, retries → **WP-47**
+- [x] Payload processing: prefix and suffix, encode and decode, hash, regex replace, skip rules → **WP-47**
+- [x] Bundled wordlists and support for SecLists → **WP-47**
+- [x] Results table: grep match, grep extract, status, length and timing columns, sorting, filtering, export → **WP-47**
+- [x] Resource pools: concurrency, delays, throttling, retries → **WP-47**
 - [ ] **Sequencer**: live capture (from a request and a token location) and manual load → **WP-48**
 - [ ] Analysis: FIPS 140-2 tests (monobit, poker, runs, long runs), character-level and bit-level analysis,
   entropy estimate, a verdict, exportable results → **WP-48**

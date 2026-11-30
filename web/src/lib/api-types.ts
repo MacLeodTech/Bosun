@@ -919,6 +919,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/intruder/attacks/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Download an attack's results as a file: `format` csv (default; payloads joined by |, formula-looking cells defused), json or ndjson, in request order. `q` is a history query that keeps only the results whose flow matches (as for the results listing). At most 250000 rows; when more matched, the header `x-bosun-truncated: true` is set. Needs the viewer role or above. */
+        get: operations["intruder_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/intruder/attacks/{id}/results": {
         parameters: {
             query?: never;
@@ -926,7 +943,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description An attack's results in request order, up to 5000 per page (?offset and ?limit). */
+        /** @description An attack's results in request order, up to 5000 per page (?offset and ?limit). `q` is a history query (see docs/query-language.md) run on the flow recorded for each result, so `status:5xx`, `header:set-cookie`, `path:/admin` or a word from the response body all work; a result with no flow (an error, a skipped request) matches no query. A mistake in the query is a 400. */
         get: operations["intruder_results"];
         put?: never;
         post?: never;
@@ -7876,11 +7893,77 @@ export interface operations {
             };
         };
     };
+    intruder_export: {
+        parameters: {
+            query?: {
+                /** @description csv, json or ndjson. */
+                format?: string;
+                /** @description History query over each result's flow. */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Attack id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Bad format or query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such attack */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     intruder_results: {
         parameters: {
             query?: {
                 offset?: number;
                 limit?: number;
+                /** @description History query over each result's flow. */
+                q?: string;
             };
             header?: never;
             path: {

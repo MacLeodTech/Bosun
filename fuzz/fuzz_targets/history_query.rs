@@ -50,6 +50,11 @@ fuzz_target!(|data: &[u8]| {
         let (sql, args) = query::compile(e, 1_000_000);
         assert_eq!(sql.matches('?').count(), args.len());
     }
+    // The Intruder dialect adds two keys; its SQL binds as many values as it has placeholders too.
+    if let Some(e) = query::parse_intruder(&text).expr {
+        let (sql, args) = query::compile_intruder(&e, 1_000_000);
+        assert_eq!(sql.matches('?').count(), args.len());
+    }
     let p = project().lock().unwrap_or_else(|e| e.into_inner());
     let r = p.list_flows(&FlowFilter { query: parsed.expr, ..Default::default() });
     // The only acceptable failure is the time limit.

@@ -63,6 +63,20 @@ always runs. They live in the project's settings, so they travel with a project 
 "Saved", keeps the last 25 lines you applied under "Recent" (in the browser only), and completes keys and common values
 as you type (Tab or Enter takes a suggestion).
 
+## Intruder results
+
+`GET /api/v1/intruder/attacks/{id}/results?q=...` and `GET /api/v1/intruder/attacks/{id}/export?format=csv|json|ndjson&q=...`
+take the same language, plus two keys that only they have. A query is run on the flow recorded for each result, so
+`status:5xx`, `header:set-cookie`, `path:/admin`, `size:>10k` or a word from the response body keep the results whose
+request or response matches. `payload:text` keeps the results where any payload of the request contains the text
+(case-insensitive), and `length:>10k` (same forms as `size:`) tests the length of the response the attack recorded.
+A result with no flow (an error before anything was sent, a skipped request) fails every term of the history language,
+so `not status:5xx` keeps it; `payload:` and `length:` need no flow. Elsewhere (the History list, saved filters) these two
+words are free text. Mistakes answer 400 as for history.
+`bosun intruder export ID --query ... --format ...` and `bosun intruder run --query ...` use it from the CLI (`run` now
+writes the same file the engine builds for the panel's download), and the Intruder panel has a query line beside its own
+quick filter.
+
 ## Limits
 
 2,000 characters, 64 terms, 8 levels of parentheses. A query that runs for more than five seconds is stopped and

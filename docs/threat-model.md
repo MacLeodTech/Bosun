@@ -529,7 +529,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   or closing the project stops every attack first, and an attack found running when a project is opened is marked
   interrupted. Results (payloads, status, length, time and grep values from the response) are kept in the project
   file, a row at a time, so they hold what the target sent back and are shown only as text in the UI; a CSV export
-  puts a quote before any cell that a spreadsheet would run as a formula. Payload lists loaded from a file are read
+  puts a quote before any cell that a spreadsheet would run as a formula (the server-side export, `GET /intruder/attacks/{id}/export`, does the same and is capped at 250,000 rows; it needs the viewer role, changes nothing and so writes no audit entry). A history query (`q=`, the WP-75 language) on results or the export is parsed by the same total parser and compiled to SQL with bound parameters only, over the flows the results point at, with the same five-second limit as the history list. Payload lists loaded from a file are read
   in the browser and sent as text. The request template and payload sets parser has a fuzz target (`intruder_plan`).
 - *`bosun scan` (CI).* It is a client of the `/crawl/*` and `/scan/*` API, so the gate, the roles and the audit log
   apply as for the UI. Without `--server` it runs its own engine on loopback ports in a fresh data directory (mode

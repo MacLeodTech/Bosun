@@ -1061,6 +1061,18 @@ test('intruder: a request sent from the history menu is attacked with a list, gr
   await ip.getByRole('button', { name: /^Payload/ }).click();
   await expect(results.getByRole('option').first()).toContainText('gamma');
 
+  // The history query bar's language runs on the server over each result's flow.
+  await ip.getByTestId('intruder-query').fill('path:beta');
+  await ip.getByTestId('intruder-query').press('Enter');
+  await expect(results.getByRole('option')).toHaveCount(1);
+  await expect(results.getByRole('option').first()).toContainText('beta');
+  await ip.getByTestId('intruder-query').fill('status:abc');
+  await ip.getByTestId('intruder-query').press('Enter');
+  await expect(ip.getByText(/query:/)).toBeVisible();
+  await ip.getByTestId('intruder-query').fill('');
+  await ip.getByTestId('intruder-query').press('Enter');
+  await expect(results.getByRole('option')).toHaveCount(3);
+
   // The sends are in the history as the Intruder's.
   await page.getByRole('navigation').getByRole('button', { name: 'HTTP history' }).click();
   await expect(page.locator('.row', { hasText: '/intr-alpha' }).first()).toBeVisible();

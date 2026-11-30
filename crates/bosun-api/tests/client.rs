@@ -960,6 +960,7 @@ fn the_client_covers_every_documented_operation() {
         ("get", "/intruder/attacks/{id}", "intruder_attack"),
         ("delete", "/intruder/attacks/{id}", "intruder_delete"),
         ("get", "/intruder/attacks/{id}/results", "intruder_results"),
+        ("get", "/intruder/attacks/{id}/export", "intruder_export"),
         ("post", "/intruder/attacks/{id}/stop", "intruder_stop"),
         ("post", "/crawl/crawls", "crawl_start"),
         ("get", "/crawl/crawls", "crawl_list"),

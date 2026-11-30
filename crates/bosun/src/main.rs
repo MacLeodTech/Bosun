@@ -451,6 +451,25 @@ enum IntruderCmd {
         /// Send a `request_file` as it is: no LF to CRLF.
         #[arg(long)]
         exact: bool,
+        /// Keep only the results whose recorded flow matches this history query (`docs/query-language.md`).
+        #[arg(long)]
+        query: Option<String>,
+    },
+    /// Write the stored results of attack ID, built by the engine, optionally filtered with a history query
+    /// (for example `status:5xx` or `header:set-cookie`). Exit code 0 on success, 4 when the file was cut at the
+    /// engine's row cap.
+    Export {
+        id: i64,
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long, default_value = "csv", value_parser = ["csv", "json", "ndjson"])]
+        format: String,
+        /// Keep only the results whose recorded flow matches this history query.
+        #[arg(long)]
+        query: Option<String>,
+        /// Write the results here instead of stdout.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -963,6 +982,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     format,
                     out,
                     exact,
+                    query,
                 },
         } => {
             return tokio::runtime::Runtime::new()?.block_on(client_cmd::intruder_run(
@@ -971,6 +991,26 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 &plan,
                 exact,
                 &format,
+                out.as_deref(),
+                query.as_deref(),
+            ));
+        }
+        Cmd::Intruder {
+            cmd:
+                IntruderCmd::Export {
+                    id,
+                    conn,
+                    format,
+                    query,
+                    out,
+                },
+        } => {
+            return tokio::runtime::Runtime::new()?.block_on(client_cmd::intruder_export(
+                conn.server.as_deref(),
+                conn.profile.as_deref(),
+                id,
+                &format,
+                query.as_deref(),
                 out.as_deref(),
             ));
         }

@@ -184,7 +184,7 @@ These rules apply to every package:
 
 ### Index (in phase order)
 
-Open work packages only. Finished ones (WP-01, WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34, WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-48, WP-50, WP-75, WP-77) are in `docs/releases.md`; their numbers stay
+Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-47, WP-48, WP-50, WP-75, WP-77) are in `docs/releases.md`; their numbers stay
 valid in the "Depends on" column.
 
 | Status | WP | Title | Phase | Size | Depends on |
@@ -197,7 +197,6 @@ valid in the "Depends on" column.
 | [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [ ] | WP-70 | Docs site | 3 | M | WP-13 |
-| [ ] | WP-47 | Intruder (rest) | 4 | M | WP-40, WP-41 |
 | [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
 | [ ] | WP-87 | Check language: look-around and size matchers, then the last three ZAP rules | 5 | S | WP-50 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
@@ -390,16 +389,6 @@ Open packages only; finished ones are in `docs/releases.md`.
     WP-40 when a per-target setting asks for it.
   - A `cargo-deny` exception scoped to the feature; it is not in default builds or the published images.
 - **Done when:** a feature-gated test reaches a TLS 1.0 test server; default builds still contain no OpenSSL.
-
-### WP-47: M3 Intruder (what is left)
-
-#### WP-47 Intruder: what is left · Phase 4 · M
-
-- **Do:** the engine, API, panel, "Send to Intruder", the dates, character-substitution and built-in sources and
-  `bosun intruder run` are done (see `docs/releases.md`). Left:
-  - Payload sources are done (earlier attacks, recursive grep, wordlist files; see `docs/releases.md`).
-  - A server-side export and the query bar's reuse for Intruder results (WP-75).
-- **Done when:** tests cover each new source; the CLI runs an attack from a file.
 
 ### WP-49 to WP-51: M4 passive scanning and reports
 
@@ -708,13 +697,13 @@ the phase plan above sets the order. Tick an item here when its package lands.
 
 ### M3 Intruder and Sequencer
 
-- [ ] **Intruder** attack types: sniper, battering ram, pitchfork, cluster bomb → **WP-47**
-- [ ] Payload sources: simple lists, files, numbers, dates, brute-forcer, character substitution, case
+- [x] **Intruder** attack types: sniper, battering ram, pitchfork, cluster bomb → **WP-47**
+- [x] Payload sources: simple lists, files, numbers, dates, brute-forcer, character substitution, case
   modification, null payloads, recursive grep, results of earlier attacks → **WP-47**
-- [ ] Payload processing: prefix and suffix, encode and decode, hash, regex replace, skip rules → **WP-47**
-- [ ] Bundled wordlists and support for SecLists → **WP-47**
-- [ ] Results table: grep match, grep extract, status, length and timing columns, sorting, filtering, export → **WP-47**
-- [ ] Resource pools: concurrency, delays, throttling, retries → **WP-47**
+- [x] Payload processing: prefix and suffix, encode and decode, hash, regex replace, skip rules → **WP-47**
+- [x] Bundled wordlists and support for SecLists → **WP-47**
+- [x] Results table: grep match, grep extract, status, length and timing columns, sorting, filtering, export → **WP-47**
+- [x] Resource pools: concurrency, delays, throttling, retries → **WP-47**
 - [ ] **Sequencer**: live capture (from a request and a token location) and manual load → **WP-48**
 - [ ] Analysis: FIPS 140-2 tests (monobit, poker, runs, long runs), character-level and bit-level analysis,
   entropy estimate, a verdict, exportable results → **WP-48**

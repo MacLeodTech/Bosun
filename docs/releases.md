@@ -47,6 +47,17 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
     points, keeps the twins quiet, shows the gate refuses every kind outside the scope, and checks escaping, files,
     GraphQL text and plain values. Fuzz target `active_bodies` (CI matrix and `fuzz/Cargo.toml`).
 
+## Intruder results: query and export (branch `wp-47-intruder-rest`, 2026-11-30)
+
+- **WP-47 (part: server-side export and WP-75 reuse):** `GET /intruder/attacks/{id}/results` takes `q=`, a history query
+  (WP-75) run on the flow recorded for each result; `GET /intruder/attacks/{id}/export?format=csv|json|ndjson&q=` builds the
+  file on the server (viewer role, up to 250,000 rows, `x-bosun-truncated` when cut, formula cells defused). `bosun-client`
+  has `intruder_results_query` and `intruder_export`; the CLI has `bosun intruder export ID` and `--query` on `intruder run`;
+  the Intruder panel has a query line and "Download CSV/NDJSON". Tests: store, API (filter, export, errors, 401), CLI and an
+  e2e step. Intruder queries also take `payload:` (a payload contains the text) and `length:` (the recorded response
+  length); `bosun intruder run` writes the engine's file instead of building its own CSV (it now has a `position` column).
+  Documented in `docs/query-language.md`. With the payload sources of the branch below, WP-47 is done.
+
 ## Intruder: earlier-attack payloads (branch `intruder-earlier-results`, 2026-11-29)
 
 - **WP-47 (part):** a payload set can take its values from an earlier attack in the same project

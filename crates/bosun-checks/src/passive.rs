@@ -27,6 +27,14 @@ static BUILTIN: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
         include_str!("builtin/suspicious-comments.yaml"),
         include_str!("builtin/sensitive-info-in-url.yaml"),
         include_str!("builtin/php-source-disclosure.yaml"),
+        include_str!("builtin/x-aspnet-version-header.yaml"),
+        include_str!("builtin/x-debug-token-header.yaml"),
+        include_str!("builtin/backend-server-disclosure.yaml"),
+        include_str!("builtin/java-serialized-object.yaml"),
+        include_str!("builtin/application-error-disclosure.yaml"),
+        include_str!("builtin/server-page-source-disclosure.yaml"),
+        include_str!("builtin/git-metadata-disclosure.yaml"),
+        include_str!("builtin/loosely-scoped-cookie.yaml"),
     ]
     .iter()
     .filter_map(|t| parse(t).ok())
@@ -290,7 +298,7 @@ struct Lib {
     severity: Severity,
 }
 
-/// A small, hand-kept table in the style of Retire.js (Apache-2.0 data model, our own entries): library, how to
+/// A hand-kept table in the style of Retire.js (Apache-2.0 data model, our own entries): library, how to
 /// recognise its version, the vulnerable range and the advisory. Grow it by adding rows.
 const LIBS: &[Lib] = &[
     Lib {
@@ -379,6 +387,62 @@ const LIBS: &[Lib] = &[
         content: r"Vue\.js v(\d+\.\d+\.\d+)",
         ranges: &[([2, 0, 0], [3, 0, 0])],
         issue: "Vue 2 is end of life and has an unfixed ReDoS in its template parser (CVE-2024-9506); move to Vue 3",
+        severity: Severity::Low,
+    },
+    Lib {
+        name: "jquery-validation",
+        uri: r"(?i)jquery[-.]validat(?:e|ion)[-.](\d+\.\d+\.\d+)(?:\.min)?\.js|/jquery-validate/(\d+\.\d+\.\d+)/",
+        content: r"jQuery Validation Plugin - v(\d+\.\d+\.\d+)",
+        ranges: &[([0, 0, 0], [1, 20, 0])],
+        issue: "ReDoS in the url and url2 validators (CVE-2021-21252, CVE-2021-43306, CVE-2022-31147) and XSS through showLabel (CVE-2025-3573); fixed in 1.20.0",
+        severity: Severity::High,
+    },
+    Lib {
+        name: "knockout",
+        uri: r"(?i)knockout[-.](?:min[-.])?(\d+\.\d+\.\d+)(?:\.debug|\.min)?\.js|/knockout/(\d+\.\d+\.\d+)/",
+        content: r"Knockout JavaScript library v(\d+\.\d+\.\d+)",
+        ranges: &[([0, 0, 0], [3, 5, 0])],
+        issue: "XSS through the html binding and component templates (CVE-2019-14862); fixed in 3.5.0",
+        severity: Severity::Medium,
+    },
+    Lib {
+        name: "chartjs",
+        uri: r"(?i)chart(?:\.js)?[-.](\d+\.\d+\.\d+)(?:\.min)?\.js|/chart\.js/(\d+\.\d+\.\d+)/",
+        content: r"Chart\.js v(\d+\.\d+\.\d+)",
+        ranges: &[([0, 0, 0], [2, 9, 4])],
+        issue: "Prototype pollution in the merge helpers (CVE-2020-7746); fixed in 2.9.4",
+        severity: Severity::High,
+    },
+    Lib {
+        name: "marked",
+        uri: r"(?i)marked[-.](\d+\.\d+\.\d+)(?:\.min)?\.js|/marked/(\d+\.\d+\.\d+)/",
+        content: r"marked v(\d+\.\d+\.\d+)",
+        ranges: &[([0, 0, 0], [4, 0, 10])],
+        issue: "ReDoS in the inline and block rules (CVE-2022-21680, CVE-2022-21681); fixed in 4.0.10",
+        severity: Severity::High,
+    },
+    Lib {
+        name: "datatables",
+        uri: r"(?i)(?:jquery\.)?datatables[-.](\d+\.\d+\.\d+)(?:\.min)?\.js|/datatables/(\d+\.\d+\.\d+)/",
+        content: r"DataTables (\d+\.\d+\.\d+)",
+        ranges: &[([0, 0, 0], [1, 11, 3])],
+        issue: "Prototype pollution through the extend helper (CVE-2020-28458) and XSS in the table options (CVE-2021-23445); fixed in 1.11.3",
+        severity: Severity::High,
+    },
+    Lib {
+        name: "mathjax",
+        uri: r"(?i)mathjax[-.](\d+\.\d+\.\d+)(?:\.min)?\.js|/mathjax/(\d+\.\d+\.\d+)/",
+        content: r"MathJax v(\d+\.\d+\.\d+)",
+        ranges: &[([0, 0, 0], [2, 7, 10])],
+        issue: "Cross-site scripting through the \\unicode macro (CVE-2018-1999024) and ReDoS (CVE-2023-39663); fixed in 2.7.10",
+        severity: Severity::High,
+    },
+    Lib {
+        name: "prism",
+        uri: r"(?i)prism[-.](\d+\.\d+\.\d+)(?:\.min)?\.js|/prism/(\d+\.\d+\.\d+)/",
+        content: r"PrismJS (\d+\.\d+\.\d+)",
+        ranges: &[([0, 0, 0], [1, 25, 0])],
+        issue: "ReDoS in the command-line plugin (CVE-2021-3801); fixed in 1.25.0",
         severity: Severity::Low,
     },
 ];
@@ -903,6 +967,66 @@ mod tests {
                 html("<p>PHP is a language, <b>not</b> shown</p>"),
             ),
             (
+                "x-aspnet-version-header",
+                flow(200, "", "/p", "X-AspNet-Version: 4.0.30319\r\n", "x"),
+                flow(
+                    200,
+                    "",
+                    "/p",
+                    "X-Frame-Options: DENY\r\n",
+                    "X-AspNet-Version: in the body",
+                ),
+            ),
+            (
+                "x-debug-token-header",
+                flow(200, "", "/p", "X-Debug-Token-Link: /_profiler/ab12cd\r\n", "x"),
+                flow(200, "", "/p", "X-Request-Id: ab12cd\r\n", "x"),
+            ),
+            (
+                "backend-server-disclosure",
+                flow(200, "", "/p", "X-Backend-Server: app-07.internal\r\n", "x"),
+                flow(200, "", "/p", "Server: nginx\r\n", "x"),
+            ),
+            (
+                "java-serialized-object",
+                flow(200, "", "/p", "", "state=rO0ABXNyABFqYXZhLnV0aWwuSGFzaE1hcAUH"),
+                html("<p>rO0AB is short</p>"),
+            ),
+            (
+                "application-error-disclosure",
+                html(
+                    "<b>Warning</b>:  Undefined variable $x in <b>/var/www/a.php</b> on line <b>12</b><br />",
+                ),
+                html("<p>Warning: the form is incomplete</p>"),
+            ),
+            (
+                "server-page-source-disclosure",
+                html("<%@ Page Language=\"C#\" %>\n<% Response.Write(1) %>"),
+                html("<p>Use 100% of the page</p>"),
+            ),
+            (
+                "git-metadata-disclosure",
+                flow(
+                    200,
+                    "",
+                    "/.git/config",
+                    "",
+                    "[core]\n\trepositoryformatversion = 0\n",
+                ),
+                flow(200, "", "/.git/config", "", "Not found"),
+            ),
+            (
+                "loosely-scoped-cookie",
+                flow(
+                    200,
+                    "",
+                    "/p",
+                    "Set-Cookie: sid=1; Domain=shop.test; Secure\r\n",
+                    "x",
+                ),
+                flow(200, "", "/p", "Set-Cookie: sid=1; Path=/; Secure\r\n", "x"),
+            ),
+            (
                 "mixed-content-active",
                 html(r#"<script src="http://cdn.test/a.js"></script>"#),
                 html(r#"<script src="https://cdn.test/a.js"></script>"#),
@@ -1005,7 +1129,7 @@ mod tests {
 
     #[test]
     fn every_builtin_check_parses_and_is_passive() {
-        assert_eq!(builtin().len(), 9);
+        assert_eq!(builtin().len(), 17);
         assert!(builtin().iter().all(Compiled::is_passive));
     }
 
@@ -1057,6 +1181,23 @@ mod tests {
             ("axios-1.6.0.js", false),
             ("vue-2.6.14.min.js", true),
             ("vue-3.4.0.min.js", false),
+            ("jquery.validate-1.19.0.min.js", true),
+            ("jquery-validation-1.19.4.min.js", true),
+            ("jquery-validation-1.20.0.min.js", false),
+            ("knockout-3.4.2.js", true),
+            ("knockout-3.5.1.js", false),
+            ("chart.js/2.9.3/Chart.min.js", true),
+            ("chart.js/2.9.4/Chart.min.js", false),
+            ("marked-4.0.9.min.js", true),
+            ("marked-4.0.10.min.js", false),
+            ("datatables/1.10.19/js/jquery.dataTables.min.js", true),
+            ("datatables/1.10.22/js/jquery.dataTables.min.js", true),
+            ("datatables/1.11.3/js/jquery.dataTables.min.js", false),
+            ("mathjax/2.7.1/MathJax.js", true),
+            ("mathjax/2.7.4/MathJax.js", true),
+            ("mathjax/2.7.10/MathJax.js", false),
+            ("prism/1.24.1/prism.min.js", true),
+            ("prism/1.25.0/prism.min.js", false),
         ] {
             let f = html(&format!(r#"<script src="/{src}?v=1"></script>"#));
             assert_eq!(ids(&f) == ["vulnerable-js-library"], vulnerable, "{src}");

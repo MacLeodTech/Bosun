@@ -9,6 +9,19 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## More ZAP-derived passive checks and library entries (branch `wp-50-more-checks`, 2026-11-30)
+
+- **WP-50 (rest, done):** eight more passive checks in the existing YAML check language, each with a positive and a
+  negative fixture and a `source` block naming the ZAP rule (Apache-2.0, credited in `NOTICE`): `x-aspnet-version-header`,
+  `x-debug-token-header`, `backend-server-disclosure`, `java-serialized-object` (response body or request),
+  `application-error-disclosure` (PHP and ASP.NET errors), `server-page-source-disclosure` (ASP and JSP),
+  `git-metadata-disclosure` (`.git/config`, `.git/HEAD`) and `loosely-scoped-cookie`. Seven entries added to the
+  vulnerable-library table, in the same `Lib` format: jquery-validation (<1.20.0), knockout (<3.5.0), chartjs
+  (<2.9.4), marked (<4.0.10), datatables (<1.11.3), mathjax (<2.7.10) and prism (<1.25.0), with the ranges checked against
+  the upstream Retire.js data; the version-range test
+  covers a vulnerable and a fixed version of each. Not ported because the check language cannot express them
+  (no look-around or size matchers): password autocomplete, Sub Resource Integrity missing, big redirects (now WP-87).
+
 ## Intruder: earlier-attack payloads (branch `intruder-earlier-results`, 2026-11-29)
 
 - **WP-47 (part):** a payload set can take its values from an earlier attack in the same project

@@ -1,0 +1,23 @@
+version: 1
+id: git-metadata-disclosure
+info:
+  name: Git repository metadata served
+  severity: high
+  confidence: firm
+  description: The response is the content of a Git metadata file (`.git/config` or `.git/HEAD`), so the whole repository, with its history and any secrets in it, can probably be downloaded.
+  remediation: Do not deploy the `.git` directory, and deny access to dot-directories in the web server.
+  cwe: [527]
+  owasp: ["A05:2021 Security Misconfiguration"]
+  tags: [disclosure]
+source:
+  origin: zap
+  id: "Source Code Disclosure - Git"
+  license: Apache-2.0
+  notice: Ported in spirit from the ZAP passive rule set, Copyright the ZAP Dev Team, Apache License 2.0.
+passive:
+  matchers:
+    - type: regex
+      part: body
+      regex:
+        - '\[core\]\s+repositoryformatversion\s*=\s*\d'
+        - '^ref: refs/heads/[A-Za-z0-9._/-]{1,100}\s*$'

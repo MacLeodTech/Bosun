@@ -204,7 +204,7 @@ valid in the "Depends on" column.
 | [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
 | [ ] | WP-53 | Browser crawler and the `BrowserEngine` trait | 6 | L | WP-01, WP-21, WP-24 |
-| [ ] | WP-54 | Active scan engine and the testbed | 6 | L | WP-40, WP-49, WP-50 |
+| [~] | WP-54 | Active scan engine and the testbed (rest: checks in WP-50's language, persistent queue, `scan_*` events, live progress) | 6 | L | WP-40, WP-49, WP-50 |
 | [ ] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, wider JWT/GraphQL/XXE coverage, prototype pollution is non-destructive by default, decide) | 6 | S | WP-54 |
 | [ ] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls; a scan panel in the UI with session fields) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-57 | `bosun scan` (rest: consume `scan_*` events in the client, drive a `--no-ui` engine, scope SARIF to the scan, container recipes untested in CI) | 6 | S | WP-25, WP-26, WP-51, WP-54 |
@@ -428,8 +428,7 @@ Open packages only; finished ones are in `docs/releases.md`.
 
 - **Do:** the testbed (`bosun-testbed`), the engine (`bosun-active`), the `/scan/*` API, query/form/JSON/cookie/
   path/header insertion points, strength levels, pause and resume, and SQLi and reflected-XSS checks are done (see
-  `docs/releases.md`). Left:
-  - Insertion points: XML, multipart, nested encodings (Base64 or JSON inside a parameter), GraphQL variables.
+  `docs/releases.md`; XML, multipart, nested-encoding and GraphQL-variable points landed too). Left:
   - Checks written in WP-50's language, a persistent scan queue, `scan_*` events and a live progress view.
 - **Done when:** a scan of the testbed finds its planted issues, pauses and resumes, and stays in scope.
 
@@ -743,8 +742,8 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [ ] Browser crawler: chrome-headless-shell pooled over CDP (`bosun-browser`), one context per task, started on
   demand and stopped when idle, sandbox on, a seccomp profile in the container. Working name: "Deckhand". → **WP-53**
 - [ ] A `BrowserEngine` trait so other engines can be added (see M8) → **WP-53**
-- [ ] Insertion points: query, body (form, JSON, XML, multipart), headers, cookies, path segments, nested
-  encodings (Base64 or JSON inside a parameter), GraphQL variables → **WP-54**
+- [x] Insertion points: query, body (form, JSON, XML, multipart), headers, cookies, path segments, nested
+  encodings (Base64 or JSON inside a parameter), GraphQL variables (WP-54, see `docs/releases.md`)
 - [ ] Scan policies (checks, strength, thresholds), scan queue, pause/resume, a live progress view → **WP-54**
 - [ ] Core active checks: SQL injection (error, boolean, time), reflected and stored XSS, SSTI, OS command
   injection, path traversal and LFI, XXE, open redirect, CRLF and header injection, Host header attacks, CORS

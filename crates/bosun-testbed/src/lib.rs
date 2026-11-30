@@ -25,6 +25,10 @@
 //! `POST /graphql` (introspection, suggestions, batching, aliases; `/graphql-safe`), `GET /session/start` (cookie
 //! without flags, adopts a client's session id; `/session/start-safe`), and [`start_tls`] servers (expired,
 //! self-signed, legacy protocols and ciphers; `Good` is the twin).
+//! - Other body formats (WP-54), each reflecting a decoded value unescaped, with a `-safe` twin that escapes:
+//!   `POST /xml/echo` (the `id` attribute and the `<name>` text), `POST /multipart/echo` (text part `name`),
+//!   `GET /nested/b64?token=` (Base64 text), `GET /nested/json?filter=` (JSON, `/user/name`), `GET /nested/b64json?data=`
+//!   (Base64 of that JSON) and `POST /graphql-vars` (variable `name`).
 //! - The logged-in area (see `auth.rs`): `POST /login`, `/app`, `/app/orders/{id}` (IDOR; `/app/orders-safe/{id}`),
 //!   `/app/admin/users` (no role check; `/app/admin-safe/users`), `/api/token` and `/api/me` (bearer).
 //!
@@ -33,6 +37,7 @@
 //! `/api/profile-safe` (allow list), `/api/public` (`*` without credentials) and `/reset-safe`.
 
 mod auth;
+mod bodies;
 mod extra;
 mod found;
 
@@ -507,6 +512,7 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
         }
         _ => auth::route(rq, st)
             .or_else(|| extra::route(rq, st))
+            .or_else(|| bodies::route(rq))
             .or_else(|| found::route(rq))
             .unwrap_or_else(|| Reply::new(404, "text/html", "not found")),
     }

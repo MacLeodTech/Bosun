@@ -585,7 +585,10 @@ This document says what is protected, from whom, and how. Code comments refer ba
   against the request cap. Findings of these checks carry a point of their own (`jwt:alg-none`, `tls:rc4`) so that
   separate weaknesses of one URL stay separate issues. Findings become issues with the proving flow attached; the target's
   answers are target content and appear only as text. The target parser (URL, query, form, JSON) has a fuzz
-  target (`active_targets`). The testbed (`bosun-testbed`) is intentionally vulnerable: it listens on loopback
+  target (`active_targets`). The readers for XML values, multipart parts, GraphQL variables and Base64 or JSON layers
+  inside a value (WP-54) are hand-written with fixed bounds (1 MiB per XML or multipart body, 64 values or parts, 64 KiB
+  per nested value, no entity or DOCTYPE expansion, nothing fetched) and share a second fuzz target
+  (`active_bodies`); a payload put into XML is escaped, so it cannot change the document's structure. The testbed (`bosun-testbed`) is intentionally vulnerable: it listens on loopback
   only by default, holds no data and is a test dependency, never part of the shipped binary.
 - *Target content served by the API.* The body endpoints return raw stored bytes as `application/octet-stream`
   with `Content-Disposition: attachment` and `nosniff`, so a browser never interprets them in the UI's origin;

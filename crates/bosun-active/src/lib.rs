@@ -87,7 +87,7 @@ pub const CHECKS: &[(&str, &str)] = &[
     ),
     (
         checks::XXE,
-        "XML external entities: an XML body with an external entity makes the parser return a system file or an entity-loading error (in band, no out-of-band channel)",
+        "XML external entities: an XML body (or a JSON or form body sent as XML) with an external entity, an XInclude or a parameter entity makes the parser return a system file or an entity-loading error (in band, no out-of-band channel)",
     ),
     (
         checks::FILE_UPLOAD,
@@ -95,7 +95,7 @@ pub const CHECKS: &[(&str, &str)] = &[
     ),
     (
         checks::JWT,
-        "JWT attacks: a token signed with a weak secret, accepted with `alg: none`, or accepted with a changed signature",
+        "JWT attacks: a token signed with a weak secret, accepted with `alg: none`, accepted with a changed signature, or accepted when its `kid` points at an empty key",
     ),
     (
         checks::DESERIALIZATION,
@@ -103,11 +103,11 @@ pub const CHECKS: &[(&str, &str)] = &[
     ),
     (
         checks::PROTOTYPE_POLLUTION,
-        "Server-side prototype pollution: a JSON `__proto__` property shows up in later answers of the same request",
+        "Server-side prototype pollution (opt-in, off by default: the inert property it sets stays until the server restarts): a JSON `__proto__` property shows up in later answers of the same request",
     ),
     (
         checks::GRAPHQL,
-        "GraphQL issues: introspection enabled, field suggestions in errors, query batching and unlimited aliases",
+        "GraphQL issues: introspection enabled, field suggestions in errors, query batching, unlimited aliases and directives, queries over GET or as a form (CSRF), and stack traces in errors",
     ),
     (
         checks::SESSION,
@@ -124,6 +124,15 @@ pub const DESTRUCTIVE: &[&str] = &[checks::XSS_STORED, checks::FILE_UPLOAD];
 
 pub fn is_destructive(id: &str) -> bool {
     DESTRUCTIVE.contains(&id)
+}
+
+/// Checks that are not destructive but still leave something behind in the target, so they too run only when named.
+/// Prototype pollution sets a property on every object of a running server; it is inert and random-named but stays
+/// until the server restarts, and a bad merge can break other requests. Decision (WP-55): off by default.
+pub const OPT_IN: &[&str] = &[checks::PROTOTYPE_POLLUTION];
+
+pub fn is_opt_in(id: &str) -> bool {
+    OPT_IN.contains(&id)
 }
 
 const RATE_WAIT: Duration = Duration::from_secs(60);
@@ -151,7 +160,7 @@ pub enum Strength {
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Ids from [`CHECKS`]; empty runs all of them except the [`DESTRUCTIVE`] ones, which run only when named.
+    /// Ids from [`CHECKS`]; empty runs all of them except the [`DESTRUCTIVE`] and [`OPT_IN`] ones, which run only when named.
     pub checks: Vec<String>,
     pub strength: Strength,
     /// Units of work in flight at once (1 to 32).
@@ -206,7 +215,7 @@ impl Options {
 
     fn enabled(&self, id: &str) -> bool {
         if self.checks.is_empty() {
-            !is_destructive(id)
+            !is_destructive(id) && !is_opt_in(id)
         } else {
             self.checks.iter().any(|c| c == id)
         }
@@ -684,4 +693,11 @@ pub async fn scan_with_session(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone(),
     })
+}
+
+/// For the `active_bodies` fuzz target: the XML probe documents (external entity, XInclude, parameter entity) built
+/// from `text`, and the JWTs found in it. Whatever the text, none of this may panic.
+#[doc(hidden)]
+pub fn fuzz_probes(text: &str) -> usize {
+    extra::probe_documents(text)
 }

@@ -8,6 +8,7 @@
 //!   `/app/orders-safe/{id}` checks the owner.
 //! - `GET /app/admin/users`: needs a session but not the admin role (vertical bypass); `/app/admin-safe/users`
 //!   checks the role.
+//! - `GET /app/ledger` exists only for a signed-in session (404 otherwise), for signed-in discovery.
 //! - `GET /api/token` returns a bearer token for a session; `GET /api/me` accepts `Authorization: Bearer`.
 
 use super::{Reply, Rq, State, html};
@@ -127,6 +128,11 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
         },
         ("GET", p) if p.starts_with("/app/orders/") => orders(rq, st, &p[12..], false),
         ("GET", p) if p.starts_with("/app/orders-safe/") => orders(rq, st, &p[17..], true),
+        // Not linked from anywhere, and a plain 404 without a session: only a signed-in discovery run finds it.
+        ("GET", "/app/ledger") => match user_of(rq, st) {
+            Some(_) => html("Ledger: 12 open invoices"),
+            None => return None,
+        },
         ("GET", "/app/admin/users") => admin(rq, st, false),
         ("GET", "/app/admin-safe/users") => admin(rq, st, true),
         _ => return None,

@@ -1,0 +1,24 @@
+version: 1
+id: big-redirect
+info:
+  name: Redirect response with a large body
+  severity: low
+  confidence: tentative
+  description: A redirect (301, 302, 303, 307 or 308) carries a body of 1000 bytes or more. A redirect needs none, so the body may be the page the redirect was meant to hide from a client that is not allowed to see it.
+  remediation: Send redirects with no body, or only a short note with a link.
+  cwe: [201]
+  owasp: ["A01:2021 Broken Access Control"]
+  tags: [disclosure]
+source:
+  origin: zap
+  id: "Big Redirects Detected"
+  license: Apache-2.0
+  notice: Ported in spirit from the ZAP passive rule set, Copyright the ZAP Dev Team, Apache License 2.0.
+passive:
+  matchers-condition: and
+  matchers:
+    - type: status
+      status: [301, 302, 303, 307, 308]
+    - type: size
+      part: body
+      min: 1000

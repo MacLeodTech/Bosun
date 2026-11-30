@@ -122,8 +122,7 @@ Sizes: **S** is about a session, **M** a few sessions, **L** should be split int
 
 **Phase 6: active scanning. Release v0.5.**
 - WP-52, WP-68, WP-53, then WP-54 (with the testbed), then WP-55 and WP-56, then WP-57; WP-72.
-- From the gap analysis: WP-81 (content and parameter discovery), WP-82 (fingerprints and known-vulnerable
-  components).
+- From the gap analysis: WP-82 (fingerprints and known-vulnerable components). WP-81 is done.
 
 **Phase 7: OAST and imports. Release v0.6.**
 - WP-58, then WP-59; WP-60; WP-85.
@@ -184,7 +183,7 @@ These rules apply to every package:
 
 ### Index (in phase order)
 
-Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-47, WP-48, WP-50, WP-75, WP-77) are in `docs/releases.md`; their numbers stay
+Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-47, WP-48, WP-50, WP-57, WP-75, WP-77, WP-81, WP-87) are in `docs/releases.md`; their numbers stay
 valid in the "Depends on" column.
 
 | Status | WP | Title | Phase | Size | Depends on |
@@ -198,17 +197,14 @@ valid in the "Depends on" column.
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [ ] | WP-70 | Docs site | 3 | M | WP-13 |
 | [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
-| [ ] | WP-87 | Check language: look-around and size matchers, then the last three ZAP rules | 5 | S | WP-50 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
 | [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
 | [ ] | WP-53 | Browser crawler and the `BrowserEngine` trait | 6 | L | WP-01, WP-21, WP-24 |
 | [~] | WP-54 | Active scan engine and the testbed (rest: checks in WP-50's language, persistent queue, `scan_*` events, live progress) | 6 | L | WP-40, WP-49, WP-50 |
-| [ ] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, wider JWT/GraphQL/XXE coverage, prototype pollution is non-destructive by default, decide) | 6 | S | WP-54 |
+| [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, JWT key confusion and `jwk`/`jku` headers, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [ ] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls; a scan panel in the UI with session fields) | 6 | M | WP-54, WP-68 |
-| [ ] | WP-57 | `bosun scan` (rest: consume `scan_*` events in the client, drive a `--no-ui` engine, scope SARIF to the scan, container recipes untested in CI) | 6 | S | WP-25, WP-26, WP-51, WP-54 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP | 6 | M | WP-55 |
-| [ ] | WP-81 | Content and parameter discovery (rest: signed-in runs, a wordlist from a file or the vault, a bigger built-in list, parameter batches) | 6 | M | WP-47, WP-52 |
 | [ ] | WP-82 | Technology fingerprint and known-vulnerable components (rest: a published, regularly updated feed and its signing key in the release workflow (WP-69), a UI panel, back-port awareness for distro versions) | 6 | M | WP-49, WP-69 |
 | [ ] | WP-58 | Lookout, the OAST server | 7 | L | WP-23, WP-24 |
 | [ ] | WP-59 | OAST client, payloads and checks | 7 | M | WP-58, WP-41, WP-47, WP-54 |
@@ -392,16 +388,7 @@ Open packages only; finished ones are in `docs/releases.md`.
 
 ### WP-49 to WP-51: M4 passive scanning and reports
 
-### WP-87: check language gaps
-
-#### WP-87 Check language: look-around and size matchers · Phase 5 · S
-
-- **Do:** add the matchers the check language lacks (a regex with look-around, or a size test on the body or a
-  header), then port the three ZAP passive rules WP-50 left: password autocomplete, Sub Resource Integrity missing
-  and big redirects. Keep the attribution in `NOTICE`.
-- **Done when:** each rule has a fixture that fires it and one that does not; the built-in count assertion is updated.
-
-### WP-52 to WP-57, WP-68 and WP-72: M5 active scanning
+### WP-52 to WP-56, WP-68 and WP-72: M5 active scanning
 
 #### WP-53 Browser crawler and the `BrowserEngine` trait · Phase 6 · L
 
@@ -421,15 +408,17 @@ Open packages only; finished ones are in `docs/releases.md`.
   - Checks written in WP-50's language, a persistent scan queue, `scan_*` events and a live progress view.
 - **Done when:** a scan of the testbed finds its planted issues, pauses and resumes, and stays in scope.
 
-#### WP-55 Core active checks · Phase 6 · L
+#### WP-55 Core active checks · Phase 6 · S
 
-- **Do:**
-  - SQL injection (error, boolean, time), reflected and stored XSS, SSTI, OS command injection, path traversal
-    and LFI, XXE, open redirect, CRLF and header injection, Host header attacks, CORS misconfiguration, file upload,
-    JWT attacks, deserialization indicators, prototype pollution, GraphQL issues, auth and session weaknesses, and
-    TLS configuration.
-  - "Destructive" checks flagged and off by default.
-- **Done when:** each check has testbed coverage, plus a negative case for false positives.
+- **Done:** every check in the original list, each with testbed coverage and a safe twin, destructive checks flagged
+  and off by default, and prototype pollution decided as opt-in (see `docs/releases.md`).
+- **Left:**
+  - Out-of-band variants (blind XXE, SSRF-style JWT `jku`/`x5u`, blind command injection, blind SQLi) once WP-59 gives
+    a callback channel.
+  - JWT: RS256 to HS256 key confusion and an embedded `jwk` header (both need the server's public key or an RSA
+    signer; no new dependency was added for them).
+  - GraphQL: query depth and cost limits (needs a schema; today only introspection-free probes are used).
+- **Done when:** the out-of-band variants are covered by testbed targets with a negative case each.
 
 #### WP-56 `bosun-auth` and the authorisation matrix · Phase 6 · L
 
@@ -445,15 +434,6 @@ Open packages only; finished ones are in `docs/releases.md`.
 - **Left:** API endpoints and a UI panel for the matrix; a login macro in the scan and crawl requests that takes
   its credentials from the vault (`vault::open_secret`); recording a login from the browser; matrix findings
   saved as issues; fuzz is not needed (nothing here parses untrusted input beyond HTTP responses already handled).
-
-#### WP-57 `bosun scan` for CI · Phase 6 · M
-
-- **Do:**
-  - A headless scan from a URL or an API definition (WP-60 later adds more import formats), with the exit code
-    set by a severity threshold and SARIF output (WP-51).
-  - Runs without the UI (`serve --no-ui` from WP-25) or against a remote engine (WP-26).
-  - Documented recipes for GitHub Actions and GitLab CI, and use as a container image (WP-24).
-- **Done when:** a CI job scans the testbed and fails on its planted high-severity issue.
 
 #### WP-72 Scanner benchmarks against ZAP · Phase 6 · M
 
@@ -613,14 +593,6 @@ fuzz target; ones that send traffic go through the gate.
   tabs that can be reordered, grouped and moved by drag and drop, and the shared viewer are built, with Playwright
   tests. Still open: Repeater, Intruder results and Findings using the shared viewer when those panels land.
 
-#### WP-81 Content and parameter discovery · Phase 6 · M
-
-- **Do:**
-  - A tool for forced browsing of paths, files and parameters from wordlists, with recursion, soft-404 detection and
-    response clustering, reusing Intruder's engine (WP-47) and the crawler's queue (WP-52).
-  - Bounded by scope and the gate's per-host rate limit; a stop switch.
-- **Done when:** a run against the testbed finds planted hidden paths and parameters and ignores soft-404s.
-
 #### WP-82 Technology fingerprint and known-vulnerable components · Phase 6 · M
 
 - **Do:**
@@ -734,18 +706,18 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [x] Insertion points: query, body (form, JSON, XML, multipart), headers, cookies, path segments, nested
   encodings (Base64 or JSON inside a parameter), GraphQL variables (WP-54, see `docs/releases.md`)
 - [ ] Scan policies (checks, strength, thresholds), scan queue, pause/resume, a live progress view → **WP-54**
-- [ ] Core active checks: SQL injection (error, boolean, time), reflected and stored XSS, SSTI, OS command
+- [~] Core active checks: SQL injection (error, boolean, time), reflected and stored XSS, SSTI, OS command
   injection, path traversal and LFI, XXE, open redirect, CRLF and header injection, Host header attacks, CORS
   misconfiguration, file upload, JWT attacks, deserialization indicators, prototype pollution, GraphQL issues,
-  auth and session weaknesses, TLS configuration → **WP-55**
-- [ ] "Destructive" checks flagged and off by default → **WP-55**
+  auth and session weaknesses, TLS configuration → **WP-55** (in band done; out-of-band variants wait for WP-59)
+- [x] "Destructive" checks flagged and off by default → **WP-55** (done, see `docs/releases.md`)
 - [ ] `bosun-auth`: session handling (login macros, token refresh, recorded browser logins, re-auth on expiry) →
   **WP-56**
 - [ ] Multi-user authorisation matrix (IDOR and access-control testing across accounts) → **WP-56**
-- [ ] `bosun scan` CLI: headless CI scan from a URL or an API definition, exit code from a severity
+- [x] `bosun scan` CLI: headless CI scan from a URL or an API definition, exit code from a severity
   threshold, SARIF output → **WP-57**
 - [ ] An in-repo `testbed` crate with known vulnerabilities, so scanner tests in CI are deterministic → **WP-54**
-- [ ] Content and parameter discovery (forced browsing) → **WP-81**
+- [x] Content and parameter discovery (forced browsing) → **WP-81**
 - [ ] Scheduled scans and a diff between two runs → **WP-84**
 
 ### M6 OAST server and API imports

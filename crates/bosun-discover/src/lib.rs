@@ -16,6 +16,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bosun_crawl::{Stop, dechunk, parse_url};
@@ -74,6 +75,9 @@ pub struct Options {
     pub delay_ms: u64,
     /// Params mode: send the names in a `POST` body instead of the query.
     pub post: bool,
+    /// Params mode: names sent in one request (1 to 100). An answer that differs is split in halves until single
+    /// names are left, so a long list takes far fewer requests than one per name.
+    pub batch: u32,
     pub headers: Vec<(String, String)>,
     pub user_agent: String,
     pub verify_tls: bool,
@@ -93,6 +97,7 @@ impl Default for Options {
             concurrency: 8,
             delay_ms: 0,
             post: false,
+            batch: 1,
             headers: Vec::new(),
             user_agent: "bosun-discover".into(),
             verify_tls: false,
@@ -110,6 +115,9 @@ impl Options {
         }
         if !(10..=1_000_000).contains(&self.max_requests) {
             return bad("max_requests is 10 to 1000000");
+        }
+        if !(1..=100).contains(&self.batch) {
+            return bad("batch is 1 to 100");
         }
         if self.max_depth > 10 {
             return bad("max_depth is at most 10");
@@ -191,7 +199,7 @@ struct Sig {
     reflected: bool,
 }
 
-fn signature(ex: &Exchange, needles: &[&str]) -> Option<Sig> {
+fn signature(ex: &Exchange, needles: &[&str], weak: &[String]) -> Option<Sig> {
     let r = RawResponse::parse(&ex.response).ok()?;
     let chunked = r
         .header("transfer-encoding")
@@ -202,9 +210,22 @@ fn signature(ex: &Exchange, needles: &[&str]) -> Option<Sig> {
         r.body.clone()
     };
     let mut text = String::from_utf8_lossy(&body).into_owned();
-    let reflected = needles.iter().any(|n| !n.is_empty() && text.contains(n));
+    // A one- or two-letter name (`q`, `id`) is in almost every page, so it says nothing and is not taken out.
+    let reflected = needles.iter().any(|n| n.len() >= 3 && text.contains(n));
+    // A parameter name alone (`body`, `title`) is part of many pages. It is taken out only when the page echoes the
+    // request, which is when it would make two answers differ.
+    let weak: Vec<&str> = if reflected {
+        weak.iter().map(String::as_str).collect()
+    } else {
+        Vec::new()
+    };
     // Longest first, so the whole path goes before the name inside it.
-    let mut needles: Vec<&str> = needles.iter().copied().filter(|n| !n.is_empty()).collect();
+    let mut needles: Vec<&str> = needles
+        .iter()
+        .copied()
+        .chain(weak)
+        .filter(|n| n.len() >= 3)
+        .collect();
     needles.sort_by_key(|n| std::cmp::Reverse(n.len()));
     for n in needles {
         text = text.replace(n, "");
@@ -291,14 +312,56 @@ fn build(u: &Url, o: &Options, body: Option<&str>) -> Vec<u8> {
     r.into_bytes()
 }
 
+/// One request, kept signed in when there is a session: its headers replace the `Cookie` and `Authorization`
+/// headers, and an answer that means the session ended signs in again and repeats the request once. A sign-in that
+/// fails ends the run (a wrong password must not be tried word after word).
 async fn fetch(
     engine: &Engine,
     u: &Url,
     o: &Options,
     body: Option<String>,
     stop: &Stop,
+    session: Option<&bosun_auth::Session>,
 ) -> Result<Exchange, Fail> {
     let raw = build(u, o, body.as_deref());
+    let Some(session) = session else {
+        return fetch_raw(engine, u, o, raw, stop).await;
+    };
+    let failed = |e: bosun_auth::SessionError| {
+        stop.stop();
+        Fail::Failed(format!("session: {e}"))
+    };
+    let (headers, generation) = session.headers().await.map_err(failed)?;
+    let ex = fetch_raw(engine, u, o, bosun_auth::with_identity(&raw, &headers), stop).await?;
+    if !expired(session, &ex) {
+        return Ok(ex);
+    }
+    session.refresh(generation).await.map_err(failed)?;
+    let (headers, _) = session.headers().await.map_err(failed)?;
+    fetch_raw(engine, u, o, bosun_auth::with_identity(&raw, &headers), stop).await
+}
+
+/// Does the answer mean the session has ended?
+fn expired(session: &bosun_auth::Session, ex: &Exchange) -> bool {
+    let Ok(r) = RawResponse::parse(&ex.response) else {
+        return false;
+    };
+    let headers: Vec<(String, String)> = r
+        .headers
+        .iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), String::from_utf8_lossy(v).into_owned()))
+        .collect();
+    let text = String::from_utf8_lossy(&r.body).into_owned();
+    session.expiry.expired(r.status, &headers, &text)
+}
+
+async fn fetch_raw(
+    engine: &Engine,
+    u: &Url,
+    o: &Options,
+    raw: Vec<u8>,
+    stop: &Stop,
+) -> Result<Exchange, Fail> {
     let send = SendOptions {
         source: FlowSource::Intruder,
         update_content_length: false,
@@ -339,14 +402,6 @@ fn random_name(n: usize) -> String {
     format!("bosun{:012x}", h.finish() & 0xffff_ffff_ffff)
 }
 
-/// The query separator for `path`.
-fn with_query(path: &str, name: &str, value: &str) -> String {
-    format!(
-        "{path}{}{name}={value}",
-        if path.contains('?') { '&' } else { '?' }
-    )
-}
-
 fn show(u: &Url) -> String {
     format!("{}://{}{}", u.scheme.as_str(), u.authority(), u.path)
 }
@@ -358,6 +413,8 @@ struct Job {
     body: Option<String>,
     word: String,
     needles: Vec<String>,
+    /// Params mode: the names this request carries.
+    names: Vec<String>,
     depth: u32,
 }
 
@@ -366,6 +423,7 @@ struct Run<'a> {
     opts: &'a Options,
     sink: &'a dyn Sink,
     stop: &'a Stop,
+    session: Option<Arc<bosun_auth::Session>>,
     report: Report,
     fails: u32,
     planned: u64,
@@ -404,8 +462,17 @@ impl Run<'_> {
                 last = Some(Instant::now());
                 self.planned += 1;
                 let (engine, opts, stop) = (self.engine.clone(), self.opts.clone(), self.stop.clone());
+                let session = self.session.clone();
                 running.spawn(async move {
-                    let r = fetch(&engine, &job.url, &opts, job.body.clone(), &stop).await;
+                    let r = fetch(
+                        &engine,
+                        &job.url,
+                        &opts,
+                        job.body.clone(),
+                        &stop,
+                        session.as_deref(),
+                    )
+                    .await;
                     (job, r)
                 });
             }
@@ -453,7 +520,7 @@ impl Run<'_> {
             .iter()
             .filter_map(|(j, ex)| {
                 let needles: Vec<&str> = j.needles.iter().map(String::as_str).collect();
-                signature(ex.as_ref()?, &needles)
+                signature(ex.as_ref()?, &needles, &j.names)
             })
             .collect();
         if sigs.is_empty() {
@@ -546,6 +613,18 @@ pub async fn discover(
     sink: &dyn Sink,
     stop: &Stop,
 ) -> Result<Report, DiscoverError> {
+    discover_with_session(engine, opts, sink, stop, None).await
+}
+
+/// [`discover`], signed in: every request carries the session's cookie or token, and the session signs in again
+/// when an answer says it has ended. The login request goes through the gate like the rest.
+pub async fn discover_with_session(
+    engine: &Engine,
+    opts: &Options,
+    sink: &dyn Sink,
+    stop: &Stop,
+    session: Option<Arc<bosun_auth::Session>>,
+) -> Result<Report, DiscoverError> {
     opts.validate()?;
     let base = parse_url(&opts.base).ok_or_else(|| DiscoverError::BadUrl(opts.base.clone()))?;
     let mut run = Run {
@@ -553,6 +632,7 @@ pub async fn discover(
         opts,
         sink,
         stop,
+        session,
         report: Report::default(),
         fails: 0,
         planned: 0,
@@ -602,6 +682,7 @@ impl Run<'_> {
                         url,
                         body: None,
                         word: n,
+                        names: Vec::new(),
                         depth,
                     }
                 })
@@ -614,6 +695,7 @@ impl Run<'_> {
                     url,
                     body: None,
                     word: n,
+                    names: Vec::new(),
                     depth,
                 });
             }
@@ -638,6 +720,7 @@ impl Run<'_> {
                         url,
                         body: None,
                         word: n,
+                        names: Vec::new(),
                         depth,
                     });
                 }
@@ -648,7 +731,7 @@ impl Run<'_> {
                 .filter_map(|(j, ex)| {
                     let ex = ex?;
                     let needles: Vec<&str> = j.needles.iter().map(String::as_str).collect();
-                    let sig = signature(&ex, &needles)?;
+                    let sig = signature(&ex, &needles, &j.names)?;
                     let gone = matches!(sig.status, 404 | 410 | 429 | 503);
                     (!gone && !baseline.matches(&sig)).then_some((j, ex, sig))
                 })
@@ -674,40 +757,73 @@ impl Run<'_> {
         };
         const VALUE: &str = "bosunval1";
         let post = self.opts.post;
-        let make = |name: &str, depth: u32| {
+        // One request carrying every name in `names`.
+        let make = |names: &[String]| {
+            let pairs: Vec<String> = names.iter().map(|n| format!("{n}={VALUE}")).collect();
             let mut u = base.clone();
             let body = if post {
-                Some(format!("{name}={VALUE}"))
+                Some(pairs.join("&"))
             } else {
-                u.path = with_query(&u.path, name, VALUE);
+                u.path = format!(
+                    "{}{}{}",
+                    u.path,
+                    if u.path.contains('?') { '&' } else { '?' },
+                    pairs.join("&")
+                );
                 None
             };
+            let mut needles: Vec<String> = pairs;
+            needles.push(VALUE.to_string());
             Job {
                 url: u,
                 body,
-                word: name.to_string(),
-                needles: vec![name.to_string(), VALUE.to_string()],
-                depth,
+                word: names.join(","),
+                needles,
+                names: names.to_vec(),
+                depth: 0,
             }
         };
+        let batch = self.opts.batch as usize;
         self.report.directories.push(show(&base));
-        let base_jobs: Vec<Job> = (0..BASELINES).map(|i| make(&random_name(i), 0)).collect();
+        // The baselines are as big as the batches, so the size of the request does not count as a difference.
+        let base_jobs: Vec<Job> = (0..BASELINES)
+            .map(|i| {
+                let names: Vec<String> = (0..batch).map(|k| random_name(i * 1000 + k)).collect();
+                make(&names)
+            })
+            .collect();
         let Some(baseline) = self.baseline(base_jobs).await else {
             return;
         };
-        let jobs: Vec<Job> = words.iter().map(|w| make(w, 0)).collect();
-        let answers = self.send_all(jobs).await;
-        let found: Vec<(Job, Exchange, Sig)> = answers
-            .into_iter()
-            .filter_map(|(j, ex)| {
-                let ex = ex?;
+        let mut chunks: Vec<Vec<String>> = words.chunks(batch).map(<[String]>::to_vec).collect();
+        let mut found: Vec<(Job, Exchange, Sig)> = Vec::new();
+        while !chunks.is_empty() {
+            let jobs: Vec<Job> = chunks.iter().map(|c| make(c)).collect();
+            let answers = self.send_all(jobs).await;
+            let mut next: Vec<Vec<String>> = Vec::new();
+            for (j, ex) in answers {
+                // Answers come back in the order they finished, each with its job; a failed one has none.
+                let Some(ex) = ex else { continue };
+                let chunk = j.names.clone();
                 let needles: Vec<&str> = j.needles.iter().map(String::as_str).collect();
-                let sig = signature(&ex, &needles)?;
+                let Some(sig) = signature(&ex, &needles, &j.names) else {
+                    continue;
+                };
                 // A parameter the page reads changes the answer; one that is only echoed does not count by itself
                 // (the baselines echo their random names too), so `reflected` is a note, not the reason.
-                (!baseline.matches(&sig)).then_some((j, ex, sig))
-            })
-            .collect();
+                if baseline.matches(&sig) {
+                    continue;
+                }
+                if chunk.len() == 1 {
+                    found.push((j, ex, sig));
+                } else {
+                    let (a, b) = chunk.split_at(chunk.len() / 2);
+                    next.push(a.to_vec());
+                    next.push(b.to_vec());
+                }
+            }
+            chunks = next;
+        }
         self.record(found, "param");
     }
 }

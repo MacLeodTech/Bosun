@@ -35,6 +35,17 @@ pub fn jwt_hs256(secret: &str, payload: &str) -> String {
     format!("{input}.{sig}")
 }
 
+/// An HS256 token with a `kid` header.
+pub fn jwt_hs256_kid(secret: &str, kid: &str, payload: &str) -> String {
+    let input = format!(
+        "{}.{}",
+        B64.encode(json!({"alg": "HS256", "typ": "JWT", "kid": kid}).to_string()),
+        B64.encode(payload)
+    );
+    let sig = B64.encode(hs256(secret, &input));
+    format!("{input}.{sig}")
+}
+
 fn json_reply(status: u16, v: &Value) -> Reply {
     Reply::new(status, "application/json", v.to_string())
 }
@@ -75,6 +86,107 @@ fn jwt(rq: &Rq<'_>, secret: &str, verify: bool, allow_none: bool) -> Reply {
     }
 }
 
+/// A token whose key is chosen by its `kid`. The vulnerable server reads the key from a file named by `kid` (so
+/// `/dev/null` is an empty key); the safe one has a table with the one key `k1`.
+fn jwt_kid(rq: &Rq<'_>, vulnerable: bool) -> Reply {
+    let denied = || json_reply(401, &json!({"error": "invalid token"}));
+    let Some(tok) = rq.header("authorization").strip_prefix("Bearer ") else {
+        return denied();
+    };
+    let parts: Vec<&str> = tok.split('.').collect();
+    let [h, p, s] = parts[..] else { return denied() };
+    let Some(head) = B64
+        .decode(h)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    else {
+        return denied();
+    };
+    let kid = head["kid"].as_str().unwrap_or("");
+    let key = match kid {
+        "k1" => STRONG_SECRET,
+        k if vulnerable && k.ends_with("/dev/null") => "",
+        _ => return denied(),
+    };
+    if head["alg"].as_str() == Some("HS256")
+        && B64
+            .decode(s)
+            .is_ok_and(|sig| sig == hs256(key, &format!("{h}.{p}")))
+    {
+        json_reply(200, &json!({"user": "alice"}))
+    } else {
+        denied()
+    }
+}
+
+/// A parser that refuses general entities (DOCTYPE) but loads a parameter entity, and shows only the error.
+fn xml_param(body: &str) -> Reply {
+    if body.contains("<!ENTITY %") {
+        let r = xml_import(body, true);
+        if r.status == 200 { html("Imported") } else { r }
+    } else if body.contains("<!DOCTYPE") {
+        Reply::new(400, "text/plain", "DOCTYPE is disallowed")
+    } else {
+        html("Imported")
+    }
+}
+
+/// A parser that refuses a DOCTYPE but includes `<xi:include parse="text" href="file:///path"/>`.
+fn xml_xinclude(body: &str) -> Reply {
+    if body.contains("<!DOCTYPE") {
+        return Reply::new(400, "text/plain", "DOCTYPE is disallowed");
+    }
+    let mut text = body.to_string();
+    if let Some((before, rest)) = body.split_once("<xi:include")
+        && let Some((tag, after)) = rest.split_once("/>")
+        && let Some((_, h)) = tag.split_once("href=\"file://")
+        && let Some((path, _)) = h.split_once('"')
+    {
+        let Some(c) = read_file("/var/www/docs", path) else {
+            return Reply::new(
+                500,
+                "text/plain",
+                format!("I/O warning : failed to load external entity \"file://{path}\""),
+            );
+        };
+        text = format!("{before}{c}{after}");
+    }
+    html(&format!("Imported: {}", super::escape(strip_tags(&text).trim())))
+}
+
+/// The text of an XML document without its tags and DOCTYPE internal subset.
+fn strip_tags(text: &str) -> String {
+    let mut out = String::new();
+    let mut tag = false;
+    let mut skip = 0;
+    for c in text.chars() {
+        match c {
+            '<' => tag = true,
+            '>' => {
+                tag = false;
+                out.push(' ');
+            }
+            _ if tag => {}
+            '[' => skip += 1,
+            ']' if skip > 0 => skip -= 1,
+            _ if skip == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Takes JSON, or XML when the `Content-Type` says so; the vulnerable one then resolves entities.
+fn convert(rq: &Rq<'_>, xml_allowed: bool) -> Reply {
+    if rq.header("content-type").contains("xml") {
+        if xml_allowed {
+            return xml_import(rq.body, true);
+        }
+        return Reply::new(415, "text/plain", "JSON only");
+    }
+    json_reply(200, &json!({"ok": true}))
+}
+
 /// A pretend XML parser: resolves `<!ENTITY n SYSTEM "file:///path">` when `entities` is on, else refuses a DOCTYPE.
 fn xml_import(body: &str, entities: bool) -> Reply {
     if body.contains("<!DOCTYPE") && !entities {
@@ -103,23 +215,7 @@ fn xml_import(body: &str, entities: bool) -> Reply {
         rest = after;
     }
     // Only the text of the document shows in the answer.
-    let mut out = String::new();
-    let mut tag = false;
-    let mut skip = 0;
-    for c in text.chars() {
-        match c {
-            '<' => tag = true,
-            '>' => {
-                tag = false;
-                out.push(' ');
-            }
-            _ if tag => {}
-            '[' => skip += 1,
-            ']' if skip > 0 => skip -= 1,
-            _ if skip == 0 => out.push(c),
-            _ => {}
-        }
-    }
+    let out = strip_tags(&text);
     html(&format!("Imported: {}", super::escape(out.trim())))
 }
 
@@ -205,6 +301,17 @@ fn settings_view(st: &State) -> Reply {
 
 fn gql_one(q: &str, safe: bool) -> Value {
     const KNOWN: [&str; 3] = ["user", "users", "me"];
+    if q.matches('{').count() != q.matches('}').count() {
+        return if safe {
+            json!({"errors": [{"message": "Syntax Error: Expected Name, found <EOF>."}]})
+        } else {
+            json!({"errors": [{"message": "Syntax Error: Expected Name, found <EOF>.",
+                "extensions": {"exception": {"stacktrace": ["GraphQLError: Syntax Error", "    at parse (/app/node_modules/graphql/language/parser.js:90:11)"]}}}]})
+        };
+    }
+    if safe && q.matches('@').count() > 10 {
+        return json!({"errors": [{"message": "Too many directives"}]});
+    }
     if q.contains("__schema") {
         return if safe {
             json!({"errors": [{"message": "GraphQL introspection is not allowed"}]})
@@ -240,7 +347,18 @@ fn gql_one(q: &str, safe: bool) -> Value {
     json!({"errors": [{"message": msg}]})
 }
 
-fn graphql(body: &str, safe: bool) -> Reply {
+fn graphql(rq: &Rq<'_>, safe: bool) -> Reply {
+    let body = rq.body;
+    if rq
+        .header("content-type")
+        .starts_with("application/x-www-form-urlencoded")
+    {
+        return if safe {
+            json_reply(415, &json!({"errors": [{"message": "application/json only"}]}))
+        } else {
+            json_reply(200, &gql_one(&super::param(body, "query"), false))
+        };
+    }
     let Ok(v) = serde_json::from_str::<Value>(body) else {
         return json_reply(400, &json!({"errors": [{"message": "bad json"}]}));
     };
@@ -294,6 +412,12 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
             let r = xml_import(rq.body, true);
             if r.status == 200 { html("Imported") } else { r }
         }
+        ("POST", "/xml/import-param") => xml_param(rq.body),
+        ("POST", "/xml/import-xinclude") => xml_xinclude(rq.body),
+        ("POST", "/api/convert") => convert(rq, true),
+        ("POST", "/api/convert-safe") => convert(rq, false),
+        ("GET", "/api/jwt-kid") => jwt_kid(rq, true),
+        ("GET", "/api/jwt-kid-safe") => jwt_kid(rq, false),
         ("POST", "/upload") => upload(rq, &[]),
         ("POST", "/upload-safe") => upload(rq, &["png", "jpg", "txt"]),
         ("GET", "/api/jwt") => jwt(rq, "secret", true, true),
@@ -304,8 +428,10 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
         ("POST", "/api/settings") => settings(rq.body, st, true),
         ("POST", "/api/settings-safe") => settings(rq.body, st, false),
         ("GET", "/api/settings") => settings_view(st),
-        ("POST", "/graphql") => graphql(rq.body, false),
-        ("POST", "/graphql-safe") => graphql(rq.body, true),
+        ("POST", "/graphql") => graphql(rq, false),
+        ("POST", "/graphql-safe") => graphql(rq, true),
+        ("GET", "/graphql") => json_reply(200, &gql_one(&super::param(query, "query"), false)),
+        ("GET", "/graphql-safe") => json_reply(405, &json!({"errors": [{"message": "POST only"}]})),
         ("GET", "/session/start") => session(rq, st, false),
         ("GET", "/session/start-safe") => session(rq, st, true),
         _ => return None,

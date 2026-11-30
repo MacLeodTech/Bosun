@@ -29,7 +29,8 @@ connect with `?since=<last seq>&epoch=<epoch>`: missed events are replayed, or `
 the data again.
 
 Active scans send `scan_started`, `scan_progress` (at most four a second) and `scan_done` (`done`, `stopped` or
-`failed`); fetch `/scan/scans/{id}` for the findings. `bosun scan` (see `docs/ci.md`) polls instead.
+`failed`); fetch `/scan/scans/{id}` for the findings. `bosun scan` (see `docs/ci.md`) waits on these events. `GET /issues/report?scan={id}`
+reports only the issues that scan found.
 
 A new epoch starts when the engine does and whenever the open project changes. A `project_switched` event
 (`{name, temporary}`) means everything held from before is from another project: clients drop it and fetch it
@@ -77,7 +78,12 @@ a bad pattern or header.
 `POST /discover/runs` (tester; audited as `discover.start`) tries a wordlist against `base`. Mode `paths` (default)
 requests each word (and each word with every entry of `extensions`) below the directory and probes the directories it
 finds down to `max_depth`; mode `params` sends each name as a parameter (`post: true` puts it in a body). `words` empty
-means the built-in list. Before probing, random names are requested to learn what "not found" looks like: a site that
+means the built-in list (about 700 paths and 400 parameter names) unless a list is named: `wordlist` (`name`, `limit`:
+a file below the server's `api.wordlist_dir`, as the Intruder reads them) and `vault_wordlist` (a vault entry id; one
+word per line in its secret) add words, and a line that is not a single token is skipped. In `params` mode `batch` (1
+to 100, default 1) sends that many names in one request and splits a batch that answers differently. `session` signs
+in first (same shape as for scans and crawls: a login request that may name `{{vault:ID}}`, and what to keep) and
+stays signed in; a failed sign-in ends the run. Before probing, random names are requested to learn what "not found" looks like: a site that
 answers 200 to everything gives no hits, and many hits with the same answer (8 or more) are dropped as a wildcard and
 counted in `noise`. `GET /discover/runs/{id}` lists the `results` (status, size, `note`, `cluster`), the `directories`
 probed and whether `max_requests` cut it short; `POST .../stop` throws the stop switch. Every request goes through the

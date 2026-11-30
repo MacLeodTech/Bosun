@@ -123,7 +123,7 @@ pub struct ScanTarget {
 pub struct ScanStartBody {
     /// The requests to test (1 to 2000).
     pub targets: Vec<ScanTarget>,
-    /// Check ids (see scan_checks); empty runs every check that is not destructive, and a destructive one (it saves data in the target) runs only when named.
+    /// Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target) and the opt-in prototype pollution run only when named.
     #[serde(default)]
     pub checks: Vec<String>,
     /// `low`, `medium` (default) or `high`: more insertion points and probes.
@@ -314,6 +314,21 @@ fn shown(f: &Finding) -> ScanFinding {
     }
 }
 
+/// What makes two findings one issue.
+fn fingerprint(check: &str, url: &str, point: &str) -> String {
+    format!("{check}|{url}|{point}")
+}
+
+/// The fingerprints of the issues scan `id` found (404 when there is no such scan).
+pub(crate) fn fingerprints(st: &AppState, id: u64) -> Result<Vec<String>, Response> {
+    let job = find(st, id)?;
+    let g = lock(&job.inner);
+    Ok(g.findings
+        .iter()
+        .map(|f| fingerprint(&f.check, &f.url, &f.point))
+        .collect())
+}
+
 fn issue_of(f: &Finding) -> Option<NewIssue> {
     let u = bosun_crawl::parse_url(&f.url)?;
     let path = u.path.split('?').next().unwrap_or("/").to_string();
@@ -343,7 +358,7 @@ fn issue_of(f: &Finding) -> Option<NewIssue> {
         remediation: f.remediation.clone(),
         cwe: f.cwe.clone(),
         owasp: Vec::new(),
-        fingerprint: format!("{}|{}|{}", f.check, f.url, f.point),
+        fingerprint: fingerprint(&f.check, &f.url, &f.point),
         time_ms: now_ms(),
     })
 }

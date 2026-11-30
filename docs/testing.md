@@ -9,6 +9,7 @@ Everything below runs in CI (`.github/workflows/ci.yml`). Run the same things lo
 | End-to-end (Playwright) | `e2e/` | `cargo build -p bosun`, then `cd e2e && npm ci && npx playwright install chromium && npm test` |
 | Layout model, tokeniser, pretty-printer, diff, hex helpers (`node --test`) | `web/tests/*.test.ts` | `cd web && npm test` |
 | Fuzzing (`cargo-fuzz`) | `fuzz/` | `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=30` |
+| The container recipe of `docs/ci.md` (the image scans the testbed, exit 2 and SARIF) | the `image` job in `ci.yml` | `docker build -t bosun:ci .`, run `target/debug/bosun-testbed`, then the `docker run ... scan` line |
 | Docs (`cargo doc`, warnings are errors) | all default members | `RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked` |
 | Unused dependencies (`cargo-machete`) | every `Cargo.toml` | `cargo install cargo-machete --locked && cargo machete` |
 | The workflows themselves (`actionlint`, `zizmor`) | `.github/` | `actionlint` and `zizmor .` (settings in `.github/zizmor.yml`) |

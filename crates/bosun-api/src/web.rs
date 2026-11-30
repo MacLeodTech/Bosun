@@ -1,5 +1,6 @@
 //! The embedded web UI. Unknown paths fall back to `index.html` (client-side routing).
 
+use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use rust_embed::Embed;
@@ -8,7 +9,10 @@ use rust_embed::Embed;
 #[folder = "$BOSUN_WEB_DIST"]
 struct Assets;
 
-pub async fn static_handler(uri: Uri) -> Response {
+pub async fn static_handler(State(st): State<crate::AppState>, uri: Uri) -> Response {
+    if st.inner.no_web_ui {
+        return crate::security::reject(StatusCode::NOT_FOUND, "this engine does not serve the web UI");
+    }
     let path = uri.path().trim_start_matches('/');
     if path.starts_with("api/") {
         return crate::security::reject(StatusCode::NOT_FOUND, "no such API endpoint");

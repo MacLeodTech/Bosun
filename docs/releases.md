@@ -9,6 +9,93 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Check language: look-around and size matchers (branch `worktree-agent-a3d3b02803f411541`, 2026-11-30)
+
+- **WP-87 (done).** Brief: add the matchers the check language lacks (a regex with look-around, or a size test on the
+  body or a header), then port the three ZAP passive rules WP-50 left, keeping the attribution in `NOTICE`. Done when
+  each rule has a fixture that fires it and one that does not, and the built-in count assertion is updated.
+- **Look-around, with no new dependency.** The `regex` crate has none, so a regex matcher takes four optional lists,
+  `followed-by`, `not-followed-by`, `preceded-by` and `not-preceded-by`. Each match of the main regex is tested against
+  them on the text next to it (up to 2048 bytes each side; the patterns are anchored to the match edge). Everything
+  stays linear time; at most 4096 candidate matches per regex are tried.
+- **Size matcher:** `type: size` with `min` and/or `max` over a `part` (body, header, all or request), measuring the
+  stored bytes (a compressed body counts by its stored size); `negative` works as for other matchers.
+- **Three built-in checks** (20 in all, ZAP rules under Apache-2.0, credited in `NOTICE`): `password-autocomplete`
+  (a password `<input>` without `autocomplete` off or new-password; form-level settings are not read), `sri-missing`
+  (a `<script src>` or stylesheet `<link>` with an absolute or protocol-relative URL and no `integrity`; it cannot tell
+  the page's own origin, so it is tentative) and `big-redirect` (a 301, 302, 303, 307 or 308 with a body of 1000 bytes
+  or more; ZAP compares with the Location length, this uses a fixed size). Each has a fire and a no-fire fixture, and
+  the built-in count assertion is 20. Unit tests cover the new matchers and their validation.
+## Wider JWT, GraphQL and XXE checks (branch `wp-55-wider-checks`, 2026-11-30)
+
+- **WP-55 (more):** in-band only (out-of-band variants stay with WP-59).
+  - `active-xxe`: XInclude (`xxe:xinclude`, for parsers that refuse a DOCTYPE), a parameter entity that makes the parser
+    load a missing file (`xxe:parameter-entity-error`, Medium and High strength) and a JSON or form body sent again as
+    `application/xml` (`xxe:content-type-switch`; only a system file in the answer counts).
+  - `active-jwt`: `kid` read as a path (`jwt:kid-injection`): the token is re-signed with an empty key and a `kid` of
+    `../../../../../../../../dev/null`, and reported only if the server answers as it did for the original.
+  - `active-graphql`: queries over GET (`graphql:get`) and as `application/x-www-form-urlencoded`
+    (`graphql:form-post`), both CSRF channels; unlimited directives (`graphql:directives`); stack traces in the error of a
+    syntax error (`graphql:debug-errors`).
+  - **Prototype pollution is now opt-in.** It is not destructive (one inert property with a random name), but it
+    cannot be undone short of a restart and a bad recursive merge can break other requests, so an unnamed scan skips
+    it. Name `active-prototype-pollution` in `checks` to run it (`bosun_active::OPT_IN`). Destructive checks (stored
+    XSS, file upload) are unchanged: off unless named.
+  - Testbed: `/xml/import-xinclude`, `/xml/import-param`, `/api/convert` (and `-safe`), `/api/jwt-kid` (and `-safe`),
+    and the GraphQL endpoint answers GET and form posts, repeated directives and syntax errors with a trace (twin: none
+    of them). Tests: each new finding on its target, none on the twin; Low strength skips the parameter entity; an
+    unnamed scan does not touch `/api/settings`. The XML probe builders and the token finder run in the existing fuzz
+    target `active_bodies`.
+  - Left: JWT key confusion and `jwk` headers, GraphQL depth and cost limits, out-of-band variants (see `roadmap.md`).
+## WP-57 `bosun scan`, finished (branch `worktree-agent-a69ab33129386f20e`, 2026-11-30)
+
+- **Brief (Phase 6, M):** a headless scan from a URL or an API definition, exit code from a severity threshold, SARIF
+  output; no UI or a remote engine; recipes for GitHub Actions and GitLab CI and use as a container image. *Done when:* a
+  CI job scans the testbed and fails on its planted high-severity issue.
+- **Done (the rest after the first part below):**
+  - The client (`bosun-client`) knows the `crawl_*` and `scan_*` events (`Event::ScanStarted`, `ScanProgress`,
+    `ScanDone`, ...). Before this, any such event made `EventStream::next` return an error (the type was unknown), so
+    `bosun events` could not follow a server that ran a crawl or scan. An event kind the client does not know is now
+    `Event::Unknown` and is skipped. Regression test: `scan_events_parse_and_a_kind_this_client_does_not_know_is_not_an_error`.
+  - `bosun scan` waits on the event stream (progress lines come from `scan_progress`, the end from `scan_done`) and polls
+    only as a fallback when the stream is lost or cannot be opened.
+  - The in-process engine does not serve the web UI (`ApiConfig::no_web_ui`, not a `bosun.toml` setting): every path
+    outside `/api/v1` is a 404. A pure `serve --no-ui` engine has no API at all, so it cannot be driven; this is the
+    smallest engine a scan can use.
+  - SARIF is scoped to the scan: `GET /issues/report?scan=ID` holds only the issues that scan's findings became (matched
+    by fingerprint; an unknown id is a 404, never "everything"), and `bosun scan --sarif` asks for it. The passive
+    scanner's findings on the scan traffic and older issues of a remote engine's project are no longer in the file.
+    Regression tests: `a_report_of_one_scan_holds_only_that_scans_issues` and the SARIF check in `scan_cmd.rs`.
+  - CI: the `image` job now runs the `docs/ci.md` GitHub Actions line with the built image against the testbed and
+    requires exit 2 and a SARIF with the planted SQL injection, then exit 0 for a target with only a medium finding.
+    The GitLab recipe is not run in CI (it needs GitLab); it uses the same command line.
+## Content and parameter discovery, the rest (branch `worktree-agent-ad3e19426d4f32aaa`, 2026-11-30)
+
+- **WP-81 (rest, now done).** Original brief: a forced-browsing tool for paths, files and parameters from wordlists,
+  with recursion, soft-404 detection and response clustering, bounded by scope and the gate's per-host rate limit,
+  with a stop switch. Done when a run against the testbed finds planted hidden paths and parameters and ignores
+  soft-404s.
+- **Signed-in runs:** `session` on `POST /discover/runs` is the same login request as for scans and crawls (vault
+  placeholders `{{vault:ID}}`, `|url`, `|json`). Every request carries the session's cookie or token, a sign-in is
+  repeated when an answer says the session ended, and a failed sign-in ends the run. The login goes through the gate
+  and is not recorded as a flow. The testbed has `/app/ledger`, which exists only for a signed-in session.
+- **A wordlist from a file or the vault:** `wordlist` (`name`, `limit`) reads a file below `api.wordlist_dir` with the
+  Intruder's rules (plain relative path, symlinks resolved, regular files only); `vault_wordlist` takes one word per
+  line from a vault entry's secret. Lines that are not single tokens are left out; a list with no usable word is a
+  400 (it never falls back to the built-in list silently). Both add to `words`; at most 100000 in all. The audit
+  entry says that a file, a vault entry (by id) or a login was used, never what it held.
+- **A bigger built-in list:** about 700 paths (leftover files, dotfiles, backups, admin and API endpoints,
+  framework and monitoring consoles, CMS and CI paths) and about 400 parameter names.
+- **Parameter batches:** `batch` (1 to 100) sends that many names in one request. A batch whose answer differs from
+  the baseline (made of random names, as many as the batch) is split in halves until single names are left, so only
+  single-name requests become hits and a 60-name list with one real name takes a fraction of the requests. The UI
+  panel has fields for the batch size, a wordlist file, a vault wordlist and a login.
+- **Fixed on the way:** a name shorter than three characters, or a parameter name that is also part of the page
+  (`body`), was taken out of the answer before comparing and made every answer differ from the baseline; names are now
+  only taken out when the page echoes the request.
+- Left: the tool still has its own small sender rather than reusing Intruder's engine and the crawler's queue (no
+  behaviour depends on it).
+
 ## Pipeline improvements (branch `ci-improvements`, 2026-11-30)
 
 - **Speed:** a build cache (`actions/cache`, per job and per lockfile, no incremental builds) on the Rust, Windows, desktop, footprint, e2e, fuzz and coverage jobs; `cargo-fuzz` and the
@@ -36,7 +123,7 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   (<2.9.4), marked (<4.0.10), datatables (<1.11.3), mathjax (<2.7.10) and prism (<1.25.0), with the ranges checked against
   the upstream Retire.js data; the version-range test
   covers a vulnerable and a fixed version of each. Not ported because the check language cannot express them
-  (no look-around or size matchers): password autocomplete, Sub Resource Integrity missing, big redirects (now WP-87).
+  (no look-around or size matchers) at the time: password autocomplete, Sub Resource Integrity missing and big redirects, done in WP-87 below.
 
 ## Scanner insertion points (branch `wp-54-insertion-points`, 2026-11-30)
 

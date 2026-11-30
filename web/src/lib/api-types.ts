@@ -581,7 +581,7 @@ export interface paths {
         /** @description The discovery runs of this run of the server, newest first, with live counts. */
         get: operations["discover_list"];
         put?: never;
-        /** @description Start content or parameter discovery (forced browsing). Mode paths tries a wordlist (and optional extensions) below a directory URL and probes the directories it finds; mode params tries parameter names on one page. Before probing, random names that cannot exist are requested to learn what not found looks like, so a site that answers 200 to everything gives no hits, and many hits with the same answer are dropped as a wildcard (counted in noise). Every request goes through the scope gate and the per-host rate limit; only hits are recorded as flows (source intruder). Two runs at once. Needs the tester role or above; audited. */
+        /** @description Start content or parameter discovery (forced browsing). Mode paths tries a wordlist (and optional extensions) below a directory URL and probes the directories it finds; mode params tries parameter names on one page. Before probing, random names that cannot exist are requested to learn what not found looks like, so a site that answers 200 to everything gives no hits, and many hits with the same answer are dropped as a wildcard (counted in noise). Every request goes through the scope gate and the per-host rate limit; only hits are recorded as flows (source intruder). The words can come from the request, from a file below api.wordlist_dir (wordlist) or from a vault entry (vault_wordlist); a built-in list of a few hundred names is used when none is given. Params mode can send names in batches (batch) and split a batch that answers differently. A session signs in first (login request with optional vault placeholders) and stays signed in. Two runs at once. Needs the tester role or above; audited (the audit entry says a list or login was used, never what it held). */
         post: operations["discover_start"];
         delete?: never;
         options?: never;
@@ -2557,6 +2557,12 @@ export interface components {
             base: string;
             /**
              * Format: int32
+             * @description Params: names sent in one request (1 to 100, default 1). An answer that differs is split in halves until
+             *     single names are left.
+             */
+            batch?: number | null;
+            /**
+             * Format: int32
              * @description Requests in flight at once (1 to 32, default 8).
              */
             concurrency?: number | null;
@@ -2583,8 +2589,16 @@ export interface components {
             mode?: string | null;
             /** @description Params: send the names in a `POST` body instead of the query. */
             post?: boolean;
+            session?: components["schemas"]["SessionSpec"] | null;
+            /**
+             * Format: int64
+             * @description More names, one per line, from the secret of this vault entry (a wordlist kept out of the project's plain
+             *     data). Lines that are not a single token are left out.
+             */
+            vault_wordlist?: number | null;
             verify_tls?: boolean;
-            /** @description Names to try (at most 100000). Empty: the built-in list for the mode. */
+            wordlist?: components["schemas"]["DiscoverWordlistRef"] | null;
+            /** @description Names to try (at most 100000). Empty (and no `wordlist` or `vault_wordlist`): the built-in list for the mode. */
             words?: string[];
         };
         /** @enum {string} */
@@ -2592,6 +2606,16 @@ export interface components {
         DiscoverStopReply: {
             /** @description False when the run was not running. */
             stopped: boolean;
+        };
+        /** @description A wordlist file below `api.wordlist_dir`. */
+        DiscoverWordlistRef: {
+            /**
+             * Format: int64
+             * @description Read at most this many lines.
+             */
+            limit?: number | null;
+            /** @description The path below the wordlist directory (see `GET /intruder/wordlists`). */
+            name: string;
         };
         EndpointStat: {
             /** Format: int32 */
@@ -3714,7 +3738,7 @@ export interface components {
             scans: components["schemas"]["ScanInfo"][];
         };
         ScanStartBody: {
-            /** @description Check ids (see scan_checks); empty runs every check that is not destructive, and a destructive one (it saves data in the target) runs only when named. */
+            /** @description Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target) and the opt-in prototype pollution run only when named. */
             checks?: string[];
             /**
              * Format: int32
@@ -8237,6 +8261,8 @@ export interface operations {
                 rule?: string;
                 host?: string;
                 q?: string;
+                /** @description Only the issues this active scan found */
+                scan?: number;
             };
             header?: never;
             path?: never;

@@ -41,9 +41,20 @@ jobs:
           echo "$RUNNER_TEMP/al" >> "$GITHUB_PATH"
       - name: actionlint
         run: actionlint -color
+      # A prebuilt release verified against a pinned SHA-256 (the publisher posts none, so this is the hash of the
+      # release asset when it was pinned). Its online audits use the job's read-only token.
+      - name: Install zizmor
+        env:
+          VERSION: 1.33.1
+          SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/zz.tgz" \
+            "https://github.com/zizmorcore/zizmor/releases/download/v$VERSION/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/zz.tgz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/zz" && tar -xzf "$RUNNER_TEMP/zz.tgz" -C "$RUNNER_TEMP/zz" zizmor
+          echo "$RUNNER_TEMP/zz" >> "$GITHUB_PATH"
       - name: zizmor
-        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1  # v0.9.2
-        with:
-          version: 1.33.1
-          advanced-security: false
-          inputs: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: zizmor --no-progress --format plain .

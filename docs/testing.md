@@ -76,7 +76,8 @@ New parsers of untrusted input get a target (the roadmap requires it).
 
 `ci.yml` runs on pull requests, on main and weekly. Notes for working on it:
 
-- **Caching.** Rust jobs use `Swatinem/rust-cache`; the fuzz jobs also keep the installed `cargo-fuzz` and, per target,
+- **Caching.** Rust jobs keep the registry and `target` with `actions/cache`, per job and per `Cargo.lock` (incremental
+  builds are off); the fuzz jobs also keep the installed `cargo-fuzz` and, per target,
   the corpus (saved by runs on main and the weekly run, restored by every run, so a 30-second pull-request run starts
   from what the 10-minute weekly run found). Nothing a pull request writes is restored by a release build.
 - **Cancelling.** A newer push to a pull request cancels the older run. Runs on main, tags and the schedule never are.
@@ -89,3 +90,6 @@ New parsers of untrusted input get a target (the roadmap requires it).
   generated TypeScript types are checked in the `web` job.
 - **Not covered, on purpose:** macOS tests (paused, see the `portable` job; the release job still runs each built
   binary with `--version`), and a second toolchain (`rust-version` equals the pinned 1.100.0).
+- **Allowed actions.** The repository may run only GitHub's own actions and a short list (`docker/*`, Trivy, cosign).
+  A new third-party action is refused before any job starts (the run ends in `startup_failure`); download a release and
+  check a pinned SHA-256 instead, as the cargo-deny, actionlint and zizmor steps do.

@@ -40,6 +40,7 @@ env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: 1.100.0
   RUSTFLAGS: -D warnings
+  CARGO_INCREMENTAL: 0   # nothing is rebuilt from a previous run's incremental state, and the cache stays small
 
 jobs:
   rust:
@@ -71,7 +72,19 @@ jobs:
           fi
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
           rustup default "$RUST_TOOLCHAIN"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+      # The registry, git checkouts and `target` are kept per job and per lockfile. Only a change to Cargo.lock or the
+      # toolchain makes a new entry; the newest older one is the starting point for it. (Only GitHub's own actions may run
+      # in this repository, so this is actions/cache rather than a Rust-specific cache action.)
+      - &cargo-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ github.job }}-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ github.job }}-${{ runner.os }}-
       - name: Format
         run: cargo fmt --all --check
       # Default members: everything except the desktop shell (built in its own job, it needs the webview).
@@ -100,7 +113,7 @@ jobs:
         with: {persist-credentials: false}
       - name: Toolchain
         run: *toolchain
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+      - *cargo-cache
       - name: Test
         run: cargo test --locked
 
@@ -182,7 +195,7 @@ jobs:
             libayatana-appindicator3-dev librsvg2-dev
       - name: Toolchain
         run: *toolchain
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+      - *cargo-cache
       - name: Web UI
         run: npm --prefix web ci --no-fund --ignore-scripts && npm --prefix web run build
       - name: Build
@@ -237,7 +250,7 @@ jobs:
           node-version: 26
       - name: Toolchain
         run: *toolchain
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+      - *cargo-cache
       - name: Build the UI and the release binary
         run: |
           (cd web && npm ci --no-fund --ignore-scripts && npm run build)
@@ -361,7 +374,7 @@ jobs:
           node-version: 26
       - name: Toolchain
         run: *toolchain
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+      - *cargo-cache
       - name: Web UI
         run: npm --prefix web ci --no-fund --ignore-scripts && npm --prefix web run build
       - name: Build bosun (embeds the UI)
@@ -419,15 +432,24 @@ jobs:
         with: {persist-credentials: false}
       - name: Toolchain
         run: *toolchain
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+      - *cargo-cache
       - name: rustdoc (a broken or private intra-doc link fails)
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps --locked
-      # Prebuilt, with the checksum verified by the installer.
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83  # v2.90.11
-        with:
-          tool: cargo-machete@0.10.1
+      # A prebuilt release verified against a pinned SHA-256, kept in the job's temp dir.
+      - name: Install cargo-machete
+        env:
+          VERSION: 0.10.1
+          SHA256: 785d381985140ffa172246d82089adeb7f2eb9c774d961c48f77a4494023afb5
+        run: |
+          set -euo pipefail
+          f=cargo-machete-v$VERSION-x86_64-unknown-linux-musl
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/m.tgz" \
+            "https://github.com/bnjbvr/cargo-machete/releases/download/v$VERSION/$f.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/m.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/m.tgz" -C "$RUNNER_TEMP" "$f/cargo-machete"
+          echo "$RUNNER_TEMP/$f" >> "$GITHUB_PATH"
       # A crate whose library name differs from its package name goes in [package.metadata.cargo-machete] ignored.
       - name: cargo machete
         run: cargo machete
@@ -462,10 +484,20 @@ jobs:
         run: *toolchain
       - name: Coverage tooling
         run: rustup component add llvm-tools-preview
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83  # v2.90.11
-        with:
-          tool: cargo-llvm-cov
+      - *cargo-cache
+      # A prebuilt release verified against a pinned SHA-256 (the publisher posts none, so this is the hash of the
+      # release asset when it was pinned).
+      - name: Install cargo-llvm-cov
+        env:
+          VERSION: 0.9.2
+          SHA256: 1e0ed5c64f11e9217f7b9d7c776b3125eab26f27d49313919c909881a2fc7cff
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/cov.tgz" \
+            "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v$VERSION/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/cov.tgz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/cov" && tar -xzf "$RUNNER_TEMP/cov.tgz" -C "$RUNNER_TEMP/cov" cargo-llvm-cov
+          echo "$RUNNER_TEMP/cov" >> "$GITHUB_PATH"
       - name: Run the tests with coverage
         run: cargo llvm-cov --locked --lcov --output-path lcov.info
       - name: Summary
@@ -500,12 +532,18 @@ jobs:
         with: {persist-credentials: false}
       - name: Toolchain
         run: *toolchain
-      # The fuzz workspace's build and the installed cargo-fuzz binary are cached (rust-cache keeps new binaries in
-      # ~/.cargo/bin), so only the first run after a toolchain or lockfile change compiles them.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+      # The fuzz workspace's build and the installed cargo-fuzz binary are cached, so only the first run after a
+      # toolchain or lockfile change compiles them.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
-          workspaces: fuzz
-          key: fuzz-${{ env.NIGHTLY }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin/cargo-fuzz
+            fuzz/target
+          key: fuzz-${{ env.NIGHTLY }}-${{ hashFiles('fuzz/Cargo.lock', 'Cargo.lock') }}
+          restore-keys: fuzz-${{ env.NIGHTLY }}-
       - name: Nightly and cargo-fuzz (libFuzzer needs nightly; pinned to a date)
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal

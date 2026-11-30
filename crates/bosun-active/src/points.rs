@@ -3,6 +3,7 @@
 use bosun_model::Scheme;
 use serde_json::Value;
 
+use crate::bodies::{self, Layer, Multipart, Span};
 use crate::{ScanError, Strength, Target};
 
 /// Most points one request gets, so a huge JSON body cannot make a huge scan.
@@ -14,6 +15,16 @@ pub enum Point {
     Form(usize),
     /// A JSON pointer to a string or number value.
     Json(String),
+    /// The text or attribute value number `n` of an XML body (entities are resolved for the value and escaped again
+    /// when a payload is put in).
+    Xml(usize),
+    /// A text part (not a file) of a multipart body, by position.
+    Multipart(usize),
+    /// A JSON pointer to a string or number in the `variables` of a GraphQL request body.
+    GraphQl(String),
+    /// A value inside another point's value: Base64, or a JSON document (maybe Base64 as well). The outer point
+    /// carries the encoded value; the layer says which part of it is changed.
+    Nested(Box<Point>, Layer),
     Cookie(usize),
     Header(String),
     /// The last path segment.
@@ -28,6 +39,9 @@ enum Body {
     None,
     Form(Vec<(String, String)>),
     Json(Value),
+    /// An XML text and the byte ranges of its values.
+    Xml(String, Vec<Span>),
+    Multipart(Multipart),
     Raw(Vec<u8>),
 }
 
@@ -101,24 +115,23 @@ fn join_pairs(p: &[(String, String)]) -> String {
         .join("&")
 }
 
-fn leaves(v: &Value, at: &str, out: &mut Vec<String>) {
+/// A GraphQL request body (one operation, or a batch of them): the JSON pointer prefix of each operation.
+fn graphql_ops(v: &Value) -> Vec<String> {
+    let is_op = |o: &Value| {
+        o.get("query").and_then(Value::as_str).is_some_and(|q| {
+            let q = q.trim_start();
+            q.starts_with('{')
+                || ["query", "mutation", "subscription", "fragment"]
+                    .iter()
+                    .any(|k| q.starts_with(k))
+        })
+    };
     match v {
-        Value::String(_) | Value::Number(_) => out.push(at.to_string()),
-        Value::Array(a) => {
-            for (i, x) in a.iter().enumerate() {
-                leaves(x, &format!("{at}/{i}"), out);
-            }
+        Value::Object(_) if is_op(v) => vec![String::new()],
+        Value::Array(a) if !a.is_empty() && a.iter().all(is_op) => {
+            (0..a.len()).map(|i| format!("/{i}")).collect()
         }
-        Value::Object(o) => {
-            for (k, x) in o {
-                leaves(
-                    x,
-                    &format!("{at}/{}", k.replace('~', "~0").replace('/', "~1")),
-                    out,
-                );
-            }
-        }
-        _ => {}
+        _ => Vec::new(),
     }
 }
 
@@ -167,6 +180,21 @@ impl Req {
             Some(b) if ct.starts_with("application/json") => {
                 serde_json::from_str(b).map_or_else(|_| Body::Raw(b.clone().into_bytes()), Body::Json)
             }
+            Some(b)
+                if b.len() <= bodies::MAX_BODY && ct.split(';').next().is_some_and(|m| m.contains("xml")) =>
+            {
+                Body::Xml(b.clone(), bodies::xml_spans(b))
+            }
+            Some(b)
+                if ct.starts_with("multipart/form-data")
+                    && let Some(m) = t
+                        .content_type
+                        .as_deref()
+                        .and_then(bodies::boundary)
+                        .and_then(|bd| bodies::parse_multipart(b, &bd)) =>
+            {
+                Body::Multipart(m)
+            }
             Some(b) if ct.is_empty() || ct.starts_with("application/x-www-form-urlencoded") => {
                 Body::Form(pairs(b))
             }
@@ -206,19 +234,60 @@ impl Req {
     pub fn points(&self, s: Strength) -> Vec<Point> {
         let mut out = Vec::new();
         if let Some(q) = &self.query {
-            out.extend((0..q.len()).map(Point::Query));
+            for (i, (_, v)) in q.iter().enumerate() {
+                Self::push_point(&mut out, Point::Query(i), v);
+            }
         }
         match &self.body {
-            Body::Form(f) => out.extend((0..f.len()).map(Point::Form)),
+            Body::Form(f) => {
+                for (i, (_, v)) in f.iter().enumerate() {
+                    Self::push_point(&mut out, Point::Form(i), v);
+                }
+            }
             Body::Json(v) => {
-                let mut l = Vec::new();
-                leaves(v, "", &mut l);
-                out.extend(l.into_iter().map(Point::Json));
+                let ops = graphql_ops(v);
+                if ops.is_empty() {
+                    let mut l = Vec::new();
+                    bodies::json_leaves(v, "", &mut l);
+                    for ptr in l {
+                        let val = self.value(&Point::Json(ptr.clone()));
+                        Self::push_point(&mut out, Point::Json(ptr), &val);
+                    }
+                } else {
+                    // Only the variables of an operation are values; the query text and the operation name are not.
+                    for op in ops {
+                        let prefix = format!("{op}/variables");
+                        if let Some(vars) = v.pointer(&prefix) {
+                            let mut l = Vec::new();
+                            bodies::json_leaves(vars, &prefix, &mut l);
+                            for ptr in l {
+                                let val = self.value(&Point::GraphQl(ptr.clone()));
+                                Self::push_point(&mut out, Point::GraphQl(ptr), &val);
+                            }
+                        }
+                    }
+                }
+            }
+            Body::Xml(text, spans) => {
+                for (i, sp) in spans.iter().enumerate() {
+                    Self::push_point(
+                        &mut out,
+                        Point::Xml(i),
+                        &bodies::xml_unescape(&text[sp.start..sp.end]),
+                    );
+                }
+            }
+            Body::Multipart(m) => {
+                for (i, p) in m.parts.iter().enumerate().filter(|(_, p)| !p.file) {
+                    Self::push_point(&mut out, Point::Multipart(i), &p.body);
+                }
             }
             _ => {}
         }
         if s != Strength::Low {
-            out.extend((0..self.cookies.len()).map(Point::Cookie));
+            for (i, (_, v)) in self.cookies.iter().enumerate() {
+                Self::push_point(&mut out, Point::Cookie(i), v);
+            }
             let seg = self.path.rsplit('/').next().unwrap_or("");
             if !seg.is_empty() && self.path.matches('/').count() >= 2 {
                 out.push(Point::Path);
@@ -232,6 +301,17 @@ impl Req {
         out
     }
 
+    /// `p`, or one point per layer inside `val` if it holds a Base64 or JSON layer (the encoded value itself is
+    /// then not worth testing).
+    fn push_point(out: &mut Vec<Point>, p: Point, val: &str) {
+        let layers = bodies::layers(val);
+        if layers.is_empty() {
+            out.push(p);
+        } else {
+            out.extend(layers.into_iter().map(|l| Point::Nested(Box::new(p.clone()), l)));
+        }
+    }
+
     /// The value now at `p`.
     pub fn value(&self, p: &Point) -> String {
         match p {
@@ -240,13 +320,22 @@ impl Req {
                 Body::Form(f) => f.get(*i).map(|x| x.1.clone()),
                 _ => None,
             },
-            Point::Json(ptr) => match &self.body {
+            Point::Json(ptr) | Point::GraphQl(ptr) => match &self.body {
                 Body::Json(v) => v.pointer(ptr).map(|x| match x {
                     Value::String(s) => s.clone(),
                     o => o.to_string(),
                 }),
                 _ => None,
             },
+            Point::Xml(i) => match &self.body {
+                Body::Xml(t, spans) => spans.get(*i).map(|sp| bodies::xml_unescape(&t[sp.start..sp.end])),
+                _ => None,
+            },
+            Point::Multipart(i) => match &self.body {
+                Body::Multipart(m) => m.parts.get(*i).map(|p| p.body.clone()),
+                _ => None,
+            },
+            Point::Nested(outer, l) => bodies::inner(&self.value(outer), l),
             Point::Cookie(i) => self.cookies.get(*i).map(|x| x.1.clone()),
             Point::Header(h) => self
                 .headers
@@ -274,6 +363,16 @@ impl Req {
                 }
             ),
             Point::Json(ptr) => format!("json:{ptr}"),
+            Point::GraphQl(ptr) => format!("graphql:{ptr}"),
+            Point::Xml(i) => format!("xml:#{}", i + 1),
+            Point::Multipart(i) => format!(
+                "multipart:{}",
+                match &self.body {
+                    Body::Multipart(m) => m.parts.get(*i).map_or("", |x| &x.name),
+                    _ => "",
+                }
+            ),
+            Point::Nested(outer, l) => format!("{}>{}", self.label(outer), l.label()),
             Point::Cookie(i) => format!("cookie:{}", self.cookies.get(*i).map_or("", |x| &x.0)),
             Point::Header(h) => format!("header:{h}"),
             Point::Path => "path:last-segment".into(),
@@ -288,6 +387,15 @@ impl Req {
         let mut headers = self.headers.clone();
         let mut cookies = self.cookies.clone();
         let mut body = self.body.clone();
+        // A nested point is its outer point with the encoded value changed.
+        let resolved;
+        let at = match at {
+            Some((Point::Nested(outer, l), v)) => {
+                resolved = (outer.as_ref().clone(), bodies::put(&self.value(outer), l, v));
+                Some((&resolved.0, resolved.1.as_str()))
+            }
+            other => other,
+        };
         if let Some((p, v)) = at {
             match p {
                 Point::Query(i) => {
@@ -302,13 +410,28 @@ impl Req {
                         x.1 = v.into();
                     }
                 }
-                Point::Json(ptr) => {
+                Point::Json(ptr) | Point::GraphQl(ptr) => {
                     if let Body::Json(j) = &mut body
                         && let Some(x) = j.pointer_mut(ptr)
                     {
                         *x = Value::String(v.into());
                     }
                 }
+                Point::Xml(i) => {
+                    if let Body::Xml(t, spans) = &mut body
+                        && let Some(sp) = spans.get(*i).copied()
+                    {
+                        t.replace_range(sp.start..sp.end, &bodies::xml_escape(v, sp.attr));
+                    }
+                }
+                Point::Multipart(i) => {
+                    if let Body::Multipart(m) = &mut body
+                        && let Some(x) = m.parts.get_mut(*i)
+                    {
+                        x.body = v.into();
+                    }
+                }
+                Point::Nested(..) => {}
                 Point::Cookie(i) => {
                     if let Some(x) = cookies.get_mut(*i) {
                         // A cookie value may not hold `;` or whitespace to stay one cookie.
@@ -334,6 +457,8 @@ impl Req {
             Body::None => Vec::new(),
             Body::Form(f) => join_pairs(f).into_bytes(),
             Body::Json(j) => j.to_string().into_bytes(),
+            Body::Xml(t, _) => t.clone().into_bytes(),
+            Body::Multipart(m) => bodies::write_multipart(m).into_bytes(),
             Body::Raw(r) => r.clone(),
         };
         let target = match &query {
@@ -393,6 +518,8 @@ impl Req {
             Body::None => None,
             Body::Form(f) => Some(join_pairs(f)),
             Body::Json(j) => Some(j.to_string()),
+            Body::Xml(t, _) => Some(t.clone()),
+            Body::Multipart(m) => Some(bodies::write_multipart(m)),
             Body::Raw(r) => Some(String::from_utf8_lossy(r).into_owned()),
         }
     }

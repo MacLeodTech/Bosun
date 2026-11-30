@@ -9,6 +9,31 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Scanner insertion points (branch `wp-54-insertion-points`, 2026-11-30)
+
+- **WP-54 (insertion points):** the scan engine reads four more places for values, all through the same request
+  path (`Gate::check`, request cap, `scanner` flows) and with no new dependency:
+  - **XML bodies** (`application/xml`, `text/xml`, `*+xml`): every text node and attribute value (`xml:#n`). Entities
+    are resolved when read and a payload is escaped (`&`, `<`, `>`, and quotes in attributes) when written, as a real
+    client would. Comments, CDATA, processing instructions, the DOCTYPE and `xmlns` are left alone.
+  - **Multipart bodies** (`multipart/form-data`): every text part (`multipart:<name>`); file parts and part headers are
+    untouched. The body is written again with CRLF; the file-upload check is unchanged.
+  - **Nested encodings:** a value in a query, form, JSON, GraphQL, XML, multipart or cookie point that is Base64
+    (standard or URL-safe, padded or not) of text, a JSON document, or Base64 of a JSON document gets a point per layer
+    or JSON leaf, such as `query:token>base64` or `cookie:s>base64>json:/user/name`; the payload is put in and the value
+    encoded again in the same style. The encoded value itself is not tested then. Short values and Base64 that does not
+    decode to clean text are not layers, so ordinary words are not decoded.
+  - **GraphQL variables:** a JSON body (or batch) whose `query` starts like a GraphQL document gets
+    `graphql:/variables/...` points; the query text and operation name are not values. A GET request's `variables`
+    parameter is covered by the nested JSON point. A numeric variable is replaced by a string, so a typed schema may
+    refuse it.
+  - Limits: bodies over 1 MiB stay raw; 64 values or parts per body; 64 KiB per nested value; 40 points per request
+    as before.
+  - Testbed: `POST /xml/echo`, `POST /multipart/echo`, `GET /nested/b64`, `/nested/json`, `/nested/b64json` and
+    `POST /graphql-vars` (reflected XSS after decoding), each with a `-safe` twin. `tests/bodies.rs` finds all seven
+    points, keeps the twins quiet, shows the gate refuses every kind outside the scope, and checks escaping, files,
+    GraphQL text and plain values. Fuzz target `active_bodies` (CI matrix and `fuzz/Cargo.toml`).
+
 ## Intruder: earlier-attack payloads (branch `intruder-earlier-results`, 2026-11-29)
 
 - **WP-47 (part):** a payload set can take its values from an earlier attack in the same project

@@ -260,7 +260,7 @@ jobs:
       - name: Storage benchmarks (50,000 flows) against their budgets
         # The full 1,000,000-flow run is `cargo bench -p bosun-store` (minutes); this is the CI-sized mode.
         run: |
-          BOSUN_BENCH_FLOWS=50000 BOSUN_BENCH_OUT=store-bench.txt cargo bench --locked -p bosun-store
+          BOSUN_BENCH_FLOWS=50000 BOSUN_BENCH_OUT="$PWD/store-bench.txt" cargo bench --locked -p bosun-store
           xargs python3 scripts/footprint.py check < store-bench.txt
 
   image:

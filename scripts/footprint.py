@@ -135,7 +135,9 @@ def main(argv):
     for name, value in found.items():
         spec = metrics.get(name)
         if spec is None:
-            raise SystemExit(f"no budget for {name} in {BUDGETS.name}")
+            # A figure kept for information (the bench writes a few): shown, never judged.
+            print(f"note: {name}={value} has no budget in {BUDGETS.name}; not checked")
+            continue
         ok, why = judge(name, value, spec, pct)
         rows.append((name, value, spec, ok, why))
     if not report(rows):

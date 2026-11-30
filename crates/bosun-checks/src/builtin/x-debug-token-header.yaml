@@ -1,0 +1,22 @@
+version: 1
+id: x-debug-token-header
+info:
+  name: Debug token header (profiler enabled)
+  severity: low
+  confidence: firm
+  description: The response has an X-Debug-Token or X-Debug-Token-Link header. Symfony sends them when its web profiler is on, and the link leads to request dumps, configuration and queries.
+  remediation: Turn the profiler and debug mode off outside development.
+  cwe: [215, 489]
+  owasp: ["A05:2021 Security Misconfiguration"]
+  tags: [disclosure, debug]
+source:
+  origin: zap
+  id: "X-Debug-Token Information Leak"
+  license: Apache-2.0
+  notice: Ported in spirit from the ZAP passive rule set, Copyright the ZAP Dev Team, Apache License 2.0.
+passive:
+  matchers:
+    - type: regex
+      part: header
+      regex:
+        - '(?im)^x-debug-token(?:-link)?:[ \t]*[^\r\n]+'

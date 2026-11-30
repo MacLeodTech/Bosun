@@ -2,7 +2,7 @@
 
 The plan for Bosun: a free, Rust-based replacement for Burp Suite Professional and OWASP ZAP, for
 homelabbers, hobbyists and individual security testers. This file holds all planned work. The implementation
-strategy (phases, and work packages WP-01 to WP-86) sets the order; the milestone checklists list the features.
+strategy (phases, and work packages WP-01 to WP-87) sets the order; the milestone checklists list the features.
 Each phase ends with something usable and tested. Tick items off as they land, and add new work here as a work
 package rather than in issues alone.
 
@@ -184,7 +184,7 @@ These rules apply to every package:
 
 ### Index (in phase order)
 
-Open work packages only. Finished ones (WP-01 to WP-17, WP-34 to WP-37, WP-40, WP-23, WP-25, WP-26, WP-28, WP-32, WP-39, WP-42, WP-43, WP-45, WP-48, WP-75, WP-77) are in `docs/releases.md`; their numbers stay
+Open work packages only. Finished ones (WP-01 to WP-17, WP-34 to WP-37, WP-40, WP-23, WP-25, WP-26, WP-28, WP-32, WP-39, WP-42, WP-43, WP-45, WP-48, WP-50, WP-75, WP-77) are in `docs/releases.md`; their numbers stay
 valid in the "Depends on" column.
 
 | Status | WP | Title | Phase | Size | Depends on |
@@ -200,7 +200,7 @@ valid in the "Depends on" column.
 | [ ] | WP-47 | Intruder (rest) | 4 | M | WP-40, WP-41 |
 | [ ] | WP-33 | Protocol gaps (rest: client certificates need WP-20; SNI in `bosun_http::Engine`; Repeater WebSocket inflation) | 4 | S | |
 | [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
-| [ ] | WP-50 | `bosun-checks`: more ZAP ports and library entries | 5 | S | WP-49 |
+| [ ] | WP-87 | Check language: look-around and size matchers, then the last three ZAP rules | 5 | S | WP-50 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
 | [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
@@ -409,11 +409,14 @@ Open packages only; finished ones are in `docs/releases.md`.
 
 ### WP-49 to WP-51: M4 passive scanning and reports
 
-#### WP-50 `bosun-checks`: what is left · Phase 5 · S
+### WP-87: check language gaps
 
-- **Do:** the language, importer, built-in and custom checks, API and UI are done. Left: more ZAP ports and a
-  larger Retire.js-style library table.
-- **Done when:** each new check has a positive and a negative fixture.
+#### WP-87 Check language: look-around and size matchers · Phase 5 · S
+
+- **Do:** add the matchers the check language lacks (a regex with look-around, or a size test on the body or a
+  header), then port the three ZAP passive rules WP-50 left: password autocomplete, Sub Resource Integrity missing
+  and big redirects. Keep the attribution in `NOTICE`.
+- **Done when:** each rule has a fixture that fires it and one that does not; the built-in count assertion is updated.
 
 ### WP-52 to WP-57, WP-68 and WP-72: M5 active scanning
 
@@ -731,7 +734,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [ ] `bosun-checks`: a YAML check language (request templates, matchers, extractors, OAST hooks), versioned and
   validated → **WP-50**
 - [ ] Import a compatible subset of Nuclei templates (MIT; keep their notices) → **WP-50**
-- [ ] Port ZAP's passive rules where useful (Apache-2.0; attribution in `NOTICE`) → **WP-50**
+- [x] Port ZAP's passive rules where useful (Apache-2.0; attribution in `NOTICE`) → **WP-50**
 - [ ] Passive checks for: security headers, cookie flags, CSP weaknesses, CORS, information disclosure (stack
   traces, versions, private IPs, keys), mixed content, vulnerable JS libraries (Retire.js-style data), JWT
   issues, cacheable sensitive responses, open redirect hints, and directory listings → **WP-50**

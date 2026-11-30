@@ -12,7 +12,9 @@ Third-party material
   licence text must stay with any copy of a template.
 - ZAP (https://www.zaproxy.org), Copyright the ZAP Dev Team, Apache License 2.0. Some of Bosun's passive checks
   (stack traces and debug errors, SQL error messages, private IP disclosure, email addresses, suspicious comments,
-  sensitive values in URLs, PHP source disclosure) follow the ideas of ZAP's passive and
+  sensitive values in URLs, PHP source disclosure, X-AspNet-Version and X-Debug-Token headers, X-Backend-Server,
+  serialized Java objects, application error messages, ASP/JSP source disclosure, exposed Git metadata, loosely
+  scoped cookies) follow the ideas of ZAP's passive and
   active rules; each says so in its `source` block.
 - Retire.js (https://retirejs.github.io/retire.js/), Apache License 2.0: the library table in
   `bosun-checks` follows its approach (recognise a library and version, compare with a vulnerable range). The entries

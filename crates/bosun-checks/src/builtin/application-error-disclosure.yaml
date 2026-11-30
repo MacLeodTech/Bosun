@@ -1,0 +1,25 @@
+version: 1
+id: application-error-disclosure
+info:
+  name: Application error message in a response
+  severity: low
+  confidence: firm
+  description: The response shows a PHP error or an ASP.NET error page, with file paths, line numbers or configuration advice that help an attacker.
+  remediation: Turn off error display in production (`display_errors=Off`, `<customErrors mode="On"/>`) and log errors instead.
+  cwe: [209]
+  owasp: ["A05:2021 Security Misconfiguration"]
+  tags: [disclosure]
+source:
+  origin: zap
+  id: "Application Error Disclosure"
+  license: Apache-2.0
+  notice: Ported in spirit from the ZAP passive rule set, Copyright the ZAP Dev Team, Apache License 2.0.
+passive:
+  matchers:
+    - type: regex
+      part: body
+      regex:
+        - '(?:Fatal error|Parse error|Warning|Notice|Deprecated)</b>:[^\r\n]{1,300} in <b>[^<]{1,200}</b> on line <b>\d+</b>'
+        - '(?:Fatal error|Parse error|Warning|Notice|Deprecated): [^\r\n]{1,300} in /[^\r\n ]{1,200}\.php on line \d+'
+        - "Server Error in '[^']{1,100}' Application"
+        - 'Unhandled Exception: System\.[A-Za-z.]{1,80}'

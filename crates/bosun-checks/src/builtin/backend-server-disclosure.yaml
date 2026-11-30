@@ -1,0 +1,22 @@
+version: 1
+id: backend-server-disclosure
+info:
+  name: Backend server named in a response header
+  severity: low
+  confidence: firm
+  description: The response has an X-Backend-Server header, which tells the client the name or address of an internal server behind the proxy.
+  remediation: Strip the header at the edge proxy.
+  cwe: [200]
+  owasp: ["A05:2021 Security Misconfiguration"]
+  tags: [disclosure]
+source:
+  origin: zap
+  id: "X-Backend-Server Information Leak"
+  license: Apache-2.0
+  notice: Ported in spirit from the ZAP passive rule set, Copyright the ZAP Dev Team, Apache License 2.0.
+passive:
+  matchers:
+    - type: regex
+      part: header
+      regex:
+        - '(?im)^x-backend-server:[ \t]*[^\r\n]+'

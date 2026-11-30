@@ -305,6 +305,26 @@ jobs:
           for _ in $(seq 1 30); do docker exec bosun /usr/local/bin/bosun healthcheck && break; sleep 1; done
           curl -sf -H "Authorization: Bearer $(cat "$d/tok")" http://127.0.0.1:18090/api/v1/auth/me | grep -q '"admin"'
           docker rm -f bosun
+      - name: The CI recipe of docs/ci.md (the image scans the testbed and fails on its planted SQL injection)
+        run: |
+          set -euo pipefail
+          # The planted-vulnerability server, built with the toolchain this repository pins (rustup installs it).
+          cargo build --locked -p bosun-testbed
+          target/debug/bosun-testbed 127.0.0.1:8099 &
+          testbed=$!
+          for _ in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8099/ && break; sleep 1; done
+          out=$(mktemp -d); chmod 777 "$out"   # the image runs as 65532
+          # Exactly the docs/ci.md GitHub Actions line: exit 2 (a finding at or above --fail-on) is the expected result.
+          code=0
+          docker run --rm --network host -v "$out:/out" -w /out bosun:ci \
+            scan http://127.0.0.1:8099 --allow-private --quiet --fail-on high --sarif /out/bosun.sarif || code=$?
+          test "$code" -eq 2
+          grep -q '"version": *"2.1.0"' "$out/bosun.sarif"
+          grep -q 'active-sqli-error' "$out/bosun.sarif"
+          # A threshold above everything it finds passes (exit 0).
+          docker run --rm --network host bosun:ci scan "http://127.0.0.1:8099/search?q=boat" --no-crawl \
+            --allow-private --quiet --fail-on high
+          kill "$testbed"
       - name: Trivy image (a fixable HIGH or CRITICAL fails)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:

@@ -76,6 +76,7 @@ pub async fn list(State(st): State<AppState>, caller: Caller, Query(q): Query<Is
         host: q.host.filter(|s| !s.is_empty()),
         flow_id: q.flow_id,
         text: q.q.map(|s| s.chars().take(200).collect()),
+        fingerprints: None,
         limit: q.limit,
     };
     let p = st.project();
@@ -144,6 +145,8 @@ pub struct ReportQuery {
     rule: Option<String>,
     host: Option<String>,
     q: Option<String>,
+    /// Only the issues this active scan found (its id from `POST /scan/scans`).
+    scan: Option<u64>,
 }
 
 /// How much of a flow's message one piece of evidence quotes.
@@ -229,6 +232,10 @@ pub async fn report(State(st): State<AppState>, caller: Caller, Query(q): Query<
         host: q.host.filter(|s| !s.is_empty()),
         flow_id: None,
         text: q.q.map(|s| s.chars().take(200).collect()),
+        fingerprints: match q.scan {
+            Some(id) => Some(crate::scan::fingerprints(&st, id)?),
+            None => None,
+        },
         limit: Some(5000),
     };
     let p = st.project();

@@ -10,7 +10,7 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
 ## How it runs
 
 - With no `--server`, it starts an engine inside the process: a throwaway data directory, listeners on loopback
-  only, no web UI used. The engine is stopped when the scan ends. Give the global `--data-dir` to keep the
+  only, and the web UI is not served (only `/api/v1`). The engine is stopped when the scan ends. Give the global `--data-dir` to keep the
   project (flows and issues) instead.
 - With `--server URL` (or `$BOSUN_SERVER` and `$BOSUN_TOKEN`, or `--profile`) it drives an engine you already run,
   through the API. The token needs the tester role. The target's host is added to that engine's scope; its other
@@ -40,12 +40,12 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
 | 2 | A finding at or above `--fail-on` |
 | 4 | The scan did not finish (failed, stopped or timed out) and nothing reached the threshold |
 
-The exit code looks at the findings of this scan. The SARIF file holds every issue of the project, so with
-`--server` it can also hold older issues and the passive scanner's findings on the scan traffic.
+The exit code looks at the findings of this scan, and so does the SARIF file (`GET /issues/report?scan=ID`): older
+issues of the project and the passive scanner's findings on the scan traffic are not in it.
 
 Progress lines go to stderr (`--quiet` turns them off) and findings to stdout. `--json FILE` writes the scan
 result. The engine also sends `scan_started`, `scan_progress` (at most four a second) and `scan_done` events on
-`/events`, which is what a UI watches.
+`/events`, which is what a UI watches and what `bosun scan` waits on (it polls only if the stream is lost).
 
 ## GitHub Actions
 
@@ -77,7 +77,8 @@ jobs:
 
 The container runs as a non-root user (65532): make the mounted directory writable for it, or write the SARIF
 file under `/tmp` and copy it out another way. To scan with a binary instead of the image, download or build
-`bosun` and run the same `bosun scan` line. Only scan systems you own or are allowed to test.
+`bosun` and run the same `bosun scan` line. CI runs the GitHub Actions line above with the built image against the
+testbed on every change (`image` job in `.github/workflows/ci.yml`); the GitLab recipe is the same command and is not run. Only scan systems you own or are allowed to test.
 
 ## GitLab CI
 

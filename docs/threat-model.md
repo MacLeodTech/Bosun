@@ -539,6 +539,10 @@ This document says what is protected, from whom, and how. Code comments refer ba
   adds that one rule to the existing scope and removes nothing. Imported requests and crawled links are untrusted:
   the ones outside the scope are refused by the gate and never sent. `POST` forms are scanned only with
   `--post-forms`. Findings and SARIF are written as text; the exit code comes from the severities of the findings.
+  The in-process engine serves no web UI, so the loopback listener offers only the authenticated API. The SARIF is
+  asked for by scan id (`/issues/report?scan=`, viewer role like the rest of the report): the issues are picked by
+  fingerprint from the scan's own findings, so another scan's or the passive scanner's issues are not disclosed into
+  a CI artifact; an unknown id is a 404. It reads events from `/events`, which carry counts only, never content.
 - *The spider (`bosun-crawl`, API `/crawl/*`, `bosun crawl run`, the Spider panel).* Every request, `robots.txt` and sitemaps
   included, goes through `Engine::send` and so through the gate as source `crawler` (an automated source: out of
   scope is refused, never prompted). Links are also checked against the scope before they are queued, so an

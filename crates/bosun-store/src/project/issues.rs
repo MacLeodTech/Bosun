@@ -167,6 +167,8 @@ pub struct IssueFilter {
     pub flow_id: Option<i64>,
     /// Text in the title, detail or path.
     pub text: Option<String>,
+    /// Only issues with one of these fingerprints (none given: no issue matches).
+    pub fingerprints: Option<Vec<String>>,
     pub limit: Option<u32>,
 }
 
@@ -316,6 +318,15 @@ impl Project {
         }
         if let Some(s) = f.flow_id {
             add("flow_id = ?", s.into());
+        }
+        if let Some(fps) = &f.fingerprints {
+            if fps.is_empty() {
+                return Ok(Vec::new());
+            }
+            add(
+                "fingerprint IN (SELECT value FROM json_each(?))",
+                serde_json::to_string(fps).unwrap_or_default().into(),
+            );
         }
         if let Some(t) = f.text.as_deref().filter(|t| !t.is_empty()) {
             let pat = format!("%{}%", escape_like(t));

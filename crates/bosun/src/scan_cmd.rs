@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use bosun_client::Client;
+use bosun_client::{Client, Event};
 use bosun_client::{Scheme, ScopeRule as RuleSpec, ScopeSpec};
 use serde_json::{Value, json};
 
@@ -155,6 +155,8 @@ async fn connect(a: &ScanArgs, mut cfg: Config, data_dir: Option<PathBuf>) -> Re
     cfg.api.listen = ([127, 0, 0, 1], 0).into();
     cfg.api.tls = false;
     cfg.metrics_listen = None;
+    // Driven through the API only: the web UI is not served.
+    cfg.api.no_web_ui = true;
     cfg.proxy.validate().map_err(anyhow::Error::msg)?;
     let engine = Engine::start_with(&cfg, true).await?;
     let client = Client::new(engine.api_url())?;
@@ -430,37 +432,76 @@ async fn scan(
     let id = started["id"]
         .as_u64()
         .context("the engine did not return a scan id")?;
-    let mut last_line = String::new();
+    let mut events = c.events(None).await.ok();
     let mut last_print = Instant::now() - Duration::from_secs(10);
     let mut timed_out = false;
     let detail = loop {
-        let d = c.scan_get(id).await?;
-        let state = d["state"].as_str().unwrap_or("?").to_string();
-        if !a.quiet {
-            let line = format!(
-                "scan {id}: {state} {}/{} units, {} requests, {} findings",
-                d["units_done"], d["units_total"], d["requests"], d["findings"]
-            );
-            if line != last_line && (last_print.elapsed() >= Duration::from_secs(2) || state != "running") {
-                eprintln!("{line}");
-                last_line = line;
-                last_print = Instant::now();
+        // Wake on the engine's events; the tick covers a lost stream and the timeout.
+        let tick = Duration::from_millis(if events.is_some() { 1000 } else { 300 });
+        let event = match events.as_mut() {
+            Some(s) => tokio::select! {
+                e = s.next() => Some(e),
+                () = tokio::time::sleep(tick) => None,
+            },
+            None => {
+                tokio::time::sleep(tick).await;
+                None
             }
-        }
-        if state != "running" && state != "paused" {
-            break d;
+        };
+        match event {
+            Some(Some(Ok(e))) => match e.event {
+                Event::ScanProgress {
+                    id: eid,
+                    units_done,
+                    units_total,
+                    requests,
+                    findings,
+                } if eid == id => {
+                    if !a.quiet && last_print.elapsed() >= Duration::from_secs(2) {
+                        eprintln!(
+                            "scan {id}: running {units_done}/{units_total} units, {requests} requests, {findings} findings"
+                        );
+                        last_print = Instant::now();
+                    }
+                }
+                Event::ScanDone { id: eid, .. } if eid == id => {}
+                _ => {}
+            },
+            // The stream broke or closed: go on by polling.
+            Some(_) => events = None,
+            None => {}
         }
         if !timed_out && limit.is_some_and(|t| Instant::now() > t) {
             timed_out = true;
             eprintln!("error: the scan timed out; stopping it");
             let _ = c.scan_stop(id).await;
         }
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let d = c.scan_get(id).await?;
+        let state = d["state"].as_str().unwrap_or("?").to_string();
+        if !a.quiet && events.is_none() && last_print.elapsed() >= Duration::from_secs(2) {
+            eprintln!(
+                "scan {id}: {state} {}/{} units, {} requests, {} findings",
+                d["units_done"], d["units_total"], d["requests"], d["findings"]
+            );
+            last_print = Instant::now();
+        }
+        if state != "running" && state != "paused" {
+            if !a.quiet {
+                eprintln!(
+                    "scan {id}: {state} {}/{} units, {} requests, {} findings",
+                    d["units_done"], d["units_total"], d["requests"], d["findings"]
+                );
+            }
+            break d;
+        }
     };
-    finish(a, c, &detail, timed_out).await
+    if let Some(s) = events {
+        s.close().await;
+    }
+    finish(a, c, id, &detail, timed_out).await
 }
 
-async fn finish(a: &ScanArgs, c: &Client, d: &Value, timed_out: bool) -> Result<ExitCode> {
+async fn finish(a: &ScanArgs, c: &Client, scan_id: u64, d: &Value, timed_out: bool) -> Result<ExitCode> {
     let findings = d["results"].as_array().cloned().unwrap_or_default();
     for f in &findings {
         println!(
@@ -485,7 +526,14 @@ async fn finish(a: &ScanArgs, c: &Client, d: &Value, timed_out: bool) -> Result<
     }
     if let Some(p) = &a.sarif {
         let bytes = c
-            .issues_report(&bosun_client::IssueQuery::default(), "sarif", true)
+            .issues_report(
+                &bosun_client::IssueQuery {
+                    scan: Some(scan_id),
+                    ..Default::default()
+                },
+                "sarif",
+                true,
+            )
             .await?;
         std::fs::write(p, &bytes).with_context(|| format!("could not write {}", p.display()))?;
     }

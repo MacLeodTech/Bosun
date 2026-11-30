@@ -8237,6 +8237,8 @@ export interface operations {
                 rule?: string;
                 host?: string;
                 q?: string;
+                /** @description Only the issues this active scan found */
+                scan?: number;
             };
             header?: never;
             path?: never;

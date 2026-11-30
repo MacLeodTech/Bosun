@@ -9,6 +9,29 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## WP-57 `bosun scan`, finished (branch `worktree-agent-a69ab33129386f20e`, 2026-11-30)
+
+- **Brief (Phase 6, M):** a headless scan from a URL or an API definition, exit code from a severity threshold, SARIF
+  output; no UI or a remote engine; recipes for GitHub Actions and GitLab CI and use as a container image. *Done when:* a
+  CI job scans the testbed and fails on its planted high-severity issue.
+- **Done (the rest after the first part below):**
+  - The client (`bosun-client`) knows the `crawl_*` and `scan_*` events (`Event::ScanStarted`, `ScanProgress`,
+    `ScanDone`, ...). Before this, any such event made `EventStream::next` return an error (the type was unknown), so
+    `bosun events` could not follow a server that ran a crawl or scan. An event kind the client does not know is now
+    `Event::Unknown` and is skipped. Regression test: `scan_events_parse_and_a_kind_this_client_does_not_know_is_not_an_error`.
+  - `bosun scan` waits on the event stream (progress lines come from `scan_progress`, the end from `scan_done`) and polls
+    only as a fallback when the stream is lost or cannot be opened.
+  - The in-process engine does not serve the web UI (`ApiConfig::no_web_ui`, not a `bosun.toml` setting): every path
+    outside `/api/v1` is a 404. A pure `serve --no-ui` engine has no API at all, so it cannot be driven; this is the
+    smallest engine a scan can use.
+  - SARIF is scoped to the scan: `GET /issues/report?scan=ID` holds only the issues that scan's findings became (matched
+    by fingerprint; an unknown id is a 404, never "everything"), and `bosun scan --sarif` asks for it. The passive
+    scanner's findings on the scan traffic and older issues of a remote engine's project are no longer in the file.
+    Regression tests: `a_report_of_one_scan_holds_only_that_scans_issues` and the SARIF check in `scan_cmd.rs`.
+  - CI: the `image` job now runs the `docs/ci.md` GitHub Actions line with the built image against the testbed and
+    requires exit 2 and a SARIF with the planted SQL injection, then exit 0 for a target with only a medium finding.
+    The GitLab recipe is not run in CI (it needs GitLab); it uses the same command line.
+
 ## Pipeline improvements (branch `ci-improvements`, 2026-11-30)
 
 - **Speed:** a build cache (`actions/cache`, per job and per lockfile, no incremental builds) on the Rust, Windows, desktop, footprint, e2e, fuzz and coverage jobs; `cargo-fuzz` and the

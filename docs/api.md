@@ -29,7 +29,8 @@ connect with `?since=<last seq>&epoch=<epoch>`: missed events are replayed, or `
 the data again.
 
 Active scans send `scan_started`, `scan_progress` (at most four a second) and `scan_done` (`done`, `stopped` or
-`failed`); fetch `/scan/scans/{id}` for the findings. `bosun scan` (see `docs/ci.md`) polls instead.
+`failed`); fetch `/scan/scans/{id}` for the findings. `bosun scan` (see `docs/ci.md`) waits on these events. `GET /issues/report?scan={id}`
+reports only the issues that scan found.
 
 A new epoch starts when the engine does and whenever the open project changes. A `project_switched` event
 (`{name, temporary}`) means everything held from before is from another project: clients drop it and fetch it

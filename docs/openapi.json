@@ -5025,6 +5025,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "scan",
+            "in": "query",
+            "description": "Only the issues this active scan found",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
           }
         ],
         "responses": {

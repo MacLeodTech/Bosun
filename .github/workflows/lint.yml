@@ -1,0 +1,60 @@
+# Lints the workflows themselves: actionlint (syntax, expressions, shell in `run:`, runner labels) and zizmor
+# (security: template injection, over-broad permissions, unpinned actions, credential persistence, cache poisoning).
+# Both fail the job. Settings for zizmor are in .github/zizmor.yml.
+name: lint
+
+on:
+  pull_request:
+    branches: [main]
+    paths: [".github/**"]
+  push:
+    branches: [main]
+    paths: [".github/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  workflows:
+    name: Workflows (actionlint, zizmor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      # A prebuilt release verified against a pinned SHA-256, kept in the job's temp dir.
+      - name: Install actionlint
+        env:
+          VERSION: 1.7.12
+          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/al.tgz" \
+            "https://github.com/rhysd/actionlint/releases/download/v$VERSION/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/al.tgz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/al" && tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP/al" actionlint
+          echo "$RUNNER_TEMP/al" >> "$GITHUB_PATH"
+      - name: actionlint
+        run: actionlint -color
+      # A prebuilt release verified against a pinned SHA-256 (the publisher posts none, so this is the hash of the
+      # release asset when it was pinned). Its online audits use the job's read-only token.
+      - name: Install zizmor
+        env:
+          VERSION: 1.33.1
+          SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/zz.tgz" \
+            "https://github.com/zizmorcore/zizmor/releases/download/v$VERSION/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/zz.tgz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/zz" && tar -xzf "$RUNNER_TEMP/zz.tgz" -C "$RUNNER_TEMP/zz" zizmor
+          echo "$RUNNER_TEMP/zz" >> "$GITHUB_PATH"
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: zizmor --no-progress --format plain .

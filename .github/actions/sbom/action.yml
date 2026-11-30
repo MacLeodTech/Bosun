@@ -25,7 +25,9 @@ runs:
         echo "$RUNNER_TEMP/cdx" >> "$GITHUB_PATH"
     - name: Generate
       shell: bash
+      env:
+        OUTPUT: ${{ inputs.output }}
       run: |
         set -euo pipefail
         cargo cyclonedx --manifest-path crates/bosun/Cargo.toml --format json --spec-version 1.5 --override-filename sbom
-        mv crates/bosun/sbom.json "${{ inputs.output }}"
+        mv crates/bosun/sbom.json "$OUTPUT"

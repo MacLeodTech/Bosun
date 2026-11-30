@@ -1,0 +1,10 @@
+# zizmor (workflow linter) settings. Everything else it reports is fixed, not suppressed.
+rules:
+  # `uses: ./.github/...` is the form every workflow here already uses and actionlint accepts; the `$/` spelling
+  # is a style preference, not a risk.
+  self-repository:
+    disable: true
+  github-env:
+    ignore:
+      # Adds the directory of a tool this step just downloaded and checked against a pinned SHA-256 to PATH.
+      - action.yml:18

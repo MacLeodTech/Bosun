@@ -757,7 +757,7 @@ pub fn rows_csv(rows: &[Row]) -> String {
     out
 }
 
-/// Every result of an attack (the ones matching `q`, if given) as one download. Capped at [`MAX_EXPORT`] rows;
+/// Every result of an attack (the ones matching `q`, if given) as one download. Capped at `MAX_EXPORT` rows;
 /// when more matched, `x-bosun-truncated: true` says so.
 pub async fn export(
     State(st): State<AppState>,

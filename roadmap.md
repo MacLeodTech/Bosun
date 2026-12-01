@@ -54,7 +54,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   under `podman compose`.
 - **Next, in order** (see the phase plan below):
   1. **Carried over from v0.2** (the gate named them, the tag went without them): WP-19 (Tauri shell on the
-     child-process model), WP-70 (docs site), WP-21 (the browser download, waiting on the `zip` approval and a hash
+     child-process model), WP-70 (docs site: first pages done, publishing left), WP-21 (the browser download, waiting on the `zip` approval and a hash
      source), the macOS test job (Housekeeping), and then WP-22 (packaging) and WP-18 if still wanted. Confirm that the
      v0.2 security review (security review 3) was done and recorded; I found no record of it.
   2. **Owner tasks:** look up the pending BOSUN Class 9 filing (serial 98940487); an Apple Developer account; decide
@@ -196,7 +196,7 @@ valid in the "Depends on" column.
 | [ ] | WP-19 | Tauri shell on the child-process model | 3 | M | WP-15 |
 | [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
-| [ ] | WP-70 | Docs site | 3 | M | WP-13 |
+| [~] | WP-70 | Docs site (first pages and the CI build done; rest: publishing with each release, hosting, later pages) | 3 | M | WP-13 |
 | [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
 | [ ] | WP-87 | Check language: look-around and size matchers, then the last three ZAP rules | 5 | S | WP-50 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
@@ -558,6 +558,16 @@ Open packages only; finished ones are in `docs/releases.md`.
   proxy), the desktop apps, the CLI, and the API reference from the OpenAPI spec (WP-13). Later phases add
   writing checks (WP-50) and plugins (WP-62).
 - **Done when:** the site builds in CI and is published with each release.
+- **Progress (2026-11-30):** `scripts/build-docs.py` (Python standard library only, so no new dependency in the
+  Rust workspace or npm; mdBook is not installed here) builds `docs/` into static HTML: new pages in `docs/site/`
+  (home, install and quick start for a binary, Docker and Podman, the proxy and the CA, the desktop apps and the
+  CLI) plus the existing `containers`, `ui-tls`, `releases-verify`, `ci` (scanning), `query-language`,
+  `login-flows`, `api`, `architecture` and `threat-model` pages, and an API reference generated from
+  `docs/openapi.json`. The build fails on a missing page or a broken link. The `docs` job in `ci.yml` builds it on a
+  GitHub-hosted runner and uploads it as an artifact. Still open: publishing with each release (host, for example
+  GitHub Pages, needs a decision), pages for writing checks (WP-50) and plugins (WP-62), a reverse-proxy walkthrough
+  beyond `ui-tls.md`, search, and a re-read of the new pages against a clean install. The converter is deliberately
+  small; switch to mdBook if the pages outgrow it.
 
 #### WP-71 Migration guide from Burp and ZAP · Phase 9 · S
 
@@ -796,7 +806,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
   delivered by **WP-69**
 - [ ] Desktop installers (MSIX/winget, dmg, AppImage/deb/rpm), code signing and notarisation: **WP-22**
 - [ ] Auto-update for the desktop app, signed, off by default in managed environments: **WP-22**
-- [ ] A docs site: getting started, CA and browser setup, container deployment behind a reverse proxy, the API
+- [~] A docs site (first pages built in CI, not yet published): getting started, CA and browser setup, container deployment behind a reverse proxy, the API
   reference (OpenAPI generated from code with `utoipa`, **WP-13**), writing checks and plugins; delivered by **WP-70**
 - [ ] A migration guide from Burp and ZAP (shortcut equivalents, importing projects and history) → **WP-71**
 

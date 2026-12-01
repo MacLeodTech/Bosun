@@ -12,6 +12,7 @@ Everything below runs in CI (`.github/workflows/ci.yml`). Run the same things lo
 | Docs (`cargo doc`, warnings are errors) | all default members | `RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked` |
 | Unused dependencies (`cargo-machete`) | every `Cargo.toml` | `cargo install cargo-machete --locked && cargo machete` |
 | The workflows themselves (`actionlint`, `zizmor`) | `.github/` | `actionlint` and `zizmor .` (settings in `.github/zizmor.yml`) |
+| The docs site (`scripts/build-docs.py`, standard library only; fails on a broken link) | `docs/`, `docs/openapi.json` | `python3 scripts/build-docs.py docs-site` |
 | Line coverage (`cargo-llvm-cov`, reported not enforced) | the default members, on main and weekly | `cargo llvm-cov --summary-only` |
 
 ## Property tests

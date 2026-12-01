@@ -207,7 +207,7 @@ valid in the "Depends on" column.
 | [ ] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, wider JWT/GraphQL/XXE coverage, prototype pollution is non-destructive by default, decide) | 6 | S | WP-54 |
 | [ ] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls; a scan panel in the UI with session fields) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-57 | `bosun scan` (rest: consume `scan_*` events in the client, drive a `--no-ui` engine, scope SARIF to the scan, container recipes untested in CI) | 6 | S | WP-25, WP-26, WP-51, WP-54 |
-| [ ] | WP-72 | Scanner benchmarks against ZAP | 6 | M | WP-55 |
+| [ ] | WP-72 | Scanner benchmarks against ZAP (rest: run it and publish the numbers; ground truth for four of the five targets; DVWA and WebGoat logins; crAPI; the harness is untested against live containers) | 6 | M | WP-55 |
 | [ ] | WP-81 | Content and parameter discovery (rest: signed-in runs, a wordlist from a file or the vault, a bigger built-in list, parameter batches) | 6 | M | WP-47, WP-52 |
 | [ ] | WP-82 | Technology fingerprint and known-vulnerable components (rest: a published, regularly updated feed and its signing key in the release workflow (WP-69), a UI panel, back-port awareness for distro versions) | 6 | M | WP-49, WP-69 |
 | [ ] | WP-58 | Lookout, the OAST server | 7 | L | WP-23, WP-24 |
@@ -459,6 +459,8 @@ Open packages only; finished ones are in `docs/releases.md`.
 
 - **Do:** run Bosun and ZAP against OWASP Juice Shop, DVWA, WebGoat, VAmPI/crAPI and the OWASP Benchmark;
   compare detection rate, false positives, scan time and peak memory. Publish the results and repeat each release.
+- **Landed:** the harness in `bench/` (compose targets, `run.py`, scoring tests, manual `bench` workflow) and the method
+  and empty results table in `docs/benchmarks.md`. **Left:** a real run, ground truth files, signed-in targets, crAPI.
 - **Done when:** the numbers are published in the docs (WP-70).
 
 ### WP-58 to WP-60: M6 OAST and imports

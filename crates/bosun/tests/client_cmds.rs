@@ -453,3 +453,205 @@ fn report_renders_issues_offline_and_redacts() {
     let out = run_with_stdin(c, issues);
     assert!(String::from_utf8(out.stdout).unwrap().contains("s3cret"));
 }
+
+/// A server that answers each connection with `status` and `body` and keeps every request it got.
+fn recording_server(
+    status: u16,
+    head: &'static str,
+    body: &'static str,
+) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = s.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got).to_string();
+                if let Some((h, rest)) = text.split_once("\r\n\r\n") {
+                    let want = h
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(str::to_string)
+                        })
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if rest.len() >= want {
+                        break;
+                    }
+                }
+            }
+            log.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&got).into_owned());
+            let _ = s.write_all(
+                format!(
+                    "HTTP/1.1 {status} X\r\n{head}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+    (port, seen)
+}
+
+#[test]
+fn issue_push_creates_the_issue_in_a_mock_tracker_once_using_a_jira_personal_access_token() {
+    let data = tempfile::tempdir().unwrap();
+    let cdir = tempfile::tempdir().unwrap();
+    let add = run_with_stdin(
+        {
+            let mut c = bosun(data.path(), cdir.path());
+            c.args(["user", "add", "alice", "--role", "admin"]);
+            c
+        },
+        "correct horse battery staple\n",
+    );
+    assert!(add.status.success(), "{}", String::from_utf8_lossy(&add.stderr));
+    let mut engine = bosun(data.path(), cdir.path())
+        .args(["serve", "--embedded"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(engine.stdout.as_mut().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let hs: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let api = hs["api_url"].as_str().unwrap().to_string();
+    let proxy = hs["proxy_addr"].as_str().unwrap().to_string();
+    let login = run_with_stdin(
+        {
+            let mut c = bosun(data.path(), cdir.path());
+            c.args(["login", "--server", &api, "--username", "alice"]);
+            c
+        },
+        "correct horse battery staple\n",
+    );
+    assert!(
+        login.status.success(),
+        "{}",
+        String::from_utf8_lossy(&login.stderr)
+    );
+
+    // The app being tested (its cookie without flags is what the passive scan reports) and the tracker.
+    let (app_port, _) = recording_server(
+        200,
+        "content-type: text/plain\r\nset-cookie: sid=cookievalue99\r\n",
+        "hi",
+    );
+    let (jira_port, jira_seen) =
+        recording_server(201, "content-type: application/json\r\n", r#"{"key":"SEC-5"}"#);
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let id = rt.block_on(async {
+        let token = serde_json::from_str::<serde_json::Value>(
+            &std::fs::read_to_string(cdir.path().join("profiles.json")).unwrap(),
+        )
+        .unwrap()["profiles"]["default"]["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let c = bosun_client::Client::builder(&api).token(&token).build().unwrap();
+        let mut rule = bosun_client::ScopeRule::host("127.0.0.1");
+        rule.allow_private = true;
+        c.put_scope(&bosun_client::ScopeSpec {
+            include: vec![rule.clone()],
+            exclude: vec![],
+        })
+        .await
+        .unwrap();
+        let v = c
+            .create_vault_entry("jira-pat", "token", "NjM0pat-personal-access-token")
+            .await
+            .unwrap();
+        rule.scheme = Some(bosun_client::Scheme::Http);
+        c.put_trackers(&bosun_client::TrackerConfig {
+            allowed_hosts: vec![rule],
+            jira: Some(bosun_client::JiraDest {
+                base_url: format!("http://127.0.0.1:{jira_port}"),
+                project_key: "SEC".into(),
+                issue_type: "Bug".into(),
+                vault_id: v.id,
+                auth: bosun_client::AuthKind::Bearer,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        // Traffic through the proxy gives the scanner something to report.
+        let http = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::http(format!("http://{proxy}")).unwrap())
+            .build()
+            .unwrap();
+        http.get(format!("http://127.0.0.1:{app_port}/p"))
+            .send()
+            .await
+            .unwrap();
+        for _ in 0..400 {
+            let l = c.issues(&bosun_client::IssueQuery::default()).await.unwrap();
+            if l.pending == 0 && !l.issues.is_empty() {
+                return l.issues[0].id;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("the scanner reported no issue");
+    });
+
+    let push = || {
+        bosun(data.path(), cdir.path())
+            .args(["issue", "push", &id.to_string(), "--tracker", "jira", "--json"])
+            .output()
+            .unwrap()
+    };
+    let first = push();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(v["key"], "SEC-5");
+    assert_eq!(v["already"], false);
+    assert_eq!(v["url"], format!("http://127.0.0.1:{jira_port}/browse/SEC-5"));
+
+    let second = push();
+    assert!(second.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(v["already"], true);
+
+    let seen = jira_seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "the second push must not reach the tracker");
+    assert!(
+        seen[0].starts_with("POST /rest/api/3/issue HTTP/1.1"),
+        "{}",
+        seen[0]
+    );
+    assert!(seen[0].contains("Authorization: Bearer NjM0pat-personal-access-token\r\n"));
+    assert!(
+        !seen[0].contains("cookievalue99"),
+        "secrets are redacted by default"
+    );
+    let out = String::from_utf8_lossy(&first.stdout).to_string() + &String::from_utf8_lossy(&first.stderr);
+    assert!(
+        !out.contains("personal-access-token"),
+        "the credential is never printed"
+    );
+
+    let _ = engine.kill();
+    let _ = engine.wait();
+}

@@ -36,7 +36,7 @@ export const OPS: { id: Op; label: string }[] = [
   { id: 'hex_decode', label: 'Hex-decode' },
 ];
 
-export type SourceKind = 'list' | 'numbers' | 'brute_force' | 'null' | 'case_changes' | 'dates' | 'char_substitution' | 'builtin' | 'previous_attack' | 'recursive_grep' | 'wordlist';
+export type SourceKind = 'list' | 'numbers' | 'brute_force' | 'null' | 'case_changes' | 'dates' | 'char_substitution' | 'builtin' | 'previous_attack' | 'recursive_grep' | 'wordlist' | 'oast';
 
 /** The wordlists that ship with Bosun. */
 export const BUILTIN_LISTS = ['passwords', 'usernames', 'paths', 'numbers-0-99'];
@@ -59,6 +59,8 @@ export interface SetUi {
   /** Recursive grep: the first payload, which grep extract rule feeds the next request, and the chain's length. */
   /** A wordlist file on the server (see `/intruder/wordlists`) and how many of its first lines to use (null: all). */
   wlName: string; wlLimit: number | null;
+  /** OAST payloads (`count` of them, each with a tag of its own) and how they are written around the host. */
+  oastForm: S['OastForm'];
   recInitial: string; recExtract: number; recCount: number;
   processing: ProcUi[];
 }
@@ -73,7 +75,7 @@ export const blankSet = (): SetUi => ({
   charset: 'abcdefghijklmnopqrstuvwxyz', minLen: 1, maxLen: 3, count: 10,
   dateFrom: '2024-01-01', dateTo: '2024-12-31', stepDays: 1, dateFormat: '', rules: 'a=@\no=0', builtin: 'passwords',
   prevAttack: null, prevField: 'payload', prevIndex: 0, prevStatus: null, prevMatched: null,
-  wlName: '', wlLimit: null,
+  wlName: '', wlLimit: null, oastForm: 'http_url',
   recInitial: '', recExtract: 0, recCount: 10, processing: [],
 });
 export const blankProc = (type: ProcKind = 'prefix'): ProcUi => ({ type, value: '', op: 'url_encode', pattern: '', replacement: '' });
@@ -104,6 +106,7 @@ export function setBody(s: SetUi): PayloadSet {
     : s.source === 'char_substitution' ? { type: 'char_substitution', items: lines(s.list), rules: parseRules(s.rules) }
     : s.source === 'builtin' ? { type: 'builtin', name: s.builtin }
     : s.source === 'wordlist' ? { type: 'wordlist', name: s.wlName, limit: s.wlLimit }
+    : s.source === 'oast' ? { type: 'oast', count: s.count, form: s.oastForm }
     : s.source === 'recursive_grep' ? { type: 'recursive_grep', initial: s.recInitial, extract: s.recExtract, count: s.recCount }
     : s.source === 'previous_attack' ? {
         type: 'previous_attack', attack_id: s.prevAttack ?? 0,
@@ -132,6 +135,7 @@ export function setFromBody(b: PayloadSet): SetUi {
   else if (src.type === 'char_substitution') { s.source = 'char_substitution'; s.list = src.items.join('\n'); s.rules = src.rules.map((r) => `${r.from}=${r.to}`).join('\n'); }
   else if (src.type === 'builtin') { s.source = 'builtin'; s.builtin = src.name; }
   else if (src.type === 'wordlist') { s.source = 'wordlist'; s.wlName = src.name; s.wlLimit = src.limit ?? null; }
+  else if (src.type === 'oast') { s.source = 'oast'; s.count = src.count; s.oastForm = src.form ?? 'http_url'; }
   else if (src.type === 'recursive_grep') { s.source = 'recursive_grep'; s.recInitial = src.initial; s.recExtract = src.extract; s.recCount = src.count; }
   else if (src.type === 'previous_attack') {
     s.source = 'previous_attack'; s.prevAttack = src.attack_id;

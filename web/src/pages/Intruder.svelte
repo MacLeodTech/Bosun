@@ -346,6 +346,7 @@
               <option value="dates">Dates</option><option value="char_substitution">Character substitution</option><option value="builtin">Built-in wordlist</option>
               <option value="previous_attack">Earlier attack</option><option value="recursive_grep">Recursive grep</option>
               {#if wordlists.enabled}<option value="wordlist">Wordlist file</option>{/if}
+              <option value="oast">OAST payloads</option>
             </select>
           </label>
           {#if set.source === 'numbers'}
@@ -376,6 +377,14 @@
             </label>
             <label>First lines <input type="number" min="1" bind:value={set.wlLimit} placeholder="all" aria-label="Wordlist line limit {i + 1}" /></label>
             {#if wordlists.truncated}<span class="muted">The list of files is cut short.</span>{/if}
+          {:else if set.source === 'oast'}
+            <label>Count <input type="number" min="1" bind:value={set.count} aria-label="OAST payload count {i + 1}" /></label>
+            <label>Written as
+              <select bind:value={set.oastForm} aria-label="OAST payload form {i + 1}">
+                <option value="host">host name</option><option value="http_url">http:// URL</option><option value="https_url">https:// URL</option><option value="email">e-mail address</option>
+              </select>
+            </label>
+            <span class="muted">A host of its own in every request, from the project's OAST server (set in Scans). A callback is matched to its request and raised as an issue.</span>
           {:else if set.source === 'recursive_grep'}
             <label class="grow">First payload <input class="code" bind:value={set.recInitial} aria-label="Recursive grep first payload {i + 1}" /></label>
             <label>Extract rule <input type="number" min="0" bind:value={set.recExtract} aria-label="Recursive grep extract rule {i + 1}" /></label>

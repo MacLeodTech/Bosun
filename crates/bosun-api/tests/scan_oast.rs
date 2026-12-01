@@ -138,7 +138,7 @@ async fn naming_the_oast_check_without_a_server_or_with_a_missing_key_is_refused
         go(json!({ "targets": t, "oast": { "api_url": "ftp://x", "vault_key": 1 } })).await,
         StatusCode::BAD_REQUEST
     );
-    // A vault entry that does not exist fails the scan when it starts, not the whole server.
+    // A vault entry that does not exist is refused when the project's server is set, and nothing is stored.
     let r = c
         .post(s.url("/scan/scans"))
         .header("x-csrf-token", &csrf)
@@ -146,23 +146,9 @@ async fn naming_the_oast_check_without_a_server_or_with_a_missing_key_is_refused
         .send()
         .await
         .unwrap();
-    assert_eq!(r.status(), StatusCode::OK);
-    let id = r.json::<Value>().await.unwrap()["id"].as_u64().unwrap();
-    let mut d = Value::Null;
-    for _ in 0..100 {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        d = c
-            .get(s.url(&format!("/scan/scans/{id}")))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        if d["state"] == "failed" {
-            break;
-        }
-    }
-    assert_eq!(d["state"], "failed", "{d}");
-    assert!(d["error"].as_str().unwrap().contains("vault"), "{d}");
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    let e: Value = r.json().await.unwrap();
+    assert!(e["error"].as_str().unwrap().contains("vault"), "{e}");
+    let st: Value = c.get(s.url("/oast")).send().await.unwrap().json().await.unwrap();
+    assert!(st["settings"].is_null(), "{st}");
 }

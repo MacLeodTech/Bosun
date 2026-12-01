@@ -21,9 +21,27 @@
   let hosts = $state('');
   let allowPrivate = $state(false);
 
-  let gh = $state({ on: false, base_url: '', repo: '', vault_id: 0 });
-  let jira = $state({ on: false, base_url: '', project_key: '', issue_type: 'Bug', email: '', vault_id: 0 });
-  let lin = $state({ on: false, base_url: '', team_id: '', vault_id: 0 });
+  type AuthKind = components['schemas']['AuthKind'];
+  type OAuth = components['schemas']['OAuthRefresh'];
+  /** How the credential is sent, and an optional OAuth refresh (token endpoint, client, refresh token). */
+  type AuthForm = { auth: AuthKind; refresh: boolean; token_url: string; client_id: string; client_secret_id: number; refresh_id: number };
+  const noAuth = (): AuthForm => ({ auth: 'token', refresh: false, token_url: '', client_id: '', client_secret_id: 0, refresh_id: 0 });
+  const authOf = (d: { auth?: AuthKind; oauth?: OAuth | null }): AuthForm => ({
+    auth: d.auth ?? 'token',
+    refresh: !!d.oauth,
+    token_url: d.oauth?.token_url ?? '',
+    client_id: d.oauth?.client_id ?? '',
+    client_secret_id: d.oauth?.client_secret_vault_id ?? 0,
+    refresh_id: d.oauth?.refresh_vault_id ?? 0,
+  });
+  const oauthOf = (a: AuthForm): OAuth | null =>
+    a.auth === 'bearer' && a.refresh
+      ? { token_url: a.token_url.trim(), client_id: a.client_id.trim(), client_secret_vault_id: a.client_secret_id || null, refresh_vault_id: a.refresh_id }
+      : null;
+
+  let gh = $state({ on: false, base_url: '', repo: '', vault_id: 0, ...noAuth() });
+  let jira = $state({ on: false, base_url: '', project_key: '', issue_type: 'Bug', email: '', vault_id: 0, ...noAuth() });
+  let lin = $state({ on: false, base_url: '', team_id: '', vault_id: 0, ...noAuth() });
 
   function ruleText(r: Rule): string {
     const scheme = r.scheme ? `${r.scheme}://` : '';
@@ -51,14 +69,14 @@
     hosts = (c.allowed_hosts ?? []).map(ruleText).join('\n');
     allowPrivate = (c.allowed_hosts ?? []).some((r) => r.allow_private);
     gh = c.github
-      ? { on: true, base_url: c.github.base_url ?? '', repo: c.github.repo, vault_id: c.github.vault_id }
-      : { on: false, base_url: '', repo: '', vault_id: 0 };
+      ? { on: true, base_url: c.github.base_url ?? '', repo: c.github.repo, vault_id: c.github.vault_id, ...authOf(c.github) }
+      : { on: false, base_url: '', repo: '', vault_id: 0, ...noAuth() };
     jira = c.jira
-      ? { on: true, base_url: c.jira.base_url, project_key: c.jira.project_key, issue_type: c.jira.issue_type, email: c.jira.email, vault_id: c.jira.vault_id }
-      : { on: false, base_url: '', project_key: '', issue_type: 'Bug', email: '', vault_id: 0 };
+      ? { on: true, base_url: c.jira.base_url, project_key: c.jira.project_key, issue_type: c.jira.issue_type, email: c.jira.email ?? '', vault_id: c.jira.vault_id, ...authOf(c.jira) }
+      : { on: false, base_url: '', project_key: '', issue_type: 'Bug', email: '', vault_id: 0, ...noAuth() };
     lin = c.linear
-      ? { on: true, base_url: c.linear.base_url ?? '', team_id: c.linear.team_id, vault_id: c.linear.vault_id }
-      : { on: false, base_url: '', team_id: '', vault_id: 0 };
+      ? { on: true, base_url: c.linear.base_url ?? '', team_id: c.linear.team_id, vault_id: c.linear.vault_id, ...authOf(c.linear) }
+      : { on: false, base_url: '', team_id: '', vault_id: 0, ...noAuth() };
   }
 
   async function load() {
@@ -76,11 +94,11 @@
   async function save() {
     const cfg: Config = {
       allowed_hosts: hosts.split('\n').filter((l) => l.trim()).map(parseRule),
-      github: gh.on ? { base_url: gh.base_url.trim() || null, repo: gh.repo.trim(), vault_id: gh.vault_id } : null,
+      github: gh.on ? { base_url: gh.base_url.trim() || null, repo: gh.repo.trim(), vault_id: gh.vault_id, auth: gh.auth, oauth: oauthOf(gh) } : null,
       jira: jira.on
-        ? { base_url: jira.base_url.trim(), project_key: jira.project_key.trim(), issue_type: jira.issue_type.trim(), email: jira.email.trim(), vault_id: jira.vault_id }
+        ? { base_url: jira.base_url.trim(), project_key: jira.project_key.trim(), issue_type: jira.issue_type.trim(), email: jira.email.trim(), vault_id: jira.vault_id, auth: jira.auth, oauth: oauthOf(jira) }
         : null,
-      linear: lin.on ? { base_url: lin.base_url.trim() || null, team_id: lin.team_id.trim(), vault_id: lin.vault_id } : null,
+      linear: lin.on ? { base_url: lin.base_url.trim() || null, team_id: lin.team_id.trim(), vault_id: lin.vault_id, auth: lin.auth, oauth: oauthOf(lin) } : null,
     };
     busy = true;
     try {
@@ -92,6 +110,32 @@
     busy = false;
   }
 </script>
+
+{#snippet authFields(f: AuthForm, label: string, tokenText: string, bearerText: string)}
+  <div class="row">
+    <select aria-label="{label} authentication" bind:value={f.auth}>
+      <option value="token">{tokenText}</option>
+      <option value="bearer">{bearerText}</option>
+    </select>
+    {#if f.auth === 'bearer'}
+      <label class="small"><input type="checkbox" bind:checked={f.refresh} /> Refresh the OAuth token when it is refused</label>
+    {/if}
+  </div>
+  {#if f.auth === 'bearer' && f.refresh}
+    <div class="row">
+      <input placeholder="Token endpoint URL (its host must be allowed too)" aria-label="{label} OAuth token endpoint" bind:value={f.token_url} required />
+      <input placeholder="Client id" aria-label="{label} OAuth client id" bind:value={f.client_id} required />
+      <select aria-label="{label} OAuth refresh token (vault entry)" bind:value={f.refresh_id} required>
+        <option value={0} disabled>Refresh token in the vault…</option>
+        {#each vault as v (v.id)}<option value={v.id}>{v.name} ({v.kind})</option>{/each}
+      </select>
+      <select aria-label="{label} OAuth client secret (vault entry)" bind:value={f.client_secret_id}>
+        <option value={0}>No client secret</option>
+        {#each vault as v (v.id)}<option value={v.id}>{v.name} ({v.kind})</option>{/each}
+      </select>
+    </div>
+  {/if}
+{/snippet}
 
 <p class="small muted">
   Where an issue can be sent from the Issues page or <code>bosun issue push</code>. A request goes only to a host listed here (no scheme means https),
@@ -116,6 +160,7 @@
             {#each vault as v (v.id)}<option value={v.id}>{v.name} ({v.kind})</option>{/each}
           </select>
         </div>
+        {@render authFields(gh, 'GitHub', 'Personal access token', 'OAuth access token')}
       {/if}
     </fieldset>
 
@@ -126,12 +171,15 @@
           <input placeholder="https://example.atlassian.net" aria-label="Jira site URL" bind:value={jira.base_url} required />
           <input placeholder="Project key" aria-label="Jira project key" bind:value={jira.project_key} required />
           <input placeholder="Issue type" aria-label="Jira issue type" bind:value={jira.issue_type} required />
-          <input type="email" placeholder="Account email" aria-label="Jira account email" bind:value={jira.email} required />
+          {#if jira.auth === 'token'}
+            <input type="email" placeholder="Account email" aria-label="Jira account email" bind:value={jira.email} required />
+          {/if}
           <select aria-label="Jira API token (vault entry)" bind:value={jira.vault_id} required>
             <option value={0} disabled>API token in the vault…</option>
             {#each vault as v (v.id)}<option value={v.id}>{v.name} ({v.kind})</option>{/each}
           </select>
         </div>
+        {@render authFields(jira, 'Jira', 'Basic: email and API token (Jira Cloud)', 'Bearer: personal access token (Server / Data Center) or OAuth access token')}
       {/if}
     </fieldset>
 
@@ -146,6 +194,7 @@
             {#each vault as v (v.id)}<option value={v.id}>{v.name} ({v.kind})</option>{/each}
           </select>
         </div>
+        {@render authFields(lin, 'Linear', 'Personal API key', 'OAuth access token')}
       {/if}
     </fieldset>
 

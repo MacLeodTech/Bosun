@@ -485,6 +485,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/crawl/browser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start a browser crawl (Deckhand): the pages are loaded in a real browser that Bosun starts for the crawl, so links and forms that scripts build are found. The browser runs from a clean environment with its own profile directory and its sandbox on (unless browser.no_sandbox is set), and can resolve only the host names the scope gate approved when the crawl started: a name that is not a start URL host or a literal host in the scope does not resolve. Every request the page makes goes through the scope gate (refused ones are listed in out_of_scope and never leave); WebSockets are blocked. POST forms are listed, never sent. Progress and results are read from the crawl list and detail endpoints like the spider's; the engine field says which crawler ran. Shares the limit of two running crawls. Needs the tester role or above; audited. */
+        post: operations["crawl_browser_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/crawl/crawls": {
         parameters: {
             query?: never;
@@ -1099,7 +1116,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Create the issue in GitHub, Jira or Linear (once: a second push of the same issue to the same tracker sends nothing and returns the kept link with already=true), using the settings and the vault credential of PUT /trackers. The request goes through the scope gate restricted to the allowed hosts list: a host that is not on it, or that resolves to a private address its rule does not allow, is refused (403). Secrets in the text are redacted unless redact is false. Needs the tester role; every push is audited, failures too. */
+        /** @description Create the issue in GitHub, Jira or Linear (once: a second push of the same issue to the same tracker sends nothing and returns the kept link with already=true), using the settings and the vault credential of PUT /trackers (a 401 with an `oauth` refresh configured refreshes the token once and retries). Two pushes of one issue at once cannot both reach the tracker. The request goes through the scope gate restricted to the allowed hosts list: a host that is not on it, or that resolves to a private address its rule does not allow, is refused (403). Secrets in the text are redacted unless redact is false. Needs the tester role; every push is audited, failures too. */
         post: operations["push_issue"];
         delete?: never;
         options?: never;
@@ -1136,6 +1153,76 @@ export interface paths {
         /** @description Replace the Map Local, Map Remote and throttle rules (audited). A Map Local directory must exist and a Map Remote target must pass the scope gate, or the whole list is refused with a 400 that names the rule. Needs the tester role or above, and the admin role when the list holds a Map Local rule (it serves files from this machine). */
         put: operations["put_map_rules"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oast": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The project's out-of-band (OAST) server and session: the setting, whether the session is running (it starts on first use and is shared by Repeater, Intruder and scans), the zone payload hosts end in, how many probes were sent and callbacks came back, and whether this build can talk to an interactsh server. Needs the viewer role or above. */
+        get: operations["oast_status"];
+        /** @description Set the project's OAST server: Lookout, or an interactsh-compatible server (refused in a build without the RSA and AES it needs). The key is a vault entry of kind `oast_key`. A running session for the old setting is closed; the new one starts on first use. The server's API address must be in scope. Needs the tester role or above; audited. */
+        put: operations["oast_set"];
+        post?: never;
+        /** @description Remove the project's OAST server and close its session. Probes and callbacks already recorded stay. Needs the tester role or above; audited. */
+        delete: operations["oast_clear"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oast/callbacks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the OAST server saw for the project's probes, newest first, each with the flow that carried the payload (matched by tag) and the issue raised for it. Needs the viewer role or above. */
+        get: operations["oast_callbacks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oast/payload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description A fresh out-of-band payload with a tag of its own, for pasting by hand; starts the session if it is not running. Requests sent by Repeater can use `{{oast}}`, `{{oast:http}}`, `{{oast:https}}` and `{{oast:email}}` instead, each replaced by its own payload at send time. Needs the tester role or above; audited. */
+        post: operations["oast_payload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oast/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Ask the OAST server for new callbacks now. The session is read every few seconds for ten minutes after the last probe; this reads it later. Does nothing when no session is running. Needs the tester role or above. */
+        post: operations["oast_poll"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1811,7 +1898,7 @@ export interface paths {
         };
         /** @description The issue tracker settings: the hosts Bosun may send an issue to, and for each of GitHub, Jira and Linear where issues go and which vault entry holds the credential. Never a secret. Needs the viewer role or above. */
         get: operations["get_trackers"];
-        /** @description Replace the issue tracker settings. Every destination's host must be on the allowed hosts list (a rule without a scheme means https) and every vault_id must exist. Needs the admin role; audited. */
+        /** @description Replace the issue tracker settings. Every destination's host must be on the allowed hosts list (a rule without a scheme means https) and every vault_id must exist. A tracker's `auth` is `token` (its own scheme) or `bearer` (a Jira Server/Data Center personal access token or an OAuth access token); `oauth` adds a token endpoint (also on the allowed list) used to refresh the access token on a 401. Needs the admin role; audited. */
         put: operations["put_trackers"];
         post?: never;
         delete?: never;
@@ -2144,6 +2231,11 @@ export interface components {
             time_ms: number;
             username?: string | null;
         };
+        /**
+         * @description How the credential in the vault is sent.
+         * @enum {string}
+         */
+        AuthKind: "token" | "bearer";
         AuthzCell: {
             body_len: number;
             error?: string | null;
@@ -2188,11 +2280,34 @@ export interface components {
         };
         /** @enum {string} */
         AuthzVerdict: "owner" | "same" | "allowed" | "denied" | "different" | "error";
+        /** @enum {string} */
+        BackendKind: "lookout" | "interactsh";
         BackupInfo: {
             /** @description The backup file, in the `backups` folder of the projects directory. */
             path: string;
             /** Format: int64 */
             size_bytes: number;
+        };
+        BrowserCrawlStartBody: {
+            /**
+             * Format: int32
+             * @description Pages open at once (1 to 8, default 2).
+             */
+            concurrency?: number | null;
+            /**
+             * Format: int32
+             * @description Links followed from a start URL (0 to 50, default 5).
+             */
+            max_depth?: number | null;
+            /**
+             * Format: int32
+             * @description Most pages loaded (1 to 5000, default 500).
+             */
+            max_pages?: number | null;
+            /** @description Where to begin: absolute `http` or `https` URLs (at least one), inside the scope. */
+            start: string[];
+            /** @description Load `GET` forms with the values the page gives them (default false). `POST` forms are listed, never sent. */
+            submit_get_forms?: boolean;
         };
         /**
          * Format: binary
@@ -2217,6 +2332,10 @@ export interface components {
             /** @description Domains a name-constrained CA is limited to; empty when unconstrained. */
             permitted_domains: string[];
             spki_sha256: string;
+        };
+        CallbackList: {
+            /** @description Newest first. */
+            callbacks: components["schemas"]["OastCallback"][];
         };
         CaptureBody: {
             /**
@@ -2382,6 +2501,11 @@ export interface components {
             /** @description The crawl ended at the page limit with links left over. */
             truncated: boolean;
         };
+        /**
+         * @description Which crawler ran a job.
+         * @enum {string}
+         */
+        CrawlEngine: "spider" | "browser";
         CrawlField: {
             kind: string;
             name: string;
@@ -2398,6 +2522,7 @@ export interface components {
         CrawlInfo: {
             /** Format: int64 */
             created_ms: number;
+            engine: components["schemas"]["CrawlEngine"];
             error?: string | null;
             /** Format: int64 */
             id: number;
@@ -2810,13 +2935,16 @@ export interface components {
         };
         /** @description Where GitHub issues go. */
         GithubDest: {
+            /** @description How the credential is sent. Default `token`. */
+            auth?: components["schemas"]["AuthKind"];
             /** @description The API's base URL; empty means `https://api.github.com`. GitHub Enterprise Server: `https://host/api/v3`. */
             base_url?: string | null;
+            oauth?: components["schemas"]["OAuthRefresh"] | null;
             /** @description `owner/name`. */
             repo: string;
             /**
              * Format: int64
-             * @description The vault entry holding a personal access token.
+             * @description The vault entry holding a personal access token (or an OAuth access token).
              */
             vault_id: number;
         };
@@ -2983,18 +3111,25 @@ export interface components {
         };
         /** @enum {string} */
         IssueStatus: "new" | "confirmed" | "false_positive";
-        /** @description Where Jira issues go (Jira Cloud or a site that takes the v3 REST API and basic authentication). */
+        /**
+         * @description Where Jira issues go (Jira Cloud or a site that takes the v3 REST API; Server and Data Center use a personal
+         *     access token as bearer).
+         */
         JiraDest: {
+            /** @description How the credential is sent. Default `token`. */
+            auth?: components["schemas"]["AuthKind"];
             /** @description The site's base URL, such as `https://example.atlassian.net`. */
             base_url: string;
-            /** @description The account's email, the user half of the basic credentials. */
-            email: string;
+            /** @description The account's email, the user half of the basic credentials (not used with `auth: bearer`). */
+            email?: string;
             /** @description An issue type name of the project, such as `Bug` or `Task`. */
             issue_type: string;
+            oauth?: components["schemas"]["OAuthRefresh"] | null;
             project_key: string;
             /**
              * Format: int64
-             * @description The vault entry holding the account's API token.
+             * @description The vault entry holding the account's API token, or with `auth: bearer` a Server/Data Center personal
+             *     access token or an OAuth access token.
              */
             vault_id: number;
         };
@@ -3003,8 +3138,11 @@ export interface components {
         };
         /** @description Where Linear issues go. */
         LinearDest: {
+            /** @description How the credential is sent. Default `token`. */
+            auth?: components["schemas"]["AuthKind"];
             /** @description The GraphQL endpoint; empty means `https://api.linear.app/graphql`. */
             base_url?: string | null;
+            oauth?: components["schemas"]["OAuthRefresh"] | null;
             team_id: string;
             /**
              * Format: int64
@@ -3188,20 +3326,103 @@ export interface components {
         };
         /** @enum {string} */
         NumberBase: "decimal" | "hex";
-        /** @description The Lookout server a scan uses for out-of-band checks. The server's API address must be in scope. */
+        /**
+         * @description Refreshing an OAuth access token. When the tracker answers 401 the refresh token is exchanged, through the
+         *     token endpoint, for a new access token and the push is tried once more. The new access token and a rotated
+         *     refresh token are written back to the vault.
+         */
+        OAuthRefresh: {
+            client_id: string;
+            /**
+             * Format: int64
+             * @description The vault entry holding the client secret; leave out for a public client.
+             */
+            client_secret_vault_id?: number | null;
+            /**
+             * Format: int64
+             * @description The vault entry holding the refresh token.
+             */
+            refresh_vault_id: number;
+            /** @description The token endpoint (RFC 6749 section 6, form-encoded). Its host must be on the allowed list too. */
+            token_url: string;
+        };
+        OastCallback: {
+            /** Format: int64 */
+            at_ms: number;
+            /** Format: int64 */
+            flow_id?: number | null;
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description The issue raised for this callback.
+             */
+            issue_id?: number | null;
+            label?: string | null;
+            name: string;
+            protocol: string;
+            remote: string;
+            /** @description The probe's source and flow, when the probe is known. */
+            source?: string | null;
+            summary: string;
+            tag: string;
+        };
+        /**
+         * @description How an OAST payload is written around its host.
+         * @enum {string}
+         */
+        OastForm: "host" | "http_url" | "https_url" | "email";
+        /** @description Which OAST server the project uses. */
+        OastSettings: {
+            /** @description The server's API address, `http://host:port` or `https://host`. It must be in scope. */
+            api_url: string;
+            backend?: components["schemas"]["BackendKind"];
+            /** @description interactsh only: the domain payload hosts end in, when it is not the server's host name. */
+            domain?: string | null;
+            /**
+             * Format: int64
+             * @description The vault entry (kind `oast_key`) with the API key (Lookout) or the access token (interactsh, optional).
+             */
+            vault_key?: number | null;
+            /**
+             * Format: int32
+             * @description How long a scan waits for callbacks after its last probe, seconds (1 to 300, default 20).
+             */
+            wait_secs?: number | null;
+        };
+        /**
+         * @description Out-of-band checks use the project's one OAST session (see `/oast`), shared with Repeater and Intruder. Giving
+         *     `api_url` and `vault_key` sets the project's OAST server first (as `PUT /oast` does); leave both out to use the
+         *     one already set. The server's API address must be in scope.
+         */
         OastSpec: {
             /** @description The server's API address, `http://host:port` or `https://host`. */
-            api_url: string;
+            api_url?: string | null;
             /**
              * Format: int64
              * @description The vault entry (kind `oast_key`) holding the API key.
              */
-            vault_key: number;
+            vault_key?: number | null;
             /**
              * Format: int32
              * @description How long to wait for callbacks after the last probe, seconds (1 to 300, default 20).
              */
             wait_secs?: number | null;
+        };
+        OastStatus: {
+            /** Format: int64 */
+            callbacks: number;
+            /** @description This build can talk to an interactsh server. */
+            interactsh_available: boolean;
+            /** Format: int64 */
+            probes: number;
+            /** @description The session is running now (it starts on first use). */
+            running: boolean;
+            settings?: components["schemas"]["OastSettings"] | null;
+            /** Format: int64 */
+            started_ms?: number | null;
+            /** @description The name payload hosts end in, while the session runs. */
+            zone?: string | null;
         };
         /**
          * @description One step of a chain.
@@ -3319,6 +3540,22 @@ export interface components {
             /** @description Also end the user's API tokens (default true). */
             revoke_tokens?: boolean | null;
         };
+        PayloadBody: {
+            /**
+             * Format: int64
+             * @description The flow it was sent in, when it already was.
+             */
+            flow_id?: number | null;
+            /** @description A note on where the payload will go (shown with its callbacks). */
+            label?: string | null;
+        };
+        PayloadReply: {
+            email: string;
+            host: string;
+            http_url: string;
+            https_url: string;
+            tag: string;
+        };
         /** @description A source and the processing for what it yields. */
         PayloadSet: {
             processing?: components["schemas"]["Processing"][];
@@ -3394,6 +3631,12 @@ export interface components {
             type: "wordlist";
         } | {
             /** Format: int64 */
+            count: number;
+            form?: components["schemas"]["OastForm"];
+            /** @enum {string} */
+            type: "oast";
+        } | {
+            /** Format: int64 */
             attack_id: number;
             field?: components["schemas"]["PreviousField"];
             /**
@@ -3429,6 +3672,10 @@ export interface components {
              * @description Requests the attack would make (after the maximum, before skipped payloads are left out).
              */
             total: number;
+        };
+        PollReply: {
+            /** Format: int64 */
+            callbacks: number;
         };
         PositionStat: {
             /** @description How many of those bits are off one half by more than chance allows (|z| above 3.29). */
@@ -3642,6 +3889,14 @@ export interface components {
             state: string;
             /** @enum {string} */
             type: "scan_done";
+        } | {
+            /** Format: int64 */
+            flow_id?: number | null;
+            name: string;
+            protocol: string;
+            tag: string;
+            /** @enum {string} */
+            type: "oast_callback";
         } | {
             /** Format: int64 */
             attack_id: number;
@@ -3962,7 +4217,12 @@ export interface components {
             /** Format: int32 */
             port: number;
             protocol?: components["schemas"]["Protocol"];
-            /** @description The request as written, base64. */
+            /**
+             * @description The request as written, base64. `{{oast}}`, `{{oast:http}}`, `{{oast:https}}` and `{{oast:email}}` in it are
+             *     each replaced, at send time and in every one of the `count` sends, by an out-of-band payload with a tag of its
+             *     own (from the project's OAST session, started on first use). The request as sent is what is recorded. Content
+             *     length is not changed unless `update_content_length` is on.
+             */
             request: string;
             scheme: components["schemas"]["Scheme"];
             /** @description Rewrite `Content-Length` to match the body. Off by default: what you wrote is what is sent. */
@@ -3993,6 +4253,8 @@ export interface components {
              * @description Which of the `count` sends this is (0-based).
              */
             index: number;
+            /** @description The tags of the `{{oast}}` payloads this send carried; a callback for one is listed under `/oast/callbacks`. */
+            oast_tags: string[];
             peer?: string | null;
             /** @description The scope gate or the kill switch stopped it; nothing was sent. */
             refused: boolean;
@@ -6129,6 +6391,75 @@ export interface operations {
             };
             /** @description Input too large */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    crawl_browser_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserCrawlStartBody"];
+            };
+        };
+        responses: {
+            /** @description The crawl, running */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrawlInfo"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No browser found, or not available */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many crawls running */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8865,6 +9196,286 @@ export interface operations {
             };
             /** @description Not allowed */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    oast_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OastStatus"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    oast_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OastSettings"];
+            };
+        };
+        responses: {
+            /** @description The new state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OastStatus"];
+                };
+            };
+            /** @description Not valid, or the vault entry does not exist */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    oast_clear: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OastStatus"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    oast_callbacks: {
+        parameters: {
+            query?: {
+                /** @description Only callbacks for payloads sent in this flow */
+                flow_id?: number;
+                tag?: string;
+                /** @description Only callbacks with a larger id */
+                after?: number;
+                /** @description Up to 1000; default 200 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallbackList"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    oast_payload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PayloadBody"];
+            };
+        };
+        responses: {
+            /** @description The payload */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayloadReply"];
+                };
+            };
+            /** @description No OAST server is set */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The server could not be reached or refused */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    oast_poll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PollReply"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The server could not be reached */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -16,8 +16,8 @@ mod run;
 mod template;
 
 pub use payload::{
-    CompiledSet, NumberBase, PayloadSet, PayloadSource, PreviousField, Processing, Substitution,
-    previous_values,
+    CompiledSet, NumberBase, OastForm, OastLayout, PayloadSet, PayloadSource, PreviousField, Processing,
+    Substitution, previous_values,
 };
 pub use plan::{AttackType, Job, Plan};
 pub use run::{

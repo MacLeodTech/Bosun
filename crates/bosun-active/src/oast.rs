@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bosun_oast::{Hit, Oast, Protocol};
+use bosun_oast::{Hit, Protocol, Session};
 
 use crate::{Confidence, Finding, Point, Req, Severity, Shared, Strength};
 
@@ -99,7 +99,7 @@ fn kind(check: &str) -> Kind {
 /// The OAST session a scan uses and how long it waits for callbacks once the probes are sent.
 #[derive(Clone)]
 pub struct OastOptions {
-    pub client: Arc<Oast>,
+    pub client: Arc<dyn Session>,
     pub wait: Duration,
 }
 
@@ -158,6 +158,9 @@ async fn fire(
     let Some(a) = sh.send(req, raw).await else {
         return;
     };
+    if let Some(o) = &sh.opts.oast {
+        o.client.note(&tag, a.flow_id, &format!("{check}: {point}")).await;
+    }
     sh.pending
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

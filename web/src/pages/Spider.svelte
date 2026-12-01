@@ -2,6 +2,8 @@
   // The spider: crawl a site from a start URL, following links, GET forms, robots.txt and sitemaps inside the scope.
   // The server does the crawling (`/crawl/crawls`): every request goes through the scope gate and is recorded in the
   // history (source `crawler`), so the pages also show up in the site map. POST forms are sent only when ticked.
+  // "Use a real browser" (`/crawl/browser`, Deckhand) loads each page in a browser the server starts, so links and forms
+  // that scripts build are found; robots, sitemaps, POST forms and sign-in are the spider's and are hidden then.
   // Everything from the target is shown as text.
   // Progress arrives as `crawl_*` events on the event stream; a slow poll stays on as a fallback in case the stream
   // is down. The page list is fetched incrementally (`from`), so an event only says "there is more".
@@ -22,6 +24,8 @@
   let robots = $state(true);
   let sitemap = $state(true);
   let postForms = $state(false);
+  let browser = $state(false);
+  let getForms = $state(false);
   let signIn = $state(false);
   let loginUrl = $state('http://');
   let loginBody = $state('user=&pass=');
@@ -66,11 +70,15 @@
     pages = [];
     status = null;
     try {
-      const i = await api.post<{ id: number }>('/crawl/crawls', {
-        start: [url.trim()], max_depth: depth, max_pages: maxPages, respect_robots: robots, use_sitemap: sitemap, submit_post_forms: postForms,
-        // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
-        session: signIn ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
-      });
+      const i = browser
+        ? await api.post<{ id: number }>('/crawl/browser', {
+            start: [url.trim()], max_depth: depth, max_pages: Math.min(maxPages, 5000), submit_get_forms: getForms,
+          })
+        : await api.post<{ id: number }>('/crawl/crawls', {
+            start: [url.trim()], max_depth: depth, max_pages: maxPages, respect_robots: robots, use_sitemap: sitemap, submit_post_forms: postForms,
+            // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
+            session: signIn ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
+          });
       status = { id: i.id, state: 'running' } as Detail;
       timer = setInterval(() => void poll(i.id), 5000);
       await poll(i.id);
@@ -98,13 +106,18 @@
   <button data-testid="spider-stop" disabled={!running} onclick={stop}>Stop</button>
 </div>
 <div class="toolbar">
-  <label class="small"><input type="checkbox" bind:checked={robots} /> Respect robots.txt</label>
-  <label class="small"><input type="checkbox" bind:checked={sitemap} /> Read sitemaps</label>
-  <label class="small"><input type="checkbox" aria-label="Submit POST forms" bind:checked={postForms} /> Submit POST forms (can change data)</label>
+  <label class="small"><input type="checkbox" aria-label="Use a real browser" data-testid="spider-browser" bind:checked={browser} /> Use a real browser (finds links that scripts build)</label>
+  {#if browser}
+    <label class="small"><input type="checkbox" aria-label="Load GET forms" bind:checked={getForms} /> Load GET forms</label>
+  {:else}
+    <label class="small"><input type="checkbox" bind:checked={robots} /> Respect robots.txt</label>
+    <label class="small"><input type="checkbox" bind:checked={sitemap} /> Read sitemaps</label>
+    <label class="small"><input type="checkbox" aria-label="Submit POST forms" bind:checked={postForms} /> Submit POST forms (can change data)</label>
+  {/if}
 </div>
 <div class="toolbar">
-  <label class="small"><input type="checkbox" aria-label="Sign in first" bind:checked={signIn} /> Sign in first</label>
-  {#if signIn}
+  {#if !browser}<label class="small"><input type="checkbox" aria-label="Sign in first" bind:checked={signIn} /> Sign in first</label>{/if}
+  {#if signIn && !browser}
     <input class="mono grow" aria-label="Login URL" placeholder="https://host/login" bind:value={loginUrl} />
     <input class="mono grow" aria-label="Login body" autocomplete="off" bind:value={loginBody} />
     <select aria-label="Add a vault secret to the login body" onchange={(e) => { const v = e.currentTarget.value; if (v) loginBody += `{{vault:${v}|url}}`; e.currentTarget.value = ''; }}>

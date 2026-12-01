@@ -76,6 +76,18 @@ pub fn open_secret(project: &Project, key: &DataKey, id: i64) -> Result<Option<V
         .map_err(|e| StoreError::Locked(e.to_string()))
 }
 
+/// Replace the secret of an entry from server-side code (a refreshed OAuth token). Blocking. `false` if no such
+/// entry. The caller audits it, by entry id and never by value.
+pub fn replace_secret(project: &Project, key: &DataKey, id: i64, secret: &str) -> Result<bool, StoreError> {
+    let sealed = key
+        .seal(&purpose(id), secret.as_bytes())
+        .map_err(|e| StoreError::Locked(e.to_string()))?;
+    let h = hint(secret);
+    Ok(project
+        .vault_update(id, None, None, Some((sealed.as_slice(), h.as_str())), now_ms())?
+        .is_some())
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct VaultList {
     pub entries: Vec<VaultEntry>,

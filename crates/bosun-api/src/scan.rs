@@ -177,13 +177,17 @@ pub struct ScanStartBody {
     pub oast: Option<OastSpec>,
 }
 
-/// The Lookout server a scan uses for out-of-band checks. The server's API address must be in scope.
+/// Out-of-band checks use the project's one OAST session (see `/oast`), shared with Repeater and Intruder. Giving
+/// `api_url` and `vault_key` sets the project's OAST server first (as `PUT /oast` does); leave both out to use the
+/// one already set. The server's API address must be in scope.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OastSpec {
     /// The server's API address, `http://host:port` or `https://host`.
-    pub api_url: String,
+    #[serde(default)]
+    pub api_url: Option<String>,
     /// The vault entry (kind `oast_key`) holding the API key.
-    pub vault_key: i64,
+    #[serde(default)]
+    pub vault_key: Option<i64>,
     /// How long to wait for callbacks after the last probe, seconds (1 to 300, default 20).
     #[serde(default)]
     pub wait_secs: Option<u32>,
@@ -228,8 +232,11 @@ fn build(b: &ScanStartBody) -> Result<(Options, Vec<Target>), Response> {
     // The OAST session is connected when the scan starts; here it only has to be asked for.
     let mut checked = o.clone();
     if let Some(s) = &b.oast {
-        if !s.api_url.starts_with("http://") && !s.api_url.starts_with("https://") {
-            return Err(bad("oast.api_url must start with http:// or https://"));
+        match (&s.api_url, s.vault_key) {
+            (Some(u), Some(_)) if u.starts_with("http://") || u.starts_with("https://") => {}
+            (Some(_), Some(_)) => return Err(bad("oast.api_url must start with http:// or https://")),
+            (None, None) => {}
+            _ => return Err(bad("give oast.api_url and oast.vault_key together, or neither")),
         }
         if s.wait_secs.is_some_and(|w| !(1..=300).contains(&w)) {
             return Err(bad("oast.wait_secs is 1 to 300"));
@@ -525,30 +532,16 @@ async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
     };
     let mut opts = opts;
     if let Some(spec) = &b.oast {
-        opts.oast = Some(connect_oast(st, spec).await?);
+        let view = crate::oast::view(st, "scan")
+            .await
+            .map_err(|e| format!("the OAST server: {}", e.message()))?;
+        let wait = spec.wait_secs.map_or_else(
+            || crate::oast::wait_of(st),
+            |w| std::time::Duration::from_secs(u64::from(w)),
+        );
+        opts.oast = Some(bosun_active::OastOptions { client: view, wait });
     }
     Ok((opts, targets, session))
-}
-
-/// Opens the API key from the vault and registers a session with the OAST server (through the scope gate).
-async fn connect_oast(st: &AppState, spec: &OastSpec) -> Result<bosun_active::OastOptions, String> {
-    let (p, key, id) = (st.project(), st.inner.data_key.clone(), spec.vault_key);
-    let secret = tokio::task::spawn_blocking(move || crate::vault::open_secret(&p, &key, id))
-        .await
-        .map_err(|_| "could not open the vault".to_string())?
-        .map_err(|e| e.to_string())?
-        .ok_or("the OAST key's vault entry does not exist")?;
-    let secret = String::from_utf8_lossy(&secret).trim().to_string();
-    let client = bosun_oast::Oast::connect(
-        &st.inner.gate,
-        bosun_oast::OastConfig::new(spec.api_url.clone(), secret),
-    )
-    .await
-    .map_err(|e| format!("the OAST server: {e}"))?;
-    Ok(bosun_active::OastOptions {
-        client: Arc::new(client),
-        wait: std::time::Duration::from_secs(u64::from(spec.wait_secs.unwrap_or(20))),
-    })
 }
 
 /// Starts the waiting scans, oldest first, while a running slot is free.
@@ -660,16 +653,37 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
         crate::sessionspec::build(&st, s).await?;
     }
     let with_session = b.session.is_some();
-    let b_oast = b
-        .oast
-        .as_ref()
-        .map(|o| {
-            format!(
-                ", out-of-band checks through {} (vault entry {})",
-                o.api_url, o.vault_key
-            )
-        })
-        .unwrap_or_default();
+    let b_oast = match &b.oast {
+        Some(o) => {
+            let p = st.project();
+            let cur = tokio::task::spawn_blocking(move || {
+                p.setting::<crate::oast::OastSettings>(crate::oast::SETTING_OAST)
+            })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten();
+            if let (Some(u), Some(k)) = (&o.api_url, o.vault_key) {
+                let want = crate::oast::OastSettings {
+                    backend: crate::oast::BackendKind::Lookout,
+                    api_url: u.clone(),
+                    vault_key: Some(k),
+                    domain: None,
+                    wait_secs: cur.as_ref().and_then(|c| c.wait_secs),
+                };
+                if cur.as_ref() != Some(&want) {
+                    crate::oast::set_settings(&st, &caller, want).await?;
+                }
+            } else if cur.is_none() {
+                return Err(reject(
+                    StatusCode::BAD_REQUEST,
+                    "no OAST server is set for this project: give oast.api_url and oast.vault_key",
+                ));
+            }
+            ", out-of-band checks through the project's OAST session".to_string()
+        }
+        None => String::new(),
+    };
     let body = serde_json::to_vec(&b)
         .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not queue the scan"))?;
     let (p, key) = (st.project(), st.inner.data_key.clone());

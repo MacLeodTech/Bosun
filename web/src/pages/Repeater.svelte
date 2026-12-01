@@ -211,6 +211,16 @@
     <input class="grow mono" placeholder="host" bind:value={tab.host} aria-label="Host" />
     <input class="port mono" type="number" min="1" max="65535" bind:value={tab.port} aria-label="Port" />
     {#if tab.kind === 'http'}<select bind:value={tab.protocol} aria-label="Protocol"><option value="http1">HTTP/1.1</option><option value="h2">HTTP/2</option></select>{/if}
+    {#if tab.kind === 'http'}
+      <select aria-label="OAST payload token" title="Copies a token to paste into the request. Each send replaces it with an out-of-band host of its own, from the project's OAST server (set in Scans); a callback shows on the request and becomes an issue." disabled={!canSend}
+        onchange={(e) => { const v = e.currentTarget.value; if (v) void navigator.clipboard?.writeText(v); e.currentTarget.value = ''; }}>
+        <option value="">Copy OAST token…</option>
+        <option value="{'{{oast}}'}">{'{{oast}}'} host</option>
+        <option value="{'{{oast:http}}'}">{'{{oast:http}}'} http:// URL</option>
+        <option value="{'{{oast:https}}'}">{'{{oast:https}}'} https:// URL</option>
+        <option value="{'{{oast:email}}'}">{'{{oast:email}}'} e-mail address</option>
+      </select>
+    {/if}
     {#if tab.kind === 'http'}<button disabled={!canSend || !tab.host.trim()} title="Mark positions in this request and attack them with payloads" onclick={toIntruder}>Send to Intruder</button>{/if}
     <button class="primary" disabled={!canSend || busy || !tab.host.trim()} onclick={send}>{busy ? 'Sending…' : 'Send'}</button>
   </div>

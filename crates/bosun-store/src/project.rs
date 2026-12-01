@@ -163,6 +163,7 @@ pub mod clientcerts;
 pub mod intruder;
 pub mod issues;
 pub mod maprules;
+pub mod oast;
 pub mod scanq;
 pub mod vault;
 
@@ -524,6 +525,32 @@ const MIGRATIONS: &[migrate::Migration] = &[
                 created_ms INTEGER NOT NULL,
                 PRIMARY KEY (issue_id, tracker)
             );
+        "#,
+    },
+    migrate::Migration {
+        version: 15,
+        rebuild: false,
+        what: "out-of-band probes (a tag put in a payload, and the flow that carried it) and the callbacks they got",
+        sql: r#"
+            CREATE TABLE oast_probes (
+                tag TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                flow_id INTEGER,
+                label TEXT NOT NULL,
+                created_ms INTEGER NOT NULL
+            );
+            CREATE INDEX oast_probes_flow ON oast_probes(flow_id);
+            CREATE TABLE oast_callbacks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tag TEXT NOT NULL,
+                protocol TEXT NOT NULL,
+                name TEXT NOT NULL,
+                remote TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                at_ms INTEGER NOT NULL,
+                issue_id INTEGER
+            );
+            CREATE INDEX oast_callbacks_tag ON oast_callbacks(tag);
         "#,
     },
 ];

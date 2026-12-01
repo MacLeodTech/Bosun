@@ -22,6 +22,7 @@ use bosun_intruder::{
     Template, previous_values,
 };
 use bosun_model::{FlowSource, Scheme, Target, now_ms};
+use bosun_oast::Session as _;
 use bosun_proxy::ProxyEvent;
 use bosun_store::{NewAttack, Project, Role, StoredAttack, StoredRow};
 use serde::{Deserialize, Serialize};
@@ -253,9 +254,33 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 /// Replace each set that draws on an earlier attack with the list of values that attack's results give now.
 /// The stored configuration keeps the original source; only the plan is built from the resolved copy.
-async fn resolve_sets(st: &AppState, sets: &[PayloadSet]) -> Result<Vec<PayloadSet>, Response> {
+/// With `live` the project's OAST session is started for the sets that use it; without (a preview) it is not, and the
+/// hosts show a placeholder zone unless the session is already running.
+async fn resolve_sets(
+    st: &AppState,
+    sets: &[PayloadSet],
+    live: bool,
+) -> Result<(Vec<PayloadSet>, Option<crate::oast::AttackCtx>), Response> {
     let mut out = Vec::with_capacity(sets.len());
+    let mut oast_view = None;
+    let mut layouts = Vec::new();
     for set in sets {
+        if let PayloadSource::Oast { count, form, .. } = &set.source {
+            let (layout, view) = crate::oast::layout(st, live).await?;
+            if view.is_some() {
+                oast_view = view;
+            }
+            layouts.push(layout.clone());
+            out.push(PayloadSet {
+                source: PayloadSource::Oast {
+                    count: *count,
+                    form: *form,
+                    layout: Some(layout),
+                },
+                processing: set.processing.clone(),
+            });
+            continue;
+        }
         if let PayloadSource::Wordlist { name, limit } = &set.source {
             let Some(dir) = st.inner.wordlist_dir.clone() else {
                 return Err(reject(
@@ -311,7 +336,8 @@ async fn resolve_sets(st: &AppState, sets: &[PayloadSet]) -> Result<Vec<PayloadS
             processing: set.processing.clone(),
         });
     }
-    Ok(out)
+    let ctx = oast_view.map(|view| crate::oast::AttackCtx { view, layouts });
+    Ok((out, ctx))
 }
 
 /// The checks every start and preview share. Nothing is sent.
@@ -366,7 +392,7 @@ pub async fn plan(
     Json(b): Json<StartBody>,
 ) -> R {
     caller.require(Role::Tester)?;
-    let sets = resolve_sets(&st, &b.payload_sets).await?;
+    let (sets, _) = resolve_sets(&st, &b.payload_sets, false).await?;
     let (_, plan, _) = build(&b, &sets)?;
     let total = plan.total().min(b.options.max_requests.unwrap_or(u64::MAX));
     let limit = q.limit.unwrap_or(10).clamp(1, 1000) as usize;
@@ -400,6 +426,9 @@ struct ApiSink {
     project: Arc<Project>,
     attack_id: i64,
     buffer: Mutex<Vec<StoredRow>>,
+    /// The session this attack's OAST payloads come from, and what to tell it about each request's flow.
+    oast: Option<crate::oast::AttackCtx>,
+    notes: Mutex<Vec<(String, i64, String)>>,
 }
 
 impl Sink for ApiSink {
@@ -413,6 +442,20 @@ impl Sink for ApiSink {
     }
 
     fn row(&self, r: Row) {
+        if let (Some(ctx), Some(flow)) = (&self.oast, r.flow_id) {
+            let mut notes = self.notes.lock().unwrap_or_else(|e| e.into_inner());
+            for payload in &r.payloads {
+                for layout in &ctx.layouts {
+                    if let Some(tag) = layout.tag_in(payload) {
+                        notes.push((
+                            tag,
+                            flow,
+                            format!("attack {} request {}", self.attack_id, r.index),
+                        ));
+                    }
+                }
+            }
+        }
         self.st.inner.events.send(ProxyEvent::IntruderResult {
             attack_id: self.attack_id,
             index: r.index,
@@ -456,6 +499,12 @@ fn counts(p: &Progress) -> (u64, u64, u64) {
 
 /// Write what has piled up, and the counters.
 async fn flush(sink: &ApiSink, progress: &Progress) {
+    let notes = std::mem::take(&mut *sink.notes.lock().unwrap_or_else(|e| e.into_inner()));
+    if let Some(ctx) = &sink.oast {
+        for (tag, flow, label) in notes {
+            ctx.view.note(&tag, flow, &label).await;
+        }
+    }
     let rows = std::mem::take(&mut *sink.buffer.lock().unwrap_or_else(|e| e.into_inner()));
     let (p, id) = (sink.project.clone(), sink.attack_id);
     let (done, skipped, errors) = counts(progress);
@@ -480,13 +529,15 @@ async fn drive(
     attack: Attack,
     stop: Stop,
     progress: Arc<Progress>,
-    total: u64,
+    (total, oast): (u64, Option<crate::oast::AttackCtx>),
 ) {
     let sink = Arc::new(ApiSink {
         st: st.clone(),
         project: project.clone(),
         attack_id: id,
         buffer: Mutex::new(Vec::new()),
+        oast,
+        notes: Mutex::new(Vec::new()),
     });
     let fut = bosun_intruder::run(attack, sink.clone(), progress.clone(), stop);
     tokio::pin!(fut);
@@ -529,7 +580,7 @@ async fn drive(
 
 pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<StartBody>) -> R {
     caller.require(Role::Tester)?;
-    let sets = resolve_sets(&st, &b.payload_sets).await?;
+    let (sets, oast) = resolve_sets(&st, &b.payload_sets, true).await?;
     let (_, plan, raw) = build(&b, &sets)?;
     let total = plan.total().min(b.options.max_requests.unwrap_or(u64::MAX));
     if total == 0 {
@@ -538,6 +589,7 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sta
             "the attack would send no requests: the payload sets are empty",
         ));
     }
+    let has_oast = oast.is_some();
     let project = st.project();
     let name = b
         .name
@@ -605,18 +657,23 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sta
         attack,
         stop,
         progress,
-        total,
+        (total, oast),
     ));
     caller
         .audit(
             &st,
             "intruder.start",
             &format!(
-                "attack {id}: {} {}://{}:{} ({total} requests)",
+                "attack {id}: {} {}://{}:{} ({total} requests{})",
                 b.attack_type.as_str(),
                 b.scheme.as_str(),
                 b.host,
-                b.port
+                b.port,
+                if has_oast {
+                    ", with out-of-band payloads"
+                } else {
+                    ""
+                }
             ),
         )
         .await;

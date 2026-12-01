@@ -13,6 +13,8 @@
   type Info = components['schemas']['ScanInfo'];
   type Detail = components['schemas']['ScanDetail'];
   type Check = components['schemas']['ScanCheck'];
+  type OastStatus = components['schemas']['OastStatus'];
+  type Callback = components['schemas']['OastCallback'];
 
   const canSend = $derived(session.can('tester'));
   const LABELS: Record<Info['state'], string> = { queued: 'Waiting', running: 'Running', paused: 'Paused', done: 'Done', stopped: 'Stopped', failed: 'Failed' };
@@ -30,6 +32,9 @@
   let oastUrl = $state('http://');
   let oastKey = $state('');
   let oastWait = $state(20);
+  let oast = $state<OastStatus | null>(null);
+  let callbacks = $state<Callback[]>([]);
+  let editOast = $state(false);
   let error = $state('');
   let scans = $state<Info[]>([]);
   let selected = $state<number | null>(null);
@@ -63,6 +68,7 @@
 
   const off = session.on((e) => {
     if (e.type === 'reload' || e.type === 'scan_started' || e.type === 'scan_done') void refreshSoon();
+    else if (e.type === 'oast_callback') void refreshOast();
     else if (e.type === 'scan_progress') {
       // Move the bar from the event itself; the detail (findings) is fetched at most as fast as events arrive.
       scans = scans.map((s) => (s.id === e.id ? { ...s, state: s.state === 'queued' ? 'running' : s.state, units_done: e.units_done, units_total: e.units_total, requests: e.requests, findings: e.findings } : s));
@@ -83,13 +89,38 @@
         // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
         session: signIn ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
         // Out-of-band checks: the Lookout server's API address and the vault entry holding its key.
-        oast: useOast && oastKey ? { api_url: oastUrl.trim(), vault_key: Number(oastKey), wait_secs: oastWait } : undefined,
+        oast: useOast && oast?.settings ? { wait_secs: oastWait } : undefined,
       });
       selected = i.id;
       await refresh();
     } catch (e) {
       fail(e);
     }
+  }
+
+  // The project's one OAST session: the same server serves scans, Repeater (`{{oast}}`) and Intruder (an OAST payload set).
+  async function refreshOast() {
+    try {
+      oast = await api.get<OastStatus>('/oast');
+      callbacks = (await api.get<{ callbacks: Callback[] }>('/oast/callbacks?limit=200')).callbacks;
+      if (oast.settings && !editOast) { oastUrl = oast.settings.api_url; oastKey = oast.settings.vault_key ? String(oast.settings.vault_key) : ''; oastWait = oast.settings.wait_secs ?? 20; }
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function saveOast() {
+    error = '';
+    try {
+      oast = await api.put<OastStatus>('/oast', { api_url: oastUrl.trim(), vault_key: Number(oastKey), wait_secs: oastWait });
+      editOast = false;
+      await refreshOast();
+    } catch (e) { fail(e); }
+  }
+  async function clearOast() {
+    try { oast = await api.del<OastStatus>('/oast'); callbacks = []; useOast = false; } catch (e) { fail(e); }
+  }
+  async function checkNow() {
+    try { await api.post('/oast/poll'); await refreshOast(); } catch (e) { fail(e); }
   }
 
   async function control(s: Info, what: 'pause' | 'resume' | 'stop') {
@@ -103,6 +134,7 @@
 
   onMount(async () => {
     await refresh();
+    await refreshOast();
     timer = setInterval(() => { if (scans.some(live)) void refreshSoon(); }, 5000);
     try { checks = (await api.get<{ checks: Check[] }>('/scan/checks')).checks; } catch { checks = []; }
     try { vault = (await api.get<{ entries: { id: number; name: string; kind: string }[] }>('/vault')).entries; } catch { vault = []; }
@@ -134,16 +166,42 @@
   {/if}
 </div>
 <div class="toolbar">
-  <label class="small"><input type="checkbox" aria-label="Use an OAST server" bind:checked={useOast} /> Out-of-band checks (OAST server)</label>
-  {#if useOast}
-    <input class="mono grow" aria-label="OAST server API address" placeholder="https://oast.example:8443" bind:value={oastUrl} />
-    <select aria-label="OAST key" bind:value={oastKey}>
+  <label class="small"><input type="checkbox" aria-label="Out-of-band checks" disabled={!oast?.settings} bind:checked={useOast} /> Out-of-band checks (the project's OAST server)</label>
+  <label class="small">Wait (s) <input class="num" type="number" min="1" max="300" aria-label="OAST wait seconds" bind:value={oastWait} /></label>
+</div>
+<details class="small pad" data-testid="oast-panel" open={!!oast?.settings || editOast}>
+  <summary>OAST server: {oast?.settings ? `${oast.settings.api_url} (${oast.running ? `session running, ${oast.zone ?? ''}` : 'session starts on first use'})` : 'none set'}</summary>
+  <p class="muted">One session per project, shared by scans, Repeater (<span class="mono">{'{{oast}}'}</span>, <span class="mono">{'{{oast:http}}'}</span>, <span class="mono">{'{{oast:https}}'}</span>, <span class="mono">{'{{oast:email}}'}</span>) and Intruder (an OAST payload set). Every payload has a tag of its own; a callback is matched to the request that carried it and becomes an issue.</p>
+  <div class="toolbar">
+    <input class="mono grow" aria-label="OAST server API address" placeholder="https://oast.example:8443" oninput={() => (editOast = true)} bind:value={oastUrl} />
+    <select aria-label="OAST key" onchange={() => (editOast = true)} bind:value={oastKey}>
       <option value="">key from the vault…</option>
       {#each vault.filter((v) => v.kind === 'oast_key') as v (v.id)}<option value={String(v.id)}>{v.name}</option>{/each}
     </select>
-    <label class="small">Wait (s) <input class="num" type="number" min="1" max="300" aria-label="OAST wait seconds" bind:value={oastWait} /></label>
+    <button disabled={!canSend || !oastKey || oastUrl.trim().length < 8} onclick={saveOast}>Save</button>
+    <button disabled={!canSend || !oast?.settings} onclick={clearOast}>Remove</button>
+    <button disabled={!canSend || !oast?.running} onclick={checkNow}>Check now</button>
+  </div>
+  {#if callbacks.length}
+    <table class="grid" aria-label="OAST callbacks" data-testid="oast-callbacks">
+      <thead><tr><th>Time</th><th>From</th><th>Protocol</th><th>Name</th><th>Seen</th><th>Request</th></tr></thead>
+      <tbody>
+        {#each callbacks as c (c.id)}
+          <tr>
+            <td class="tnum">{new Date(c.at_ms).toLocaleTimeString()}</td>
+            <td>{c.source ?? ''}</td>
+            <td>{c.protocol}</td>
+            <td class="mono">{c.name}</td>
+            <td class="mono">{c.summary}</td>
+            <td class="tnum">{#if c.flow_id}<a href={`#history?flow=${c.flow_id}`}>flow {c.flow_id}</a>{:else}{c.label ?? ''}{/if}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {:else if oast?.settings}
+    <p class="muted">No callbacks yet.</p>
   {/if}
-</div>
+</details>
 {#if checks.length}
   <details class="small pad">
     <summary>Checks ({named.length ? `${named.length} named` : 'all that are not destructive'})</summary>

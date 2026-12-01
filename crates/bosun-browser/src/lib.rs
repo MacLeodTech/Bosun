@@ -11,13 +11,17 @@
 //! - [`crawl`]: the crawler, generic over the engine.
 //! - [`mock`]: an engine that serves a scripted site, for tests.
 //!
-//! Not here yet: starting the browser process (it needs WP-21's download and WP-01's clean environment).
-//! [`driver::CdpEngine`] connects to a browser that is already listening.
+//! - [`launch`]: starting the browser process with the gate's approved addresses as its only name resolution.
+//!
+//! Not here yet: finding the browser in WP-21's download (it needs a `zip` dependency and a hash source).
+//! [`launch::ProcessEngine`] starts any Chromium-family binary it is given; [`driver::CdpEngine`] connects to a
+//! browser that is already listening.
 
 pub mod cdp;
 pub mod crawl;
 pub mod driver;
 pub mod engine;
+pub mod launch;
 pub mod mock;
 pub mod pool;
 pub mod transport;

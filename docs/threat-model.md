@@ -346,8 +346,23 @@ This document says what is protected, from whom, and how. Code comments refer ba
   unusual secret, can leak into the tracker. The created key and link are kept per issue and tracker, so a second
   push sends nothing and returns them (`already`; audited as `issues.tracker_push`); `GET /issues/{id}/links` shows
   them to a viewer (a key and an http(s) link already validated, never a credential), and the UI opens a link with
-  `rel="noopener noreferrer"`. Two pushes racing can still both reach the tracker (the first link kept wins); a
-  failed push keeps nothing, so a retry is allowed. The settings form and `bosun issue push` use the same routes and
+  `rel="noopener noreferrer"`. The link check, the send and the storing of the link run under one lock, so two pushes
+  of an issue at once cannot both reach the tracker: the second waits and returns the first's link (a slow tracker
+  delays other pushes, at most 30 seconds each; a crash between the send and the stored link can still allow one
+  duplicate). A failed push keeps nothing, so a retry is allowed.
+  Authentication: a tracker's `auth` is `token` (its own scheme) or `bearer` (`Authorization: Bearer`, for a Jira
+  Server or Data Center personal access token or an OAuth access token). With `oauth` set, a 401 makes Bosun
+  exchange the refresh token for a new access token at the configured token endpoint, once per push, and retry. The
+  token endpoint must be on the same allowed-hosts list (checked when saved) and its request goes through the same
+  restricted gate; the client secret and refresh token are vault entries opened server-side and sent only in that
+  form body. The answer is capped at 256 KiB and only `access_token` and `refresh_token` are read; a refused refresh
+  reports the status and the `error` code only (restricted to a plain character set), never the body. New secrets
+  are written back to the vault (the access token, and a rotated refresh token), and each refresh is audited
+  (`trackers.oauth_refresh`, vault entry ids only). The refresh runs under the push lock so a rotating refresh token
+  is not spent twice. Residual risks: the token endpoint is trusted with the client secret and refresh token (an
+  admin who allows a plain-http or private endpoint sends them in the clear or to an internal service); a refresh
+  that succeeds but whose write to the vault fails loses a rotated refresh token (the error says so, the
+  administrator re-enters it); refresh is triggered by 401 only. The settings form and `bosun issue push` use the same routes and
   roles as the API; no credential is typed into the form (a vault id is picked).
 - *An open proxy.* The proxy refuses to start on a non-loopback address without proxy authentication or a
   client allowlist. The same check applies to every listener added while running (`POST /proxy/listeners`), so an
@@ -579,22 +594,47 @@ This document says what is protected, from whom, and how. Code comments refer ba
   asked for by scan id (`/issues/report?scan=`, viewer role like the rest of the report): the issues are picked by
   fingerprint from the scan's own findings, so another scan's or the passive scanner's issues are not disclosed into
   a CI artifact; an unknown id is a 404. It reads events from `/events`, which carry counts only, never content.
-- *The browser crawler (`bosun-browser`, WP-53, library only so far).* A real browser runs the target's scripts, so
-  the page is hostile and a page can make requests of its own. Every request the browser makes (the navigation,
-  scripts, images, frames, redirects) is held with CDP `Fetch.requestPaused` and checked by `Gate::check` as source
-  `crawler` before it is continued; a refused one is failed inside the browser, a failed check or a crashed check
-  fails closed, and the refused URLs are listed as out of scope. WebSocket requests are not visible to `Fetch`, so
-  `ws://*` and `wss://*` are blocked outright. Each page has its own browser context (cookies and storage are not
-  shared between tasks and are discarded when the connection closes). Links the DOM yields are checked against the
-  scope before they are queued, as the spider does, and the crawl is bounded by depth, pages (at most 100,000) and
-  concurrency (at most 8). The DevTools endpoint is full control of the browser: the WebSocket transport accepts
-  only `ws://` to localhost and 127.0.0.1/::1, and caps a message at 16 MiB. Everything read back from the browser
-  (CDP messages, and the DOM snapshot a page's own script output goes into) is untrusted and has caps and a fuzz
-  target (`cdp_messages`). Known gaps, to close before the browser is launched by Bosun: the browser resolves names
-  itself, so the gate's pinned addresses are not used and DNS rebinding between check and connect is possible
-  (plan: `--host-resolver-rules` from the gate's resolved addresses, or route through the proxy); the sandbox,
-  seccomp profile and clean environment belong to the launch step (WP-01, WP-21, WP-24); the target's pages are
-  never rendered in the UI's origin.
+- *The browser crawler (`bosun-browser`, WP-53; API `POST /crawl/browser`, `bosun crawl browser`, the Spider panel's
+  "Use a real browser").* A real browser runs the target's scripts, so the page is hostile and a page can make
+  requests of its own. Every request the browser makes (the navigation, scripts, images, frames, redirects) is held
+  with CDP `Fetch.requestPaused` and checked by `Gate::check` as source `crawler` before it is continued; a refused
+  one is failed inside the browser, a failed check or a crashed check fails closed, and the refused URLs are listed
+  as out of scope. WebSocket requests are not visible to `Fetch`, so `ws://*` and `wss://*` are blocked outright.
+  Each page has its own browser context (cookies and storage are not shared between tasks and are discarded when the
+  connection closes). Links the DOM yields are checked against the scope before they are queued, as the spider does,
+  and the crawl is bounded by depth, pages (at most 5,000 through the API) and concurrency (at most 8). The API
+  needs the tester role and writes an audit entry (`crawl.browser.start`, which says when the browser sandbox is
+  off); stopping uses the spider's audited stop. The DevTools endpoint is full control of the browser: the browser
+  listens on `127.0.0.1` with a port the system picks, the WebSocket transport accepts only `ws://` to localhost and
+  127.0.0.1/::1, and caps a message at 16 MiB. Everything read back from the browser (CDP messages, and the DOM
+  snapshot a page's own script output goes into) is untrusted and has caps and a fuzz target (`cdp_messages`).
+  *DNS rebinding.* The gate resolves a name and approves the addresses, but a browser resolves on its own, so a
+  hostile DNS server could answer the gate with a public address and the browser with `127.0.0.1` or the metadata
+  address. Bosun therefore resolves every start-URL host and every literal host of the scope's include rules through
+  the gate before it starts the browser, and starts it with `--host-resolver-rules` that map each approved name to
+  the one address the gate approved and every other name to "not found" (`MAP * ~NOTFOUND`); `--no-proxy-server` (a
+  proxy would resolve names itself) and WebRTC's direct UDP policy are set too. Names that are not plain host
+  names are never written into the rules (the rules string is comma separated). A name the crawl meets later that
+  was not resolved up front does not resolve and its requests fail; that is the safe direction, and a wildcard scope
+  rule is only usable through start URLs on its hosts. The per-request gate check still resolves again and can only
+  narrow. The pin lasts as long as the browser (one crawl). IP-literal hosts are mapped to themselves. A regression
+  test against a real browser shows the approved name resolving and `localhost` not, with the policy wide open.
+  *Launch.* Bosun starts the browser from an empty environment plus the allowlist of `bosun-api`'s `child` module
+  (`BOSUN_*`, so never the data key), with its own profile directory under the system temp directory (mode 0700,
+  removed when the browser stops or the server drops it), stdio to null, the browser's own sandbox on, and the
+  process killed when the crawl ends or the server drops it. `browser.no_sandbox` turns the browser's sandbox off
+  for containers where it cannot start; leave it off elsewhere. *Seccomp.* `deploy/seccomp/bosun-browser.json` is a
+  Docker/Podman profile for the container that runs the browser (`--security-opt seccomp=...`). It is a deny list
+  on top of "allow": kernel module loading, kexec, ptrace and `process_vm_*`, `bpf`, `perf_event_open`, keyring,
+  `userfaultfd`, `open_by_handle_at`, `io_uring`, swap, clock and reboot calls return EPERM. It deliberately keeps
+  `clone`, `unshare`, `setns`, `mount`, `pivot_root` and `chroot` because Chromium's namespace sandbox needs them
+  (the stock profile blocks them without CAP_SYS_ADMIN; the kernel still confines them to the browser's own user
+  namespace), which makes it weaker than a tailored allow list. It was run under rootful Docker with Chromium's
+  sandbox on as a non-root user; Podman and rootless Docker are not yet tested, and Bosun does not install a
+  seccomp filter into the process itself (that needs `unsafe` or a new dependency). Not yet: starting the browser
+  from WP-21's download (it needs a `zip` dependency and a hash source), so the browser must be installed or named
+  with `browser.path`. The browser's own traffic is not recorded as flows (the spider's is); pages are never
+  rendered in the UI's origin.
 - *The spider (`bosun-crawl`, API `/crawl/*`, `bosun crawl run`, the Spider panel).* Every request, `robots.txt` and sitemaps
   included, goes through `Engine::send` and so through the gate as source `crawler` (an automated source: out of
   scope is refused, never prompted). Links are also checked against the scope before they are queued, so an
@@ -766,6 +806,28 @@ internet sent to that server.
   when named. A callback proves something loaded the script source, not that it ran, so it is a `firm` finding.
   The stored markup stays in the application until someone removes it.
 - **Tags are not secret.** The session token is the secret (120 bits); a tag only says which probe it was.
+- **One session per project, shared.** `PUT /oast` sets the server (tester role, audited as `oast.set`; clearing is
+  `oast.clear`) and the session starts on first use. Repeater, Intruder and scans all draw payloads from it, so a
+  callback can be matched across tools, and anyone with the tester role can make payloads (`oast.payload` is audited).
+  A payload makes the target contact a server the user chose: the same caution as for scan probes applies, and the
+  server's API address must be in scope. Closing the project closes the session (the server is told, through the gate).
+- **`{{oast}}` tokens are expanded only on send.** In Repeater, `{{oast}}`, `{{oast:http}}`, `{{oast:https}}` and
+  `{{oast:email}}` become a host with a tag of its own; the request that was sent is what is stored, so the recorded
+  flow shows the real host. In Intruder, an `oast` payload set is resolved before the attack starts from the
+  session's zone; a preview shows a placeholder zone and never starts the session or contacts the server. Without an
+  OAST server set, a request that uses a token is a 400 and nothing is sent.
+- **Callbacks are untrusted internet data.** They are matched only by tag; the name, remote address and summary are
+  capped, shown as text only (never as markup, in the Scans panel or on the flow), and stored in `oast_callbacks`
+  (at most 20,000 kept). Anyone who learns a tag can forge a callback for that probe, so a callback proves that
+  *something* contacted the server, not that the target did; the issue text says "something the target talks to" and a non-HTTP callback is only `firm`. Tags are not secret. A callback with
+  no known probe is listed but sets no flow tag and raises no issue. Scan probes are listed but the scan reports its
+  own finding, so no second issue is raised for them.
+- **interactsh.** `bosun_oast::interactsh` registers a correlation id and a secret on a server in scope (through
+  `Gate::check`, pinned address, no proxy, no redirect), and polls it; its answer is untrusted: base64, an RSA-sealed
+  AES key and AES-CFB items, which are opened by a `Crypto` implementation and then parsed as capped JSON (500 items,
+  1 MiB each). The `oast_interactsh` fuzz target covers `parse_poll`. No implementation of `Crypto` ships yet, so the
+  backend is refused at `PUT /oast`: nothing is sent to an interactsh server. The key pair would be made per session,
+  kept in memory only, and never logged.
 - **The key lives in the vault.** A scan names a vault entry (kind `oast_key`); the engine opens it when the scan
   starts and never returns it. A queued scan keeps only the entry id and the server address in its sealed request.
   The audit entry for `scan.start` names the server and the entry id, not the key.

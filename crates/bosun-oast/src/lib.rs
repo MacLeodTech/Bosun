@@ -1,4 +1,6 @@
-//! The OAST client (WP-59): talks to a Lookout server (`bosun-lookout`).
+//! The OAST client (WP-59): talks to a Lookout server (`bosun-lookout`), or to an interactsh server through
+//! [`interactsh::Interactsh`]. Both are a [`Session`]; a [`Hub`] shares one of them between Repeater, Intruder and
+//! scans.
 //!
 //! A scanner [`Oast::connect`]s once per scan, builds a payload host per probe with [`Oast::payload`] (the probe's
 //! `tag` is a label in front of the session token, so a callback says which probe caused it), sends the payloads,
@@ -12,18 +14,63 @@
 //!   trusted for more than "something looked up or fetched this name".
 
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bosun_model::{FlowSource, Scheme};
 use bosun_scope::{Gate, ScopeError};
 use serde::Deserialize;
+
+pub mod hub;
+pub mod interactsh;
+mod net;
+
+pub use hub::{Hub, Observer, View};
+use net::{Auth, Call, call};
 
 /// Most interactions kept from one poll, and the most text kept from one name.
 const MAX_HITS: usize = 500;
 const MAX_NAME: usize = 255;
-/// The most one API answer may be, bytes.
-const MAX_ANSWER: usize = 4 << 20;
+
+/// A boxed future, so a [`Session`] can be used as a trait object without another crate.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// A registered OAST session on some server: it makes payload hosts and brings back what called them.
+///
+/// Every tag is exactly [`tag_len`](Session::tag_len) letters and digits, and a payload host is
+/// `prefix + tag + suffix` (see [`host_parts`](Session::host_parts)), so a caller can build many hosts without
+/// asking the session each time.
+pub trait Session: Send + Sync + fmt::Debug {
+    /// `lookout` or `interactsh`.
+    fn backend(&self) -> &'static str;
+    /// The length every tag has.
+    fn tag_len(&self) -> usize {
+        13
+    }
+    /// The text before and after the tag in a payload host.
+    fn host_parts(&self) -> (String, String);
+    /// The payload host for `tag` (cleaned: lower case letters and digits, cut or padded to `tag_len`).
+    fn payload(&self, tag: &str) -> Payload;
+    /// New interactions since the last call on this session.
+    fn poll<'a>(&'a self, gate: &'a Gate) -> BoxFuture<'a, Result<Vec<Hit>, OastError>>;
+    /// Forget the session on the server. Best effort.
+    fn close<'a>(&'a self, gate: &'a Gate) -> BoxFuture<'a, ()>;
+    /// The probe `tag` was sent in the flow `flow_id` (`label` says where). A shared session records this so a
+    /// callback can be matched to the flow; a bare session ignores it.
+    fn note<'a>(&'a self, _tag: &'a str, _flow_id: i64, _label: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
+/// Clean a tag the way every backend does: lower case letters and digits only.
+pub(crate) fn clean_tag(tag: &str, max: usize) -> String {
+    tag.bytes()
+        .filter(u8::is_ascii_alphanumeric)
+        .take(max)
+        .map(|b| char::from(b.to_ascii_lowercase()))
+        .collect()
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum OastError {
@@ -37,6 +84,9 @@ pub enum OastError {
     Status(u16),
     #[error("the OAST server's answer was not understood: {0}")]
     Answer(String),
+    /// A part of the backend is not built into this program.
+    #[error("{0}")]
+    Unavailable(String),
 }
 
 /// Where Lookout is, and the key to use.
@@ -175,70 +225,39 @@ impl fmt::Debug for Oast {
     }
 }
 
-/// Send one API request through the gate. Returns status and body.
-async fn call(
-    gate: &Gate,
-    cfg: &OastConfig,
-    method: reqwest::Method,
-    path: &str,
-) -> Result<(u16, Vec<u8>), OastError> {
-    let url = reqwest::Url::parse(&cfg.api_url).map_err(|e| OastError::BadUrl(e.to_string()))?;
-    let scheme = match url.scheme() {
-        "http" => Scheme::Http,
-        "https" => Scheme::Https,
-        _ => return Err(OastError::BadUrl("use http:// or https://".into())),
-    };
-    let host = url
-        .host_str()
-        .ok_or_else(|| OastError::BadUrl("no host".into()))?
-        .to_string();
-    let port = url
-        .port_or_known_default()
-        .ok_or_else(|| OastError::BadUrl("no port".into()))?;
-    let (g, h) = (gate.clone(), host.clone());
-    let pinned = tokio::task::spawn_blocking(move || g.check(FlowSource::Scanner, scheme, &h, port, "/"))
-        .await
-        .map_err(|e| OastError::Network(e.to_string()))??;
-    let addr = *pinned
-        .addrs
-        .first()
-        .ok_or_else(|| OastError::Network("no address".into()))?;
-    // The client connects to the pinned address only; it takes no proxy, follows no redirect (so the key cannot be
-    // sent anywhere else) and keeps nothing between calls.
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .resolve(&host, addr)
-        .timeout(cfg.timeout)
-        .pool_max_idle_per_host(0)
-        .build()
-        .map_err(|e| OastError::Network(e.to_string()))?;
-    let target = format!("{}{path}", cfg.api_url.trim_end_matches('/'));
-    let mut r = client
-        .request(method, target)
-        .bearer_auth(&cfg.key)
-        .send()
-        .await
-        .map_err(|e| OastError::Network(e.without_url().to_string()))?;
-    let status = r.status().as_u16();
-    let mut body = Vec::new();
-    while let Some(chunk) = r
-        .chunk()
-        .await
-        .map_err(|e| OastError::Network(e.without_url().to_string()))?
-    {
-        if body.len() + chunk.len() > MAX_ANSWER {
-            return Err(OastError::Answer("answer too large".into()));
-        }
-        body.extend_from_slice(&chunk);
+fn lookout_call<'a>(cfg: &'a OastConfig, method: reqwest::Method, path: &'a str) -> Call<'a> {
+    Call {
+        api_url: &cfg.api_url,
+        timeout: cfg.timeout,
+        method,
+        path,
+        auth: Auth::Bearer(&cfg.key),
+        body: None,
     }
-    Ok((status, body))
+}
+
+impl Session for Oast {
+    fn backend(&self) -> &'static str {
+        "lookout"
+    }
+    fn host_parts(&self) -> (String, String) {
+        (String::new(), format!(".{}.{}", self.0.token, self.0.domain))
+    }
+    fn payload(&self, tag: &str) -> Payload {
+        Oast::payload(self, tag)
+    }
+    fn poll<'a>(&'a self, gate: &'a Gate) -> BoxFuture<'a, Result<Vec<Hit>, OastError>> {
+        Box::pin(Oast::poll(self, gate))
+    }
+    fn close<'a>(&'a self, gate: &'a Gate) -> BoxFuture<'a, ()> {
+        Box::pin(Oast::close(self, gate))
+    }
 }
 
 impl Oast {
     /// Register a session with the server.
     pub async fn connect(gate: &Gate, cfg: OastConfig) -> Result<Self, OastError> {
-        let (status, body) = call(gate, &cfg, reqwest::Method::POST, "/v1/sessions").await?;
+        let (status, body) = call(gate, lookout_call(&cfg, reqwest::Method::POST, "/v1/sessions")).await?;
         if status != 201 {
             return Err(OastError::Status(status));
         }
@@ -256,12 +275,7 @@ impl Oast {
 
     /// A payload host for the probe `tag` (letters and digits, at most 20; anything else is dropped).
     pub fn payload(&self, tag: &str) -> Payload {
-        let tag: String = tag
-            .bytes()
-            .filter(u8::is_ascii_alphanumeric)
-            .take(20)
-            .map(|b| char::from(b.to_ascii_lowercase()))
-            .collect();
+        let tag = clean_tag(tag, 20);
         let host = if tag.is_empty() {
             format!("{}.{}", self.0.token, self.0.domain)
         } else {
@@ -277,7 +291,7 @@ impl Oast {
             "/v1/sessions/{}/interactions?after={}&limit={MAX_HITS}",
             self.0.token, *cursor
         );
-        let (status, body) = call(gate, &self.0.cfg, reqwest::Method::GET, &path).await?;
+        let (status, body) = call(gate, lookout_call(&self.0.cfg, reqwest::Method::GET, &path)).await?;
         if status != 200 {
             return Err(OastError::Status(status));
         }
@@ -292,13 +306,8 @@ impl Oast {
 
     /// Forget the session on the server. Best effort.
     pub async fn close(&self, gate: &Gate) {
-        let _ = call(
-            gate,
-            &self.0.cfg,
-            reqwest::Method::DELETE,
-            &format!("/v1/sessions/{}", self.0.token),
-        )
-        .await;
+        let path = format!("/v1/sessions/{}", self.0.token);
+        let _ = call(gate, lookout_call(&self.0.cfg, reqwest::Method::DELETE, &path)).await;
     }
 
     fn hit(&self, r: Raw) -> Hit {

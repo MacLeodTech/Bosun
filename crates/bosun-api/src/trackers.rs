@@ -45,6 +45,34 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
     tokio::task::spawn_blocking(f).await.map_err(internal)
 }
 
+/// How the credential in the vault is sent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthKind {
+    /// The tracker's own scheme: GitHub `Bearer` token, Linear personal API key as is, Jira basic credentials
+    /// (account email and API token).
+    #[default]
+    Token,
+    /// `Authorization: Bearer <secret>`: a Jira Server or Data Center personal access token, an OAuth access
+    /// token (Jira Cloud, Linear, GitHub).
+    Bearer,
+}
+
+/// Refreshing an OAuth access token. When the tracker answers 401 the refresh token is exchanged, through the
+/// token endpoint, for a new access token and the push is tried once more. The new access token and a rotated
+/// refresh token are written back to the vault.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct OAuthRefresh {
+    /// The token endpoint (RFC 6749 section 6, form-encoded). Its host must be on the allowed list too.
+    pub token_url: String,
+    pub client_id: String,
+    /// The vault entry holding the client secret; leave out for a public client.
+    #[serde(default)]
+    pub client_secret_vault_id: Option<i64>,
+    /// The vault entry holding the refresh token.
+    pub refresh_vault_id: i64,
+}
+
 /// Where GitHub issues go.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct GithubDest {
@@ -53,11 +81,18 @@ pub struct GithubDest {
     pub base_url: Option<String>,
     /// `owner/name`.
     pub repo: String,
-    /// The vault entry holding a personal access token.
+    /// The vault entry holding a personal access token (or an OAuth access token).
     pub vault_id: i64,
+    /// How the credential is sent. Default `token`.
+    #[serde(default)]
+    pub auth: AuthKind,
+    /// Refresh of an OAuth access token (needs `auth: bearer`). The vault entry above holds the access token.
+    #[serde(default)]
+    pub oauth: Option<OAuthRefresh>,
 }
 
-/// Where Jira issues go (Jira Cloud or a site that takes the v3 REST API and basic authentication).
+/// Where Jira issues go (Jira Cloud or a site that takes the v3 REST API; Server and Data Center use a personal
+/// access token as bearer).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct JiraDest {
     /// The site's base URL, such as `https://example.atlassian.net`.
@@ -65,10 +100,18 @@ pub struct JiraDest {
     pub project_key: String,
     /// An issue type name of the project, such as `Bug` or `Task`.
     pub issue_type: String,
-    /// The account's email, the user half of the basic credentials.
+    /// The account's email, the user half of the basic credentials (not used with `auth: bearer`).
+    #[serde(default)]
     pub email: String,
-    /// The vault entry holding the account's API token.
+    /// The vault entry holding the account's API token, or with `auth: bearer` a Server/Data Center personal
+    /// access token or an OAuth access token.
     pub vault_id: i64,
+    /// How the credential is sent. Default `token`.
+    #[serde(default)]
+    pub auth: AuthKind,
+    /// Refresh of an OAuth access token (needs `auth: bearer`). The vault entry above holds the access token.
+    #[serde(default)]
+    pub oauth: Option<OAuthRefresh>,
 }
 
 /// Where Linear issues go.
@@ -80,6 +123,12 @@ pub struct LinearDest {
     pub team_id: String,
     /// The vault entry holding a personal API key.
     pub vault_id: i64,
+    /// How the credential is sent. Default `token`.
+    #[serde(default)]
+    pub auth: AuthKind,
+    /// Refresh of an OAuth access token (needs `auth: bearer`). The vault entry above holds the access token.
+    #[serde(default)]
+    pub oauth: Option<OAuthRefresh>,
 }
 
 /// The tracker settings of the open project. No secrets: each tracker names a vault entry.
@@ -188,6 +237,14 @@ impl Config {
         }
     }
 
+    fn auth_of(&self, t: Tracker) -> Option<(AuthKind, Option<&OAuthRefresh>)> {
+        match t {
+            Tracker::Github => self.github.as_ref().map(|g| (g.auth, g.oauth.as_ref())),
+            Tracker::Jira => self.jira.as_ref().map(|j| (j.auth, j.oauth.as_ref())),
+            Tracker::Linear => self.linear.as_ref().map(|l| (l.auth, l.oauth.as_ref())),
+        }
+    }
+
     fn dest(&self, t: Tracker) -> Option<Dest<'_>> {
         Some(match t {
             Tracker::Github => Dest::Github {
@@ -236,8 +293,34 @@ impl Config {
             {
                 return Err(format!("{name}: vault entry {id} does not exist"));
             }
+            if let Some((auth, Some(o))) = self.auth_of(t) {
+                if auth != AuthKind::Bearer {
+                    return Err(format!("{name}: oauth refresh needs auth `bearer`"));
+                }
+                let tb = parse_base(&o.token_url).map_err(|e| format!("{name}: token_url: {e}"))?;
+                if !scope.contains(tb.scheme, &tb.host, tb.port, &tb.path) {
+                    return Err(format!(
+                        "{name}: the token endpoint {}:{} is not on the allowed hosts list",
+                        tb.host, tb.port
+                    ));
+                }
+                if o.client_id.trim().is_empty()
+                    || o.client_id.len() > 200
+                    || o.client_id.chars().any(char::is_control)
+                {
+                    return Err(format!(
+                        "{name}: the client id must be 1 to 200 characters without control characters"
+                    ));
+                }
+                for id in std::iter::once(o.refresh_vault_id).chain(o.client_secret_vault_id) {
+                    if !vault_ids.contains(&id) {
+                        return Err(format!("{name}: vault entry {id} does not exist"));
+                    }
+                }
+            }
         }
         if let Some(j) = &self.jira
+            && j.auth == AuthKind::Token
             && (j.email.trim().is_empty()
                 || j.email.chars().any(|c| c.is_control() || c == ':')
                 || j.email.len() > 254)
@@ -346,8 +429,251 @@ fn secret_text(bytes: Vec<u8>) -> Option<String> {
     (!s.is_empty() && !s.chars().any(char::is_control)).then_some(s)
 }
 
+/// The `Authorization` header value for a tracker and a credential.
+fn authorization(cfg: &Config, tracker: Tracker, auth: AuthKind, secret: &str) -> Option<String> {
+    Some(match (auth, tracker) {
+        (AuthKind::Bearer, _) | (AuthKind::Token, Tracker::Github) => format!("Bearer {secret}"),
+        (AuthKind::Token, Tracker::Linear) => secret.to_string(),
+        (AuthKind::Token, Tracker::Jira) => {
+            let j = cfg.jira.as_ref()?;
+            format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(format!("{}:{secret}", j.email.trim()))
+            )
+        }
+    })
+}
+
+/// One request to a tracker or a token endpoint.
+struct Req<'a> {
+    method: &'a str,
+    /// Path and nothing else; the base's prefix is already in it.
+    path: String,
+    content_type: &'a str,
+    authorization: Option<String>,
+    github_version: bool,
+    body: Vec<u8>,
+}
+
+/// Send one request through the raw engine with the gate restricted to the allow list. Everything else about the
+/// gate (kill switch, rate limit, private-address refusal) still applies. The error is a status and a message
+/// that never contains a credential.
+async fn transmit(
+    st: &AppState,
+    cfg: &Config,
+    base: &Base,
+    r: Req<'_>,
+) -> Result<(u16, Vec<u8>), (StatusCode, String)> {
+    let scope = cfg.scope().map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
+    let path = if r.path.is_empty() {
+        "/".to_string()
+    } else {
+        r.path
+    };
+    let authority = match (base.scheme, base.port) {
+        (Scheme::Https, 443) | (Scheme::Http, 80) => base.host.clone(),
+        (_, p) => format!("{}:{p}", base.host),
+    };
+    let host_header = if base.host.contains(':') {
+        format!("[{}]", base.host)
+    } else {
+        authority
+    };
+    let mut raw = format!(
+        "{} {path} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: bosun\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nContent-Type: {}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        r.method,
+        r.content_type,
+        r.body.len()
+    );
+    if let Some(a) = &r.authorization {
+        raw.push_str(&format!("Authorization: {a}\r\n"));
+    }
+    if r.github_version {
+        raw.push_str("X-GitHub-Api-Version: 2022-11-28\r\n");
+    }
+    raw.push_str("\r\n");
+    let mut raw = raw.into_bytes();
+    raw.extend_from_slice(&r.body);
+
+    let engine = st
+        .inner
+        .repeater
+        .clone()
+        .with_gate(st.inner.repeater.gate().restricted_to(scope));
+    let opts = SendOptions {
+        source: FlowSource::Plugin,
+        verify_tls: true,
+        total_timeout: std::time::Duration::from_secs(30),
+        idle_timeout: std::time::Duration::from_secs(15),
+        max_response: MAX_ANSWER,
+        ..SendOptions::default()
+    };
+    let ex = engine
+        .send(
+            &Target::new(base.scheme, base.host.clone(), base.port),
+            &raw,
+            &opts,
+        )
+        .await
+        .map_err(|e| match &e {
+            SendError::Refused(e) => (
+                StatusCode::FORBIDDEN,
+                format!("refused by the gate (the host must be on the trackers allow list): {e}"),
+            ),
+            e => (StatusCode::BAD_GATEWAY, e.to_string()),
+        })?;
+    let answer = RawResponse::parse(&ex.response).ok().map(|r| {
+        let chunked = r.headers.iter().any(|(k, v)| {
+            k.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().ends_with(b"chunked")
+        });
+        let body = if chunked {
+            bosun_crawl::dechunk(&r.body).unwrap_or_default()
+        } else {
+            r.body
+        };
+        (r.status, body)
+    });
+    answer.ok_or((
+        StatusCode::BAD_GATEWAY,
+        "the tracker sent no usable response".into(),
+    ))
+}
+
+/// A short, safe reading of an OAuth error answer: only the `error` code, restricted to a plain charset. The
+/// answer's other fields (which could echo a token) are never shown.
+fn oauth_error_code(body: &[u8]) -> String {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("error").and_then(|e| e.as_str().map(str::to_string)))
+        .filter(|c| {
+            c.len() <= 64
+                && c.chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || "_- .".contains(ch))
+        })
+        .unwrap_or_else(|| "no error code".into())
+}
+
+/// A token worth storing: one line of text, not absurdly long.
+fn token_value(v: &serde_json::Value, field: &str) -> Option<String> {
+    let t = v.get(field)?.as_str()?.trim();
+    (!t.is_empty() && t.len() <= 16 * 1024 && !t.chars().any(char::is_control)).then(|| t.to_string())
+}
+
+/// Exchange the refresh token for a new access token and write the new secrets back to the vault. Returns the
+/// new access token. Errors are messages without any secret. Called with the push lock held, so a rotating
+/// refresh token is never spent twice.
+async fn refresh_access_token(
+    st: &AppState,
+    caller: &Caller,
+    cfg: &Config,
+    name: &str,
+    access_id: i64,
+    o: &OAuthRefresh,
+) -> Result<String, String> {
+    let p = st.project();
+    let key = st.inner.data_key.clone();
+    let (refresh_id, client_id) = (o.refresh_vault_id, o.client_secret_vault_id);
+    let (refresh, client_secret) = {
+        let (p, key) = (p.clone(), key.clone());
+        tokio::task::spawn_blocking(move || {
+            let r = crate::vault::open_secret(&p, &key, refresh_id)?;
+            let c = match client_id {
+                Some(id) => Some(crate::vault::open_secret(&p, &key, id)?),
+                None => None,
+            };
+            Ok::<_, bosun_store::StoreError>((r, c))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| {
+            tracing::error!(error = %e, "could not open the OAuth secrets");
+            "could not open the OAuth secrets (see the server log)".to_string()
+        })?
+    };
+    let refresh = refresh
+        .and_then(secret_text)
+        .ok_or("the refresh token's vault entry is missing or is not a single line of text")?;
+    let client_secret = match client_secret {
+        Some(c) => Some(
+            c.and_then(secret_text)
+                .ok_or("the client secret's vault entry is missing or is not a single line of text")?,
+        ),
+        None => None,
+    };
+    let base = parse_base(&o.token_url)?;
+    // Built in a block: the serializer is not `Send` and must not live across the await below.
+    let form_body = {
+        let mut form = url::form_urlencoded::Serializer::new(String::new());
+        form.append_pair("grant_type", "refresh_token")
+            .append_pair("refresh_token", &refresh)
+            .append_pair("client_id", o.client_id.trim());
+        if let Some(c) = &client_secret {
+            form.append_pair("client_secret", c);
+        }
+        form.finish().into_bytes()
+    };
+    let (status, body) = transmit(
+        st,
+        cfg,
+        &base,
+        Req {
+            method: "POST",
+            path: base.path.clone(),
+            content_type: "application/x-www-form-urlencoded",
+            authorization: None,
+            github_version: false,
+            body: form_body,
+        },
+    )
+    .await
+    .map_err(|(_, m)| format!("the token endpoint could not be reached: {m}"))?;
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+    let access = token_value(&json, "access_token");
+    let (true, Some(access)) = ((200..300).contains(&status), access) else {
+        return Err(format!(
+            "the token endpoint refused the refresh (status {status}, error: {})",
+            oauth_error_code(&body)
+        ));
+    };
+    let rotated = token_value(&json, "refresh_token").filter(|r| *r != refresh);
+    {
+        let (p, access) = (p.clone(), access.clone());
+        let rotated = rotated.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::vault::replace_secret(&p, &key, access_id, &access)?;
+            if let Some(r) = rotated {
+                crate::vault::replace_secret(&p, &key, refresh_id, &r)?;
+            }
+            Ok::<_, bosun_store::StoreError>(())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| {
+            tracing::error!(error = %e, "could not store the refreshed OAuth token");
+            "could not store the refreshed token (see the server log)".to_string()
+        })?;
+    }
+    caller
+        .audit(
+            st,
+            "trackers.oauth_refresh",
+            &format!(
+                "refreshed the access token for {name}: vault entry {access_id}{}",
+                if rotated.is_some() {
+                    format!(" and the rotated refresh token in entry {refresh_id}")
+                } else {
+                    String::new()
+                }
+            ),
+        )
+        .await;
+    Ok(access)
+}
+
 /// `POST /issues/{id}/push`: create the issue in the configured tracker. Tester role (the text leaves Bosun),
-/// secrets redacted unless `redact` is `false`, audited whatever the outcome.
+/// secrets redacted unless `redact` is `false`, audited whatever the outcome. The check for an earlier link, the
+/// send and the storing of the new link happen under one lock, so two pushes of an issue at once cannot both
+/// reach the tracker: the second waits and returns the first's link.
 pub async fn push(
     State(st): State<AppState>,
     caller: Caller,
@@ -359,6 +685,7 @@ pub async fn push(
     let redact = b.redact != Some(false);
     let p = st.project();
     let name = b.tracker.to_ascii_lowercase();
+    let _one_at_a_time = st.inner.tracker_push.lock().await;
     // A second push of the same issue to the same tracker makes no request: the first link is returned.
     let known = {
         let (p, name) = (p.clone(), name.clone());
@@ -397,12 +724,12 @@ pub async fn push(
     };
     let dest = cfg.dest(tracker).ok_or_else(not_set)?;
     let vault_id = cfg.vault_id(tracker).ok_or_else(not_set)?;
+    let (auth, oauth) = cfg.auth_of(tracker).ok_or_else(not_set)?;
     let base = cfg
         .base_of(tracker)
         .ok_or_else(not_set)?
         .map_err(|e| reject(StatusCode::CONFLICT, &format!("{name}: {e}")))?;
-    let scope = cfg
-        .scope()
+    cfg.scope()
         .map_err(|e| reject(StatusCode::CONFLICT, &e.to_string()))?;
 
     let issue = {
@@ -417,110 +744,81 @@ pub async fn push(
     let export = bosun_report::tracker_export(&issue, tracker, bosun_report::Options { redact });
     let plan = bosun_report::push_plan(&export, &dest).map_err(|e| reject(StatusCode::CONFLICT, &e))?;
 
-    let key = st.inner.data_key.clone();
     let secret = {
-        let p = p.clone();
+        let (p, key) = (p.clone(), st.inner.data_key.clone());
         blocking(move || crate::vault::open_secret(&p, &key, vault_id)).await?
     }
     .map_err(internal)?
-    .and_then(secret_text)
-    .ok_or_else(|| {
-        reject(
-            StatusCode::CONFLICT,
-            &format!("{name}: the vault entry is missing or is not a single line of text"),
-        )
-    })?;
-    let authorization = match (tracker, &cfg.jira) {
-        (Tracker::Github, _) => format!("Bearer {secret}"),
-        (Tracker::Linear, _) => secret,
-        (Tracker::Jira, Some(j)) => format!(
-            "Basic {}",
-            base64::engine::general_purpose::STANDARD.encode(format!("{}:{secret}", j.email.trim()))
-        ),
-        (Tracker::Jira, None) => return Err(not_set()),
+    .and_then(secret_text);
+    let mut secret = match (secret, oauth) {
+        (Some(s), _) => s,
+        // An OAuth access token that has never been fetched: the vault entry may hold a placeholder, but an
+        // empty or missing one is refreshed right away.
+        (None, Some(o)) => refresh_access_token(&st, &caller, &cfg, &name, vault_id, o)
+            .await
+            .map_err(|m| reject(StatusCode::BAD_GATEWAY, &format!("{name}: {m}")))?,
+        (None, None) => {
+            return Err(reject(
+                StatusCode::CONFLICT,
+                &format!("{name}: the vault entry is missing or is not a single line of text"),
+            ));
+        }
     };
 
     let body = serde_json::to_vec(&plan.body).map_err(internal)?;
     let path = format!("{}{}", base.path, plan.path);
-    let path = if path.is_empty() { "/".to_string() } else { path };
-    let authority = match (base.scheme, base.port) {
-        (Scheme::Https, 443) | (Scheme::Http, 80) => base.host.clone(),
-        (_, p) => format!("{}:{p}", base.host),
-    };
-    let host_header = if base.host.contains(':') {
-        format!("[{}]", base.host)
-    } else {
-        authority
-    };
-    let mut raw = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: bosun\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nContent-Type: application/json\r\nAuthorization: {authorization}\r\nConnection: close\r\nContent-Length: {}\r\n",
-        body.len()
-    );
-    if tracker == Tracker::Github {
-        raw.push_str("X-GitHub-Api-Version: 2022-11-28\r\n");
-    }
-    raw.push_str("\r\n");
-    let mut raw = raw.into_bytes();
-    raw.extend_from_slice(&body);
-
-    // Only the allow list is in scope for this send; everything else about the gate still applies.
-    let engine = st
-        .inner
-        .repeater
-        .clone()
-        .with_gate(st.inner.repeater.gate().restricted_to(scope));
-    let opts = SendOptions {
-        source: FlowSource::Plugin,
-        verify_tls: true,
-        total_timeout: std::time::Duration::from_secs(30),
-        idle_timeout: std::time::Duration::from_secs(15),
-        max_response: MAX_ANSWER,
-        ..SendOptions::default()
-    };
     let kept = if redact { "" } else { ", secrets kept" };
-    let sent = engine
-        .send(
-            &Target::new(base.scheme, base.host.clone(), base.port),
-            &raw,
-            &opts,
+    let mut refreshed = false;
+    let (status, answer) = loop {
+        let authz = authorization(&cfg, tracker, auth, &secret).ok_or_else(not_set)?;
+        let sent = transmit(
+            &st,
+            &cfg,
+            &base,
+            Req {
+                method: "POST",
+                path: path.clone(),
+                content_type: "application/json",
+                authorization: Some(authz),
+                github_version: tracker == Tracker::Github,
+                body: body.clone(),
+            },
         )
         .await;
-    let ex = match sent {
-        Ok(ex) => ex,
-        Err(e) => {
-            let (status, msg) = match &e {
-                SendError::Refused(e) => (
-                    StatusCode::FORBIDDEN,
-                    format!("refused by the gate (the host must be on the trackers allow list): {e}"),
-                ),
-                e => (StatusCode::BAD_GATEWAY, e.to_string()),
-            };
-            caller
-                .audit(
-                    &st,
-                    "issues.tracker_push",
-                    &format!("issue {id} to {name} failed before it was sent: {msg}"),
-                )
-                .await;
-            return Err(reject(status, &msg));
+        match sent {
+            Ok((401, _)) if !refreshed && oauth.is_some() => {
+                refreshed = true;
+                let Some(o) = oauth else { unreachable!() };
+                match refresh_access_token(&st, &caller, &cfg, &name, vault_id, o).await {
+                    Ok(t) => secret = t,
+                    Err(m) => {
+                        caller
+                            .audit(
+                                &st,
+                                "issues.tracker_push",
+                                &format!(
+                                    "issue {id} to {name} was refused (401) and the token refresh failed: {m}"
+                                ),
+                            )
+                            .await;
+                        return Err(reject(StatusCode::BAD_GATEWAY, &format!("{name}: {m}")));
+                    }
+                }
+            }
+            Ok(a) => break a,
+            Err((status, msg)) => {
+                caller
+                    .audit(
+                        &st,
+                        "issues.tracker_push",
+                        &format!("issue {id} to {name} failed before it was sent: {msg}"),
+                    )
+                    .await;
+                return Err(reject(status, &msg));
+            }
         }
     };
-    let answer = RawResponse::parse(&ex.response).ok().map(|r| {
-        let chunked = r.headers.iter().any(|(k, v)| {
-            k.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().ends_with(b"chunked")
-        });
-        let body = if chunked {
-            bosun_crawl::dechunk(&r.body).unwrap_or_default()
-        } else {
-            r.body
-        };
-        (r.status, body)
-    });
-    let result = match answer {
-        Some((status, body)) => bosun_report::parse_created(tracker, &base.text, status, &body),
-        None => Err("the tracker sent no usable response".into()),
-    };
-    match result {
+    match bosun_report::parse_created(tracker, &base.text, status, &answer) {
         Ok(c) => {
             // Keep the link so a second push is not a duplicate. A failure to write it must not hide the
             // issue that now exists in the tracker, so it is logged and the link is still returned.

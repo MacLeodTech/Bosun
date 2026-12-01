@@ -13,6 +13,7 @@ use bosun_http::h2::H2Request;
 use bosun_http::ws::Frame;
 use bosun_http::{Exchange, SendError, SendOptions};
 use bosun_model::{Direction, FlowSource, Scheme, Target};
+use bosun_oast::Session as _;
 use bosun_scope::OutOfScopePolicy;
 use bosun_store::Role;
 use serde::{Deserialize, Serialize};
@@ -57,7 +58,10 @@ pub struct SendBody {
     pub scheme: Scheme,
     pub host: String,
     pub port: u16,
-    /// The request as written, base64.
+    /// The request as written, base64. `{{oast}}`, `{{oast:http}}`, `{{oast:https}}` and `{{oast:email}}` in it are
+    /// each replaced, at send time and in every one of the `count` sends, by an out-of-band payload with a tag of its
+    /// own (from the project's OAST session, started on first use). The request as sent is what is recorded. Content
+    /// length is not changed unless `update_content_length` is on.
     pub request: String,
     #[serde(default)]
     pub protocol: Protocol,
@@ -123,6 +127,8 @@ pub struct SendResult {
     /// Number of HTTP/2 frames written and read, when the exchange was HTTP/2.
     pub h2_frames: Option<[u32; 2]>,
     pub started_ms: Option<i64>,
+    /// The tags of the `{{oast}}` payloads this send carried; a callback for one is listed under `/oast/callbacks`.
+    pub oast_tags: Vec<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -154,6 +160,7 @@ fn failed(index: u32, request: &[u8], e: &SendError) -> SendResult {
         timings: None,
         h2_frames: None,
         started_ms: None,
+        oast_tags: Vec::new(),
     }
 }
 
@@ -190,6 +197,7 @@ fn result(st: &AppState, index: u32, hop: u32, ex: &Exchange) -> SendResult {
             .as_ref()
             .map(|h| [h.frames_out.len() as u32, h.frames_in.len() as u32]),
         started_ms: Some(ex.started_ms),
+        oast_tags: Vec::new(),
     }
 }
 
@@ -222,6 +230,33 @@ pub async fn send(State(st): State<AppState>, caller: Caller, Json(b): Json<Send
             "the request is empty or over 4 MiB",
         ));
     }
+    // `{{oast}}` tokens: each send gets payloads of its own.
+    let templated = crate::oast::has_token(&raw);
+    let view = if templated {
+        Some(
+            crate::oast::view(&st, "repeater")
+                .await
+                .map_err(|e| e.response())?,
+        )
+    } else {
+        None
+    };
+    let mut raws: Vec<Vec<u8>> = Vec::new();
+    let mut placed: Vec<Vec<crate::oast::Placed>> = Vec::new();
+    if let Some(v) = &view {
+        for _ in 0..b.count {
+            let (r, p) = crate::oast::expand(&raw, v.as_ref());
+            if r.len() > MAX_REQUEST {
+                return Err(reject(
+                    StatusCode::BAD_REQUEST,
+                    "the request is over 4 MiB once the payloads are in",
+                ));
+            }
+            raws.push(r);
+            placed.push(p);
+        }
+    }
+    let req_of = |i: u32| -> &[u8] { raws.get(i as usize).map_or(raw.as_slice(), Vec::as_slice) };
     let target = Target::new(b.scheme, b.host.clone(), b.port);
     let opts = SendOptions {
         source: FlowSource::Repeater,
@@ -236,7 +271,8 @@ pub async fn send(State(st): State<AppState>, caller: Caller, Json(b): Json<Send
     match b.protocol {
         Protocol::Http1 => {
             let one = |i: u32| {
-                let (eng, target, raw, opts) = (eng.clone(), target.clone(), raw.clone(), opts.clone());
+                let (eng, target, raw, opts) =
+                    (eng.clone(), target.clone(), req_of(i).to_vec(), opts.clone());
                 let follow = b.follow_redirects;
                 async move {
                     let r = if follow {
@@ -269,32 +305,36 @@ pub async fn send(State(st): State<AppState>, caller: Caller, Json(b): Json<Send
                             results.push(result(&st, i, hop as u32, ex));
                         }
                     }
-                    Err(e) => results.push(failed(i, &raw, &e)),
+                    Err(e) => results.push(failed(i, req_of(i), &e)),
                 }
             }
         }
         Protocol::H2 => {
             let scheme = b.scheme.as_str();
-            let req = match H2Request::from_http1(&raw, scheme) {
-                Ok(r) => r,
-                Err(e) => return Err(reject(StatusCode::BAD_REQUEST, &e)),
-            };
-            let outcomes: Vec<(u32, Result<Exchange, SendError>)> = match b.mode {
-                Mode::SinglePacket => {
-                    let reqs = vec![req; b.count as usize];
-                    match eng.send_h2_batch(&target, &reqs, &opts).await {
-                        Ok(v) => v
-                            .into_iter()
-                            .enumerate()
-                            .map(|(i, e)| (i as u32, Ok(e)))
-                            .collect(),
-                        Err(e) => vec![(0, Err(e))],
-                    }
+            let mut reqs = Vec::with_capacity(b.count as usize);
+            for i in 0..b.count {
+                match H2Request::from_http1(req_of(i), scheme) {
+                    Ok(r) => reqs.push(r),
+                    Err(e) => return Err(reject(StatusCode::BAD_REQUEST, &e)),
                 }
+            }
+            let outcomes: Vec<(u32, Result<Exchange, SendError>)> = match b.mode {
+                Mode::SinglePacket => match eng.send_h2_batch(&target, &reqs, &opts).await {
+                    Ok(v) => v
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, e)| (i as u32, Ok(e)))
+                        .collect(),
+                    Err(e) => vec![(0, Err(e))],
+                },
                 Mode::Parallel => {
                     futures_util::future::join_all((0..b.count).map(|i| {
-                        let (eng, target, req, opts) =
-                            (eng.clone(), target.clone(), req.clone(), opts.clone());
+                        let (eng, target, req, opts) = (
+                            eng.clone(),
+                            target.clone(),
+                            reqs[i as usize].clone(),
+                            opts.clone(),
+                        );
                         async move { (i, eng.send_h2_request(&target, &req, &opts).await) }
                     }))
                     .await
@@ -302,7 +342,7 @@ pub async fn send(State(st): State<AppState>, caller: Caller, Json(b): Json<Send
                 Mode::Sequential => {
                     let mut v = Vec::new();
                     for i in 0..b.count {
-                        let o = eng.send_h2_request(&target, &req, &opts).await;
+                        let o = eng.send_h2_request(&target, &reqs[i as usize], &opts).await;
                         let stop = matches!(o, Err(SendError::Refused(_)));
                         v.push((i, o));
                         if stop {
@@ -315,7 +355,21 @@ pub async fn send(State(st): State<AppState>, caller: Caller, Json(b): Json<Send
             for (i, r) in outcomes {
                 match r {
                     Ok(ex) => results.push(result(&st, i, 0, &ex)),
-                    Err(e) => results.push(failed(i, &raw, &e)),
+                    Err(e) => results.push(failed(i, req_of(i), &e)),
+                }
+            }
+        }
+    }
+    // Tell the shared session which flow carried which payload, so a callback finds its flow by the tag.
+    if let Some(v) = &view {
+        for r in &mut results {
+            let Some(ps) = placed.get(r.index as usize) else {
+                continue;
+            };
+            r.oast_tags = ps.iter().map(|p| p.tag.clone()).collect();
+            if let (0, Some(flow)) = (r.hop, r.flow_id) {
+                for p in ps {
+                    v.note(&p.tag, flow, &p.label).await;
                 }
             }
         }
@@ -325,12 +379,17 @@ pub async fn send(State(st): State<AppState>, caller: Caller, Json(b): Json<Send
             &st,
             "repeater.send",
             &format!(
-                "{}://{}:{} x{} {:?}",
+                "{}://{}:{} x{} {:?}{}",
                 b.scheme.as_str(),
                 b.host,
                 b.port,
                 b.count,
-                b.mode
+                b.mode,
+                if templated {
+                    " with out-of-band payloads"
+                } else {
+                    ""
+                }
             ),
         )
         .await;

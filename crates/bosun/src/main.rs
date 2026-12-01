@@ -438,6 +438,30 @@ enum CrawlCmd {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// Crawl with a real browser (finds links and forms that scripts build). Bosun starts the browser itself, from a
+    /// clean environment, and the browser can resolve only the names the scope gate approved. Needs a Chromium-based
+    /// browser (browser.path, BOSUN_BROWSER, or on PATH). Same output and exit codes as `run`.
+    Browser {
+        #[arg(required = true)]
+        start: Vec<String>,
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long, default_value_t = 5)]
+        max_depth: u32,
+        #[arg(long, default_value_t = 500)]
+        max_pages: u32,
+        /// Pages open at once (1 to 8).
+        #[arg(long, default_value_t = 2)]
+        concurrency: u32,
+        /// Also load GET forms with the values the page gives them.
+        #[arg(long)]
+        submit_get_forms: bool,
+        #[arg(long, default_value = "csv", value_parser = ["csv", "json"])]
+        format: String,
+        /// Write the results here instead of stdout.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1007,6 +1031,33 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 &body,
                 &format,
                 out.as_deref(),
+                false,
+            ));
+        }
+        Cmd::Crawl {
+            cmd:
+                CrawlCmd::Browser {
+                    start,
+                    conn,
+                    max_depth,
+                    max_pages,
+                    concurrency,
+                    submit_get_forms,
+                    format,
+                    out,
+                },
+        } => {
+            let body = serde_json::json!({
+                "start": start, "max_depth": max_depth, "max_pages": max_pages, "concurrency": concurrency,
+                "submit_get_forms": submit_get_forms,
+            });
+            return tokio::runtime::Runtime::new()?.block_on(client_cmd::crawl_run(
+                conn.server.as_deref(),
+                conn.profile.as_deref(),
+                &body,
+                &format,
+                out.as_deref(),
+                true,
             ));
         }
         Cmd::Intruder {

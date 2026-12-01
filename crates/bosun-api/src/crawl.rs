@@ -43,23 +43,34 @@ pub enum CrawlState {
     Failed,
 }
 
-#[derive(Default)]
-struct Inner {
-    state: Option<CrawlState>,
-    pages: Vec<Page>,
-    requests: u64,
-    error: Option<String>,
-    report: Option<Report>,
-    /// When the last progress event went out.
-    last_event: Option<std::time::Instant>,
+/// Which crawler ran a job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CrawlEngine {
+    /// The HTTP spider.
+    Spider,
+    /// A real browser (Deckhand): finds what scripts build.
+    Browser,
 }
 
-struct Job {
-    id: u64,
-    start: Vec<String>,
-    created_ms: i64,
-    stop: Stop,
-    inner: Mutex<Inner>,
+#[derive(Default)]
+pub(crate) struct Inner {
+    pub(crate) state: Option<CrawlState>,
+    pub(crate) pages: Vec<Page>,
+    pub(crate) requests: u64,
+    pub(crate) error: Option<String>,
+    pub(crate) report: Option<Report>,
+    /// When the last progress event went out.
+    pub(crate) last_event: Option<std::time::Instant>,
+}
+
+pub(crate) struct Job {
+    pub(crate) id: u64,
+    pub(crate) engine: CrawlEngine,
+    pub(crate) start: Vec<String>,
+    pub(crate) created_ms: i64,
+    pub(crate) stop: Stop,
+    pub(crate) inner: Mutex<Inner>,
 }
 
 /// The crawls of this run of the server.
@@ -69,11 +80,11 @@ pub struct Crawls {
     next: Mutex<u64>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn state_of(j: &Job) -> CrawlState {
+pub(crate) fn state_of(j: &Job) -> CrawlState {
     lock(&j.inner).state.unwrap_or(CrawlState::Running)
 }
 
@@ -197,6 +208,7 @@ fn conv<A: Serialize, B: serde::de::DeserializeOwned>(a: &A) -> Option<B> {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CrawlInfo {
     pub id: u64,
+    pub engine: CrawlEngine,
     pub state: CrawlState,
     pub start: Vec<String>,
     pub created_ms: i64,
@@ -242,10 +254,11 @@ pub struct FromQuery {
     pub from: usize,
 }
 
-fn info(j: &Job) -> CrawlInfo {
+pub(crate) fn info(j: &Job) -> CrawlInfo {
     let g = lock(&j.inner);
     CrawlInfo {
         id: j.id,
+        engine: j.engine,
         state: g.state.unwrap_or(CrawlState::Running),
         start: j.start.clone(),
         created_ms: j.created_ms,
@@ -261,6 +274,7 @@ fn detail(j: &Job, from: usize) -> CrawlDetail {
     CrawlDetail {
         info: CrawlInfo {
             id: j.id,
+            engine: j.engine,
             state: g.state.unwrap_or(CrawlState::Running),
             start: j.start.clone(),
             created_ms: j.created_ms,
@@ -330,6 +344,45 @@ async fn run(st: AppState, job: Arc<Job>, opts: Options, session: Option<Arc<bos
         job: job.clone(),
     };
     let result = bosun_crawl::crawl_with_session(&st.inner.repeater, &opts, &sink, &job.stop, session).await;
+    finish(&st, &job, result.map_err(|e| e.to_string()));
+}
+
+/// Add a running job, or refuse when too many are running. Old finished jobs are dropped.
+pub(crate) fn register(st: &AppState, engine: CrawlEngine, start: Vec<String>) -> Result<Arc<Job>, Response> {
+    let mut jobs = lock(&st.inner.crawls.jobs);
+    if jobs.iter().filter(|j| state_of(j) == CrawlState::Running).count() >= MAX_RUNNING {
+        return Err(reject(
+            StatusCode::TOO_MANY_REQUESTS,
+            "two crawls are already running: stop one or wait",
+        ));
+    }
+    let id = {
+        let mut n = lock(&st.inner.crawls.next);
+        *n += 1;
+        *n
+    };
+    let job = Arc::new(Job {
+        id,
+        engine,
+        start,
+        created_ms: now_ms(),
+        stop: Stop::new(),
+        inner: Mutex::new(Inner::default()),
+    });
+    jobs.push(job.clone());
+    while jobs.len() > MAX_KEPT {
+        match jobs.iter().position(|j| state_of(j) != CrawlState::Running) {
+            Some(p) => {
+                jobs.remove(p);
+            }
+            None => break,
+        }
+    }
+    Ok(job)
+}
+
+/// Record how a job ended and tell the event stream.
+pub(crate) fn finish(st: &AppState, job: &Job, result: Result<Report, String>) {
     let mut g = lock(&job.inner);
     match result {
         Ok(r) => {
@@ -342,7 +395,7 @@ async fn run(st: AppState, job: Arc<Job>, opts: Options, session: Option<Arc<bos
             g.report = Some(r);
         }
         Err(e) => {
-            g.error = Some(e.to_string());
+            g.error = Some(e);
             g.state = Some(CrawlState::Failed);
         }
     }
@@ -362,6 +415,26 @@ async fn run(st: AppState, job: Arc<Job>, opts: Options, session: Option<Arc<bos
     st.inner.events.send(ev);
 }
 
+/// Tell the event stream how far a job is, at most four times a second unless `force`.
+pub(crate) fn progress(st: &AppState, job: &Job, force: bool) {
+    let (pages, requests) = {
+        let mut g = lock(&job.inner);
+        if !force
+            && g.last_event
+                .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250))
+        {
+            return;
+        }
+        g.last_event = Some(std::time::Instant::now());
+        (g.pages.len() as u64, g.requests)
+    };
+    st.inner.events.send(ProxyEvent::CrawlProgress {
+        id: job.id,
+        pages,
+        requests,
+    });
+}
+
 pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<CrawlStartBody>) -> R {
     caller.require(Role::Tester)?;
     let opts = options(&b)?;
@@ -369,37 +442,7 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Cra
         Some(s) => Some(crate::sessionspec::build(&st, s).await?),
         None => None,
     };
-    let job = {
-        let mut jobs = lock(&st.inner.crawls.jobs);
-        if jobs.iter().filter(|j| state_of(j) == CrawlState::Running).count() >= MAX_RUNNING {
-            return Err(reject(
-                StatusCode::TOO_MANY_REQUESTS,
-                "two crawls are already running: stop one or wait",
-            ));
-        }
-        let id = {
-            let mut n = lock(&st.inner.crawls.next);
-            *n += 1;
-            *n
-        };
-        let job = Arc::new(Job {
-            id,
-            start: opts.start.clone(),
-            created_ms: now_ms(),
-            stop: Stop::new(),
-            inner: Mutex::new(Inner::default()),
-        });
-        jobs.push(job.clone());
-        while jobs.len() > MAX_KEPT {
-            match jobs.iter().position(|j| state_of(j) != CrawlState::Running) {
-                Some(p) => {
-                    jobs.remove(p);
-                }
-                None => break,
-            }
-        }
-        job
-    };
+    let job = register(&st, CrawlEngine::Spider, opts.start.clone())?;
     caller
         .audit(
             &st,

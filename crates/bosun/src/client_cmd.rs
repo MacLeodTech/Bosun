@@ -603,10 +603,15 @@ pub async fn crawl_run(
     body: &Value,
     format: &str,
     out: Option<&std::path::Path>,
+    browser: bool,
 ) -> Result<ExitCode> {
     let (url, token) = resolve(server, profile)?;
     let c = client(&url, token)?;
-    let started = c.crawl_start(body).await?;
+    let started = if browser {
+        c.crawl_browser_start(body).await?
+    } else {
+        c.crawl_start(body).await?
+    };
     let id = started["id"]
         .as_u64()
         .context("the engine did not return a crawl id")?;

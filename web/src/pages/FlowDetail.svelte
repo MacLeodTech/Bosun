@@ -1,7 +1,8 @@
 <script lang="ts">
   // The open flow: its request and response, WebSocket messages and note. A panel of its own so it can sit beside,
   // below or apart from the History list. It follows `historyView.openId`.
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
+  import type { components } from '../lib/api-types';
   import { api } from '../lib/api';
   import { historyView as v } from '../lib/historyView.svelte';
   import { session } from '../lib/session.svelte';
@@ -102,6 +103,17 @@
     return out;
   }
 
+  /** Out-of-band callbacks for payloads this request carried (`{{oast}}`, an OAST payload set). */
+  let callbacks = $state<components['schemas']['OastCallback'][]>([]);
+  async function loadCallbacks(id: number) {
+    try {
+      const r = await api.get<{ callbacks: components['schemas']['OastCallback'][] }>(`/oast/callbacks?flow_id=${id}`);
+      if (selected?.id === id) callbacks = r.callbacks;
+    } catch { if (selected?.id === id) callbacks = []; }
+  }
+  const offOast = session.on((e) => { if (e.type === 'oast_callback' && selected && e.flow_id === selected.id) void loadCallbacks(selected.id); });
+  onDestroy(offOast);
+
   let ticketNo = 0;
   /** Load a flow into the panes, or clear them. */
   async function load(id: number | null) {
@@ -111,6 +123,7 @@
       req = null;
       resp = null;
       wsMessages = [];
+      callbacks = [];
       return;
     }
     let m: FlowMeta;
@@ -126,6 +139,8 @@
     }
     if (ticket !== ticketNo) return;
     selected = m;
+    callbacks = [];
+    void loadCallbacks(id);
     wsMessages = [];
     req = null;
     resp = null;
@@ -238,6 +253,12 @@
             downloadHref={resp ? bodyUrl(selected.id, names[1]) : ''}
           />
         {/key}
+      </div>
+    {/if}
+    {#if callbacks.length}
+      <div class="small pad" data-testid="flow-callbacks">
+        <strong>Out-of-band callbacks ({callbacks.length})</strong>: the target (or something behind it) contacted the OAST server because of this request.
+        <ul>{#each callbacks as c (c.id)}<li><span class="mono">{c.protocol}</span> <span class="mono">{c.name}</span> from <span class="mono">{c.remote}</span>: <span class="mono">{c.summary}</span></li>{/each}</ul>
       </div>
     {/if}
     {#if resp?.note}<p class="small muted pad">{resp.note}</p>{/if}

@@ -1,0 +1,212 @@
+#![allow(clippy::unwrap_used)]
+//! Drives a real Chromium-family browser against a tiny local site. Skips (passes, with a note) when no browser
+//! is available: set `BOSUN_BROWSER`, or have chromium/chrome on `PATH`, or a Playwright download in
+//! `~/.cache/ms-playwright`.
+
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bosun_browser::crawl::{Options, crawl};
+use bosun_browser::engine::{BrowserError, RequestPolicy};
+use bosun_browser::launch::{LaunchConfig, Pins, ProcessEngine};
+use bosun_browser::pool::Pool;
+use bosun_crawl::Stop;
+use bosun_scope::{Gate, Resolver, RuleSpec, Scope, ScopeSpec};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+fn find_browser() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("BOSUN_BROWSER").map(PathBuf::from)
+        && p.is_file()
+    {
+        return Some(p);
+    }
+    for dir in std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .unwrap_or_default()
+    {
+        for n in [
+            "chromium",
+            "chromium-browser",
+            "google-chrome",
+            "chrome-headless-shell",
+        ] {
+            let p = dir.join(n);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let pw = PathBuf::from(std::env::var_os("HOME")?).join(".cache/ms-playwright");
+    let mut found: Vec<PathBuf> = std::fs::read_dir(pw)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("chromium"))
+        })
+        .flat_map(|d| {
+            [
+                d.join("chrome-headless-shell-linux64/chrome-headless-shell"),
+                d.join("chrome-linux64/chrome"),
+                d.join("chrome-linux/chrome"),
+            ]
+        })
+        .filter(|p| p.is_file())
+        .collect();
+    found.sort();
+    found.pop()
+}
+
+#[derive(Debug)]
+struct Fixed;
+impl Resolver for Fixed {
+    fn resolve(&self, host: &str, _: u16) -> std::io::Result<Vec<IpAddr>> {
+        if host == "app.test" {
+            Ok(vec!["127.0.0.1".parse().unwrap()])
+        } else {
+            Err(std::io::Error::other("no such host"))
+        }
+    }
+}
+
+async fn serve() -> u16 {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = l.accept().await else { return };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let body = match path.as_str() {
+                    "/" => {
+                        "<html><title>home</title><body><script>\
+                         var a=document.createElement('a');a.href='/built-by-script';a.textContent='x';\
+                         document.body.appendChild(a);</script></body></html>"
+                    }
+                    "/built-by-script" => "<html><title>script</title><body>ok</body></html>",
+                    _ => "<html><title>other</title></html>",
+                };
+                let r = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(r.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+struct Open;
+impl RequestPolicy for Open {
+    fn check(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn gate() -> Gate {
+    Gate::with_resolver(
+        Scope::compile(ScopeSpec {
+            include: vec![RuleSpec {
+                host: "app.test".into(),
+                // The test site is on loopback.
+                allow_private: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .unwrap(),
+        Box::new(Fixed),
+    )
+}
+
+fn clean_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    ["PATH", "HOME", "TMPDIR", "LANG"]
+        .iter()
+        .filter_map(|k| std::env::var_os(k).map(|v| ((*k).into(), v)))
+        .collect()
+}
+
+/// The sandbox may be unavailable where tests run (containers, AppArmor); the test site is on loopback, so try
+/// again without it rather than fail.
+async fn start(bin: &PathBuf, pins: Pins) -> Option<Pool<ProcessEngine>> {
+    for sandbox in [true, false] {
+        let mut cfg = LaunchConfig::new(bin, clean_env(), pins.clone());
+        cfg.sandbox = sandbox;
+        cfg.cdp.settle = Duration::from_millis(300);
+        let pool = Pool::new(ProcessEngine::new(cfg), 2);
+        match pool.page(Arc::new(Open)).await {
+            Ok(p) => {
+                drop(p);
+                return Some(pool);
+            }
+            Err(BrowserError::Launch(e)) => eprintln!("launch (sandbox {sandbox}) failed: {e}"),
+            Err(e) => panic!("{e}"),
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn crawls_script_built_links_and_resolves_only_what_the_gate_approved() {
+    let Some(bin) = find_browser() else {
+        eprintln!("skipped: no Chromium-family browser found (set BOSUN_BROWSER)");
+        return;
+    };
+    let port = serve().await;
+    let gate = gate();
+    let pins = tokio::task::spawn_blocking({
+        let gate = gate.clone();
+        move || Pins::resolve(&gate, &[format!("http://app.test:{port}/")])
+    })
+    .await
+    .unwrap();
+    assert_eq!(pins.pins.len(), 1, "{:?}", pins.refused);
+
+    let Some(pool) = start(&bin, pins).await else {
+        eprintln!("skipped: the browser would not start here");
+        return;
+    };
+
+    // Regression (DNS rebinding): the name the gate approved resolves, to the approved address only...
+    let mut p = pool.page(Arc::new(Open)).await.unwrap();
+    let snap = p.navigate(&format!("http://app.test:{port}/")).await.unwrap();
+    assert_eq!(snap.title, "home");
+    // ...and any other name does not, even one the system resolves (`localhost`) and even though the page is
+    // right there and the policy lets everything through. Without `--host-resolver-rules` this succeeds.
+    let err = p.navigate(&format!("http://localhost:{port}/")).await;
+    assert!(err.is_err(), "localhost resolved: {err:?}");
+    drop(p);
+
+    // The crawl finds the link the script built.
+    let opts = Options {
+        start: vec![format!("http://app.test:{port}/")],
+        max_depth: 2,
+        max_pages: 10,
+        concurrency: 2,
+        submit_get_forms: false,
+    };
+    let report = crawl(&pool, &gate, &opts, &Stop::new()).await.unwrap();
+    let urls: Vec<&str> = report.pages.iter().map(|p| p.url.as_str()).collect();
+    assert!(
+        urls.contains(&format!("http://app.test:{port}/built-by-script").as_str()),
+        "{urls:?} {:?}",
+        report.pages
+    );
+    assert!(
+        report.pages.iter().all(|p| p.error.is_none()),
+        "{:?}",
+        report.pages
+    );
+
+    // Idle browsers are stopped.
+    pool.shutdown().await;
+    assert!(!pool.running());
+}

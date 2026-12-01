@@ -709,6 +709,29 @@ pub struct HostAnalysis {
 
 // --- issue tracker push (WP-85) -------------------------------------------------------------------------------
 
+/// How a tracker credential is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthKind {
+    /// The tracker's own scheme (GitHub bearer, Linear API key, Jira basic credentials).
+    #[default]
+    Token,
+    /// `Authorization: Bearer`: a Jira Server/Data Center personal access token or an OAuth access token.
+    Bearer,
+}
+
+/// Refreshing an OAuth access token on a 401 through the token endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct OAuthRefresh {
+    pub token_url: String,
+    pub client_id: String,
+    /// Vault entry holding the client secret; none for a public client.
+    #[serde(default)]
+    pub client_secret_vault_id: Option<i64>,
+    /// Vault entry holding the refresh token.
+    pub refresh_vault_id: i64,
+}
+
 /// Where issues go in GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct GithubDest {
@@ -718,6 +741,10 @@ pub struct GithubDest {
     /// `owner/name`.
     pub repo: String,
     pub vault_id: i64,
+    #[serde(default)]
+    pub auth: AuthKind,
+    #[serde(default)]
+    pub oauth: Option<OAuthRefresh>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -725,8 +752,13 @@ pub struct JiraDest {
     pub base_url: String,
     pub project_key: String,
     pub issue_type: String,
+    #[serde(default)]
     pub email: String,
     pub vault_id: i64,
+    #[serde(default)]
+    pub auth: AuthKind,
+    #[serde(default)]
+    pub oauth: Option<OAuthRefresh>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -736,6 +768,10 @@ pub struct LinearDest {
     pub base_url: Option<String>,
     pub team_id: String,
     pub vault_id: i64,
+    #[serde(default)]
+    pub auth: AuthKind,
+    #[serde(default)]
+    pub oauth: Option<OAuthRefresh>,
 }
 
 /// The issue tracker settings. Credentials are vault entries, referred to by id.
@@ -759,6 +795,18 @@ pub struct PushedIssue {
     /// The tracker's reference, such as `#12` or `SEC-7`.
     pub key: String,
     pub url: String,
+    /// `true` when the issue had been pushed before: nothing was sent and this is the first push's link.
+    #[serde(default)]
+    pub already: bool,
+}
+
+/// A tracker issue kept for a Bosun issue by a push.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueLink {
+    pub tracker: String,
+    pub key: String,
+    pub url: String,
+    pub created_ms: i64,
 }
 
 #[cfg(test)]

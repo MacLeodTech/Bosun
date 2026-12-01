@@ -225,6 +225,16 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Issues the scanner found.
+    Issue {
+        #[command(subcommand)]
+        cmd: IssueCmd,
+    },
+    /// The project's OAST server (out-of-band callbacks): set it, make payloads, read what came back.
+    Oast {
+        #[command(subcommand)]
+        cmd: OastCmd,
+    },
     /// The Repeater: send a request again.
     Repeater {
         #[command(subcommand)]
@@ -433,6 +443,30 @@ enum CrawlCmd {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// Crawl with a real browser (finds links and forms that scripts build). Bosun starts the browser itself, from a
+    /// clean environment, and the browser can resolve only the names the scope gate approved. Needs a Chromium-based
+    /// browser (browser.path, BOSUN_BROWSER, or on PATH). Same output and exit codes as `run`.
+    Browser {
+        #[arg(required = true)]
+        start: Vec<String>,
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long, default_value_t = 5)]
+        max_depth: u32,
+        #[arg(long, default_value_t = 500)]
+        max_pages: u32,
+        /// Pages open at once (1 to 8).
+        #[arg(long, default_value_t = 2)]
+        concurrency: u32,
+        /// Also load GET forms with the values the page gives them.
+        #[arg(long)]
+        submit_get_forms: bool,
+        #[arg(long, default_value = "csv", value_parser = ["csv", "json"])]
+        format: String,
+        /// Write the results here instead of stdout.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -470,6 +504,103 @@ enum IntruderCmd {
         /// Write the results here instead of stdout.
         #[arg(short, long)]
         out: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum IssueCmd {
+    /// Create issue ID in GitHub, Jira or Linear using the settings an admin saved (`PUT /trackers`) and the vault
+    /// credential. The issue text leaves Bosun: secrets are redacted unless --no-redact. Pushing the same issue to
+    /// the same tracker again sends nothing and prints the first link. Tester role; audited.
+    Push {
+        /// The issue's id (see the Issues page or `GET /issues`).
+        id: i64,
+        /// github, jira or linear.
+        #[arg(long, short, value_parser = ["github", "jira", "linear"])]
+        tracker: String,
+        #[command(flatten)]
+        conn: Conn,
+        /// Keep secrets (cookies, tokens, passwords) in the issue text.
+        #[arg(long)]
+        no_redact: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum OastCmd {
+    /// The project's OAST server, whether its session runs, and the probe and callback counts.
+    Status {
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set the project's OAST server (Tester role; audited). The address must be in scope. A Lookout server needs
+    /// --vault-key (an `oast_key` vault entry); an interactsh server may have one for its access token.
+    Set {
+        /// The server's API address, `http://host:port` or `https://host`.
+        #[arg(long)]
+        api_url: String,
+        #[arg(long, default_value = "lookout", value_parser = ["lookout", "interactsh"])]
+        backend: String,
+        /// The vault entry id with the API key or token.
+        #[arg(long)]
+        vault_key: Option<i64>,
+        /// interactsh only: the domain payload hosts end in, when it is not the server's host name.
+        #[arg(long)]
+        domain: Option<String>,
+        /// How long a scan waits for callbacks after its last probe, seconds (1 to 300).
+        #[arg(long)]
+        wait_secs: Option<u32>,
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove the project's OAST server and close its session (Tester role; audited).
+    Clear {
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Make a fresh out-of-band payload (a host, URLs and an address with a tag of its own).
+    Payload {
+        /// A note on where the payload will go, shown with its callbacks.
+        #[arg(long)]
+        label: Option<String>,
+        /// The flow it was sent in, when it already was.
+        #[arg(long)]
+        flow_id: Option<i64>,
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask the OAST server for new callbacks now.
+    Poll {
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List callbacks, newest first.
+    Callbacks {
+        #[arg(long)]
+        flow_id: Option<i64>,
+        #[arg(long)]
+        tag: Option<String>,
+        /// Only callbacks with an id above this one.
+        #[arg(long)]
+        after: Option<i64>,
+        #[arg(long)]
+        limit: Option<u32>,
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -981,6 +1112,33 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 &body,
                 &format,
                 out.as_deref(),
+                false,
+            ));
+        }
+        Cmd::Crawl {
+            cmd:
+                CrawlCmd::Browser {
+                    start,
+                    conn,
+                    max_depth,
+                    max_pages,
+                    concurrency,
+                    submit_get_forms,
+                    format,
+                    out,
+                },
+        } => {
+            let body = serde_json::json!({
+                "start": start, "max_depth": max_depth, "max_pages": max_pages, "concurrency": concurrency,
+                "submit_get_forms": submit_get_forms,
+            });
+            return tokio::runtime::Runtime::new()?.block_on(client_cmd::crawl_run(
+                conn.server.as_deref(),
+                conn.profile.as_deref(),
+                &body,
+                &format,
+                out.as_deref(),
+                true,
             ));
         }
         Cmd::Intruder {
@@ -1077,6 +1235,90 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 conn.server.as_deref(),
                 conn.profile.as_deref(),
                 a,
+            ));
+        }
+        Cmd::Issue {
+            cmd:
+                IssueCmd::Push {
+                    id,
+                    tracker,
+                    conn,
+                    no_redact,
+                    json,
+                },
+        } => {
+            return tokio::runtime::Runtime::new()?.block_on(client_cmd::issue_push(
+                conn.server.as_deref(),
+                conn.profile.as_deref(),
+                id,
+                &tracker,
+                !no_redact,
+                json,
+            ));
+        }
+        Cmd::Oast { cmd } => {
+            let (conn, json, op) = match cmd {
+                OastCmd::Status { conn, json } => (conn, json, client_cmd::OastOp::Status),
+                OastCmd::Set {
+                    api_url,
+                    backend,
+                    vault_key,
+                    domain,
+                    wait_secs,
+                    conn,
+                    json,
+                } => (
+                    conn,
+                    json,
+                    client_cmd::OastOp::Set(serde_json::json!({
+                        "api_url": api_url,
+                        "backend": backend,
+                        "vault_key": vault_key,
+                        "domain": domain,
+                        "wait_secs": wait_secs,
+                    })),
+                ),
+                OastCmd::Clear { conn, json } => (conn, json, client_cmd::OastOp::Clear),
+                OastCmd::Payload {
+                    label,
+                    flow_id,
+                    conn,
+                    json,
+                } => (
+                    conn,
+                    json,
+                    client_cmd::OastOp::Payload(serde_json::json!({ "label": label, "flow_id": flow_id })),
+                ),
+                OastCmd::Poll { conn, json } => (conn, json, client_cmd::OastOp::Poll),
+                OastCmd::Callbacks {
+                    flow_id,
+                    tag,
+                    after,
+                    limit,
+                    conn,
+                    json,
+                } => {
+                    let mut q = Vec::new();
+                    if let Some(f) = flow_id {
+                        q.push(format!("flow_id={f}"));
+                    }
+                    if let Some(t) = tag {
+                        q.push(format!("tag={}", client_cmd::query_value(&t)));
+                    }
+                    if let Some(a) = after {
+                        q.push(format!("after={a}"));
+                    }
+                    if let Some(l) = limit {
+                        q.push(format!("limit={l}"));
+                    }
+                    (conn, json, client_cmd::OastOp::Callbacks(q.join("&")))
+                }
+            };
+            return tokio::runtime::Runtime::new()?.block_on(client_cmd::oast(
+                conn.server.as_deref(),
+                conn.profile.as_deref(),
+                op,
+                json,
             ));
         }
         Cmd::Decode {

@@ -438,6 +438,7 @@ dependencies = [
  "bosun-intruder",
  "bosun-lookout",
  "bosun-model",
+ "bosun-oast",
  "bosun-proxy",
  "bosun-report",
  "bosun-scope",
@@ -533,6 +534,7 @@ dependencies = [
 name = "bosun-oast"
 version = "0.2.0"
 dependencies = [
+ "base64 0.23.1",
  "bosun-model",
  "bosun-scope",
  "reqwest",

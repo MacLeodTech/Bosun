@@ -87,6 +87,27 @@ pub fn rs(rq: &Rq<'_>, confused: bool) -> Reply {
     reply(ok)
 }
 
+/// The `jku` and `x5u` URLs in the bearer token's header (what a server that fetches them would fetch).
+pub fn key_urls(rq: &Rq<'_>) -> Vec<String> {
+    let Some((_, _, _, head)) = parts(rq) else {
+        return Vec::new();
+    };
+    ["jku", "x5u"]
+        .iter()
+        .filter_map(|k| head[*k].as_str().map(str::to_string))
+        .collect()
+}
+
+/// Always refuses the token; `fetching`: first fetches the key set the header names (the bug).
+pub fn jku(rq: &Rq<'_>, fetching: bool, to: Option<std::net::SocketAddr>) -> Reply {
+    if let (true, Some(to)) = (fetching, to) {
+        for url in key_urls(rq) {
+            tokio::spawn(super::oast::fetch(url, to));
+        }
+    }
+    reply(false)
+}
+
 /// `trusting`: take the key from the token's own `jwk` header when there is one (the bug).
 pub fn jwk(rq: &Rq<'_>, trusting: bool) -> Reply {
     let Some((h, p, s, head)) = parts(rq) else {

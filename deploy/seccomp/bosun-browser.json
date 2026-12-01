@@ -1,0 +1,91 @@
+{
+  "_comment": "Seccomp profile for the browser Bosun starts for the crawler (WP-53), in Docker and Podman format. It allows what a browser needs, including clone, unshare, setns, mount, pivot_root and chroot for Chromium's own namespace sandbox (the stock profile blocks them without CAP_SYS_ADMIN; inside the browser's own user namespace they are harmless), and returns EPERM for kernel, mount, tracing, keyring, BPF and machine-state calls a browser never makes. Chromium's seccomp-bpf sandbox narrows its renderers further. Use with --security-opt seccomp=deploy/seccomp/bosun-browser.json. Checked by crates/bosun-browser/tests/seccomp_profile.rs.",
+  "defaultAction": "SCMP_ACT_ALLOW",
+  "archMap": [
+    {
+      "architecture": "SCMP_ARCH_X86_64",
+      "subArchitectures": [
+        "SCMP_ARCH_X86",
+        "SCMP_ARCH_X32"
+      ]
+    },
+    {
+      "architecture": "SCMP_ARCH_AARCH64",
+      "subArchitectures": [
+        "SCMP_ARCH_ARM"
+      ]
+    }
+  ],
+  "syscalls": [
+    {
+      "names": [
+        "_sysctl",
+        "acct",
+        "add_key",
+        "afs_syscall",
+        "bpf",
+        "clock_settime",
+        "create_module",
+        "delete_module",
+        "epoll_ctl_old",
+        "epoll_wait_old",
+        "fanotify_init",
+        "finit_module",
+        "fsconfig",
+        "fsmount",
+        "fsopen",
+        "fspick",
+        "get_kernel_syms",
+        "getpmsg",
+        "init_module",
+        "io_uring_enter",
+        "io_uring_register",
+        "io_uring_setup",
+        "ioperm",
+        "iopl",
+        "kcmp",
+        "kexec_file_load",
+        "kexec_load",
+        "keyctl",
+        "lookup_dcookie",
+        "mbind",
+        "migrate_pages",
+        "mount_setattr",
+        "move_mount",
+        "move_pages",
+        "name_to_handle_at",
+        "nfsservctl",
+        "open_by_handle_at",
+        "open_tree",
+        "perf_event_open",
+        "process_vm_readv",
+        "process_vm_writev",
+        "ptrace",
+        "putpmsg",
+        "query_module",
+        "quotactl",
+        "quotactl_fd",
+        "reboot",
+        "request_key",
+        "security",
+        "set_mempolicy",
+        "setdomainname",
+        "sethostname",
+        "settimeofday",
+        "stime",
+        "swapoff",
+        "swapon",
+        "sysfs",
+        "tuxcall",
+        "uselib",
+        "userfaultfd",
+        "ustat",
+        "vm86",
+        "vm86old",
+        "vserver"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1
+    }
+  ]
+}

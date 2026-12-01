@@ -5,6 +5,7 @@
   import { fmtTime } from '../lib/bytes';
   import TotpPanel from '../components/TotpPanel.svelte';
   import ProxyListeners from '../components/ProxyListeners.svelte';
+  import TrackerSettings from '../components/TrackerSettings.svelte';
   import type { ApiToken, AuditEntry, Role, SessionInfo, User } from '../lib/types';
 
   interface ProxyInfo { listen: string; http2: boolean; invisible: boolean; verify_upstream_tls: boolean; auth_required: boolean; tools_stopped: boolean; tls_passthrough: string[] }
@@ -156,6 +157,11 @@
         <button>Add certificate</button>
       </form>
     {/if}
+  </section>
+
+  <section>
+    <h2>Issue trackers</h2>
+    <TrackerSettings />
   </section>
 
   <section>

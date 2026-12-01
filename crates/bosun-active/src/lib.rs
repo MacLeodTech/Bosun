@@ -35,7 +35,10 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
 pub use bodies::Layer;
-pub use oast::{CMDI_OAST, OastOptions, SQLI_OAST, SSRF_OAST, XSS_BLIND, XXE_OAST, is_oast_check};
+pub use oast::{
+    CMDI_OAST, DNS_REBINDING_OAST, JWT_JKU_OAST, OastOptions, SQLI_OAST, SSRF_OAST, XSS_BLIND, XXE_OAST,
+    is_oast_check,
+};
 pub use points::{Point, Req};
 
 /// The checks this engine has: `(id, what it looks for)`.
@@ -131,6 +134,14 @@ pub const CHECKS: &[(&str, &str)] = &[
     (
         oast::XXE_OAST,
         "XML external entity injection, out of band (needs an OAST server): an XML body gets an external entity (and a parameter entity) that points at the scan's OAST server",
+    ),
+    (
+        oast::JWT_JKU_OAST,
+        "JWT `jku`/`x5u` header injection, out of band (needs an OAST server): each token the request carries is sent again with its `jku` and `x5u` headers pointing at the scan's OAST server; a server that fetches the key set a token names calls out before it checks the signature",
+    ),
+    (
+        oast::DNS_REBINDING_OAST,
+        "DNS rebinding exposure (needs an OAST server; GET requests only, three per target): the page is requested again with the `Host` of two fresh names on the scan's OAST server, to the same address; a server that gives the same answer for any name has no Host check and can be reached from a rebinding domain. A call from the server to such a name is reported too (routing by Host header)",
     ),
     (
         oast::XSS_BLIND,
@@ -384,6 +395,8 @@ pub(crate) struct Shared {
     findings: Mutex<Vec<Finding>>,
     /// `host:port` of the https targets the TLS check has been run for.
     tls_done: Mutex<HashSet<String>>,
+    /// `host:port` of the targets the DNS rebinding check has measured.
+    rebind_done: Mutex<HashSet<String>>,
     /// Signs in and keeps the scan logged in, when the scan has a login macro.
     session: Option<Arc<bosun_auth::Session>>,
     session_error: Mutex<Option<String>>,
@@ -428,6 +441,14 @@ impl Shared {
     /// Whether this scan has not yet looked at the TLS of `host:port`; remembers that it now has.
     pub(crate) fn first_tls(&self, req: &Req) -> bool {
         self.tls_done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(format!("{}:{}", req.host, req.port))
+    }
+
+    /// Whether this scan has not yet measured the DNS rebinding exposure of `host:port`; remembers that it now has.
+    pub(crate) fn first_rebind(&self, req: &Req) -> bool {
+        self.rebind_done
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(format!("{}:{}", req.host, req.port))
@@ -671,6 +692,7 @@ pub async fn scan_with_session(
         refused: Mutex::default(),
         findings: Mutex::default(),
         tls_done: Mutex::default(),
+        rebind_done: Mutex::default(),
         session,
         session_error: Mutex::default(),
         pending: Mutex::default(),

@@ -98,6 +98,13 @@ pub enum ProxyEvent {
         findings: u64,
         error: Option<String>,
     },
+    /// The OAST server saw something for a probe that Repeater, Intruder or a scan sent.
+    OastCallback {
+        tag: String,
+        flow_id: Option<i64>,
+        protocol: String,
+        name: String,
+    },
     /// One request of an Intruder attack finished. (The same fields as a stored result.)
     IntruderResult {
         attack_id: i64,

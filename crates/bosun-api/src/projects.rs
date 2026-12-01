@@ -832,6 +832,7 @@ async fn switch_to(st: &AppState, caller: &Caller, target: Option<&str>) -> Resu
     st.inner.intruder.stop_all();
     // Scans too: they were started under this project's scope.
     crate::scan::project_closed(st);
+    crate::oast::project_closed(st);
     let (proxy, p) = (st.inner.proxy.clone(), new.clone());
     let key = st.inner.data_key.clone();
     blocking(move || {

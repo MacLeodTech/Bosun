@@ -10,6 +10,7 @@ pub mod advisories;
 pub mod auth;
 pub mod authmatrix;
 pub mod browser;
+pub mod browsercrawl;
 pub mod checks;
 pub mod child;
 pub mod clientcerts;
@@ -24,6 +25,7 @@ pub mod intruder;
 pub mod issues;
 pub mod listeners;
 pub mod maprules;
+pub mod oast;
 pub mod openapi;
 pub mod projects;
 pub mod repeater;
@@ -221,6 +223,8 @@ pub struct Inner {
     pub session_max_ms: i64,
     /// Present only when launching a browser is allowed (the API listens on loopback).
     pub browser: Option<BrowserLauncher>,
+    /// Where the browser crawler finds its browser (set whether or not "Open browser" is allowed).
+    pub crawl_browser: Option<BrowserLauncher>,
     pub loop_guard: LoopGuard,
     pub sso: Option<sso::Sso>,
     pub tickets: auth::Tickets,
@@ -238,8 +242,13 @@ pub struct Inner {
     pub discoveries: discover::Runs,
     /// Active scans.
     pub scans: scan::Scans,
+    /// The project's shared out-of-band session.
+    pub oast: oast::Live,
     /// The web UI is not served (see `ApiConfig::no_web_ui`).
     pub no_web_ui: bool,
+    /// Held across a tracker push (the link check, the send, the kept link) and a token refresh, so two pushes of
+    /// one issue cannot both reach the tracker and a rotating refresh token is not used twice.
+    pub tracker_push: tokio::sync::Mutex<()>,
 }
 
 pub struct Deps {
@@ -337,6 +346,9 @@ impl AppState {
             None
         };
         let hosts = ui_hosts(cfg);
+        // The crawler's browser runs on the server and is driven over a loopback DevTools port, so it does not
+        // depend on where the API listens.
+        let crawl_browser = d.browser.clone();
         let browser = if cfg.listen.ip().is_loopback() {
             d.browser
         } else {
@@ -388,6 +400,7 @@ impl AppState {
             session_ttl_ms: (cfg.session_hours.clamp(1, 24 * 30) * 3600 * 1000) as i64,
             session_max_ms: (cfg.session_max_hours.clamp(1, 24 * 90) * 3600 * 1000) as i64,
             browser,
+            crawl_browser,
             loop_guard,
             sso,
             tickets: auth::Tickets::default(),
@@ -398,7 +411,9 @@ impl AppState {
             crawls: crawl::Crawls::default(),
             discoveries: discover::Runs::default(),
             scans: scan::Scans::default(),
+            oast: oast::Live::default(),
             no_web_ui: cfg.no_web_ui,
+            tracker_push: tokio::sync::Mutex::new(()),
         };
         Ok((
             Self {
@@ -518,6 +533,7 @@ pub fn router(st: AppState) -> Router {
         .route("/sequencer/capture/{id}", get(sequencer::capture_status))
         .route("/sequencer/capture/{id}/stop", post(sequencer::stop_capture))
         .route("/crawl/crawls", get(crawl::list).post(crawl::start))
+        .route("/crawl/browser", post(browsercrawl::start))
         .route("/crawl/crawls/{id}", get(crawl::get))
         .route("/crawl/crawls/{id}/stop", post(crawl::stop))
         .route("/advisories", get(advisories::get))
@@ -529,6 +545,15 @@ pub fn router(st: AppState) -> Router {
         .route("/discover/runs", get(discover::list).post(discover::start))
         .route("/discover/runs/{id}", get(discover::get))
         .route("/discover/runs/{id}/stop", post(discover::stop))
+        .route(
+            "/oast",
+            get(oast::status)
+                .put(oast::put_settings)
+                .delete(oast::delete_settings),
+        )
+        .route("/oast/payload", post(oast::payload))
+        .route("/oast/poll", post(oast::poll))
+        .route("/oast/callbacks", get(oast::callbacks))
         .route("/scan/checks", get(scan::checks))
         .route("/scan/scans", get(scan::list).post(scan::start))
         .route("/scan/scans/{id}", get(scan::get))
@@ -566,6 +591,7 @@ pub fn router(st: AppState) -> Router {
         .route("/issues/rescan", post(issues::rescan))
         .route("/issues/{id}/tracker", get(issues::tracker))
         .route("/issues/{id}/push", post(trackers::push))
+        .route("/issues/{id}/links", get(trackers::links))
         .route("/trackers", get(trackers::get).put(trackers::put))
         .route("/issues/{id}", get(issues::get).patch(issues::change))
         .route("/audit", get(h::audit_log))

@@ -603,10 +603,15 @@ pub async fn crawl_run(
     body: &Value,
     format: &str,
     out: Option<&std::path::Path>,
+    browser: bool,
 ) -> Result<ExitCode> {
     let (url, token) = resolve(server, profile)?;
     let c = client(&url, token)?;
-    let started = c.crawl_start(body).await?;
+    let started = if browser {
+        c.crawl_browser_start(body).await?
+    } else {
+        c.crawl_start(body).await?
+    };
     let id = started["id"]
         .as_u64()
         .context("the engine did not return a crawl id")?;
@@ -687,6 +692,146 @@ fn summary(r: &Value) -> String {
         .as_i64()
         .map_or(String::new(), |f| format!(" flow {f}"));
     format!("#{} {status}{ms}{flow}", r["index"].as_u64().unwrap_or(0))
+}
+
+/// `bosun issue push`: create the issue in a tracker (or print the link from an earlier push).
+pub async fn issue_push(
+    server: Option<&str>,
+    profile: Option<&str>,
+    id: i64,
+    tracker: &str,
+    redact: bool,
+    json_out: bool,
+) -> Result<ExitCode> {
+    let (url, token) = resolve(server, profile)?;
+    let c = client(&url, token)?;
+    let r = c.push_issue(id, tracker, redact).await?;
+    if json_out {
+        println!(
+            "{}",
+            json!({ "tracker": r.tracker, "key": r.key, "url": r.url, "already": r.already })
+        );
+    } else if r.already {
+        println!("already pushed to {}: {} {}", r.tracker, r.key, r.url);
+    } else {
+        println!("created in {}: {} {}", r.tracker, r.key, r.url);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// What `bosun oast` asks of the engine.
+pub enum OastOp {
+    Status,
+    Set(Value),
+    Clear,
+    Payload(Value),
+    Poll,
+    /// The raw query string (`flow_id=3&limit=10`).
+    Callbacks(String),
+}
+
+/// `bosun oast`: the project's OAST server, payloads and callbacks. `--json` prints the engine's reply as is.
+pub async fn oast(
+    server: Option<&str>,
+    profile: Option<&str>,
+    op: OastOp,
+    json_out: bool,
+) -> Result<ExitCode> {
+    let (url, token) = resolve(server, profile)?;
+    let c = client(&url, token)?;
+    let (v, kind) = match op {
+        OastOp::Status => (c.oast_status().await?, "status"),
+        OastOp::Set(b) => (c.oast_set(&b).await?, "status"),
+        OastOp::Clear => (c.oast_clear().await?, "status"),
+        OastOp::Payload(b) => (c.oast_payload(&b).await?, "payload"),
+        OastOp::Poll => (c.oast_poll().await?, "poll"),
+        OastOp::Callbacks(q) => (c.oast_callbacks(&q).await?, "callbacks"),
+    };
+    if json_out {
+        println!("{v}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    match kind {
+        "status" => print!("{}", oast_status_text(&v)),
+        "payload" => {
+            for k in ["tag", "host", "http_url", "https_url", "email"] {
+                println!("{k:<9} {}", v[k].as_str().unwrap_or(""));
+            }
+        }
+        "poll" => println!("{} callbacks stored", v["callbacks"].as_i64().unwrap_or(0)),
+        _ => {
+            let list = v["callbacks"].as_array().map_or(&[][..], Vec::as_slice);
+            if list.is_empty() {
+                println!("no callbacks");
+            }
+            for cb in list {
+                let flow = cb["flow_id"]
+                    .as_i64()
+                    .map_or(String::new(), |f| format!(" flow {f}"));
+                let label = cb["label"].as_str().map_or(String::new(), |l| format!(" [{l}]"));
+                println!(
+                    "#{} {} {} from {} tag {}{flow}{label}: {}",
+                    cb["id"].as_i64().unwrap_or(0),
+                    cb["protocol"].as_str().unwrap_or(""),
+                    cb["name"].as_str().unwrap_or(""),
+                    cb["remote"].as_str().unwrap_or(""),
+                    cb["tag"].as_str().unwrap_or(""),
+                    cb["summary"].as_str().unwrap_or("")
+                );
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn oast_status_text(v: &Value) -> String {
+    let mut out = String::new();
+    match v["settings"].as_object() {
+        None => out.push_str("server   not set\n"),
+        Some(s) => {
+            out.push_str(&format!(
+                "server   {} ({})\n",
+                s.get("api_url").and_then(Value::as_str).unwrap_or(""),
+                s.get("backend").and_then(Value::as_str).unwrap_or("lookout")
+            ));
+            if let Some(k) = s.get("vault_key").and_then(Value::as_i64) {
+                out.push_str(&format!("vault    entry {k}\n"));
+            }
+            if let Some(d) = s.get("domain").and_then(Value::as_str) {
+                out.push_str(&format!("domain   {d}\n"));
+            }
+            if let Some(w) = s.get("wait_secs").and_then(Value::as_i64) {
+                out.push_str(&format!("wait     {w} s\n"));
+            }
+        }
+    }
+    out.push_str(&format!(
+        "session  {}\n",
+        if v["running"].as_bool().unwrap_or(false) {
+            v["zone"].as_str().unwrap_or("running")
+        } else {
+            "not running"
+        }
+    ));
+    out.push_str(&format!(
+        "probes {}, callbacks {}\n",
+        v["probes"].as_i64().unwrap_or(0),
+        v["callbacks"].as_i64().unwrap_or(0)
+    ));
+    out
+}
+
+/// Percent-encode a query value (everything but unreserved characters).
+pub fn query_value(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 /// `bosun report` against an engine: the report is rendered (and redacted) by the engine.

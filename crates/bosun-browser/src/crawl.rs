@@ -132,6 +132,18 @@ pub async fn crawl_with_policy<E: BrowserEngine>(
     opts: &Options,
     stop: &Stop,
 ) -> Result<Report, CrawlError> {
+    crawl_observed(pool, gate, policy, opts, stop, &|_| {}).await
+}
+
+/// As [`crawl_with_policy`], telling `on_page` about each page as it is finished (the API shows progress).
+pub async fn crawl_observed<E: BrowserEngine>(
+    pool: &Pool<E>,
+    gate: &Gate,
+    policy: Arc<dyn RequestPolicy>,
+    opts: &Options,
+    stop: &Stop,
+    on_page: &(dyn Fn(&Page) + Sync),
+) -> Result<Report, CrawlError> {
     opts.validate()?;
     let mut report = Report::default();
     let mut queue: VecDeque<Task> = VecDeque::new();
@@ -187,18 +199,23 @@ pub async fn crawl_with_policy<E: BrowserEngine>(
         let Ok((task, result)) = joined else { continue };
         report.requests += 1;
         match result {
-            Err(e) => report.pages.push(Page {
-                url: task.url.clone(),
-                method: "GET".into(),
-                depth: task.depth,
-                status: None,
-                content_type: None,
-                bytes: 0,
-                title: None,
-                found_on: task.found_on.clone(),
-                location: None,
-                error: Some(e.to_string()),
-            }),
+            Err(e) => {
+                report.pages.push(Page {
+                    url: task.url.clone(),
+                    method: "GET".into(),
+                    depth: task.depth,
+                    status: None,
+                    content_type: None,
+                    bytes: 0,
+                    title: None,
+                    found_on: task.found_on.clone(),
+                    location: None,
+                    error: Some(e.to_string()),
+                });
+                if let Some(p) = report.pages.last() {
+                    on_page(p);
+                }
+            }
             Ok(snap) => {
                 report.requests += snap.requests;
                 for b in &snap.blocked {
@@ -221,6 +238,9 @@ pub async fn crawl_with_policy<E: BrowserEngine>(
                     location: (key(&at) != task.url).then(|| key(&at)),
                     error: None,
                 });
+                if let Some(p) = report.pages.last() {
+                    on_page(p);
+                }
                 for f in &snap.forms {
                     let action = join(&at, &f.action)
                         .map(|u| key(&u))

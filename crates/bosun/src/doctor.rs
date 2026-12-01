@@ -159,6 +159,7 @@ pub fn run(cfg: &Config) -> Vec<Finding> {
             .and_then(|e| e.parent().map(|p| p.join("browser"))),
         provisioned_dir: Some(paths.data.join("browser")),
         profile_dir: paths.browser_profile(),
+        no_sandbox: cfg.browser.no_sandbox,
     };
     match launcher.find_with_source() {
         Some((src, b)) => push(&mut out, Level::Ok, format!("browser: {} ({src:?})", b.display())),

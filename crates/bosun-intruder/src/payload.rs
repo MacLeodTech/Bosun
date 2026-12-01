@@ -82,6 +82,17 @@ pub enum PayloadSource {
         #[serde(default)]
         limit: Option<u64>,
     },
+    /// `count` fresh out-of-band payloads from the project's OAST session, each with a tag of its own, so a callback
+    /// says which request caused it. The API starts the session if it is not running and fills in `layout` before the
+    /// plan is built; compiling it without one is an error.
+    Oast {
+        count: u64,
+        #[serde(default)]
+        form: OastForm,
+        #[serde(skip)]
+        #[schema(ignore)]
+        layout: Option<OastLayout>,
+    },
     PreviousAttack {
         attack_id: i64,
         #[serde(default)]
@@ -93,6 +104,66 @@ pub enum PayloadSource {
         #[serde(default)]
         matched: Option<u32>,
     },
+}
+
+/// How an OAST payload is written around its host.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OastForm {
+    /// The bare host name, `<tag>.<token>.<domain>`.
+    #[default]
+    Host,
+    /// `http://<host>/`
+    HttpUrl,
+    /// `https://<host>/`
+    HttpsUrl,
+    /// `bosun@<host>`
+    Email,
+}
+
+/// The host layout of the project's OAST session, which the API fills in before the plan is built: a host is
+/// `prefix + tag + suffix`, and a tag is `nonce` followed by the request's number in base 36 (four digits), so
+/// every payload of an attack carries a tag of its own and the nonce keeps attacks apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OastLayout {
+    pub prefix: String,
+    pub suffix: String,
+    pub nonce: String,
+}
+
+/// Digits of the request number in a tag; 36^4 is more than the most requests an attack may make.
+const OAST_INDEX_DIGITS: usize = 4;
+
+impl OastLayout {
+    /// The length of the tag, for a nonce of this length: `nonce` plus the index digits.
+    pub fn tag_len(nonce_len: usize) -> usize {
+        nonce_len + OAST_INDEX_DIGITS
+    }
+
+    pub fn tag(&self, i: u64) -> String {
+        const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+        let mut d = [b'0'; OAST_INDEX_DIGITS];
+        let mut rest = i;
+        for slot in d.iter_mut().rev() {
+            *slot = DIGITS[(rest % 36) as usize];
+            rest /= 36;
+        }
+        format!("{}{}", self.nonce, String::from_utf8_lossy(&d))
+    }
+
+    pub fn host(&self, i: u64) -> String {
+        format!("{}{}{}", self.prefix, self.tag(i), self.suffix)
+    }
+
+    /// The tag in `payload`, when it carries one of this layout's.
+    pub fn tag_in(&self, payload: &str) -> Option<String> {
+        let at = payload.find(&self.nonce)?;
+        let end = at + self.nonce.len() + OAST_INDEX_DIGITS;
+        let t = payload.get(at..end)?;
+        t.bytes()
+            .all(|b| b.is_ascii_alphanumeric())
+            .then(|| t.to_string())
+    }
 }
 
 /// Which value of an earlier attack's row to take.
@@ -285,6 +356,11 @@ enum Source {
         extract: u32,
         count: u64,
     },
+    Oast {
+        layout: OastLayout,
+        form: OastForm,
+        count: u64,
+    },
 }
 
 enum Step {
@@ -350,6 +426,16 @@ fn case_variants(s: &str) -> Vec<String> {
         }
     }
     out
+}
+
+impl PayloadSource {
+    /// The OAST layout this source was given, if it is an OAST source.
+    pub fn oast_layout(&self) -> Option<&OastLayout> {
+        match self {
+            Self::Oast { layout, .. } => layout.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 impl PayloadSet {
@@ -518,6 +604,21 @@ impl PayloadSet {
                     count: *count,
                 }
             }
+            PayloadSource::Oast { count, form, layout } => {
+                let Some(layout) = layout else {
+                    return invalid(
+                        "an OAST payload set needs the project's OAST session, which the server opens",
+                    );
+                };
+                if *count == 0 || *count > MAX_REQUESTS {
+                    return invalid("OAST payloads are 1 to a million");
+                }
+                Source::Oast {
+                    layout: layout.clone(),
+                    form: *form,
+                    count: *count,
+                }
+            }
             PayloadSource::Null { count } => {
                 if *count > MAX_REQUESTS {
                     return invalid("null payloads are limited to a million");
@@ -556,6 +657,7 @@ impl CompiledSet {
             Source::Brute { count, .. } => *count,
             Source::Null(n) => *n,
             Source::Recursive { count, .. } => *count,
+            Source::Oast { count, .. } => *count,
         }
     }
 
@@ -606,6 +708,16 @@ impl CompiledSet {
                 out.into_iter().collect::<String>().into_bytes()
             }
             Source::Null(_) => Vec::new(),
+            Source::Oast { layout, form, .. } => {
+                let host = layout.host(i);
+                match form {
+                    OastForm::Host => host,
+                    OastForm::HttpUrl => format!("http://{host}/"),
+                    OastForm::HttpsUrl => format!("https://{host}/"),
+                    OastForm::Email => format!("bosun@{host}"),
+                }
+                .into_bytes()
+            }
             Source::Recursive { initial, .. } => {
                 if i == 0 {
                     initial.clone()
@@ -906,5 +1018,60 @@ mod tests {
             },
             vec![]
         ));
+    }
+
+    fn oast_set(count: u64, form: OastForm, layout: bool) -> PayloadSet {
+        PayloadSet {
+            source: PayloadSource::Oast {
+                count,
+                form,
+                layout: layout.then(|| OastLayout {
+                    prefix: String::new(),
+                    suffix: ".tok.oast.test".into(),
+                    nonce: "n3k9x2q7a".into(),
+                }),
+            },
+            processing: vec![],
+        }
+    }
+
+    #[test]
+    fn oast_payloads_each_carry_a_tag_of_their_own() {
+        let c = oast_set(40, OastForm::HttpUrl, true).compile().unwrap();
+        assert_eq!(c.len(), 40);
+        let a = String::from_utf8(c.get(0).unwrap()).unwrap();
+        let b = String::from_utf8(c.get(37).unwrap()).unwrap();
+        assert_eq!(a, "http://n3k9x2q7a0000.tok.oast.test/");
+        assert_eq!(b, "http://n3k9x2q7a0011.tok.oast.test/");
+        assert_eq!(
+            String::from_utf8(
+                oast_set(1, OastForm::Email, true)
+                    .compile()
+                    .unwrap()
+                    .get(0)
+                    .unwrap()
+            )
+            .unwrap(),
+            "bosun@n3k9x2q7a0000.tok.oast.test"
+        );
+        let l = oast_set(1, OastForm::Host, true)
+            .source
+            .oast_layout()
+            .cloned()
+            .unwrap();
+        assert_eq!(l.tag_in(&a).as_deref(), Some("n3k9x2q7a0000"));
+        assert_eq!(l.tag_in("nothing here"), None);
+        assert_eq!(l.tag(1_000_000), "n3k9x2q7alfls");
+    }
+
+    #[test]
+    fn an_oast_set_without_a_session_or_with_a_bad_count_is_refused() {
+        assert!(oast_set(3, OastForm::Host, false).compile().is_err());
+        assert!(oast_set(0, OastForm::Host, true).compile().is_err());
+        assert!(
+            oast_set(MAX_REQUESTS + 1, OastForm::Host, true)
+                .compile()
+                .is_err()
+        );
     }
 }

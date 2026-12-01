@@ -9,6 +9,18 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## OAST CLI and DNS rebinding probe (WP-59 leftovers, 2026-12-01)
+
+- `bosun oast status|set|clear|payload|poll|callbacks [--json]` over the project's OAST API, using `bosun-client`
+  (tests in `crates/bosun/tests/client_cmds.rs`).
+- `active-dns-rebinding-oast`: per target, one `GET` as recorded and two with the `Host` of fresh OAST names, to the
+  same address. Reported (`low`, `firm`, CWE-346) only when all three answers are the same 2xx page of at least 64
+  bytes, so redirects, errors, 421s and pages that vary or echo the host stay quiet. The first name is also a probe: a
+  server that connects to or looks up its Host header is reported when the callback comes (`certain` on HTTP). It
+  needs an OAST session like the other out-of-band checks and is not destructive. Testbed `/internal/console` and
+  `/internal/console-safe`; tests in `crates/bosun-active/tests/oast.rs`. Left of WP-59: a run against a real
+  interactsh server.
+
 ## Browser crawler, first slice (WP-53, 2026-12-01)
 
 - New crate `bosun-browser`: the `BrowserEngine` trait, a CDP driver over a pluggable transport (WebSocket to loopback only), a pool (browser on demand, stopped when idle, page cap), and a crawler that reports with `bosun-crawl`'s types. Tested with a mock engine and a scripted transport; no real browser yet, no API/CLI/UI, the browser process is not launched by Bosun yet. Fuzz target `cdp_messages`.
@@ -309,6 +321,8 @@ WebSocket inflation).
   - **WP-54** Active scan engine (first slice): `bosun-active` (insertion points, strength, queue, pause/resume/stop, request cap, SQLi and reflected XSS), `bosun-testbed`, `/scan/*` API (tester to change, audited; findings become issues; probes recorded as `scanner` flows), fuzz target `active_targets`. The WP-52 crawler is tested against the testbed, which completes WP-52.
   - **WP-85** (part) `GET /issues/{id}/tracker?tracker=github|jira|linear`: title, Markdown body, labels and create-issue JSON; tester, redacted by default, audited `issues.tracker_export`; no outbound request.
   - **WP-85** (part 2, `wp-85-push`) Push to GitHub, Jira or Linear: `GET/PUT /trackers` (settings, admin, audited `trackers.update`; credentials are vault ids), `POST /issues/{id}/push` (tester, audited `issues.tracker_push` including failures). The request uses the raw engine with `Gate::restricted_to(allowed hosts)`; a host off the list, or a private address a rule does not allow, is refused. Client methods `trackers`, `put_trackers`, `push_issue`; fuzz target `tracker_answer`. Tested against a mock tracker on loopback; never against the real services. Left: UI, CLI, remembering the created link.
+  - **WP-85** (part 3) The created link is kept per issue and tracker (`issue_links`, project schema 14), so a second push sends nothing and returns it (`already`); `GET /issues/{id}/links`; Settings form for the trackers and a push button on an issue; `bosun issue push ID --tracker T`. Left: other authentication.
+  - **WP-85** (part 4) Bearer authentication (`auth: bearer`: Jira Server/Data Center personal access tokens, OAuth access tokens) and OAuth refresh on a 401 (`oauth`: token endpoint on the allowed list, refresh token and client secret as vault entries, rotated secrets written back, audited `trackers.oauth_refresh`). The link check, send and stored link run under one lock (two simultaneous pushes reach the tracker once). End-to-end `bosun issue push` test against a mock tracker. Not verified against the real services' token endpoints.
 
 - **Leftovers batch** (`wp-43`, 2026-11-26).
   - WP-33: `upstream_sni` applies in `bosun_http::Engine` (Repeater, Intruder, Sequencer, scanner); Repeater WebSocket messages are recorded inflated (`bosun_http::ws::WsRecorder`).

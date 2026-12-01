@@ -1,5 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
-import { PROXY_PORT, TARGET_PORT } from '../ports';
+import { BARE_PROXY_PORT, BARE_UI_PORT, LOOKOUT_API_PORT, PROXY_PORT, TARGET_PORT, TESTBED_PORT, TRACKER_PORT } from '../ports';
+import { startEngine } from '../engine';
+import { EXPIRED, FRESH, startTracker } from '../tracker';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,9 +16,12 @@ const PASSWORD = 'correct horse battery staple';
 const TARGET = `http://127.0.0.1:${TARGET_PORT}`;
 
 let page: Page;
+/// Script errors of the page that nothing caught (a test can assert there were none while it ran).
+const pageErrors: string[] = [];
 
 test.beforeAll(async ({ browser }) => {
   page = await (await browser.newContext()).newPage();
+  page.on('pageerror', (e) => pageErrors.push(e.message));
 });
 test.afterAll(async () => {
   await page.context().close();
@@ -1585,8 +1590,11 @@ test('spider: a crawl finds the linked pages, leaves the out-of-scope link alone
   await page.getByRole('navigation').getByRole('button', { name: 'Spider' }).click();
   const sp = page.getByRole('tabpanel', { name: 'Spider', exact: true });
   await sp.getByLabel('Start URL').fill(`${TARGET}/spider`);
+  pageErrors.length = 0;
   await sp.getByTestId('spider-start').click();
   await expect(sp.getByTestId('spider-state')).toContainText('Done:');
+  // The page reads the crawl's lists before the first answer has arrived; that used to throw.
+  expect(pageErrors).toEqual([]);
   const rows = sp.getByTestId('spider-pages');
   await expect(rows).toContainText(`${TARGET}/spider/a`);
   await expect(rows).toContainText(`${TARGET}/spider/c`);
@@ -1677,4 +1685,333 @@ test('vault: a secret is stored, shown as a masked hint only, replaced and delet
 
   await vp.getByRole('button', { name: 'Delete e2e api key' }).click();
   await expect(vp.getByText('The vault is empty.')).toBeVisible();
+});
+
+/// Store a secret in the vault through the Vault page.
+async function addVault(name: string, kind: string, secret: string) {
+  await page.getByRole('navigation').getByRole('button', { name: 'Vault' }).click();
+  const vp = page.getByRole('tabpanel', { name: 'Vault', exact: true });
+  await vp.getByLabel('Vault entry name').fill(name);
+  await vp.getByLabel('Vault entry kind').selectOption(kind);
+  await vp.getByLabel('Vault entry secret').fill(secret);
+  await vp.getByRole('button', { name: 'Add to vault' }).click();
+  await expect(vp.getByRole('status')).toContainText('Stored');
+  await expect(vp.getByRole('table', { name: 'Vault entries' })).toContainText(name);
+}
+
+/// POST to the API from the signed-in page, with the CSRF token the UI itself uses.
+async function apiPost(url: string, body: unknown) {
+  return page.evaluate(
+    async ([u, b]) => {
+      const me = await (await fetch('/api/v1/auth/me', { credentials: 'same-origin' })).json();
+      const r = await fetch(`/api/v1${u}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrf },
+        body: JSON.stringify(b),
+      });
+      return { status: r.status, body: await r.json() };
+    },
+    [url, body] as const,
+  );
+}
+
+test('issue trackers: a token and an OAuth refresh are saved from vault entries, an issue is pushed once and its link is kept', async () => {
+  const tracker = await startTracker(TRACKER_PORT);
+  try {
+    await layoutMenu('Reset layout');
+    const nav = page.getByRole('navigation');
+    await addVault('tracker token', 'api_key', 'plain-token');
+    await addVault('tracker access', 'token', EXPIRED);
+    await addVault('tracker refresh', 'token', 'refresh-token-one');
+    await addVault('tracker client secret', 'api_key', 'client-secret-1');
+
+    // The settings: one allowed host (the mock, a loopback address), GitHub with a plain token.
+    await nav.getByRole('button', { name: 'Settings' }).click();
+    const sp = page.getByRole('tabpanel', { name: 'Settings', exact: true });
+    await sp.getByLabel('Allowed hosts, one per line').fill(`http://127.0.0.1:${TRACKER_PORT}`);
+    await sp.getByLabel('These hosts may be private or loopback addresses').check();
+    await sp.getByLabel('GitHub', { exact: true }).check();
+    await sp.getByLabel('GitHub repository').fill('acme/web');
+    await sp.getByLabel('GitHub API URL').fill(`http://127.0.0.1:${TRACKER_PORT}`);
+    // The credential is picked from the vault, never typed: the list has the entries just stored.
+    // (The list was empty, and the page threw, while it read the vault as an array instead of `{ entries }`.)
+    await expect(sp.getByLabel('GitHub token (vault entry)').locator('option')).toHaveCount(5);
+    await expect(sp.getByLabel('GitHub token (vault entry)')).toContainText('tracker token (api_key)');
+    await sp.getByLabel('GitHub token (vault entry)').selectOption({ label: 'tracker token (api_key)' });
+    await sp.getByRole('button', { name: 'Save tracker settings' }).click();
+    await expect(page.getByText('Tracker settings saved.')).toBeVisible();
+    await page.reload();
+    await nav.getByRole('button', { name: 'Settings' }).click();
+    await expect(sp.getByLabel('GitHub repository')).toHaveValue('acme/web');
+    await expect(sp.getByLabel('GitHub authentication')).toHaveValue('token');
+    await expect(sp.getByLabel('GitHub token (vault entry)').locator('option:checked')).toHaveText('tracker token (api_key)');
+
+    // An issue from recorded traffic, pushed: the button becomes "In GitHub" and the link is shown.
+    expect(await viaProxy(PROXY_PORT, `${TARGET}/leaky`)).toMatchObject({ status: 200 });
+    await nav.getByRole('button', { name: 'Issues' }).click();
+    const ip = page.getByRole('tabpanel', { name: 'Issues', exact: true });
+    await ip.getByLabel('Status').selectOption('all');
+    await ip.getByRole('button', { name: /Show issue: Private key/ }).click();
+    const details = ip.getByRole('region', { name: 'Issue details' });
+    await details.getByRole('button', { name: 'Push to GitHub' }).click();
+    await expect(details.getByRole('button', { name: 'In GitHub' })).toBeDisabled();
+    const link = details.getByRole('link', { name: 'github #1' });
+    await expect(link).toHaveAttribute('href', `http://127.0.0.1:${TRACKER_PORT}/acme/web/issues/1`);
+    await expect(link).toHaveAttribute('rel', /noopener/);
+    expect(tracker.calls.map((c) => [c.path, c.authorization])).toEqual([['/repos/acme/web/issues', 'Bearer plain-token']]);
+    expect(JSON.parse(tracker.calls[0]!.body).title).toContain('Private key');
+    // A second push (the UI disables the button, so the API) makes no request and returns the first link.
+    const issueId = await page.evaluate(async () => {
+      const l = await (await fetch('/api/v1/issues?limit=5000', { credentials: 'same-origin' })).json();
+      return (l.issues as { id: number; title: string }[]).find((i) => i.title.startsWith('Private key'))?.id ?? -1;
+    });
+    expect(issueId).toBeGreaterThan(0);
+    const again = await apiPost(`/issues/${issueId}/push`, { tracker: 'github' });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ already: true, key: '#1', url: `http://127.0.0.1:${TRACKER_PORT}/acme/web/issues/1` });
+    expect(tracker.calls).toHaveLength(1);
+    // The pushed state is kept: a reload still shows it.
+    await page.reload();
+    await nav.getByRole('button', { name: 'Issues' }).click();
+    await ip.getByLabel('Status').selectOption('all');
+    await ip.getByRole('button', { name: /Show issue: Private key/ }).click();
+    await expect(details.getByRole('button', { name: 'In GitHub' })).toBeDisabled();
+
+    // Now an OAuth access token (already expired) with a refresh token and a client secret from the vault.
+    await nav.getByRole('button', { name: 'Settings' }).click();
+    await sp.getByLabel('GitHub token (vault entry)').selectOption({ label: 'tracker access (token)' });
+    await sp.getByLabel('GitHub authentication').selectOption('bearer');
+    await sp.getByLabel('Refresh the OAuth token when it is refused').check();
+    await sp.getByLabel('GitHub OAuth token endpoint').fill(`http://127.0.0.1:${TRACKER_PORT}/oauth/token`);
+    await sp.getByLabel('GitHub OAuth client id').fill('bosun-e2e');
+    await sp.getByLabel('GitHub OAuth refresh token (vault entry)').selectOption({ label: 'tracker refresh (token)' });
+    await sp.getByLabel('GitHub OAuth client secret (vault entry)').selectOption({ label: 'tracker client secret (api_key)' });
+    await sp.getByRole('button', { name: 'Save tracker settings' }).click();
+    await expect(page.getByText('Tracker settings saved.')).toBeVisible();
+    await page.reload();
+    await nav.getByRole('button', { name: 'Settings' }).click();
+    await expect(sp.getByLabel('GitHub authentication')).toHaveValue('bearer');
+    await expect(sp.getByLabel('GitHub OAuth client id')).toHaveValue('bosun-e2e');
+    await expect(sp.getByLabel('GitHub OAuth token endpoint')).toHaveValue(`http://127.0.0.1:${TRACKER_PORT}/oauth/token`);
+    await expect(sp.getByLabel('GitHub OAuth refresh token (vault entry)').locator('option:checked')).toHaveText('tracker refresh (token)');
+    await expect(sp.getByLabel('GitHub OAuth client secret (vault entry)').locator('option:checked')).toHaveText('tracker client secret (api_key)');
+
+    // A different issue: the tracker refuses the expired token (401), Bosun refreshes it and tries once more.
+    tracker.calls.length = 0;
+    await nav.getByRole('button', { name: 'Issues' }).click();
+    await ip.getByLabel('Status').selectOption('all');
+    await ip.getByRole('button', { name: /Show issue: Server software/ }).click();
+    await details.getByRole('button', { name: 'Push to GitHub' }).click();
+    await expect(details.getByRole('button', { name: 'In GitHub' })).toBeDisabled();
+    await expect(details.getByRole('link', { name: 'github #2' })).toBeVisible();
+    expect(tracker.calls.map((c) => [c.path, c.authorization])).toEqual([
+      ['/repos/acme/web/issues', `Bearer ${EXPIRED}`],
+      ['/oauth/token', undefined],
+      ['/repos/acme/web/issues', `Bearer ${FRESH}`],
+    ]);
+    // The new access token and the rotated refresh token replaced the vault entries (the page shows the last two characters).
+    await page.reload();
+    await nav.getByRole('button', { name: 'Vault' }).click();
+    const table = page.getByRole('tabpanel', { name: 'Vault', exact: true }).getByRole('table', { name: 'Vault entries' });
+    await expect(table.getByRole('row', { name: /tracker access/ })).toContainText('••••ss');
+    await expect(table.getByRole('row', { name: /tracker refresh/ })).toContainText('••••wo');
+    await expect(page.locator('body')).not.toContainText(FRESH);
+  } finally {
+    await tracker.stop();
+  }
+});
+
+const TESTBED = `http://127.0.0.1:${TESTBED_PORT}`;
+/// Text of the OAST callbacks table in the Scans panel, one entry per row.
+const oastRows = () => page.getByRole('tabpanel', { name: 'Scans', exact: true }).getByTestId('oast-callbacks').locator('tbody tr');
+
+test('oast: the server is set in Scans from a vault key, and Repeater tokens are matched to their request', async () => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await layoutMenu('Reset layout');
+  const nav = page.getByRole('navigation');
+  await addVault('lookout key', 'oast_key', process.env.BOSUN_E2E_OAST_KEY!);
+
+  await nav.getByRole('button', { name: 'Scans' }).click();
+  const sc = page.getByRole('tabpanel', { name: 'Scans', exact: true });
+  const panel = sc.getByTestId('oast-panel');
+  await expect(panel.locator('summary')).toContainText('none set');
+  await panel.locator('summary').click();
+  // Nothing set and nothing running: nothing to remove or check.
+  await expect(panel.getByRole('button', { name: 'Check now' })).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Remove' })).toBeDisabled();
+  await panel.getByLabel('OAST server API address').fill(`http://127.0.0.1:${LOOKOUT_API_PORT}`);
+  await expect(panel.getByLabel('OAST key')).toContainText('lookout key');
+  await panel.getByLabel('OAST key').selectOption({ label: 'lookout key' });
+  await panel.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(panel.locator('summary')).toContainText(`http://127.0.0.1:${LOOKOUT_API_PORT} (session starts on first use)`);
+  await expect(panel.getByText('No callbacks yet.')).toBeVisible();
+  await expect(sc.getByLabel('Out-of-band checks')).toBeEnabled();
+  // The key is not on the page.
+  await expect(page.locator('body')).not.toContainText(process.env.BOSUN_E2E_OAST_KEY!);
+
+  // Repeater: the token is copied, pasted into a request to the testbed's blind SSRF, and replaced on send.
+  await nav.getByRole('button', { name: 'Repeater' }).click();
+  const rp = page.getByRole('tabpanel', { name: 'Repeater', exact: true });
+  await rp.getByLabel('Scheme').selectOption('http');
+  await rp.getByLabel('Host', { exact: true }).fill('127.0.0.1');
+  await rp.getByLabel('Port').fill(String(TESTBED_PORT));
+  await rp.getByLabel('OAST payload token').selectOption({ label: '{{oast:http}} http:// URL' });
+  await expect(rp.getByLabel('OAST payload token')).toHaveValue('');
+  const token = await page.evaluate(() => navigator.clipboard.readText());
+  expect(token).toBe('{{oast:http}}');
+  await rp.getByLabel('Request').fill(`GET /fetch?url=${token} HTTP/1.1\nHost: testbed\n\n`);
+  await rp.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(rp.locator('.out')).toContainText('HTTP/1.1 200');
+  // The twin never fetches what it is given.
+  await rp.getByLabel('Request').fill(`GET /fetch-safe?url=${token} HTTP/1.1\nHost: testbed\n\n`);
+  await rp.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(rp.locator('.out')).toContainText('HTTP/1.1 200');
+
+  // Back in Scans the session runs; Check now fetches the callbacks and the table lists exactly the planted one.
+  await nav.getByRole('button', { name: 'Scans' }).click();
+  await expect(panel.locator('summary')).toContainText('session running, ');
+  await expect(async () => {
+    await panel.getByRole('button', { name: 'Check now' }).click();
+    await expect(oastRows()).toHaveCount(1, { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+  const row = oastRows().first();
+  await expect(row).toContainText('repeater');
+  await expect(row).toContainText('http');
+  await expect(row).toContainText(/\.oast\.test/);
+  await expect(row.getByRole('link', { name: /^flow \d+$/ })).toBeVisible();
+
+  // The flow carries the callback: its link opens it in the history, and the viewer lists the callback.
+  await row.getByRole('link', { name: /^flow \d+$/ }).click();
+  await expect(page.locator('.row.active', { hasText: '/fetch?url=' })).toBeVisible();
+  await expect(page.getByTestId('flow-callbacks')).toContainText('Out-of-band callbacks (1)');
+  await expect(page.getByTestId('flow-callbacks')).toContainText('.oast.test');
+  // The twin's flow has none.
+  await page.locator('.row', { hasText: '/fetch-safe' }).first().click();
+  await expect(page.locator('.row.active', { hasText: '/fetch-safe' })).toBeVisible();
+  await expect(page.locator('.msg').nth(1).locator('.code')).toContainText('queued');
+  await expect(page.getByTestId('flow-callbacks')).toHaveCount(0);
+});
+
+test('oast: an Intruder OAST payload set sends a host of its own per request, and each callback names its attack', async () => {
+  await layoutMenu('Reset layout');
+  const nav = page.getByRole('navigation');
+  await nav.getByRole('button', { name: 'Intruder' }).click();
+  const ip = page.getByRole('tabpanel', { name: 'Intruder', exact: true });
+  await ip.getByLabel('Host', { exact: true }).fill('127.0.0.1');
+  await ip.getByLabel('Scheme').selectOption('http'); // (it resets the port, so it comes first)
+  await ip.getByLabel('Port').fill(String(TESTBED_PORT));
+  await ip.getByLabel('Request with positions').fill('GET /fetch?url=§x§ HTTP/1.1\nHost: testbed\n\n');
+  await ip.getByLabel('Payload source 1').selectOption({ label: 'OAST payloads' });
+  await ip.getByLabel('OAST payload count 1').fill('3');
+  await ip.getByLabel('OAST payload form 1').selectOption('http_url');
+  await ip.getByRole('button', { name: 'Preview' }).click();
+  await expect(ip.getByTestId('intruder-plan')).toContainText('3 requests');
+  await ip.getByTestId('intruder-start').click();
+  await expect(ip.getByTestId('intruder-state')).toContainText('completed: 3 of 3');
+  // Every request carried a different host.
+  const payloads = ip.getByTestId('intruder-results').getByRole('option');
+  await expect(payloads).toHaveCount(3);
+  const text = (await payloads.allTextContents()).join('\n');
+  const hosts = new Set(text.match(/http:\/\/[a-z0-9.]+\.oast\.test/g));
+  expect(hosts.size).toBe(3);
+
+  // The callbacks of the three requests are listed with their attack, next to the Repeater's.
+  await nav.getByRole('button', { name: 'Scans' }).click();
+  const sc = page.getByRole('tabpanel', { name: 'Scans', exact: true });
+  await expect(async () => {
+    await sc.getByTestId('oast-panel').getByRole('button', { name: 'Check now' }).click();
+    await expect(oastRows()).toHaveCount(4, { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+  const intruderRows = oastRows().filter({ hasText: 'intruder' });
+  await expect(intruderRows).toHaveCount(3);
+  await expect(intruderRows.first()).toContainText(/flow \d+/);
+});
+
+test('oast: a scan with out-of-band checks finds the blind SSRF, and removing the server ends the session', async () => {
+  await layoutMenu('Reset layout');
+  await page.getByRole('navigation').getByRole('button', { name: 'Scans' }).click();
+  const sc = page.getByRole('tabpanel', { name: 'Scans', exact: true });
+  await sc.getByLabel('URLs to scan').fill(`${TESTBED}/fetch?url=http://example.com/`);
+  await sc.getByText('Checks (all that are not destructive)').click();
+  await sc.getByLabel('active-ssrf-oast', { exact: false }).check();
+  await sc.getByLabel('Out-of-band checks').check();
+  await sc.getByLabel('OAST wait seconds').fill('3');
+  await sc.getByTestId('scans-start').click();
+  const list = sc.getByTestId('scans-list');
+  await expect(list.getByTestId('scan-state').first()).toContainText('Done', { timeout: 30_000 });
+  // (The scan just queued is the selected one, so its findings are shown.)
+  await expect(sc.getByTestId('scans-findings')).toContainText('active-ssrf-oast');
+  // Its callbacks are listed with the scan as the source.
+  await sc.getByTestId('oast-panel').getByRole('button', { name: 'Check now' }).click();
+  await expect(oastRows().filter({ hasText: 'scan' }).first()).toBeVisible();
+
+  // Removing the setting clears the table and closes the session; the checkbox is off.
+  await sc.getByTestId('oast-panel').getByRole('button', { name: 'Remove' }).click();
+  await expect(sc.getByTestId('oast-panel').locator('summary')).toContainText('none set');
+  await expect(sc.getByTestId('oast-callbacks')).toHaveCount(0);
+  await expect(sc.getByLabel('Out-of-band checks')).toBeDisabled();
+  await expect(sc.getByLabel('Out-of-band checks')).not.toBeChecked();
+});
+
+/// Where a real browser for the Spider comes from: BOSUN_BROWSER, else the Chromium Playwright installed (global
+/// setup hands it to the engine; an empty value means there is none, and the test that needs one is skipped).
+const BROWSER = process.env.BOSUN_E2E_BROWSER ?? '';
+
+test('spider: "Use a real browser" crawls pages with the browser the engine found', async () => {
+  test.skip(!BROWSER, 'no browser: set BOSUN_BROWSER or run `npx playwright install chromium`');
+  test.setTimeout(90_000);
+  await page.getByRole('navigation').getByRole('button', { name: 'Spider' }).click();
+  const sp = page.getByRole('tabpanel', { name: 'Spider', exact: true });
+  await sp.getByLabel('Start URL').fill(`${TARGET}/spider`);
+  await sp.getByLabel('Use a real browser').check();
+  // The spider's own options give way to the browser's.
+  await expect(sp.getByLabel('Respect robots.txt')).toHaveCount(0);
+  await expect(sp.getByLabel('Submit POST forms')).toHaveCount(0);
+  await expect(sp.getByLabel('Load GET forms')).toBeVisible();
+  pageErrors.length = 0;
+  await sp.getByTestId('spider-start').click();
+  await expect(sp.getByTestId('spider-state')).toContainText('Done:', { timeout: 60_000 });
+  const rows = sp.getByTestId('spider-pages');
+  await expect(rows).toContainText(`${TARGET}/spider/a`);
+  await expect(rows).toContainText('Spider A');
+  expect(pageErrors).toEqual([]);
+  // The pages are in the history as the crawler's.
+  const hist = await page.evaluate(async () => (await fetch('/api/v1/flows?limit=200', { credentials: 'same-origin' })).text());
+  expect(hist).toContain('crawler');
+  await sp.getByLabel('Use a real browser').uncheck();
+});
+
+test('spider: with no browser on the machine the real-browser crawl says so', async ({ browser }) => {
+  // A second engine, started without a browser (BOSUN_BROWSER names nothing, and an explicit setting is the only
+  // place tried), so the answer does not depend on what is installed here.
+  const bare = await startEngine({
+    proxyPort: BARE_PROXY_PORT,
+    uiPort: BARE_UI_PORT,
+    logName: 'bosun-server-bare.log',
+    env: { BOSUN_BROWSER: '/nonexistent/bosun-e2e-no-browser' },
+  });
+  const ctx = await browser.newContext();
+  try {
+    const p = await ctx.newPage();
+    await p.goto(`http://127.0.0.1:${BARE_UI_PORT}/#setup=${bare.setupCode}`);
+    await p.getByLabel('Username').fill(USER);
+    await p.getByLabel('Password', { exact: true }).fill(PASSWORD);
+    await p.getByLabel('Confirm password').fill(PASSWORD);
+    await p.getByRole('button', { name: 'Create admin' }).click();
+    await expect(p.getByText(`${USER} (admin)`)).toBeVisible();
+    await p.getByRole('navigation').getByRole('button', { name: 'Spider' }).click();
+    const sp = p.getByRole('tabpanel', { name: 'Spider', exact: true });
+    await sp.getByLabel('Start URL').fill(`${TARGET}/spider`);
+    await sp.getByLabel('Use a real browser').check();
+    await sp.getByTestId('spider-start').click();
+    await expect(sp.getByRole('alert')).toContainText('no Chromium-based browser found');
+    await expect(sp.getByTestId('spider-state')).toHaveCount(0);
+    // The plain spider is not affected: the same engine still crawls without the browser.
+    await sp.getByLabel('Use a real browser').uncheck();
+    await expect(sp.getByLabel('Respect robots.txt')).toBeVisible();
+  } finally {
+    await ctx.close();
+    await bare.stop();
+  }
 });

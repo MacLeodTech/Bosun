@@ -849,6 +849,13 @@ impl Client {
             .await
     }
 
+    /// Start a browser crawl (Deckhand). `body` is the `BrowserCrawlStartBody` of the API: `start` URLs and
+    /// optionally depth, page limit, concurrency and `submit_get_forms`.
+    pub async fn crawl_browser_start(&self, body: &serde_json::Value) -> Result<serde_json::Value> {
+        self.json(self.req(Method::POST, "/crawl/browser").json(body))
+            .await
+    }
+
     /// The crawls of this run of the server, newest first.
     pub async fn crawl_list(&self) -> Result<serde_json::Value> {
         self.json(self.req(Method::GET, "/crawl/crawls")).await
@@ -921,6 +928,43 @@ impl Client {
     /// Drop the loaded feed and go back to the built-in advisories.
     pub async fn advisories_reset(&self) -> Result<()> {
         self.unit(self.req(Method::DELETE, "/advisories/feed")).await
+    }
+
+    /// The project's OAST server and session: the setting, whether the session runs, probe and callback counts.
+    pub async fn oast_status(&self) -> Result<serde_json::Value> {
+        self.json(self.req(Method::GET, "/oast")).await
+    }
+
+    /// Set the project's OAST server. `body` is the `OastSettings` of the API: `api_url`, `vault_key` and optionally
+    /// `backend` (`lookout` or `interactsh`), `domain` and `wait_secs`.
+    pub async fn oast_set(&self, body: &serde_json::Value) -> Result<serde_json::Value> {
+        self.json(self.req(Method::PUT, "/oast").json(body)).await
+    }
+
+    /// Remove the project's OAST server and close its session.
+    pub async fn oast_clear(&self) -> Result<serde_json::Value> {
+        self.json(self.req(Method::DELETE, "/oast")).await
+    }
+
+    /// A fresh out-of-band payload with a tag of its own. `body` has optionally `label` and `flow_id`.
+    pub async fn oast_payload(&self, body: &serde_json::Value) -> Result<serde_json::Value> {
+        self.json(self.req(Method::POST, "/oast/payload").json(body))
+            .await
+    }
+
+    /// Ask the OAST server for new callbacks now.
+    pub async fn oast_poll(&self) -> Result<serde_json::Value> {
+        self.json(self.req(Method::POST, "/oast/poll")).await
+    }
+
+    /// Callbacks, newest first. `query` is the raw query string without `?` (`flow_id=3`, `tag=...`, `after=`, `limit=`).
+    pub async fn oast_callbacks(&self, query: &str) -> Result<serde_json::Value> {
+        let path = if query.is_empty() {
+            "/oast/callbacks".to_string()
+        } else {
+            format!("/oast/callbacks?{query}")
+        };
+        self.json(self.req(Method::GET, &path)).await
     }
 
     /// The authorisation matrix: replay recorded flows as each account and as nobody. `body` is the `MatrixBody` of
@@ -1335,6 +1379,12 @@ impl Client {
                 .json(&serde_json::json!({ "tracker": tracker, "redact": redact })),
         )
         .await
+    }
+
+    /// The tracker issues already created for issue `id` by a push.
+    pub async fn issue_links(&self, id: i64) -> Result<Vec<IssueLink>> {
+        self.json(self.req(Method::GET, &format!("/issues/{id}/links")))
+            .await
     }
 
     /// Queue every recorded flow for the scanner again.

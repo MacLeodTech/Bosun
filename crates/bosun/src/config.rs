@@ -37,6 +37,9 @@ pub struct Config {
 pub struct BrowserConfig {
     /// Browser binary for "Open browser". Default: bundled, then a system Chromium/Chrome/Edge/Brave.
     pub path: Option<PathBuf>,
+    /// Start the browser the crawler uses without Chromium's own sandbox. Off by default; for containers where
+    /// the sandbox cannot start (use the seccomp profile in `deploy/seccomp` and a non-root user instead).
+    pub no_sandbox: bool,
 }
 
 impl Config {

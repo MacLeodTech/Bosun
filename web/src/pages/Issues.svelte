@@ -16,6 +16,15 @@
   type List = components['schemas']['IssueList'];
   type Status = components['schemas']['IssueStatus'];
   type Severity = components['schemas']['Severity'];
+  type Link = components['schemas']['IssueLink'];
+  type TrackerConfig = components['schemas']['TrackerConfig'];
+  type Pushed = components['schemas']['PushReply'];
+
+  const TRACKERS: { id: 'github' | 'jira' | 'linear'; label: string }[] = [
+    { id: 'github', label: 'GitHub' },
+    { id: 'jira', label: 'Jira' },
+    { id: 'linear', label: 'Linear' },
+  ];
 
   const STATUSES: { id: Status; label: string }[] = [
     { id: 'new', label: 'New' },
@@ -36,6 +45,9 @@
   let text = $state('');
   let group = $state<'none' | 'rule' | 'host' | 'severity'>('none');
   let selectedId = $state<number | null>(null);
+  let links = $state<Link[]>([]);
+  let setup = $state<TrackerConfig>({});
+  let pushing = $state(false);
 
   const canEdit = $derived(session.can('tester'));
   const shown = $derived(
@@ -59,6 +71,43 @@
     return [...by.entries()].map(([key, items]) => ({ key, items }));
   });
   const selected = $derived(issues.find((i) => i.id === selectedId) ?? null);
+  const configured = $derived(TRACKERS.filter((t) => setup[t.id] != null));
+  const linkOf = (t: string) => links.find((l) => l.tracker === t);
+
+  async function loadLinks(id: number | null) {
+    links = [];
+    if (id == null) return;
+    try {
+      const l = await api.get<Link[]>(`/issues/${id}/links`);
+      if (id === selectedId) links = l;
+    } catch {
+      // The links are a convenience; the issue itself is still shown.
+    }
+  }
+  $effect(() => {
+    loadLinks(selectedId);
+  });
+
+  async function loadSetup() {
+    try {
+      setup = await api.get<TrackerConfig>('/trackers');
+    } catch {
+      setup = {};
+    }
+  }
+
+  /** Creates the issue in the tracker (secrets in its text are redacted). A second push only shows the first link. */
+  async function push(i: Issue, tracker: string, label: string) {
+    pushing = true;
+    try {
+      const r = await api.post<Pushed>(`/issues/${i.id}/push`, { tracker });
+      toasts.push({ text: r.already ? `Already in ${label} as ${r.key}.` : `Created ${r.key} in ${label}.` });
+      await loadLinks(i.id);
+    } catch (e) {
+      toasts.push({ text: `Could not push to ${label}: ${e instanceof Error ? e.message : e}` });
+    }
+    pushing = false;
+  }
 
   async function load() {
     try {
@@ -74,6 +123,7 @@
 
   onMount(() => {
     load();
+    loadSetup();
     // The scanner says when it found something or caught up; look again then (not on every event of a burst).
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = session.on((e) => {
@@ -228,7 +278,22 @@
             <button onclick={() => setStatus(selected, s.id)}>Mark {s.label.toLowerCase()}</button>
           {/each}
         {/if}
+        {#if canEdit}
+          {#each configured as t (t.id)}
+            <button onclick={() => push(selected, t.id, t.label)} disabled={pushing || !!linkOf(t.id)} title="Create this issue in {t.label}; secrets in the text are redacted">
+              {linkOf(t.id) ? `In ${t.label}` : `Push to ${t.label}`}
+            </button>
+          {/each}
+        {/if}
       </div>
+      {#if links.length}
+        <p class="small">
+          Tracked in:
+          {#each links as l (l.tracker)}
+            <a href={l.url} target="_blank" rel="noopener noreferrer">{l.tracker} {l.key}</a>{' '}
+          {/each}
+        </p>
+      {/if}
     </section>
   {/if}
 </div>

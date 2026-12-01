@@ -15,8 +15,10 @@ pub use project::checks::{MAX_CHECKS, StoredCheck};
 pub use project::clientcerts::{ClientCertMeta, ClientCertRow, MAX_CLIENT_CERTS};
 pub use project::intruder::{MAX_ATTACKS, NewAttack, StoredAttack, StoredRow};
 pub use project::issues::{
-    Confidence, Evidence, EvidencePart, Issue, IssueFilter, IssueStatus, MAX_ISSUES, NewIssue, Severity,
+    Confidence, Evidence, EvidencePart, Issue, IssueFilter, IssueLink, IssueStatus, MAX_ISSUES, NewIssue,
+    Severity,
 };
+pub use project::oast::{CallbackFilter, MAX_CALLBACKS, MAX_PROBES, NewCallback, OastCallback, OastProbe};
 pub use project::scanq::{MAX_QUEUED_SCANS, QueuedScan};
 pub use project::vault::{MAX_VAULT_ENTRIES, VaultEntry};
 pub use project::{

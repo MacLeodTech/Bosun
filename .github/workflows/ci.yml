@@ -480,8 +480,8 @@ jobs:
       - *cargo-cache
       - name: Web UI
         run: npm --prefix web ci --no-fund --ignore-scripts && npm --prefix web run build
-      - name: Build bosun (embeds the UI)
-        run: cargo build --locked -p bosun
+      - name: Build bosun (embeds the UI), Lookout and the testbed
+        run: cargo build --locked -p bosun -p bosun-lookout -p bosun-testbed
       - name: Install the tests (lockfile only, no install scripts)
         working-directory: e2e
         run: npm ci --no-fund --ignore-scripts && npm audit --audit-level=high
@@ -626,7 +626,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [http_messages, ws_frames, decode_body, scope_rules, rewrite_rules, import_project, raw_framing, codec, history_query, engage, sequencer, intruder_plan, crawl_html, active_targets, active_bodies, check_language, import_formats, client_cert, advisory_feed, grpc_graphql, components, lookout_dns, lookout_smtp, cdp_messages, tracker_answer]
+        target: [http_messages, ws_frames, decode_body, scope_rules, rewrite_rules, import_project, raw_framing, codec, history_query, engage, sequencer, intruder_plan, crawl_html, active_targets, active_bodies, check_language, import_formats, client_cert, advisory_feed, grpc_graphql, components, lookout_dns, lookout_smtp, cdp_messages, tracker_answer, oast_interactsh]
     env:
       FUZZ_SECONDS: ${{ github.event_name == 'schedule' && 600 || 30 }}
       NIGHTLY: nightly-2026-11-22

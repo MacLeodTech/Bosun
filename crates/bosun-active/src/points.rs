@@ -555,6 +555,14 @@ impl Req {
         r
     }
 
+    /// `:port` as written in the target's authority, or nothing when it had no port.
+    pub fn port_suffix(&self) -> String {
+        match self.authority.rsplit_once(':') {
+            Some((_, p)) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => format!(":{p}"),
+            _ => String::new(),
+        }
+    }
+
     /// The request unchanged, but with `host` as the `Host` header (the connection still goes to the target's own
     /// address) and `extra` headers added right after it.
     pub fn bytes_with(&self, host: Option<&str>, extra: &[(&str, &str)]) -> Vec<u8> {

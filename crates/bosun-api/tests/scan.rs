@@ -117,6 +117,13 @@ async fn a_scan_of_the_testbed_pauses_resumes_finds_issues_and_is_audited() {
         destructive,
         ["active-xss-stored", "active-file-upload", "active-xss-blind"]
     );
+    // The DNS rebinding probe is listed, needs an OAST session and only reads pages, so it is not destructive.
+    assert!(
+        checks
+            .iter()
+            .any(|c| c["id"] == "active-dns-rebinding-oast" && c["destructive"] == false),
+        "{checks:?}"
+    );
 }
 
 #[tokio::test]

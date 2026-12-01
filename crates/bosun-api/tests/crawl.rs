@@ -306,3 +306,74 @@ async fn the_crawl_routes_need_a_session_and_a_role() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn the_browser_crawl_needs_a_role_and_a_browser_and_is_validated() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    let post = |c: &reqwest::Client, csrf: &str, body: Value| {
+        c.post(s.url("/crawl/browser"))
+            .header("x-csrf-token", csrf.to_string())
+            .json(&body)
+            .send()
+    };
+    // Not signed in.
+    assert_eq!(
+        post(&client(), "x", json!({ "start": ["http://127.0.0.1/"] }))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    // A viewer may not start one.
+    let r = c
+        .post(s.url("/users"))
+        .header("x-csrf-token", &csrf)
+        .json(&json!({ "username": "view", "password": "a long enough password", "role": "viewer" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success());
+    let v = client();
+    let me: Value = v
+        .post(s.url("/auth/login"))
+        .json(&json!({ "username": "view", "password": "a long enough password" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let vcsrf = me["csrf"].as_str().unwrap().to_string();
+    assert_eq!(
+        post(&v, &vcsrf, json!({ "start": ["http://127.0.0.1/"] }))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    // Bad options are refused before anything is looked for.
+    for bad in [
+        json!({ "start": [] }),
+        json!({ "start": ["ftp://x/"] }),
+        json!({ "start": ["http://127.0.0.1/"], "max_pages": 5001 }),
+        json!({ "start": ["http://127.0.0.1/"], "concurrency": 9 }),
+    ] {
+        let r = post(&c, &csrf, bad.clone()).await.unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+    // This stack has no browser configured: said plainly, and nothing was started.
+    let r = post(&c, &csrf, json!({ "start": ["http://127.0.0.1/"] }))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::CONFLICT);
+    let list: Value = c
+        .get(s.url("/crawl/crawls"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list["crawls"].as_array().unwrap().len(), 0);
+}

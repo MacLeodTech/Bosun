@@ -25,6 +25,7 @@ bosun-report = { path = "../crates/bosun-report" }
 serde_json = "1"
 bosun-import = { path = "../crates/bosun-import" }
 bosun-lookout = { path = "../crates/bosun-lookout" }
+bosun-oast = { path = "../crates/bosun-oast" }
 
 # Not part of the main workspace: it needs nightly and is built only by `cargo fuzz`.
 [workspace]
@@ -200,6 +201,13 @@ bench = false
 [[bin]]
 name = "tracker_answer"
 path = "fuzz_targets/tracker_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oast_interactsh"
+path = "fuzz_targets/oast_interactsh.rs"
 test = false
 doc = false
 bench = false

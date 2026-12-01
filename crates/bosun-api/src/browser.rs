@@ -20,6 +20,9 @@ pub struct BrowserLauncher {
     /// Where a browser Bosun downloaded itself lives (`<data dir>/browser`).
     pub provisioned_dir: Option<PathBuf>,
     pub profile_dir: PathBuf,
+    /// Start the crawler's browser without its own sandbox (`browser.no_sandbox`): only for containers where the
+    /// sandbox cannot start and the container's seccomp profile and user confine the browser instead.
+    pub no_sandbox: bool,
 }
 
 /// Browsers installed for one user only (no administrator rights needed): Chrome's and Edge's default on Windows
@@ -273,6 +276,7 @@ mod tests {
             bundled_dir: None,
             provisioned_dir: None,
             profile_dir: "/tmp/p".into(),
+            no_sandbox: false,
         };
         let a = b.args("0.0.0.0:8080".parse().unwrap(), "abc=");
         assert!(a.contains(&"--proxy-server=http://127.0.0.1:8080".to_string()));
@@ -294,6 +298,7 @@ mod tests {
             bundled_dir: bundled,
             provisioned_dir: prov,
             profile_dir: "/tmp/p".into(),
+            no_sandbox: false,
         }
     }
 

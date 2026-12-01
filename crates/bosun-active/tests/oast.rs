@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bosun_active::{
-    CMDI_OAST, Control, OastOptions, Options, SQLI_OAST, SSRF_OAST, Strength, Target, XSS_BLIND, XXE_OAST,
-    scan,
+    CMDI_OAST, Control, DNS_REBINDING_OAST, JWT_JKU_OAST, OastOptions, Options, SQLI_OAST, SSRF_OAST,
+    Strength, Target, XSS_BLIND, XXE_OAST, scan,
 };
 use bosun_http::Engine;
 use bosun_lookout::config::{ClientCfg, Config};
@@ -107,6 +107,13 @@ async fn run_checks(
         .iter()
         .map(|(p, body)| {
             let mut t = target(format!("{base}{p}"));
+            if p.starts_with("/api/jwt") {
+                // A token the application will read the header of (its signature is not valid for anybody).
+                t.headers.push((
+                    "Authorization".into(),
+                    format!("Bearer {}", bosun_testbed::RS256_TOKEN),
+                ));
+            }
             if let Some((ct, b)) = body {
                 t.method = Some("POST".into());
                 t.content_type = Some(ct.clone());
@@ -307,11 +314,70 @@ async fn blind_xss_saves_data_so_it_is_off_unless_named() {
 
 #[tokio::test]
 async fn every_out_of_band_check_needs_a_session() {
-    for c in [CMDI_OAST, SQLI_OAST, XXE_OAST, XSS_BLIND] {
+    for c in [
+        SSRF_OAST,
+        CMDI_OAST,
+        SQLI_OAST,
+        XXE_OAST,
+        JWT_JKU_OAST,
+        DNS_REBINDING_OAST,
+        XSS_BLIND,
+    ] {
         let opts = Options {
             checks: vec![c.into()],
             ..Options::default()
         };
         assert!(opts.validate().is_err(), "{c}");
     }
+}
+
+#[tokio::test]
+async fn jwt_jku_header_is_fetched_by_the_planted_target_and_not_by_the_twin() {
+    let r = planted(
+        JWT_JKU_OAST,
+        ("/api/jwt-jku".into(), None),
+        ("/api/jwt-jku-safe".into(), None),
+    )
+    .await;
+    assert_eq!(r.findings[0].confidence, bosun_active::Confidence::Certain);
+    assert_eq!(r.findings[0].cwe, vec![918]);
+}
+
+#[tokio::test]
+async fn a_server_that_answers_for_any_host_is_open_to_rebinding_and_the_host_checking_twin_is_quiet() {
+    let r = planted(
+        DNS_REBINDING_OAST,
+        get("/internal/console"),
+        get("/internal/console-safe"),
+    )
+    .await;
+    assert_eq!(r.findings.len(), 1, "{:?}", r.findings);
+    let f = &r.findings[0];
+    // In-band evidence only: the same page under names the server cannot know. Never certain, never high.
+    assert_eq!(f.confidence, bosun_active::Confidence::Firm);
+    assert_eq!(f.severity, bosun_active::Severity::Low);
+    assert_eq!(f.cwe, vec![346]);
+    assert!(f.payload.starts_with("Host: bsn"), "{}", f.payload);
+    // The port of the target stays on the Host, as a rebinding page's would.
+    let port = f.url.rsplit_once(':').unwrap().1.split('/').next().unwrap();
+    assert!(f.payload.ends_with(&format!(":{port}")), "{}", f.payload);
+}
+
+#[tokio::test]
+async fn rebinding_is_not_reported_for_pages_too_short_to_compare_or_missing() {
+    // `/about/team` is shorter than the 64 bytes needed to compare; `/nothing-here` is a 404.
+    let (got, r) = run_checks(
+        &[get("/about/team"), get("/nothing-here")],
+        &[DNS_REBINDING_OAST],
+        Strength::Medium,
+        Duration::from_secs(2),
+    )
+    .await;
+    assert!(got.is_empty(), "{:?}", r.findings);
+}
+
+#[test]
+fn the_rebinding_check_is_an_out_of_band_check_and_not_destructive() {
+    assert!(bosun_active::is_oast_check(DNS_REBINDING_OAST));
+    assert!(!bosun_active::is_destructive(DNS_REBINDING_OAST));
 }

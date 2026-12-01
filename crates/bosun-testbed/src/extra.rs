@@ -441,6 +441,8 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
         ("GET", "/.well-known/jwks.json") => super::jwtkeys::jwks(),
         ("GET", "/api/jwt-rs") => super::jwtkeys::rs(rq, true),
         ("GET", "/api/jwt-rs-safe") => super::jwtkeys::rs(rq, false),
+        ("GET", "/api/jwt-jku") => super::jwtkeys::jku(rq, true, st.fetch_to),
+        ("GET", "/api/jwt-jku-safe") => super::jwtkeys::jku(rq, false, st.fetch_to),
         ("GET", "/api/jwt-jwk") => super::jwtkeys::jwk(rq, true),
         ("GET", "/api/jwt-jwk-safe") => super::jwtkeys::jwk(rq, false),
         ("GET", "/session/restore") => restore(&super::param(query, "data"), true),
@@ -452,6 +454,17 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
         ("POST", "/graphql-safe") => graphql(rq, true),
         ("GET", "/graphql") => json_reply(200, &gql_one(&super::param(query, "query"), false)),
         ("GET", "/graphql-safe") => json_reply(405, &json!({"errors": [{"message": "POST only"}]})),
+        ("GET", "/internal/console") => html("internal console: users, keys, logs and the job queue"),
+        ("GET", "/internal/console-safe") => {
+            // Answers only to its own names (the Host check a rebinding target lacks).
+            let host = rq.header("host");
+            let name = host.rsplit_once(':').map_or(host, |(h, _)| h);
+            if matches!(name, "127.0.0.1" | "localhost" | "[::1]") {
+                html("internal console: users, keys, logs and the job queue")
+            } else {
+                Reply::new(421, "text/plain", "misdirected request: unknown host")
+            }
+        }
         ("GET", "/session/start") => session(rq, st, false),
         ("GET", "/session/start-safe") => session(rq, st, true),
         _ => return None,

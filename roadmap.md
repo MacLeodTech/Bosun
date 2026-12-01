@@ -240,14 +240,14 @@ valid in the "Depends on" column.
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
 | [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
-| [~] | WP-53 | Browser crawler and the `BrowserEngine` trait (rest: starting the browser from WP-21's download with WP-01's clean environment, the seccomp profile, API/CLI/UI, a real-browser test on the testbed) | 6 | L | WP-01, WP-21, WP-24 |
+| [~] | WP-53 | Browser crawler and the `BrowserEngine` trait (rest: starting the browser from WP-21's download, blocked on the `zip` dependency and a hash source; a Podman run of the seccomp profile; a real-browser run on the testbed once it has script-built pages) | 6 | L | WP-01, WP-21, WP-24 |
 | [~] | WP-54 | Active scan engine and the testbed (rest: checks written in WP-50's language) | 6 | L | WP-40, WP-49, WP-50 |
-| [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59 including JWT `jku`; wider XXE coverage. Done: JWT key confusion and `jwk` injection, GraphQL depth and cost limits) | 6 | S | WP-54 |
+| [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59 including wider XXE coverage. Done: JWT key confusion and `jwk` injection, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP (rest: run it and publish the numbers; ground truth for four of the five targets; DVWA and WebGoat logins; crAPI; the harness is untested against live containers) | 6 | M | WP-55 |
 | [~] | WP-58 | Lookout, the OAST server (rest: ACME, release publishing of the image, a real-VM run; see the details) | 7 | L | WP-23, WP-24 |
-| [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; rest: Repeater/Intruder payloads, interactsh; JWT `jku`) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
-| [~] | WP-85 | Issue tracker export (rest: a UI button and settings form, a `bosun` CLI command, remembering the created link on the issue so a second push is not a duplicate; tracker auth other than a token or basic credentials) | 7 | S | WP-49, WP-51 |
+| [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; done also: JWT `jku`/`x5u`; done also: Repeater/Intruder payloads on one shared project session, interactsh client behind a trait; interactsh crypto done (`rsa`, `aes`, `rand_core` approved); done also: `bosun oast` CLI group and the DNS rebinding probe; interactsh run against a real server done (v1.4.1); rest: running it in CI) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
+| [x] | WP-85 | Issue tracker export (settings form, push button, `bosun issue push`, kept links, bearer and OAuth-refresh authentication, atomic push) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
 | [ ] | WP-63 | Advanced checks | 8 | L | WP-40, WP-53, WP-54 |
@@ -441,9 +441,17 @@ Open packages only; finished ones are in `docs/releases.md`.
   `Transport` (loopback-only WebSocket included), a pool that starts the browser on demand and stops it when idle,
   and the crawler (DOM links and forms, scope, state and URL dedupe, depth/page/concurrency limits, `GET` form
   submission), all tested against a mock engine and a scripted CDP transport; fuzz target `cdp_messages`. Every
-  request the browser makes is paused (`Fetch`) and put to the gate. Not done: launching the browser process (needs
-  WP-21), the seccomp profile, API/CLI/UI, and a test against a real browser, so "finds script-generated links on
-  the testbed" is not shown yet (the testbed has no script-built pages either).
+  request the browser makes is paused (`Fetch`) and put to the gate.
+  - Done (2026-12-01): `ProcessEngine` starts any Chromium-family binary from a clean environment with its own profile
+    directory and the sandbox on (`browser.no_sandbox` opts out), and `Pins` closes the DNS-rebinding gap: the gate's
+    approved addresses become `--host-resolver-rules` (approved names mapped, everything else not found).
+    `deploy/seccomp/bosun-browser.json` (checked by a test; run under rootful Docker with Chromium's sandbox as a
+    non-root user). `POST /crawl/browser` (tester, audited, shares the spider's job list; `engine` field), `bosun crawl
+    browser`, and a "Use a real browser" option in the Spider panel. A real-browser test finds a script-built link and
+    skips when no browser is available (`BOSUN_BROWSER`, `PATH`, or a Playwright download).
+  - Not done: starting the browser from WP-21's download (blocked: needs the `zip` dependency and a hash source, see
+    WP-21); the seccomp profile under Podman and rootless Docker; the run against the testbed (it has no script-built
+    pages yet); the browser's own requests are not recorded as flows.
 - **Done when:** the crawler finds script-generated links on the testbed; idle browsers are stopped.
 
 #### WP-54 Active scan engine and the testbed · Phase 6 · L
@@ -545,8 +553,32 @@ Open packages only; finished ones are in `docs/releases.md`.
   - **Done (checks):** `active-cmdi-oast`, `active-sqli-oast`, `active-xxe-oast` (HTTP callback is `certain`) and
     `active-xss-blind` (destructive, so only when named; `firm`), each with a planted testbed target and a `-safe`
     twin (`/blind-cmd`, `/blind-sql`, `/blind-xml`, `/blind-note`); tests in `crates/bosun-active/tests/oast.rs`.
-  - **Left:** JWT `jku`/`x5u` and DNS rebinding probes; payload generator in Repeater and Intruder; an interactsh-compatible client; a fuzz target is not needed (the
-    only parser is serde on a typed struct, with caps).
+  - **Done (JWT):** `active-jwt-jku-oast` (each token resent with `jku` and `x5u` pointing at the OAST host, original signature kept; HTTP callback is `certain`), testbed `/api/jwt-jku` and `-safe`.
+  - **Done (shared session, Repeater and Intruder; branch `wp-59-oast-payloads`):** one OAST session per project
+    (`PUT/GET/DELETE /oast`, started on first use, shared by Repeater, Intruder and scans through a `Hub` that polls
+    once and gives each user its own cursor). Repeater: `{{oast}}`, `{{oast:http}}`, `{{oast:https}}`,
+    `{{oast:email}}` in a request are each replaced at send time by a host with a tag of its own
+    (`SendResult.oast_tags`). Intruder: an `oast` payload source (`count`, `form`), resolved before the attack starts, so
+    each request has a fresh tag; a preview does not start the session. `POST /oast/payload` gives one by hand. A
+    callback is matched to its flow by tag (tables `oast_probes`, `oast_callbacks`, migration 15), the flow gets the
+    tag `oast-callback`, the callback is listed (`GET /oast/callbacks`, `POST /oast/poll`, event `oast_callback`) in
+    the Scans panel and on the flow, and one issue per callback is raised (`oast-callback`, `certain` for HTTP).
+    Scans use the same session (`oast` in `POST /scan/scans` now only sets or adopts it). Client methods, audit
+    entries `oast.set`, `oast.clear`, `oast.payload`. Tests: `crates/bosun-api/tests/oast_shared.rs` (testbed `/fetch`
+    and `/fetch-safe` through Repeater and Intruder, shared zone, no server set is a 400), plus unit tests in
+    `bosun-oast`, `bosun-store`, `bosun-intruder`. Threat model updated.
+  - **Done (interactsh):** `bosun_oast::interactsh` speaks the protocol (register, poll, deregister, through the gate,
+    host layout, lenient parsing with caps) behind a `Crypto` trait, with a built-in RSA-OAEP-SHA256 and AES-256-CFB
+    implementation (`rsa` 0.9, `aes` 0.8, `rand_core` 0.6; owner approved; CTR as current servers send it, CFB as a
+    fallback). Run against a real interactsh server v1.4.1 (`tests/interactsh_live.rs`, enabled by
+    `BOSUN_INTERACTSH_URL`), which found three bugs the stand-in hid: `"data": null` answers, the tag alphabet it
+    recognises, and CTR instead of CFB. Fuzz target `oast_interactsh`.
+  - **Done (leftovers):** `bosun oast status|set|clear|payload|poll|callbacks` (`--json`; through `bosun-client`);
+    `active-dns-rebinding-oast` (the page fetched under its own `Host` and under two fresh OAST names, same address;
+    reported `low`/`firm` only when all three are the same 2xx page of at least 64 bytes; the first name is also a
+    probe, so a server that connects to its Host header is reported `certain`), testbed `/internal/console` and
+    `-safe` (421 for an unknown Host). Design and limits in `docs/threat-model.md`.
+  - **Left:** a real interactsh server in CI (the live test needs `BOSUN_INTERACTSH_URL`; plain `cargo test` skips it).
 
 #### WP-60 Imports: what is left
 
@@ -713,9 +745,15 @@ fuzz target; ones that send traffic go through the gate.
   per tracker, the destination and the vault entry holding the credential (WP-68); `POST /issues/{id}/push` (tester,
   audited, secrets redacted by default) creates the issue through the raw engine with a gate restricted to the
   allowed hosts (`Gate::restricted_to`), so the kill switch, rate limit and private-address refusal still apply.
-  Only a key and a link are read from the tracker's answer (fuzz target `tracker_answer`). Left: a UI button and
-  settings form, a CLI command, storing the created link on the issue (a second push makes a second issue),
-  other authentication (OAuth, Jira Server personal tokens as bearer).
+  Only a key and a link are read from the tracker's answer (fuzz target `tracker_answer`). The created link is kept
+  per issue and tracker (table `issue_links`, project schema 14): a second push sends nothing and returns it
+  (`already: true`); `GET /issues/{id}/links` (viewer) lists them. The Settings page has the tracker form
+  (admin; the credential is picked from the vault) and an issue has a push button per configured tracker;
+  `bosun issue push ID --tracker T` does the same from the CLI. A tracker's `auth` is `token` (its own scheme) or
+  `bearer` (Jira Server/Data Center personal access tokens, OAuth access tokens); an optional `oauth` block (token
+  endpoint on the allowed list, client id, vault entries for the refresh token and client secret) refreshes the
+  access token once on a 401, writes the new secrets back to the vault and audits `trackers.oauth_refresh`. The
+  link check, send and stored link run under one lock, so two simultaneous pushes reach the tracker once.
 - **Done when:** tests against a mock tracker; a host off the allow list is refused. Both are covered
   (`crates/bosun-api/tests/trackers.rs`).
 

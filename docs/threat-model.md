@@ -236,7 +236,14 @@ This document says what is protected, from whom, and how. Code comments refer ba
   as text, never as a script URL). Nothing is fetched: there is no automatic update and no lookup to a third party. A
   feed signer is trusted to publish honest advisories; a bad one could hide a vulnerability, which is why the keys are
   an explicit, audited choice. Versions come from banners, which the target controls: a target can claim any version, so
-  the findings are Tentative.
+  the findings are Tentative. A banner can also name a distribution (`(Ubuntu)`, `4ubuntu2.19`): a feed's optional
+  `backports` entries (known distribution, plain package version, checked like the rest of the feed) let a package at or
+  past the distribution's fix be skipped, so a target that claims a patched revision is believed only for that
+  finding; without a fix to compare, the finding is lowered one severity and says to check the distribution's tracker.
+  The fingerprint code reads untrusted response headers and bodies with bounded patterns and has a fuzz target
+  (`components`). The Technology panel only shows the scanner's wording and the target's text as text; loading a feed
+  or a trusted key from it uses the same admin-only, audited endpoints. The release feed is signed with the project's
+  Ed25519 key (a repository secret, never in the image) and also cosign-signed keyless like every release file.
 - *Content and parameter discovery (WP-81).* Wordlist runs can send thousands of requests, so every one goes through
   `Gate::check` (scope, kill switch, per-host rate limit), the run is capped (`max_requests`, 200000 at most; words
   at most 100000; two runs at once), and a refused request ends the run instead of being asked again for every word.

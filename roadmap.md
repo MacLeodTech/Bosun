@@ -205,7 +205,6 @@ valid in the "Depends on" column.
 | [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, JWT key confusion and `jwk`/`jku` headers, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP | 6 | M | WP-55 |
-| [ ] | WP-82 | Technology fingerprint and known-vulnerable components (rest: a published, regularly updated feed and its signing key in the release workflow (WP-69), a UI panel, back-port awareness for distro versions) | 6 | M | WP-49, WP-69 |
 | [ ] | WP-58 | Lookout, the OAST server | 7 | L | WP-23, WP-24 |
 | [ ] | WP-59 | OAST client, payloads and checks | 7 | M | WP-58, WP-41, WP-47, WP-54 |
 | [ ] | WP-85 | Issue tracker export | 7 | S | WP-49, WP-51 |
@@ -594,14 +593,6 @@ fuzz target; ones that send traffic go through the gate.
   tabs that can be reordered, grouped and moved by drag and drop, and the shared viewer are built, with Playwright
   tests. Still open: Repeater, Intruder results and Findings using the shared viewer when those panels land.
 
-#### WP-82 Technology fingerprint and known-vulnerable components · Phase 6 · M
-
-- **Do:**
-  - Passive fingerprinting of servers, frameworks and libraries from headers, cookies and script URLs (a finding
-    type under WP-49).
-  - Match detected versions to an offline advisory feed (OSV or similar), signed and updated like the check feeds
-    (WP-69), with no lookups to third parties by default.
-- **Done when:** fixtures with known versions produce the expected findings; the feed update verifies its signature.
 
 #### WP-83 SQL injection exploitation helper (opt-in) · Phase 8 · L
 
@@ -696,7 +687,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [ ] `bosun-report`: HTML (self-contained, no script), JSON, SARIF, JUnit and Markdown; secrets redacted by default
   → **WP-51**
 - [ ] An issues view in the UI with filters and grouping, and links back to the evidence → **WP-49**
-- [ ] Technology fingerprints and known-vulnerable component findings from an offline advisory feed → **WP-82**
+- [x] Technology fingerprints and known-vulnerable component findings from an offline advisory feed → **WP-82**
 
 ### M5 Active scanning
 

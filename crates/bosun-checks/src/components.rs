@@ -16,7 +16,7 @@ use bosun_model::FlowDetail;
 use bosun_store::{Confidence, Evidence, EvidencePart, NewIssue, Severity};
 use regex::bytes::Regex;
 
-use crate::advisory::{AdvisoryDb, Version};
+use crate::advisory::{AdvisoryDb, Version, package_cmp};
 use crate::head::Head;
 use crate::issue::{Spec, make};
 
@@ -29,6 +29,11 @@ pub struct Component {
     pub source: &'static str,
     /// Offsets in the response of the text it came from.
     pub span: Option<(usize, usize)>,
+    /// The distribution that packaged it, when the banner says so (`Apache/2.4.41 (Ubuntu)`, `PHP/7.4.3-4ubuntu2.19`).
+    /// Such a package usually has security fixes back-ported without the upstream version changing.
+    pub distro: Option<&'static str>,
+    /// The package version when the banner gives it (`7.4.3-4ubuntu2.19`): the version and the revision.
+    pub package: Option<String>,
 }
 
 /// Cookie names that give a framework away (the name is compared in lowercase).
@@ -46,8 +51,17 @@ const COOKIES: &[(&str, &str)] = &[
     ("_rails_session", "rails"),
 ];
 
-static TOKEN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)([a-z][a-z0-9._+-]*)/(\d+(?:\.\d+){0,4})").expect("a fixed pattern"));
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)([a-z][a-z0-9._+-]*)/(\d+(?:\.\d+){0,4})(?:[-~]([0-9][a-z0-9.+~_]{0,40}))?")
+        .expect("a fixed pattern")
+});
+/// A distribution named in parentheses in a banner: `Apache/2.4.41 (Ubuntu)`, `(Red Hat Enterprise Linux)`.
+static DISTRO_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\((ubuntu|debian|centos|rocky|alma ?linux|fedora|red ?hat|rhel|amazon|suse|opensuse)[^)]{0,40}\)",
+    )
+    .expect("a fixed pattern")
+});
 static META_GENERATOR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)<meta\s+name\s*=\s*["']generator["']\s+content\s*=\s*["']([^"']{1,100})["']"#)
         .expect("a fixed pattern")
@@ -75,6 +89,37 @@ fn canonical(name: &str) -> String {
         "openresty" => "openresty".into(),
         "wordpress" => "wordpress".into(),
         _ => n,
+    }
+}
+
+/// The distribution a banner points to: a name in parentheses, or the mark a distribution leaves in the package
+/// revision (`4ubuntu2.19`, `1~deb11u2`, `8.el9`, `1.amzn2`).
+fn distro_of(value: &[u8], revision: Option<&str>) -> Option<&'static str> {
+    if let Some(m) = DISTRO_NAME.captures(value).and_then(|c| c.get(1)) {
+        let n = lower(m.as_bytes());
+        return Some(match n.as_str() {
+            "ubuntu" => "ubuntu",
+            "debian" => "debian",
+            "centos" => "centos",
+            "rocky" => "rocky",
+            "fedora" => "fedora",
+            "amazon" => "amazon",
+            "suse" | "opensuse" => "suse",
+            s if s.starts_with("alma") => "almalinux",
+            _ => "rhel",
+        });
+    }
+    let r = revision?.to_ascii_lowercase();
+    if r.contains("ubuntu") {
+        Some("ubuntu")
+    } else if r.contains("deb") {
+        Some("debian")
+    } else if r.contains(".amzn") {
+        Some("amazon")
+    } else if r.contains(".el") {
+        Some("rhel")
+    } else {
+        None
     }
 }
 
@@ -108,11 +153,18 @@ pub fn fingerprint(flow: &FlowDetail) -> Vec<Component> {
                         continue;
                     };
                     any = true;
+                    let version = lower(v.as_bytes());
+                    let revision = cap.get(3).map(|r| lower(r.as_bytes()));
+                    let distro = distro_of(h.value.as_bytes(), revision.as_deref());
+                    // Only a package that shows its revision has a package version to compare.
+                    let package = revision.as_ref().map(|r| format!("{version}-{r}"));
                     add(Component {
                         product: canonical(&lower(n.as_bytes())),
-                        version: Some(lower(v.as_bytes())),
+                        version: Some(version),
                         source,
                         span: Some((h.start, h.end)),
+                        distro,
+                        package,
                     });
                 }
                 // A product without a version: `Server: nginx`, `X-Powered-By: Express`.
@@ -135,6 +187,8 @@ pub fn fingerprint(flow: &FlowDetail) -> Vec<Component> {
                             version: None,
                             source,
                             span: Some((h.start, h.end)),
+                            distro: distro_of(h.value.as_bytes(), None),
+                            package: None,
                         });
                     }
                 }
@@ -152,6 +206,8 @@ pub fn fingerprint(flow: &FlowDetail) -> Vec<Component> {
                         version: Some(v),
                         source: "response header",
                         span: Some((h.start, h.end)),
+                        distro: None,
+                        package: None,
                     });
                 }
             }
@@ -169,6 +225,8 @@ pub fn fingerprint(flow: &FlowDetail) -> Vec<Component> {
                         version: None,
                         source: "cookie",
                         span: Some((h.start, h.end)),
+                        distro: None,
+                        package: None,
                     });
                 }
             }
@@ -197,6 +255,8 @@ pub fn fingerprint(flow: &FlowDetail) -> Vec<Component> {
                         version: Some(lower(v.as_bytes())),
                         source: "generator tag",
                         span,
+                        distro: None,
+                        package: None,
                     });
                 }
             } else {
@@ -205,6 +265,8 @@ pub fn fingerprint(flow: &FlowDetail) -> Vec<Component> {
                     version: None,
                     source: "generator tag",
                     span,
+                    distro: None,
+                    package: None,
                 });
             }
         }
@@ -220,11 +282,21 @@ pub fn fingerprint(flow: &FlowDetail) -> Vec<Component> {
                     version: Some(lower(v.as_bytes())),
                     source: "script URL",
                     span: Some((head.body + src.start(), head.body + src.end())),
+                    distro: None,
+                    package: None,
                 });
             }
         }
     }
     out
+}
+
+fn lower_one_step(s: Severity) -> Severity {
+    match s {
+        Severity::High => Severity::Medium,
+        Severity::Medium => Severity::Low,
+        Severity::Low | Severity::Info => Severity::Info,
+    }
 }
 
 const TECH: &str = "technology-fingerprint";
@@ -269,7 +341,10 @@ pub fn scan_flow(flow: &FlowDetail, now_ms: i64, db: &AdvisoryDb) -> Vec<NewIssu
                 owasp: &["A05:2021 Security Misconfiguration".to_string()],
             },
             &key,
-            format!("Read from the {}: {shown}.", c.source),
+            match c.distro {
+                Some(d) => format!("Read from the {}: {shown} (a {d} package).", c.source),
+                None => format!("Read from the {}: {shown}.", c.source),
+            },
             evidence.clone(),
             now_ms,
         ));
@@ -277,8 +352,33 @@ pub fn scan_flow(flow: &FlowDetail, now_ms: i64, db: &AdvisoryDb) -> Vec<NewIssu
             continue;
         };
         for a in db.matching(&c.product, &version) {
+            let mut severity = a.severity();
+            let mut note = "A version in a banner is what the server says, not a test: a package may have back-ported the fix.".to_string();
+            if let Some(distro) = c.distro {
+                match (a.backport(distro), c.package.as_deref()) {
+                    // The package is at or past the distribution's fix: not affected, whatever upstream says.
+                    (Some(b), Some(pkg)) if package_cmp(pkg, &b.fixed) != std::cmp::Ordering::Less => {
+                        continue;
+                    }
+                    (Some(b), Some(pkg)) => {
+                        note = format!(
+                            "This is a {distro} package ({pkg}), and {distro}'s fix is in {}, so this one is older than the fix.",
+                            b.fixed
+                        );
+                    }
+                    // A distribution package whose revision is unknown: its fix may be back-ported without the
+                    // upstream version changing, so the finding is a lead to check, not a conclusion.
+                    _ => {
+                        severity = lower_one_step(severity);
+                        note = format!(
+                            "The banner shows a {distro} package. {distro} usually back-ports security fixes without changing the upstream version, so this may already be fixed: check {distro}'s security tracker for {}, or the package version (for example `dpkg -l` or `rpm -q`).",
+                            a.id
+                        );
+                    }
+                }
+            }
             let mut detail = format!(
-                "[{}] {} ({}). Detected as {shown} from the {}. {}",
+                "[{}] {} ({}). Detected as {shown} from the {}. {note}",
                 a.severity,
                 a.summary,
                 std::iter::once(a.id.as_str())
@@ -286,7 +386,6 @@ pub fn scan_flow(flow: &FlowDetail, now_ms: i64, db: &AdvisoryDb) -> Vec<NewIssu
                     .collect::<Vec<_>>()
                     .join(", "),
                 c.source,
-                "A version in a banner is what the server says, not a test: a package may have back-ported the fix."
             );
             if let Some(r) = a.references.first() {
                 detail.push_str(&format!(" See {r}."));
@@ -300,7 +399,7 @@ pub fn scan_flow(flow: &FlowDetail, now_ms: i64, db: &AdvisoryDb) -> Vec<NewIssu
                 &Spec {
                     rule: VULN,
                     title: &format!("Known vulnerable component: {shown} ({})", a.id),
-                    severity: a.severity(),
+                    severity,
                     confidence: Confidence::Tentative,
                     remediation: "Update the component to a release that is not affected (or confirm that the distribution has back-ported the fix).",
                     cwe: &cwe,
@@ -469,6 +568,7 @@ mod tests {
                 }],
                 cwe: vec![79],
                 references: vec!["https://example.test/a".into()],
+                backports: vec![],
             }],
             source: "feed",
         };
@@ -480,5 +580,90 @@ mod tests {
         let v = issues.iter().find(|i| i.rule == "vulnerable-component").unwrap();
         assert_eq!(v.severity, Severity::Medium);
         assert!(v.detail.contains("TEST-1, GHSA-x") && v.detail.contains("https://example.test/a"));
+    }
+
+    fn php_db() -> AdvisoryDb {
+        AdvisoryDb {
+            sequence: 1,
+            generated: "2026-11-28".into(),
+            advisories: vec![crate::advisory::Advisory {
+                id: "TEST-PHP".into(),
+                aliases: vec![],
+                product: "php".into(),
+                summary: "A test advisory.".into(),
+                severity: "high".into(),
+                ranges: vec![crate::advisory::Range {
+                    introduced: None,
+                    fixed: Some("7.4.4".into()),
+                    last_affected: None,
+                }],
+                cwe: vec![],
+                references: vec![],
+                backports: vec![crate::advisory::Backport {
+                    distro: "ubuntu".into(),
+                    fixed: "7.4.3-4ubuntu2.20".into(),
+                }],
+            }],
+            source: "feed",
+        }
+    }
+
+    #[test]
+    fn distribution_banners_are_recognised() {
+        let f = flow(
+            "Server: Apache/2.4.41 (Ubuntu)\r\nX-Powered-By: PHP/7.4.3-4ubuntu2.19\r\n",
+            "",
+        );
+        let c = fingerprint(&f);
+        let apache = c.iter().find(|c| c.product == "apache").unwrap();
+        assert_eq!((apache.distro, apache.package.as_deref()), (Some("ubuntu"), None));
+        let php = c.iter().find(|c| c.product == "php").unwrap();
+        assert_eq!(php.version.as_deref(), Some("7.4.3"));
+        assert_eq!(
+            (php.distro, php.package.as_deref()),
+            (Some("ubuntu"), Some("7.4.3-4ubuntu2.19"))
+        );
+        let f = flow(
+            "Server: Apache/2.4.37 (Red Hat Enterprise Linux)\r\nX-Powered-By: PHP/7.2.24-1.el8\r\n",
+            "",
+        );
+        assert!(fingerprint(&f).iter().all(|c| c.distro == Some("rhel")));
+        // No distribution mark: nothing is assumed.
+        let f = flow("Server: nginx/1.18.0\r\nX-Powered-By: PHP/7.4.3-fpm\r\n", "");
+        assert!(
+            fingerprint(&f)
+                .iter()
+                .all(|c| c.distro.is_none() && c.package.is_none())
+        );
+    }
+
+    #[test]
+    fn a_distribution_package_is_checked_against_the_distribution_fix() {
+        let db = php_db();
+        let vulns = |head: &str| -> Vec<NewIssue> {
+            scan_flow(&flow(head, ""), 1, &db)
+                .into_iter()
+                .filter(|i| i.rule == "vulnerable-component")
+                .collect()
+        };
+        // Older than the distribution's fix: still reported, at the advisory's severity, and says so.
+        let old = vulns("X-Powered-By: PHP/7.4.3-4ubuntu2.19\r\n");
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].severity, Severity::High);
+        assert!(old[0].detail.contains("older than the fix"), "{}", old[0].detail);
+        // At or past the fix: the package is patched, so nothing is raised.
+        assert!(vulns("X-Powered-By: PHP/7.4.3-4ubuntu2.20\r\n").is_empty());
+        assert!(vulns("X-Powered-By: PHP/7.4.3-4ubuntu2.100\r\n").is_empty());
+        // A distribution package with no revision shown: a lead to check, one step lower.
+        let unknown = vulns("X-Powered-By: PHP/7.4.3 (Ubuntu)\r\n");
+        assert_eq!(unknown.len(), 1);
+        assert_eq!(unknown[0].severity, Severity::Medium);
+        assert_eq!(unknown[0].confidence, Confidence::Tentative);
+        assert!(unknown[0].detail.contains("back-ports") && unknown[0].detail.contains("TEST-PHP"));
+        // A distribution the advisory has no fix for is treated the same way.
+        let other = vulns("X-Powered-By: PHP/7.4.3-1.el8\r\n");
+        assert_eq!(other[0].severity, Severity::Medium);
+        // Upstream PHP is unaffected by any of this.
+        assert_eq!(vulns("X-Powered-By: PHP/7.4.3\r\n")[0].severity, Severity::High);
     }
 }

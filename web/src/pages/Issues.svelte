@@ -5,20 +5,17 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { fmtTime } from '../lib/bytes';
-  import { b64ToBytes } from '../lib/bytes';
-  import { concat, loadPart, type PartName } from '../lib/flowbody';
   import { historyView } from '../lib/historyView.svelte';
   import { session } from '../lib/session.svelte';
   import { toasts } from '../lib/toasts.svelte';
   import { workspace } from '../lib/workspace.svelte';
-  import type { FlowMeta } from '../lib/types';
+  import IssueEvidence from '../components/IssueEvidence.svelte';
   import type { components } from '../lib/api-types';
 
   type Issue = components['schemas']['Issue'];
   type List = components['schemas']['IssueList'];
   type Status = components['schemas']['IssueStatus'];
   type Severity = components['schemas']['Severity'];
-  type Evidence = components['schemas']['Evidence'];
 
   const STATUSES: { id: Status; label: string }[] = [
     { id: 'new', label: 'New' },
@@ -142,74 +139,6 @@
     historyView.openId = i.flow_id;
     workspace.reveal('flow', 'issues');
   }
-
-  // The evidence: the text around each highlighted range, from the stored message.
-  interface Excerpt {
-    part: string;
-    before: string;
-    hit: string;
-    after: string;
-    note: string;
-  }
-  let excerpts = $state<Excerpt[]>([]);
-  let excerptNote = $state('');
-  const CONTEXT = 160;
-  const dec = new TextDecoder('utf-8', { fatal: false });
-
-  function cut(bytes: Uint8Array, ev: Evidence, part: string): Excerpt {
-    const s = Math.min(ev.start, bytes.length);
-    const e = Math.min(Math.max(ev.end, s), bytes.length);
-    if (e <= s) return { part, before: '', hit: '', after: '', note: 'This part of the message is not loaded here; open the request.' };
-    const a = Math.max(0, s - CONTEXT);
-    const b = Math.min(bytes.length, e + CONTEXT);
-    return {
-      part,
-      before: (a > 0 ? '… ' : '') + dec.decode(bytes.subarray(a, s)),
-      hit: dec.decode(bytes.subarray(s, Math.min(e, s + 2000))),
-      after: dec.decode(bytes.subarray(e, b)) + (b < bytes.length ? ' …' : ''),
-      note: '',
-    };
-  }
-
-  $effect(() => {
-    const i = selected;
-    excerpts = [];
-    excerptNote = '';
-    if (!i) return;
-    if (i.flow_id == null) {
-      excerptNote = 'The request this was found in has been deleted.';
-      return;
-    }
-    if (!i.evidence.length) {
-      excerptNote = 'Nothing to highlight: the problem is something the response lacks.';
-      return;
-    }
-    let live = true;
-    const id = i.flow_id;
-    (async () => {
-      try {
-        const meta = await api.get<FlowMeta>(`/flows/${id}`);
-        const loaded = new Map<string, Uint8Array>();
-        const out: Excerpt[] = [];
-        for (const ev of i.evidence) {
-          const part: PartName = ev.part === 'request' ? 'request' : 'response';
-          const info = meta[part];
-          if (!info) continue;
-          if (!loaded.has(part)) {
-            const l = await loadPart(meta, part, info);
-            loaded.set(part, concat(b64ToBytes(info.head), l.body));
-          }
-          out.push(cut(loaded.get(part)!, ev, part));
-        }
-        if (live) excerpts = out;
-      } catch (e) {
-        if (live) excerptNote = `Could not load the evidence: ${e instanceof Error ? e.message : e}`;
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  });
 </script>
 
 <div class="toolbar">
@@ -291,10 +220,7 @@
         {#each selected.owasp as o (o)}<span class="badge">{o}</span>{' '}{/each}
       </p>
       <h4>Evidence</h4>
-      {#each excerpts as x, n (n)}
-        <pre class="ev" aria-label="Evidence in the {x.part}">{x.before}<mark>{x.hit}</mark>{x.after}{#if x.note}{x.note}{/if}</pre>
-      {/each}
-      {#if excerptNote}<p class="muted small">{excerptNote}</p>{/if}
+      <IssueEvidence flowId={selected.flow_id} evidence={selected.evidence} />
       <div class="acts">
         <button onclick={() => open(selected)} disabled={selected.flow_id == null}>Open request</button>
         {#if canEdit}
@@ -323,7 +249,5 @@
   tr.sel { background: var(--surface-sel); }
   tr.fp { opacity: .6; }
   .link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; text-align: left; }
-  .ev { font-family: var(--font-mono); font-size: var(--fs-data); white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--border-subtle); padding: .4rem; margin: .3rem 0; }
-  .ev mark { background: var(--warn); color: var(--on-accent); }
   .acts { display: flex; gap: .4rem; flex-wrap: wrap; margin: .5rem 0; }
 </style>

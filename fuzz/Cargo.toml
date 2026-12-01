@@ -165,3 +165,10 @@ path = "fuzz_targets/advisory_feed.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "components"
+path = "fuzz_targets/components.rs"
+test = false
+doc = false
+bench = false

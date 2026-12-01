@@ -1503,7 +1503,7 @@ export interface paths {
         /** @description The scans of this run of the server, newest first, with live progress (units finished of planned, requests, findings). */
         get: operations["scan_list"];
         put?: never;
-        /** @description Start an active scan of the given requests: each query, form or JSON value, cookie and (by strength) the last path segment or a header is probed by the enabled checks (see scan_checks). Every request goes through the scope gate (a target outside the scope is listed in refused, never contacted), is rate limited by the gate and the scan's own delay, and is recorded as a flow with source scanner. Findings become issues. Two scans run at once. Needs the tester role or above; audited. */
+        /** @description Start an active scan of the given requests: each query, form or JSON value, cookie and (by strength) the last path segment or a header is probed by the enabled checks (see scan_checks). Every request goes through the scope gate (a target outside the scope is listed in refused, never contacted), is rate limited by the gate and the scan's own delay, and is recorded as a flow with source scanner. Findings become issues. Two scans run at once; more wait (state `queued`, up to 50 in all) and start oldest first. A waiting scan is kept in the project file with its request sealed with the data key, and starts again after a restart; one that was running when the server stopped is listed as failed. Needs the tester role or above; audited. */
         post: operations["scan_start"];
         delete?: never;
         options?: never;
@@ -3741,7 +3741,7 @@ export interface components {
             verify_tls?: boolean;
         };
         /** @enum {string} */
-        ScanState: "running" | "paused" | "done" | "stopped" | "failed";
+        ScanState: "running" | "queued" | "paused" | "done" | "stopped" | "failed";
         ScanTarget: {
             body?: string | null;
             /**
@@ -10554,7 +10554,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The scan, running */
+            /** @description The scan, queued or running */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10590,7 +10590,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Too many scans running */
+            /** @description Too many scans waiting or running */
             429: {
                 headers: {
                     [name: string]: unknown;

@@ -1,0 +1,199 @@
+<script lang="ts">
+  // Active scans: queue a scan of some requests, watch the queue and the running scans move, pause, resume or stop them.
+  // The server does the work (`/scan/scans`): every request goes through the scope gate and is recorded in the history
+  // (source `scanner`), and each finding becomes an issue. At most two scans run at once; the rest wait here and are
+  // kept in the project file, so they survive a restart. Progress arrives as `scan_*` events on the event stream; a
+  // slow poll stays on in case the stream is down. Everything from the target is shown as text.
+  import { onDestroy, onMount } from 'svelte';
+  import { api } from '../lib/api';
+  import { css } from '../lib/style';
+  import { session } from '../lib/session.svelte';
+  import type { components } from '../lib/api-types';
+
+  type Info = components['schemas']['ScanInfo'];
+  type Detail = components['schemas']['ScanDetail'];
+  type Check = components['schemas']['ScanCheck'];
+
+  const canSend = $derived(session.can('tester'));
+  const LABELS: Record<Info['state'], string> = { queued: 'Waiting', running: 'Running', paused: 'Paused', done: 'Done', stopped: 'Stopped', failed: 'Failed' };
+
+  let urls = $state('http://');
+  let strength = $state<'low' | 'medium' | 'high'>('medium');
+  let maxRequests = $state(5000);
+  let checks = $state<Check[]>([]);
+  let named = $state<string[]>([]);
+  let signIn = $state(false);
+  let loginUrl = $state('http://');
+  let loginBody = $state('user=&pass=');
+  let vault = $state<{ id: number; name: string }[]>([]);
+  let error = $state('');
+  let scans = $state<Info[]>([]);
+  let selected = $state<number | null>(null);
+  let detail = $state<Detail | null>(null);
+  let timer: ReturnType<typeof setInterval> | undefined;
+
+  const fail = (e: unknown) => { error = e instanceof Error ? e.message : String(e); };
+  const live = (s: Info) => s.state === 'queued' || s.state === 'running' || s.state === 'paused';
+  const pct = (s: Info) => (s.units_total > 0 ? Math.min(100, Math.round((s.units_done / s.units_total) * 100)) : s.state === 'done' ? 100 : 0);
+
+  async function refresh() {
+    try {
+      scans = (await api.get<{ scans: Info[] }>('/scan/scans')).scans;
+      if (selected !== null) detail = await api.get<Detail>(`/scan/scans/${selected}`).catch(() => null);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  // Events say "something moved"; one fetch at a time, and an event that arrives meanwhile asks for another.
+  let fetching = false;
+  let again = false;
+  async function refreshSoon() {
+    if (fetching) { again = true; return; }
+    fetching = true;
+    try { await refresh(); } finally {
+      fetching = false;
+      if (again) { again = false; void refreshSoon(); }
+    }
+  }
+
+  const off = session.on((e) => {
+    if (e.type === 'reload' || e.type === 'scan_started' || e.type === 'scan_done') void refreshSoon();
+    else if (e.type === 'scan_progress') {
+      // Move the bar from the event itself; the detail (findings) is fetched at most as fast as events arrive.
+      scans = scans.map((s) => (s.id === e.id ? { ...s, state: s.state === 'queued' ? 'running' : s.state, units_done: e.units_done, units_total: e.units_total, requests: e.requests, findings: e.findings } : s));
+      if (e.id === selected) void refreshSoon();
+      else if (!scans.some((s) => s.id === e.id)) void refreshSoon();
+    }
+  });
+
+  async function start() {
+    error = '';
+    try {
+      const targets = urls.split('\n').map((l) => l.trim()).filter((l) => l.length > 7).map((url) => ({ url }));
+      const i = await api.post<Info>('/scan/scans', {
+        targets,
+        strength,
+        max_requests: maxRequests,
+        checks: named,
+        // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
+        session: signIn ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
+      });
+      selected = i.id;
+      await refresh();
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function control(s: Info, what: 'pause' | 'resume' | 'stop') {
+    try { await api.post(`/scan/scans/${s.id}/${what}`); await refresh(); } catch (e) { fail(e); }
+  }
+
+  async function select(id: number) {
+    selected = id;
+    detail = await api.get<Detail>(`/scan/scans/${id}`).catch(() => null);
+  }
+
+  onMount(async () => {
+    await refresh();
+    timer = setInterval(() => { if (scans.some(live)) void refreshSoon(); }, 5000);
+    try { checks = (await api.get<{ checks: Check[] }>('/scan/checks')).checks; } catch { checks = []; }
+    try { vault = (await api.get<{ entries: { id: number; name: string }[] }>('/vault')).entries; } catch { vault = []; }
+  });
+  onDestroy(() => { clearInterval(timer); off(); });
+</script>
+
+<div class="toolbar">
+  <label class="small">Strength
+    <select aria-label="Strength" bind:value={strength}>
+      <option value="low">low</option><option value="medium">medium</option><option value="high">high</option>
+    </select>
+  </label>
+  <label class="small">Requests <input class="num" type="number" min="1" max="200000" aria-label="Request limit" bind:value={maxRequests} /></label>
+  <button class="primary" data-testid="scans-start" disabled={!canSend || urls.trim().length < 8} onclick={start}>Queue scan</button>
+</div>
+<div class="toolbar">
+  <textarea class="mono grow" rows="3" aria-label="URLs to scan" placeholder="One URL per line; its query values are tested" bind:value={urls}></textarea>
+</div>
+<div class="toolbar">
+  <label class="small"><input type="checkbox" aria-label="Sign in first" bind:checked={signIn} /> Sign in first</label>
+  {#if signIn}
+    <input class="mono grow" aria-label="Login URL" placeholder="https://host/login" bind:value={loginUrl} />
+    <input class="mono grow" aria-label="Login body" autocomplete="off" bind:value={loginBody} />
+    <select aria-label="Add a vault secret to the login body" onchange={(e) => { const v = e.currentTarget.value; if (v) loginBody += `{{vault:${v}|url}}`; e.currentTarget.value = ''; }}>
+      <option value="">add a vault secret…</option>
+      {#each vault as v (v.id)}<option value={String(v.id)}>{v.name}</option>{/each}
+    </select>
+  {/if}
+</div>
+{#if checks.length}
+  <details class="small pad">
+    <summary>Checks ({named.length ? `${named.length} named` : 'all that are not destructive'})</summary>
+    {#each checks as c (c.id)}
+      <label class="check"><input type="checkbox" value={c.id} bind:group={named} /> <span class="mono">{c.id}</span> {c.description}{#if c.destructive} <span class="bad">(saves data in the target: runs only when ticked)</span>{/if}</label>
+    {/each}
+  </details>
+{/if}
+{#if error}<p class="error" role="alert">{error}</p>{/if}
+
+<div class="body">
+  {#if scans.length === 0}
+    <p class="small muted pad">Two scans run at once and the rest wait here, oldest first. Every request goes through the scope gate, so nothing outside the scope is requested, and is recorded in the history. Findings become issues.</p>
+  {:else}
+    <table class="grid" aria-label="Scans" data-testid="scans-list">
+      <thead><tr><th>#</th><th>State</th><th>Progress</th><th>Requests</th><th>Findings</th><th></th></tr></thead>
+      <tbody>
+        {#each scans as s (s.id)}
+          <tr class:sel={s.id === selected} data-testid={`scan-${s.id}`}>
+            <td class="tnum"><button class="link" onclick={() => select(s.id)}>{s.id}</button></td>
+            <td data-testid="scan-state" class:bad={s.state === 'failed'}>{LABELS[s.state]}{#if s.error}: {s.error}{/if}</td>
+            <td>
+              <div class="bar" role="progressbar" aria-label={`Scan ${s.id} progress`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct(s)}><div class="fill" use:css={{ width: `${pct(s)}%` }}></div></div>
+              <span class="small tnum">{s.units_done} of {s.units_total}</span>
+            </td>
+            <td class="tnum">{s.requests}</td>
+            <td class="tnum">{s.findings}</td>
+            <td>
+              {#if s.state === 'paused'}<button disabled={!canSend} onclick={() => control(s, 'resume')}>Resume</button>{/if}
+              {#if s.state === 'running'}<button disabled={!canSend} onclick={() => control(s, 'pause')}>Pause</button>{/if}
+              {#if live(s)}<button disabled={!canSend} onclick={() => control(s, 'stop')}>{s.state === 'queued' ? 'Remove' : 'Stop'}</button>{/if}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+  {#if detail}
+    <h4>Scan {detail.id}: {detail.results.length} findings</h4>
+    {#if detail.results.length}
+      <table class="grid" aria-label="Findings" data-testid="scans-findings">
+        <thead><tr><th>Severity</th><th>Check</th><th>URL</th><th>Point</th><th>Payload</th></tr></thead>
+        <tbody>
+          {#each detail.results as f, i (i)}
+            <tr><td>{f.severity}</td><td class="mono">{f.check}</td><td class="mono">{f.url}</td><td class="mono">{f.point}</td><td class="mono">{f.payload}</td></tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
+    {#if detail.refused.length}
+      <h4>Outside the scope (not requested)</h4>
+      <ul class="mono">{#each detail.refused as u (u)}<li>{u}</li>{/each}</ul>
+    {/if}
+    {#if detail.truncated}<p class="small pad">Stopped at the request limit with work left.</p>{/if}
+  {/if}
+</div>
+
+<style>
+  .body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+  .num { width: 6rem; }
+  textarea { resize: vertical; }
+  h4 { margin: .8rem .5rem .3rem; }
+  ul { margin: .2rem 0; padding-left: 1.7rem; }
+  .bad { color: var(--bad); }
+  .check { display: block; margin: .15rem 0; }
+  .bar { width: 10rem; height: .5rem; background: var(--border, #8884); border-radius: .25rem; overflow: hidden; display: inline-block; vertical-align: middle; margin-right: .5rem; }
+  .fill { height: 100%; width: 0; background: var(--accent, #4a8); }
+  tr.sel { background: var(--hover, #8882); }
+  .link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
+</style>

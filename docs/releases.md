@@ -9,6 +9,10 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Browser crawler, first slice (WP-53, 2026-12-01)
+
+- New crate `bosun-browser`: the `BrowserEngine` trait, a CDP driver over a pluggable transport (WebSocket to loopback only), a pool (browser on demand, stopped when idle, page cap), and a crawler that reports with `bosun-crawl`'s types. Tested with a mock engine and a scripted transport; no real browser yet, no API/CLI/UI, the browser process is not launched by Bosun yet. Fuzz target `cdp_messages`.
+
 ## Check language: look-around and size matchers (branch `worktree-agent-a3d3b02803f411541`, 2026-11-30)
 
 - **WP-87 (done).** Brief: add the matchers the check language lacks (a regex with look-around, or a size test on the
@@ -125,6 +129,21 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   covers a vulnerable and a fixed version of each. Not ported because the check language cannot express them
   (no look-around or size matchers) at the time: password autocomplete, Sub Resource Integrity missing and big redirects, done in WP-87 below.
 
+## Scan queue and Scans panel (branch `worktree-agent-afb5eb92bf237c394`, 2026-11-30)
+
+- **WP-54 (queue and live progress):** migration 13 adds `scan_queue`. Scans beyond the two running slots now wait
+  (state `queued`, up to 50 in all, a 429 past that) and start oldest first; before, the third was refused. Each accepted scan's
+  request (targets, options, login macro) is kept in the project file sealed with the data key until it ends. After a
+  restart, waiting scans start again (audit `scan.restore`) and one that was running is listed as failed; opening
+  another project stops the running scans and clears the list. Stopping a waiting scan ends it without a request.
+  `scan_started` now means "accepted"; `scan_progress` with zero units marks a queued scan starting. New Scans panel
+  (`scans`): queue URLs with strength, request cap, named checks and an optional sign-in with vault secrets; progress
+  bars driven by `scan_*` events (a 5 s poll as a fallback), pause, resume, stop or remove, findings and refused targets.
+  Tests: three API tests (`tests/scanqueue.rs`: a third scan waits and starts when a slot frees, a waiting scan stopped
+  never runs, waiting scans come back with their project), a store unit test, an e2e test for the panel.
+- **WP-56:** the API, the Access matrix panel, vault-backed login macros in scan and crawl requests, and matrix findings
+  saved as issues were already in (see the entries below); the roadmap now lists only what is really left.
+
 ## Scanner insertion points (branch `wp-54-insertion-points`, 2026-11-30)
 
 - **WP-54 (insertion points):** the scan engine reads four more places for values, all through the same request
@@ -232,7 +251,27 @@ WebSocket inflation).
   (admin to change, audited, refusals too); the stored feed is verified again at every load, so changing the keys or
   editing the project file by hand cannot make an unsigned feed count. Loading a feed queues a rescan of the recorded
   traffic. `bosun advisory keygen|sign` make keys and signatures (a feed the engine would refuse is not signed). Fuzz
-  target `advisory_feed`. No request ever leaves the machine for a lookup. Left: see the roadmap row.
+  target `advisory_feed`. No request ever leaves the machine for a lookup.
+- **WP-82 (done, 2026-11-30):** three more parts.
+  - *Technology panel* (`web/src/pages/Technology.svelte`, id `technology`, with its own `technology.*` commands): the
+    fingerprints per site with the advisories that cover each version, a filter for vulnerable ones, the database in
+    use (built-in or feed, sequence, date), a rescan, and for an admin loading a signed feed file and trusting a key
+    through the existing audited endpoints. The evidence excerpt is the shared `IssueEvidence.svelte` (moved out of
+    the Issues panel); the grouping is `web/src/lib/technology.ts` with unit tests.
+  - *Back-port awareness:* the banner's distribution (`(Ubuntu)`, `4ubuntu2.19`, `.el8`, `.amzn2`) and package
+    revision are read; an advisory may list `backports` (distribution and first fixed package version, checked
+    by `package_cmp`, a dpkg/rpm-style comparison). A package at or past the fix raises nothing; an older one is
+    reported and says so; a distribution package with no revision or no known fix is lowered one severity and
+    tells the tester to check the distribution's tracker. Fuzz target `components` covers the fingerprint code.
+  - *Release:* the `advisory-feed` job in `release.yml` merges `crates/bosun-checks/src/advisories/*.json` into
+    `bosun-advisories.json` (sequence is the UTC time), has `bosun advisory sign` check and sign it with the
+    `ADVISORY_SIGNING_KEY` secret, verifies it with `bosun advisory verify`, and `publish` adds the cosign keyless
+    bundle and the checksum. A tag build fails without the secret; a test run checks the feed with a throwaway key.
+    New `bosun advisory pubkey|verify`. `docs/releases-verify.md` says how to use it.
+  - Left: advisory content beyond the starter set (an OSV importer), and minisign-format signatures (its default
+    mode hashes with BLAKE2b, which needs a new dependency; the detached Ed25519 signature plus cosign cover the need).
+    The repository secret `ADVISORY_SIGNING_KEY` must be created by the owner, and the e2e UI test for the panel was
+    not written or run here.
 
 ## Content and parameter discovery (branch `wp-43`, 2026-11-27)
 
@@ -254,6 +293,10 @@ WebSocket inflation).
   `active-prototype-pollution`, `active-graphql`, `active-session` and `active-tls`, each with a planted testbed target
   and a safe twin. TLS probes go through `Gate::check`. Prototype pollution sets one inert property and is not marked
   destructive.
+  - **WP-55 (leftovers):** `active-jwt` adds `jwt:key-confusion` (an RS256 token forged as HS256 with the published
+    public key as the secret, three PEM layouts) and `jwt:jwk-injection` (HS256 signed with a key in the token's own
+    `jwk` header); `active-graphql` adds `graphql:depth` and `graphql:cost`. Testbed: `/api/jwt-rs`, `/api/jwt-jwk`,
+    `/.well-known/jwks.json`, a limit-less `/graphql`, each with a `-safe` twin. `jku` is left for WP-59.
 - **WP-68:** sealed `vault` table (migration 10), `/vault` API (admin writes, audited, masked hints only), client
   methods and a Vault panel. Tests show secrets absent from the project file and API responses. Client certificate
   passwords are not stored, so nothing migrated. `vault::open_secret` is ready for WP-56 and WP-59.
@@ -265,6 +308,7 @@ WebSocket inflation).
   - **WP-33** Client certificates: migration 8 `client_certs`, PEM or PKCS#12 (`p12-keystore`), key sealed and never returned, `GET/POST /client-certs` and `DELETE /client-certs/{id}` (admin, audited `clientcert.add|remove`), used by the proxy upstream and `bosun_http::Engine`; fuzz target `client_cert`; Settings form.
   - **WP-54** Active scan engine (first slice): `bosun-active` (insertion points, strength, queue, pause/resume/stop, request cap, SQLi and reflected XSS), `bosun-testbed`, `/scan/*` API (tester to change, audited; findings become issues; probes recorded as `scanner` flows), fuzz target `active_targets`. The WP-52 crawler is tested against the testbed, which completes WP-52.
   - **WP-85** (part) `GET /issues/{id}/tracker?tracker=github|jira|linear`: title, Markdown body, labels and create-issue JSON; tester, redacted by default, audited `issues.tracker_export`; no outbound request.
+  - **WP-85** (part 2, `wp-85-push`) Push to GitHub, Jira or Linear: `GET/PUT /trackers` (settings, admin, audited `trackers.update`; credentials are vault ids), `POST /issues/{id}/push` (tester, audited `issues.tracker_push` including failures). The request uses the raw engine with `Gate::restricted_to(allowed hosts)`; a host off the list, or a private address a rule does not allow, is refused. Client methods `trackers`, `put_trackers`, `push_issue`; fuzz target `tracker_answer`. Tested against a mock tracker on loopback; never against the real services. Left: UI, CLI, remembering the created link.
 
 - **Leftovers batch** (`wp-43`, 2026-11-26).
   - WP-33: `upstream_sni` applies in `bosun_http::Engine` (Repeater, Intruder, Sequencer, scanner); Repeater WebSocket messages are recorded inflated (`bosun_http::ws::WsRecorder`).

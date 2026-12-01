@@ -236,7 +236,14 @@ This document says what is protected, from whom, and how. Code comments refer ba
   as text, never as a script URL). Nothing is fetched: there is no automatic update and no lookup to a third party. A
   feed signer is trusted to publish honest advisories; a bad one could hide a vulnerability, which is why the keys are
   an explicit, audited choice. Versions come from banners, which the target controls: a target can claim any version, so
-  the findings are Tentative.
+  the findings are Tentative. A banner can also name a distribution (`(Ubuntu)`, `4ubuntu2.19`): a feed's optional
+  `backports` entries (known distribution, plain package version, checked like the rest of the feed) let a package at or
+  past the distribution's fix be skipped, so a target that claims a patched revision is believed only for that
+  finding; without a fix to compare, the finding is lowered one severity and says to check the distribution's tracker.
+  The fingerprint code reads untrusted response headers and bodies with bounded patterns and has a fuzz target
+  (`components`). The Technology panel only shows the scanner's wording and the target's text as text; loading a feed
+  or a trusted key from it uses the same admin-only, audited endpoints. The release feed is signed with the project's
+  Ed25519 key (a repository secret, never in the image) and also cosign-signed keyless like every release file.
 - *Content and parameter discovery (WP-81).* Wordlist runs can send thousands of requests, so every one goes through
   `Gate::check` (scope, kill switch, per-host rate limit), the run is capped (`max_requests`, 200000 at most; words
   at most 100000; two runs at once), and a refused request ends the run instead of being asked again for every word.
@@ -316,13 +323,27 @@ This document says what is protected, from whom, and how. Code comments refer ba
   API's CSP layer keeps a handler's stricter policy), and the UI saves it as a file instead of showing it. A
   Playwright test opens a saved report and checks that no script exists and nothing is requested. `bosun report
   --input` renders a file offline.
-- *Issue tracker export (WP-85).* `GET /issues/{id}/tracker` prepares one issue (title, Markdown body, the
-  create-issue JSON for GitHub, Jira or Linear) for the user to copy or post by hand. Bosun makes no request to any
-  tracker, so there is no tracker credential, destination or outbound path to guard; the vault-backed push in the
-  roadmap is not built. Because the text leaves Bosun, the endpoint needs the tester role, redacts secrets by
-  default (the same redaction as reports; `redact=0` keeps them), and every export is audited
-  (`issues.tracker_export`). Content goes into JSON string fields and Markdown that is escaped and fenced, never
-  rendered in the UI's origin.
+- *Issue tracker export and push (WP-85).* `GET /issues/{id}/tracker` prepares one issue (title, Markdown body, the
+  create-issue JSON for GitHub, Jira or Linear) for the user to copy or post by hand; it makes no request. Because the
+  text leaves Bosun, it needs the tester role, redacts secrets by default (the same redaction as reports; `redact=0`
+  keeps them) and every export is audited (`issues.tracker_export`). Content goes into JSON string fields and
+  Markdown that is escaped and fenced, never rendered in the UI's origin.
+  `POST /issues/{id}/push` sends that text to the tracker. Rules: the settings (`PUT /trackers`) are admin only and
+  audited (`trackers.update`, names of hosts and trackers, never a credential); the credential is a vault entry
+  referred to by id, opened server-side for the one request, never returned, logged or audited; every destination
+  must be on the user's allowed-hosts list when saved, and the request itself goes through `Gate::check` on a gate
+  restricted to that list (`Gate::restricted_to`: the target's scope does not apply to it and the Repeater's
+  out-of-scope policy never lifts the list; the kill switch, per-host rate limit and the refusal of
+  loopback, link-local, host-network and internal addresses, including a name that resolves to one, still apply
+  unless the rule sets `allow_private`; a rule without a scheme means https; a rule that names a literal address
+  allows it, as in the scope). The connection goes to the pinned address with TLS verified against the public roots. Pushing needs the tester role
+  (the text leaves Bosun), redacts secrets by default, and is audited whatever the outcome (`issues.tracker_push`).
+  The tracker's answer is untrusted: it is capped at 256 KiB, parsed as JSON only, and only a key and an http(s) link
+  are used; error text is cut to 200 characters without control characters (fuzz target `tracker_answer`). The
+  response is not followed or rendered, and no redirect is followed. Residual risks: an admin can allow a plain-http
+  or private host, which sends the credential in the clear or to an internal service (their explicit choice, visible
+  in the settings and the audit entry); redaction is best effort, so an issue pushed with `redact` off, or with an
+  unusual secret, can leak into the tracker; a second push of the same issue creates a second issue.
 - *An open proxy.* The proxy refuses to start on a non-loopback address without proxy authentication or a
   client allowlist. The same check applies to every listener added while running (`POST /proxy/listeners`), so an
   admin cannot open one by mistake; each listener has its own credentials and allowlist, and a listener's
@@ -553,6 +574,22 @@ This document says what is protected, from whom, and how. Code comments refer ba
   asked for by scan id (`/issues/report?scan=`, viewer role like the rest of the report): the issues are picked by
   fingerprint from the scan's own findings, so another scan's or the passive scanner's issues are not disclosed into
   a CI artifact; an unknown id is a 404. It reads events from `/events`, which carry counts only, never content.
+- *The browser crawler (`bosun-browser`, WP-53, library only so far).* A real browser runs the target's scripts, so
+  the page is hostile and a page can make requests of its own. Every request the browser makes (the navigation,
+  scripts, images, frames, redirects) is held with CDP `Fetch.requestPaused` and checked by `Gate::check` as source
+  `crawler` before it is continued; a refused one is failed inside the browser, a failed check or a crashed check
+  fails closed, and the refused URLs are listed as out of scope. WebSocket requests are not visible to `Fetch`, so
+  `ws://*` and `wss://*` are blocked outright. Each page has its own browser context (cookies and storage are not
+  shared between tasks and are discarded when the connection closes). Links the DOM yields are checked against the
+  scope before they are queued, as the spider does, and the crawl is bounded by depth, pages (at most 100,000) and
+  concurrency (at most 8). The DevTools endpoint is full control of the browser: the WebSocket transport accepts
+  only `ws://` to localhost and 127.0.0.1/::1, and caps a message at 16 MiB. Everything read back from the browser
+  (CDP messages, and the DOM snapshot a page's own script output goes into) is untrusted and has caps and a fuzz
+  target (`cdp_messages`). Known gaps, to close before the browser is launched by Bosun: the browser resolves names
+  itself, so the gate's pinned addresses are not used and DNS rebinding between check and connect is possible
+  (plan: `--host-resolver-rules` from the gate's resolved addresses, or route through the proxy); the sandbox,
+  seccomp profile and clean environment belong to the launch step (WP-01, WP-21, WP-24); the target's pages are
+  never rendered in the UI's origin.
 - *The spider (`bosun-crawl`, API `/crawl/*`, `bosun crawl run`, the Spider panel).* Every request, `robots.txt` and sitemaps
   included, goes through `Engine::send` and so through the gate as source `crawler` (an automated source: out of
   scope is refused, never prompted). Links are also checked against the scope before they are queued, so an
@@ -578,7 +615,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   prompted; the target is listed in `refused` and not contacted again). The per-host rate limit is waited out
   (up to 60 seconds a request) and never bypassed; the kill switch ends the scan. The scan is bounded: at most 2,000
   targets, 40 insertion points per target, a concurrency of 1 to 32, a request cap (default 5,000, at most 200,000)
-  and a response cap; the API runs at most 2 scans at once and keeps the last 8 in memory. Pause holds every
+  and a response cap; the API runs at most 2 scans at once, queues up to 50 in all (a 429 beyond that) and keeps the last 8 finished ones in memory. A waiting or running scan is kept in the project file (`scan_queue`) with its whole request sealed with the data key, because a login macro in it may hold a literal password and not only `{{vault:ID}}` placeholders; the row is removed when the scan ends. After a restart a waiting scan starts again without anyone asking (audited as `scan.restore`; it was accepted by a tester and its targets still pass the scope gate, which is checked per request), and one that was running is listed as failed. Opening another project stops the running scans and drops the waiting ones from the list, so a scan never runs under another project's scope; their rows stay in their own project. A stopped waiting scan never sends a request. Pause holds every
   request that has not started. Targets, cookie values and headers are checked for line breaks, so a target cannot
   smuggle a header; probe values are percent-encoded in the query, form and path. The built-in checks prove a finding from the answer (a database error that a doubled quote does not repeat; the
   marker returned unescaped in an HTML page; a computed number, a delay that a sleep of zero does not cause, a
@@ -594,9 +631,14 @@ This document says what is protected, from whom, and how. Code comments refer ba
   system file or a missing one, never an outside host (the probes are an external entity, an XInclude, a parameter
   entity, and a JSON or form body sent again as XML); JWT forging and weak-secret guessing use only tokens the
   request already carries (the guess runs offline, a forged token is sent only to the URL it came from; a `kid` probe signs with an empty key and
-  names `/dev/null`, a file that only holds nothing);
+  names `/dev/null`, a file that only holds nothing). The key
+  confusion probe also reads the target's public key set (`GET /.well-known/jwks.json` and two other usual paths, on
+  the request's own origin, through `Gate::check` like every request) and signs an HS256 copy of the token, with its
+  claims unchanged, using that public key as the secret; the `jwk` probe signs a copy with a throwaway key it puts in
+  the header. Neither changes claims, and both run only after a changed signature was refused. A `jku` probe is not
+  done: it needs a server of ours to be fetched (WP-59);
   deserialization probes are cut-off objects that cannot run code; GraphQL probes read `__typename`, the schema, 25 aliases and 25 directives of `__typename`, one query over GET, one as a
-  form post and one with a syntax error (never a mutation); prototype pollution (opt-in) sets one inert property with a random name, which stays in the
+  form post, one with a syntax error, 500 aliases and 30 nested inline fragments on the root type to test the cost and depth limits (one request each, and the answer of an unlimited server is small) (never a mutation); prototype pollution (opt-in) sets one inert property with a random name, which stays in the
   target until it restarts. The TLS check sends bare ClientHello messages (no key exchange) and one ordinary
   handshake that accepts any certificate to read it; both go through `Gate::check` as source `scanner` and count
   against the request cap. Findings of these checks carry a point of their own (`jwt:alg-none`, `tls:rc4`) so that
@@ -617,6 +659,107 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - `unsafe` code is forbidden in every crate.
 - Containers run as nonroot on a distroless base, read-only root, all capabilities dropped.
 - The desktop window exposes no Tauri IPC commands and may only navigate to the engine's own origin.
+
+## Lookout (the OAST server, WP-58)
+
+Lookout (`crates/bosun-lookout`, binary `bosun-lookout`) records out-of-band interactions: a client registers a
+session, gets a token, puts `<token>.<domain>` in a payload, and polls what hit that name. It is a different
+program on a different, usually public, machine from the engine. This section is its own threat model; the rest of
+this document does not apply to it, except that code comments refer here.
+
+**What is protected.** (1) The recorded interactions of each client: they show which of a client's targets reached
+out, and what they sent (headers, bodies, mail). (2) The client keys. (3) The host Lookout runs on, and third
+parties it could be used against.
+
+**Trust boundaries.** Every callback listener (DNS on UDP and TCP, HTTP, HTTPS, SMTP) is open to the whole internet
+and trusts nothing it receives. The polling API is open to anyone who can reach it but answers only to a valid
+client key. Lookout shares no code, files or credentials with the engine, and it has no access to project data:
+the crate depends on no other Bosun crate, it has no data directory, and the engine pushes nothing to it. The
+only thing a client learns from Lookout is its own interactions, and the only thing Lookout learns from a client is
+a request for a token.
+
+- *Guessing a token to read or plant interactions.* A token is 24 base32 characters (120 random bits from the OS
+  generator), registered per session. Only a callback whose name contains a live token is recorded, so noise on the
+  internet is dropped, never stored. Anyone who sees a payload (the target, anything on the path) knows its token and
+  can plant fake interactions under it; they cannot read any, because reading needs the client's key. Findings built
+  on an interaction therefore treat it as evidence that the name was resolved or fetched by someone, not as proof of
+  which system did it.
+- *Reading another client's interactions.* A session belongs to the client that registered it. Polling or deleting
+  another client's token gets the same 404 as a token that does not exist.
+- *Stealing or guessing a client key.* Keys are 256 random bits. Only their SHA-256 is in the configuration, so a
+  leaked config does not give API access. The key is compared against every configured client in constant time.
+  Failed authentications are rate limited per source address (10 in a burst, then one every five seconds by
+  default), and a locked-out source is refused even with a correct key until it refills. The API is plain HTTP on
+  its own port: keep it on loopback or a private network, or put a TLS reverse proxy in front. A key sent over the
+  open internet in clear is exposed.
+- *Memory exhaustion.* Everything is held in memory and expires. Limits, all configurable: sessions in total and
+  per client; interactions per session (the oldest are evicted and counted in `dropped`); total bytes of stored
+  interactions (further ones are dropped and counted); an HTTP body (16 KiB read, then the rest ignored), header
+  and target lengths (2 KiB each, 64 headers); an SMTP message (256 KiB accepted, 16 KiB recorded), 100
+  recipients, 300 commands and 1 KiB per line; a DNS message (1232 bytes); API request bodies (1 KiB). Sessions
+  expire after 24 hours and interactions after one hour by default, so a client that stops polling cannot hold
+  memory.
+- *Connection and request floods.* Callbacks are rate limited per source address (IPv6 per /64): 20 a second with a
+  burst of 100 by default; over the limit a DNS or SMTP peer gets silence and an HTTP peer gets 429, and nothing is
+  recorded. The limiter tables are bounded: when full, idle entries go first, and a new source is refused rather than
+  the table growing. Each TCP listener serves at most 512 connections at once and closes any connection after 30
+  seconds, whatever it is doing; HTTP also has a 10 second header timeout (slowloris). A source that has no budget
+  left spends none of the store's capacity.
+- *Use as a DNS amplifier or open resolver.* Lookout never recurses and answers only names under its own zone
+  (everything else is REFUSED, which is no larger than the query). A reply is at most the query plus one 16-byte
+  record, responses are never answered, compression pointers are not followed, and EDNS is not echoed, so the
+  amplification factor is below 2. It also answers over TCP, where the handshake rules out spoofed sources.
+  Per-source limiting applies to UDP as well.
+- *Use as a mail relay.* SMTP recipients must be under the zone, everything else gets 550. A message is never
+  delivered, forwarded or bounced: it is recorded or dropped. There is no STARTTLS and no authentication, no
+  outbound connection of any kind.
+- *Hostile content in recorded fields.* Headers, bodies, DNS names and mail are attacker-chosen. They are stored as
+  lossy UTF-8 text with caps, returned as JSON strings and never interpreted. DNS names show non-printable bytes as
+  `?`. The client (WP-59) must treat them as it treats target content: show them as text, never as markup, and never
+  follow anything in them.
+- *Logs.* Lookout logs start-up, configuration problems and session deletions (client name and nothing from the
+  token's traffic). It does not log callback contents or client keys.
+- *Parsers of untrusted input.* `bosun_lookout::dns::handle` (one datagram or TCP message) and
+  `bosun_lookout::smtp::Session::feed` (bytes in arbitrary pieces) have property tests and the `lookout_dns` and
+  `lookout_smtp` fuzz targets, which also assert the no-amplification and size bounds. The HTTP side is hyper's
+  parser with a 32 KiB buffer limit; Lookout reads no more than the body cap.
+- *TLS.* HTTPS uses a certificate and key from files the operator provides (for example from an ACME client run next
+  to Lookout). It is read at start-up, so a renewed certificate needs a restart. ACME inside Lookout is not built
+  yet. The key file must be readable only by Lookout; the container runs as nonroot with a read-only root and no
+  capabilities, and the image holds no secrets.
+- *A hostile DNS zone setup.* Lookout trusts its configuration. Delegating a zone to it (NS records and glue at the
+  registrar) is the operator's job; pointing the zone at the wrong machine only loses interactions.
+- *Not covered.* Lookout does not hide itself: a target that scans the internet can find the server and learn what a
+  Lookout answers. It does not authenticate callbacks (see above). A host-level firewall or provider DDoS
+  protection, not Lookout, is what handles a volumetric attack on its public ports.
+
+## The OAST client (WP-59)
+
+The scanner's client for Lookout (`bosun-oast`) sends the API key to a server the user chose, and reads what the
+internet sent to that server.
+
+- **The key goes only to the pinned address.** Every call passes `Gate::check`, so the server must be in scope, the
+  stop switch and rate limit apply, and a name that resolves to an internal address is refused unless a rule allows
+  it. The client takes no proxy and follows no redirect, so the key cannot be sent to another host. It is not in
+  `Debug` output or in findings.
+- **A poll answer is untrusted.** It is parsed into a typed struct, capped (500 interactions, 4 MiB, 255 characters
+  per name), and used only to match a probe's tag. A callback proves that something looked up or fetched the name; a
+  lone DNS lookup is reported as `firm`, not `certain`, because a resolver or filter on the way may have made it.
+- **Probes are inert.** The payload is a URL to the user's own server. It can make the target contact that server
+  (the point of the check), which also reveals the target's address to whoever runs it: use a server you operate.
+- **The blind checks run commands on the target, by design.** `active-cmdi-oast` sends `curl` and `nslookup`
+  commands to the OAST host and `active-sqli-oast` sends statements that call out (`xp_dirtree`, `UTL_HTTP`,
+  `load_file`, `dblink_connect`); none of them reads, writes or deletes anything, but they do run if the target is
+  vulnerable. `active-xxe-oast` adds an external entity that points at the OAST host. They are in the default set
+  only when the scan has an OAST session, like the SSRF check.
+- **Blind XSS stores data.** `active-xss-blind` saves markup that loads a script from the OAST host in whatever the
+  application stores, and a reviewer's browser may load it later; it is on the destructive list, so it runs only
+  when named. A callback proves something loaded the script source, not that it ran, so it is a `firm` finding.
+  The stored markup stays in the application until someone removes it.
+- **Tags are not secret.** The session token is the secret (120 bits); a tag only says which probe it was.
+- **The key lives in the vault.** A scan names a vault entry (kind `oast_key`); the engine opens it when the scan
+  starts and never returns it. A queued scan keeps only the entry id and the server address in its sealed request.
+  The audit entry for `scan.start` names the server and the entry id, not the key.
 
 ## Out of scope
 

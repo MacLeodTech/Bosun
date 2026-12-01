@@ -163,6 +163,7 @@ pub mod clientcerts;
 pub mod intruder;
 pub mod issues;
 pub mod maprules;
+pub mod scanq;
 pub mod vault;
 
 /// The most items the Organizer lists, and the longest note.
@@ -495,6 +496,19 @@ const MIGRATIONS: &[migrate::Migration] = &[
                 UNION ALL SELECT orig_resp_blob FROM flows WHERE orig_resp_blob IS NOT NULL
             ), counted(h, n) AS (SELECT h, count(*) FROM held GROUP BY h)
             UPDATE blobs SET refs = counted.n FROM counted WHERE blobs.hash = counted.h;
+        "#,
+    },
+    migrate::Migration {
+        version: 13,
+        rebuild: false,
+        what: "scan queue: accepted active scans that are waiting or running (request sealed with the data key)",
+        sql: r#"
+            CREATE TABLE scan_queue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_ms INTEGER NOT NULL,
+                running INTEGER NOT NULL DEFAULT 0,
+                sealed BLOB NOT NULL
+            );
         "#,
     },
 ];

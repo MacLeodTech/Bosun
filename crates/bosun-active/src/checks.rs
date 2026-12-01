@@ -88,6 +88,18 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     if o.enabled(CRLF_INJECTION) {
         crlf_injection(sh, req, point).await;
     }
+    if o.enabled(crate::oast::SSRF_OAST) {
+        crate::oast::ssrf(sh, req, point).await;
+    }
+    if o.enabled(crate::oast::CMDI_OAST) {
+        crate::oast::cmdi(sh, req, point).await;
+    }
+    if o.enabled(crate::oast::SQLI_OAST) {
+        crate::oast::sqli(sh, req, point).await;
+    }
+    if o.enabled(crate::oast::XSS_BLIND) {
+        crate::oast::blind_xss(sh, req, point).await;
+    }
     if o.enabled(DESERIALIZATION) {
         crate::extra::deserialization(sh, req, point).await;
     }

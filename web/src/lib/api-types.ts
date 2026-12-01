@@ -1073,6 +1073,23 @@ export interface paths {
         patch: operations["change_issue"];
         trace?: never;
     };
+    "/issues/{id}/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Create the issue in GitHub, Jira or Linear, using the settings and the vault credential of PUT /trackers. The request goes through the scope gate restricted to the allowed hosts list: a host that is not on it, or that resolves to a private address its rule does not allow, is refused (403). Secrets in the text are redacted unless redact is false. Needs the tester role; every push is audited, failures too. */
+        post: operations["push_issue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/issues/{id}/tracker": {
         parameters: {
             query?: never;
@@ -1503,7 +1520,7 @@ export interface paths {
         /** @description The scans of this run of the server, newest first, with live progress (units finished of planned, requests, findings). */
         get: operations["scan_list"];
         put?: never;
-        /** @description Start an active scan of the given requests: each query, form or JSON value, cookie and (by strength) the last path segment or a header is probed by the enabled checks (see scan_checks). Every request goes through the scope gate (a target outside the scope is listed in refused, never contacted), is rate limited by the gate and the scan's own delay, and is recorded as a flow with source scanner. Findings become issues. Two scans run at once. Needs the tester role or above; audited. */
+        /** @description Start an active scan of the given requests: each query, form or JSON value, cookie and (by strength) the last path segment or a header is probed by the enabled checks (see scan_checks). Every request goes through the scope gate (a target outside the scope is listed in refused, never contacted), is rate limited by the gate and the scan's own delay, and is recorded as a flow with source scanner. Findings become issues. Two scans run at once; more wait (state `queued`, up to 50 in all) and start oldest first. A waiting scan is kept in the project file with its request sealed with the data key, and starts again after a restart; one that was running when the server stopped is listed as failed. Needs the tester role or above; audited. */
         post: operations["scan_start"];
         delete?: never;
         options?: never;
@@ -1761,6 +1778,24 @@ export interface paths {
         get?: never;
         /** @description The kill switch for all tool traffic. Needs the tester role or above. */
         put: operations["set_stopped"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/trackers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The issue tracker settings: the hosts Bosun may send an issue to, and for each of GitHub, Jira and Linear where issues go and which vault entry holds the credential. Never a secret. Needs the viewer role or above. */
+        get: operations["get_trackers"];
+        /** @description Replace the issue tracker settings. Every destination's host must be on the allowed hosts list (a rule without a scheme means https) and every vault_id must exist. Needs the admin role; audited. */
+        put: operations["put_trackers"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2756,6 +2791,18 @@ export interface components {
             /** Format: int64 */
             forwarded: number;
         };
+        /** @description Where GitHub issues go. */
+        GithubDest: {
+            /** @description The API's base URL; empty means `https://api.github.com`. GitHub Enterprise Server: `https://host/api/v3`. */
+            base_url?: string | null;
+            /** @description `owner/name`. */
+            repo: string;
+            /**
+             * Format: int64
+             * @description The vault entry holding a personal access token.
+             */
+            vault_id: number;
+        };
         /** @description Pull a value out of the response: the first group of the regular expression, or the whole match without one. */
         GrepExtract: {
             pattern: string;
@@ -2909,8 +2956,34 @@ export interface components {
         };
         /** @enum {string} */
         IssueStatus: "new" | "confirmed" | "false_positive";
+        /** @description Where Jira issues go (Jira Cloud or a site that takes the v3 REST API and basic authentication). */
+        JiraDest: {
+            /** @description The site's base URL, such as `https://example.atlassian.net`. */
+            base_url: string;
+            /** @description The account's email, the user half of the basic credentials. */
+            email: string;
+            /** @description An issue type name of the project, such as `Bug` or `Task`. */
+            issue_type: string;
+            project_key: string;
+            /**
+             * Format: int64
+             * @description The vault entry holding the account's API token.
+             */
+            vault_id: number;
+        };
         Launched: {
             launched: string;
+        };
+        /** @description Where Linear issues go. */
+        LinearDest: {
+            /** @description The GraphQL endpoint; empty means `https://api.linear.app/graphql`. */
+            base_url?: string | null;
+            team_id: string;
+            /**
+             * Format: int64
+             * @description The vault entry holding a personal API key.
+             */
+            vault_id: number;
         };
         /** @description A listener as the API shows it. The password is never part of it. */
         ListenerInfo: components["schemas"]["ListenerSpec"] & {
@@ -3088,6 +3161,21 @@ export interface components {
         };
         /** @enum {string} */
         NumberBase: "decimal" | "hex";
+        /** @description The Lookout server a scan uses for out-of-band checks. The server's API address must be in scope. */
+        OastSpec: {
+            /** @description The server's API address, `http://host:port` or `https://host`. */
+            api_url: string;
+            /**
+             * Format: int64
+             * @description The vault entry (kind `oast_key`) holding the API key.
+             */
+            vault_key: number;
+            /**
+             * Format: int32
+             * @description How long to wait for callbacks after the last probe, seconds (1 to 300, default 20).
+             */
+            wait_secs?: number | null;
+        };
         /**
          * @description One step of a chain.
          * @enum {string}
@@ -3586,6 +3674,19 @@ export interface components {
             /** Format: int64 */
             recorder_write_failures: number;
         };
+        PushBody: {
+            /** @description `false` keeps secrets in the issue text. Default `true`: they are redacted. */
+            redact?: boolean | null;
+            /** @description github, jira or linear. */
+            tracker: string;
+        };
+        PushReply: {
+            /** @description The tracker's reference for the new issue, such as `#12` or `SEC-7`. */
+            key: string;
+            tracker: string;
+            /** @description A web link to it. */
+            url: string;
+        };
         /**
          * @description What a history query means: each recognised term with its place in the text, and every mistake. Nothing is
          *     run. A front end uses this for chips and messages while the person types.
@@ -3698,6 +3799,8 @@ export interface components {
             changed: boolean;
         };
         ScanDetail: components["schemas"]["ScanInfo"] & {
+            /** @description Polling the OAST server failed, so callbacks may have been missed (the findings so far stand). */
+            oast_error?: string | null;
             /** @description Targets the gate refused (outside the scope). Never contacted. Filled when the scan has ended. */
             refused: string[];
             results: components["schemas"]["ScanFinding"][];
@@ -3757,6 +3860,7 @@ export interface components {
              * @description The most requests the scan may send (1 to 200000, default 5000).
              */
             max_requests?: number | null;
+            oast?: components["schemas"]["OastSpec"] | null;
             session?: components["schemas"]["SessionSpec"] | null;
             /** @description `low`, `medium` (default) or `high`: more insertion points and probes. */
             strength?: string | null;
@@ -3765,7 +3869,7 @@ export interface components {
             verify_tls?: boolean;
         };
         /** @enum {string} */
-        ScanState: "running" | "paused" | "done" | "stopped" | "failed";
+        ScanState: "running" | "queued" | "paused" | "done" | "stopped" | "failed";
         ScanTarget: {
             body?: string | null;
             /**
@@ -4092,6 +4196,17 @@ export interface components {
             required: boolean;
             /** @description This account must set up a second factor before it can do anything else. */
             setup_required: boolean;
+        };
+        /** @description The tracker settings of the open project. No secrets: each tracker names a vault entry. */
+        TrackerConfig: {
+            /**
+             * @description The only hosts Bosun may send an issue to. A rule without a scheme means `https`. Empty means none:
+             *     pushing is off. Private and loopback addresses stay refused unless a rule sets `allow_private`.
+             */
+            allowed_hosts?: components["schemas"]["ScopeRule"][];
+            github?: components["schemas"]["GithubDest"] | null;
+            jira?: components["schemas"]["JiraDest"] | null;
+            linear?: components["schemas"]["LinearDest"] | null;
         };
         /** @description What `GET /issues/{id}/tracker` returns: one issue prepared for an issue tracker. */
         TrackerReply: {
@@ -8455,6 +8570,86 @@ export interface operations {
             };
         };
     };
+    push_issue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushReply"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed, or the host is refused by the gate */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such issue */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description That tracker is not set up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The tracker did not create the issue */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     issue_tracker: {
         parameters: {
             query?: {
@@ -10580,7 +10775,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The scan, running */
+            /** @description The scan, queued or running */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10616,7 +10811,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Too many scans running */
+            /** @description Too many scans waiting or running */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -11536,6 +11731,95 @@ export interface operations {
             };
             /** @description No such item */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get_trackers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackerConfig"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    put_trackers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackerConfig"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackerConfig"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1317,6 +1317,26 @@ impl Client {
         Ok(self.check(rb.send().await?).await?.json().await?)
     }
 
+    /// The issue tracker settings (never a secret).
+    pub async fn trackers(&self) -> Result<TrackerConfig> {
+        self.json(self.req(Method::GET, "/trackers")).await
+    }
+
+    /// Replace the issue tracker settings (admin; audited).
+    pub async fn put_trackers(&self, cfg: &TrackerConfig) -> Result<TrackerConfig> {
+        self.json(self.req(Method::PUT, "/trackers").json(cfg)).await
+    }
+
+    /// Create the issue in `tracker` (`github`, `jira` or `linear`) using the saved settings and the vault
+    /// credential. Secrets in the text are redacted unless `redact` is false (tester role; audited).
+    pub async fn push_issue(&self, id: i64, tracker: &str, redact: bool) -> Result<PushedIssue> {
+        self.json(
+            self.req(Method::POST, &format!("/issues/{id}/push"))
+                .json(&serde_json::json!({ "tracker": tracker, "redact": redact })),
+        )
+        .await
+    }
+
     /// Queue every recorded flow for the scanner again.
     pub async fn rescan_issues(&self) -> Result<()> {
         self.unit(self.req(Method::POST, "/issues/rescan")).await

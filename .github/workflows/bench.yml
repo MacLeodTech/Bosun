@@ -1,0 +1,43 @@
+# Scanner benchmarks against local vulnerable containers (WP-72, docs/benchmarks.md). Manual only: it pulls large
+# images and runs for a long time. Everything scanned is a container on the runner; no public target is touched.
+name: bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Comma-separated targets (juice-shop, dvwa, webgoat, vampi, benchmark); empty runs all"
+        required: false
+        default: "juice-shop,vampi"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: Bosun vs ZAP
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - name: Build the Bosun image
+        run: docker build -t bosun:local .
+      - name: Scoring tests
+        run: python3 -m unittest bench/test_bench.py
+      - name: Run the benchmarks
+        env:
+          TARGETS: ${{ inputs.targets }}
+        run: |
+          set -euo pipefail
+          python3 bench/run.py run --out bench/results ${TARGETS:+--targets "$TARGETS"}
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f bench/results/results.md ]; then cat bench/results/results.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: bench-results
+          path: bench/results
+          if-no-files-found: ignore

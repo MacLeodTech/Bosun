@@ -9,10 +9,12 @@ import Decoder from '../pages/Decoder.svelte';
 import Comparer from '../pages/Comparer.svelte';
 import Sequencer from '../pages/Sequencer.svelte';
 import Spider from '../pages/Spider.svelte';
+import Scans from '../pages/Scans.svelte';
 import Discover from '../pages/Discover.svelte';
 import Findings from '../pages/Findings.svelte';
 import Issues from '../pages/Issues.svelte';
 import Checks from '../pages/Checks.svelte';
+import Technology from '../pages/Technology.svelte';
 import Analysis from '../pages/Analysis.svelte';
 import Organizer from '../pages/Organizer.svelte';
 import Import from '../pages/Import.svelte';
@@ -44,11 +46,13 @@ export const panels: PanelDef[] = [
   { id: 'issues', title: 'Issues', component: Issues },
   { id: 'checks', title: 'Checks', component: Checks },
   { id: 'findings', title: 'Findings', component: Findings },
+  { id: 'technology', title: 'Technology', component: Technology },
   { id: 'analysis', title: 'Host analysis', component: Analysis },
   { id: 'decoder', title: 'Decoder', component: Decoder },
   { id: 'comparer', title: 'Comparer', component: Comparer },
   { id: 'sequencer', title: 'Sequencer', component: Sequencer },
   { id: 'spider', title: 'Spider', component: Spider },
+  { id: 'scans', title: 'Scans', component: Scans },
   { id: 'discover', title: 'Discover content', component: Discover },
   { id: 'rules', title: 'Match & replace', component: Rules },
   { id: 'target', title: 'Target', component: Target },

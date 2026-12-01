@@ -653,7 +653,9 @@ dependencies = [
  "bosun-auth",
  "bosun-crawl",
  "bosun-http",
+ "bosun-lookout",
  "bosun-model",
+ "bosun-oast",
  "bosun-proxy",
  "bosun-scope",
  "bosun-testbed",
@@ -684,7 +686,9 @@ dependencies = [
  "bosun-http",
  "bosun-import",
  "bosun-intruder",
+ "bosun-lookout",
  "bosun-model",
+ "bosun-oast",
  "bosun-proxy",
  "bosun-report",
  "bosun-scan",
@@ -741,6 +745,23 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "utoipa",
+]
+
+[[package]]
+name = "bosun-browser"
+version = "0.2.0"
+dependencies = [
+ "bosun-crawl",
+ "bosun-http",
+ "bosun-model",
+ "bosun-scope",
+ "futures-util",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
 ]
 
 [[package]]
@@ -913,6 +934,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "bosun-lookout"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "bytes",
+ "clap",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "proptest",
+ "rand 0.10.4",
+ "rcgen",
+ "reqwest 0.12.28",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "subtle",
+ "tokio",
+ "tokio-rustls",
+ "toml 1.2.3+spec-1.1.0",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "bosun-model"
 version = "0.2.0"
 dependencies = [
@@ -921,6 +970,20 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "utoipa",
+]
+
+[[package]]
+name = "bosun-oast"
+version = "0.2.0"
+dependencies = [
+ "bosun-lookout",
+ "bosun-model",
+ "bosun-scope",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

@@ -15,12 +15,15 @@ members = [
   "crates/bosun-intruder",
   "crates/bosun-auth",
   "crates/bosun-crawl",
+  "crates/bosun-browser",
   "crates/bosun-discover",
   "crates/bosun-active",
   "crates/bosun-testbed",
   "crates/bosun-import",
   "crates/bosun-api",
   "crates/bosun-client",
+  "crates/bosun-lookout",
+  "crates/bosun-oast",
   "crates/bosun",
   "crates/bosun-desktop",
 ]
@@ -41,12 +44,15 @@ default-members = [
   "crates/bosun-intruder",
   "crates/bosun-auth",
   "crates/bosun-crawl",
+  "crates/bosun-browser",
   "crates/bosun-discover",
   "crates/bosun-active",
   "crates/bosun-testbed",
   "crates/bosun-import",
   "crates/bosun-api",
   "crates/bosun-client",
+  "crates/bosun-lookout",
+  "crates/bosun-oast",
   "crates/bosun",
 ]
 
@@ -77,6 +83,7 @@ bosun-active = { path = "crates/bosun-active" }
 bosun-import = { path = "crates/bosun-import" }
 bosun-api = { path = "crates/bosun-api" }
 bosun-client = { path = "crates/bosun-client" }
+bosun-oast = { path = "crates/bosun-oast" }
 bosun = { path = "crates/bosun" }
 
 anyhow = "1"

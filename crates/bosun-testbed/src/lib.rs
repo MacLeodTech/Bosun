@@ -13,6 +13,8 @@
 //! - `GET /render?name=` evaluates `{{a*b}}` and `${a*b}` (template injection);
 //! - `GET /ping?host=` runs `;`, `|`, `&` and `$(..)` commands, `echo` and `sleep` (OS command injection); and `/ping-blind` runs them but prints nothing (only the delay shows);
 //! - `GET /download?file=` reads from a virtual file system without checking `..` (path traversal);
+//! - `GET /fetch?url=` fetches the URL in the background and answers the same page either way (blind SSRF; `/fetch-safe`);
+//! - blind, out-of-band (see `oast.rs`): `GET /blind-cmd?addr=`, `GET /blind-sql?id=`, `POST /blind-xml` and `POST /blind-note` (form field `text`), each with a `-safe` twin;
 //! - `GET /go?url=` redirects anywhere (open redirect);
 //! - `GET /lang?set=` writes the value into a `Set-Cookie` header as it is (CRLF injection);
 //! - `GET /api/profile` reflects `Origin` and allows credentials (CORS);
@@ -20,12 +22,13 @@
 //!
 //! More planted issues, each with a safe twin (see `extra.rs`): `POST /xml/import` (XXE; `/xml/import-blind` shows only errors; `/xml/import-safe`),
 //! `POST /upload` (any file type; `/upload-safe`), `GET /api/jwt` (accepts `alg: none`, signed with a weak secret),
-//! `/api/jwt-unsigned` (never checks the signature; `/api/jwt-safe`), `GET /session/restore?data=` (deserialization
+//! `/api/jwt-unsigned` (never checks the signature; `/api/jwt-safe`), `/api/jwt-rs` (RS256 key confusion, key at
+//! `/.well-known/jwks.json`; `/api/jwt-rs-safe`), `/api/jwt-jwk` (trusts a `jwk` header; `/api/jwt-jwk-safe`), `GET /session/restore?data=` (deserialization
 //! errors; `/session/restore-safe`), `POST /api/settings` (prototype pollution; `/api/settings-safe`),
 //! `POST /xml/import-param` (parameter entities only, error shown), `/xml/import-xinclude` (no DOCTYPE, XInclude
 //! included), `POST /api/convert` (JSON, but XML with entities when the `Content-Type` says so; `/api/convert-safe`),
 //! `GET /api/jwt-kid` (the `kid` is read as a path; `/api/jwt-kid-safe`),
-//! `POST /graphql` (introspection, suggestions, batching, aliases, directives, GET and form requests, stack traces in errors; `/graphql-safe`), `GET /session/start` (cookie
+//! `POST /graphql` (introspection, suggestions, batching, aliases, directives, GET and form requests, stack traces in errors, no depth or cost limit; `/graphql-safe`), `GET /session/start` (cookie
 //! without flags, adopts a client's session id; `/session/start-safe`), and [`start_tls`] servers (expired,
 //! self-signed, legacy protocols and ciphers; `Good` is the twin).
 //! - Other body formats (WP-54), each reflecting a decoded value unescaped, with a `-safe` twin that escapes:
@@ -43,8 +46,11 @@ mod auth;
 mod bodies;
 mod extra;
 mod found;
+mod jwtkeys;
+mod oast;
 
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
+pub use jwtkeys::{RS256_TOKEN, RSA_N, RSA_PUBLIC_PEM};
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -73,11 +79,23 @@ impl Testbed {
 /// Start the testbed on `bind` (use `127.0.0.1:0` for a free port). `external` is a URL the home page links to,
 /// for testing that a crawl or scan does not leave the scope.
 pub async fn start(bind: &str, external: Option<String>) -> std::io::Result<Testbed> {
+    start_with_fetch(bind, external, None).await
+}
+
+/// [`start`], with `/fetch?url=` (a blind SSRF) connecting to `fetch_to` for any `http://` URL it is given.
+pub async fn start_with_fetch(
+    bind: &str,
+    external: Option<String>,
+    fetch_to: Option<SocketAddr>,
+) -> std::io::Result<Testbed> {
     let l = TcpListener::bind(bind).await?;
     let addr = l.local_addr()?;
     let hits: Arc<Mutex<Vec<String>>> = Arc::default();
     let log = hits.clone();
-    let state: Arc<State> = Arc::default();
+    let state = Arc::new(State {
+        fetch_to,
+        ..State::default()
+    });
     tokio::spawn(async move {
         loop {
             let Ok((s, _)) = l.accept().await else { return };
@@ -154,6 +172,8 @@ struct State {
     seq: std::sync::atomic::AtomicU64,
     /// Signed-in sessions: (token, user), see `auth.rs`.
     sessions: Mutex<Vec<(String, String)>>,
+    /// Where `/fetch` connects, whatever the name (see `oast.rs`); `None`: it fetches nothing.
+    fetch_to: Option<SocketAddr>,
 }
 
 struct Reply {
@@ -180,6 +200,16 @@ impl Reply {
         self.headers.push(line.into());
         self
     }
+}
+
+/// A blind target: whatever calls out in `text` is fetched in the background; the page is always the same.
+fn blind(st: &State, kind: oast::Kind, text: &str) -> Reply {
+    if let Some(to) = st.fetch_to {
+        for url in oast::callbacks(kind, text) {
+            tokio::spawn(oast::fetch(url, to));
+        }
+    }
+    html("queued")
 }
 
 fn html(body: &str) -> Reply {
@@ -392,6 +422,21 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
                 "<a href=\"{e}/outside\">elsewhere</a>"
             ))
         )),
+        ("GET", "/fetch") => {
+            // Blind: the page is the same whether or not the fetch worked.
+            if let Some(to) = st.fetch_to {
+                tokio::spawn(oast::fetch(param(query, "url"), to));
+            }
+            html("queued")
+        }
+        ("GET", "/fetch-safe") => html("queued"),
+        ("GET", "/blind-cmd") => blind(st, oast::Kind::Command, &param(query, "addr")),
+        ("GET", "/blind-sql") => blind(st, oast::Kind::Sql, &param(query, "id")),
+        ("POST", "/blind-xml") => blind(st, oast::Kind::Xml, body),
+        ("POST", "/blind-note") => blind(st, oast::Kind::Note, &param(body, "text")),
+        ("GET", "/blind-cmd-safe" | "/blind-sql-safe") | ("POST", "/blind-xml-safe" | "/blind-note-safe") => {
+            html("queued")
+        }
         ("GET", "/about") => html("<a href=\"/\">home</a><a href=\"/about/team\">team</a>"),
         ("GET", "/about/team") => html("the crew"),
         ("GET", "/search") => html(&format!("Results for {}", param(query, "q"))),

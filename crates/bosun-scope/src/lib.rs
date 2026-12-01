@@ -300,6 +300,8 @@ pub struct Pinned {
 #[derive(Debug, Clone)]
 pub struct Gate {
     inner: Arc<GateInner>,
+    /// Set on a [`Gate::restricted_to`] view: what counts as "in scope" for it.
+    scope_override: Option<Arc<Scope>>,
 }
 
 #[derive(Debug)]
@@ -337,14 +339,34 @@ impl Gate {
                 rate_limit: AtomicU32::new(0),
                 recent: Mutex::new(HashMap::new()),
             }),
+            scope_override: None,
+        }
+    }
+
+    /// A view of this gate that treats `scope` as the only thing in scope, for traffic that goes to a destination the
+    /// user named on its own allow list (an issue tracker) rather than to the target. It shares everything else with
+    /// the gate it came from: the kill switch, the per-host rate limit, the resolver and the refusal of private and
+    /// protected addresses (only an allow-list rule's `allow_private` lifts that). Out-of-scope is always refused
+    /// for it, whatever the Repeater policy is.
+    pub fn restricted_to(&self, scope: Scope) -> Gate {
+        Gate {
+            inner: self.inner.clone(),
+            scope_override: Some(Arc::new(scope)),
         }
     }
 
     pub fn scope(&self) -> Arc<Scope> {
+        if let Some(s) = &self.scope_override {
+            return s.clone();
+        }
         self.inner.scope.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Replace the scope. A view made by [`Gate::restricted_to`] keeps its own allow list: this does nothing there.
     pub fn set_scope(&self, scope: Scope) {
+        if self.scope_override.is_some() {
+            return;
+        }
         *self.inner.scope.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(scope);
     }
 
@@ -415,7 +437,7 @@ impl Gate {
         let hits = scope.matching(scheme, host, port, path);
         if hits.is_none() {
             let policy = match source {
-                FlowSource::Repeater => *self
+                FlowSource::Repeater if self.scope_override.is_none() => *self
                     .inner
                     .repeater_policy
                     .read()
@@ -607,6 +629,39 @@ mod tests {
         g.set_stopped(true);
         assert!(matches!(
             check(FlowSource::Scanner, "in.test"),
+            Err(ScopeError::Stopped)
+        ));
+    }
+
+    #[test]
+    fn a_restricted_view_has_its_own_scope_but_keeps_the_gate_s_other_checks() {
+        let g = gate(vec![rule("in.test")]);
+        g.set_repeater_policy(OutOfScopePolicy::Allow);
+        let v = g.restricted_to(
+            Scope::compile(ScopeSpec {
+                include: vec![rule("out.test"), rule("rebind.test")],
+                exclude: vec![],
+            })
+            .unwrap(),
+        );
+        let check = |g: &Gate, src, host: &str| g.check(src, Scheme::Https, host, 443, "/");
+        assert!(check(&v, FlowSource::Plugin, "out.test").is_ok());
+        // The target's own scope does not apply to it, and the Repeater policy never lifts the allow list.
+        assert!(check(&v, FlowSource::Plugin, "in.test").is_err());
+        assert!(check(&v, FlowSource::Repeater, "in.test").is_err());
+        // Still refuses a name that resolves to loopback unless the rule allows it.
+        assert!(matches!(
+            check(&v, FlowSource::Plugin, "rebind.test"),
+            Err(ScopeError::PrivateAddress { .. })
+        ));
+        // The original gate is unchanged, and set_scope on the view does nothing.
+        assert!(check(&g, FlowSource::Plugin, "in.test").is_ok());
+        v.set_scope(Scope::default());
+        assert!(check(&v, FlowSource::Plugin, "out.test").is_ok());
+        // The kill switch is shared.
+        g.set_stopped(true);
+        assert!(matches!(
+            check(&v, FlowSource::Plugin, "out.test"),
             Err(ScopeError::Stopped)
         ));
     }

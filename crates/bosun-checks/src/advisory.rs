@@ -53,6 +53,85 @@ pub struct Range {
     pub last_affected: Option<String>,
 }
 
+/// A distribution package version that carries the fix although the upstream version in the banner is in range
+/// (a back-port). `distro` is lowercase (see [`DISTROS`]), `fixed` the first package version that has the fix, as
+/// the package manager writes it (`7.4.3-4ubuntu2.20`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Backport {
+    pub distro: String,
+    pub fixed: String,
+}
+
+/// The distributions the scanner knows by name.
+pub const DISTROS: &[&str] = &[
+    "ubuntu",
+    "debian",
+    "rhel",
+    "centos",
+    "rocky",
+    "almalinux",
+    "fedora",
+    "suse",
+    "amazon",
+];
+
+/// Compare two package versions the way dpkg and rpm do, roughly: runs of digits by number, runs of other
+/// characters by byte (`~` before everything, even the end). Not a full implementation, but total and panic-free.
+pub fn package_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    fn chunks(s: &str) -> Vec<(bool, &str)> {
+        let bytes = s.as_bytes();
+        let mut out = Vec::new();
+        let mut start = 0;
+        while start < bytes.len() {
+            let digit = bytes[start].is_ascii_digit();
+            let mut end = start;
+            while end < bytes.len() && bytes[end].is_ascii_digit() == digit {
+                end += 1;
+            }
+            // Every byte of a chunk is ASCII or every byte is not a digit, so cut on char boundaries only.
+            while !s.is_char_boundary(end) {
+                end += 1;
+            }
+            out.push((digit, &s[start..end]));
+            start = end;
+        }
+        out
+    }
+    let key = |c: Option<&u8>| match c {
+        None => 1u16,
+        Some(b'~') => 0,
+        Some(c) => u16::from(*c) + 2,
+    };
+    let (ca, cb) = (chunks(a), chunks(b));
+    for i in 0..ca.len().max(cb.len()) {
+        match (ca.get(i), cb.get(i)) {
+            (Some((true, x)), Some((true, y))) => {
+                let (x, y) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
+                match x.len().cmp(&y.len()).then_with(|| x.cmp(y)) {
+                    Equal => {}
+                    o => return o,
+                }
+            }
+            (Some((false, x)), Some((false, y))) => {
+                let (xb, yb) = (x.as_bytes(), y.as_bytes());
+                for j in 0..xb.len().max(yb.len()) {
+                    match key(xb.get(j)).cmp(&key(yb.get(j))) {
+                        Equal => {}
+                        o => return o,
+                    }
+                }
+            }
+            (Some((true, _)), Some((false, _))) | (Some((true, _)), None) => return Greater,
+            (Some((false, _)), Some((true, _))) | (None, Some((true, _))) => return Less,
+            (Some((false, x)), None) => return if x.starts_with('~') { Less } else { Greater },
+            (None, Some((false, y))) => return if y.starts_with('~') { Greater } else { Less },
+            (None, None) => {}
+        }
+    }
+    Equal
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Advisory {
     pub id: String,
@@ -68,9 +147,17 @@ pub struct Advisory {
     pub cwe: Vec<u32>,
     #[serde(default)]
     pub references: Vec<String>,
+    /// Distribution packages known to have the fix (see [`Backport`]).
+    #[serde(default)]
+    pub backports: Vec<Backport>,
 }
 
 impl Advisory {
+    /// The distribution fix for `distro`, if the advisory names one.
+    pub fn backport(&self, distro: &str) -> Option<&Backport> {
+        self.backports.iter().find(|b| b.distro == distro)
+    }
+
     pub fn severity(&self) -> Severity {
         match self.severity.as_str() {
             // Issues have no `critical`; the advisory's own word stays in the issue text.
@@ -198,6 +285,13 @@ impl Feed {
                     "advisory `{}` has too many or no ranges, aliases, CWEs or references",
                     a.id
                 ));
+            }
+            if a.backports.len() > 20
+                || a.backports.iter().any(|b| {
+                    !DISTROS.contains(&b.distro.as_str()) || !plain(&b.fixed, 100) || b.fixed.contains(' ')
+                })
+            {
+                return invalid(format!("advisory `{}` has a bad back-port entry", a.id));
             }
             if a.aliases.iter().any(|s| !plain(s, 64)) {
                 return invalid(format!("advisory `{}` has a bad alias", a.id));
@@ -425,6 +519,50 @@ mod tests {
             verify(body.as_bytes(), &sig, &["AAAA".into()]).unwrap_err(),
             FeedError::BadKey
         );
+    }
+
+    #[test]
+    fn package_versions_compare_like_a_package_manager() {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        assert_eq!(package_cmp("7.4.3-4ubuntu2.19", "7.4.3-4ubuntu2.20"), Less);
+        assert_eq!(package_cmp("7.4.3-4ubuntu2.100", "7.4.3-4ubuntu2.20"), Greater);
+        assert_eq!(package_cmp("7.4.3-4ubuntu2.20", "7.4.3-4ubuntu2.20"), Equal);
+        assert_eq!(package_cmp("1.0~rc1", "1.0"), Less);
+        assert_eq!(package_cmp("1.0-007", "1.0-7"), Equal);
+        assert_eq!(package_cmp("1.1", "1.0.9"), Greater);
+        // Total and panic-free on anything.
+        for (a, b) in [("", ""), ("é", "1"), ("~", ""), ("99999999999999999999999", "9")] {
+            let _ = package_cmp(a, b);
+        }
+    }
+
+    #[test]
+    fn backports_are_checked_in_a_signed_feed() {
+        let (kp, public) = keypair();
+        let with = |b: &str| feed_json(1).replace(r#""severity""#, &format!(r#""backports":{b},"severity""#));
+        let good = with(r#"[{"distro":"ubuntu","fixed":"1.8.1-1ubuntu0.2"}]"#);
+        let sig = STANDARD.encode(kp.sign(good.as_bytes()).as_ref());
+        let (feed, _) = verify(good.as_bytes(), &sig, std::slice::from_ref(&public)).unwrap();
+        assert_eq!(
+            feed.advisories[0].backport("ubuntu").unwrap().fixed,
+            "1.8.1-1ubuntu0.2"
+        );
+        assert!(feed.advisories[0].backport("debian").is_none());
+        for bad in [
+            with(r#"[{"distro":"Ubuntu","fixed":"1"}]"#),
+            with(r#"[{"distro":"gentoo","fixed":"1"}]"#),
+            with(r#"[{"distro":"ubuntu","fixed":"1 2"}]"#),
+            with(r#"[{"distro":"ubuntu","fixed":""}]"#),
+        ] {
+            let sig = STANDARD.encode(kp.sign(bad.as_bytes()).as_ref());
+            assert!(
+                matches!(
+                    verify(bad.as_bytes(), &sig, std::slice::from_ref(&public)),
+                    Err(FeedError::Invalid(_))
+                ),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

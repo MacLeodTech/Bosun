@@ -1,0 +1,30 @@
+# Lookout (the OAST server) in a container. Start: docker compose -f compose.lookout.example.yaml up -d
+# Needs docker/lookout.toml.example copied to ./lookout.toml and edited (domain, public address, a client).
+# Host ports 53, 80 and 25 are privileged: Docker (rootful) publishes them as is; rootless Docker and Podman need
+# `sysctl net.ipv4.ip_unprivileged_port_start=25` or higher ports with a firewall redirect (docs/containers.md).
+services:
+  lookout:
+    image: ghcr.io/macleodtech/bosun-lookout:latest
+    build:
+      context: .
+      dockerfile: docker/lookout.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "53:5353/udp"           # DNS
+      - "53:5353/tcp"
+      - "80:8080"               # HTTP callbacks
+      - "25:2525"               # SMTP callbacks
+      # - "443:8443"            # HTTPS callbacks (needs tls_cert and tls_key in the config)
+      - "127.0.0.1:8090:8090"   # polling API: loopback only; put a TLS reverse proxy in front for remote clients
+    volumes:
+      - ./lookout.toml:/etc/lookout/lookout.toml:ro
+      # - ./tls:/etc/lookout/tls:ro
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/bosun-lookout", "healthcheck"]
+      interval: 30s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 256

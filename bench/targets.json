@@ -1,0 +1,10 @@
+{
+  "juice-shop": {"url": "http://juice-shop:3000", "port": 13000, "truth": "truth/juice-shop.json"},
+  "dvwa":       {"url": "http://dvwa", "port": 14280, "truth": "truth/dvwa.json",
+                 "note": "DVWA needs its database set up and a login; see docs/benchmarks.md (signed-in runs)."},
+  "webgoat":    {"url": "http://webgoat:8080/WebGoat", "port": 18081, "truth": "truth/webgoat.json"},
+  "vampi":      {"url": "http://vampi:5000", "port": 15000, "truth": "truth/vampi.json",
+                 "import": "http://vampi:5000/openapi.json", "import_format": "openapi"},
+  "benchmark":  {"url": "https://benchmark:8443/benchmark", "port": 18443, "truth": "truth/benchmark.json",
+                 "truth_from_container": "/expectedresults.csv", "tls": true}
+}

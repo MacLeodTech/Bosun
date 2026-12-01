@@ -33,6 +33,7 @@ pub mod sequencer;
 pub mod sessionspec;
 pub mod sso;
 pub mod totp;
+pub mod trackers;
 pub mod vault;
 pub mod web;
 pub mod wordlists;
@@ -564,6 +565,8 @@ pub fn router(st: AppState) -> Router {
         .route("/issues/report", get(issues::report))
         .route("/issues/rescan", post(issues::rescan))
         .route("/issues/{id}/tracker", get(issues::tracker))
+        .route("/issues/{id}/push", post(trackers::push))
+        .route("/trackers", get(trackers::get).put(trackers::put))
         .route("/issues/{id}", get(issues::get).patch(issues::change))
         .route("/audit", get(h::audit_log))
         .route("/events", get(events::events));
@@ -583,6 +586,7 @@ pub fn router(st: AppState) -> Router {
 
 /// Serve the API until `shutdown` resolves.
 pub async fn serve(st: AppState, listener: TcpListener, shutdown: impl std::future::Future<Output = ()>) {
+    scan::restore(&st).await;
     let app = router(st.clone());
     let ui_tls = st.inner.ui_tls.clone();
     // SIGHUP re-reads configured certificate files.

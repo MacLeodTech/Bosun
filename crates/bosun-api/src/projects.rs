@@ -830,6 +830,8 @@ async fn switch_to(st: &AppState, caller: &Caller, target: Option<&str>) -> Resu
     st.inner.proxy.intercept().drop_all();
     // Attacks belong to the project they started in.
     st.inner.intruder.stop_all();
+    // Scans too: they were started under this project's scope.
+    crate::scan::project_closed(st);
     let (proxy, p) = (st.inner.proxy.clone(), new.clone());
     let key = st.inner.data_key.clone();
     blocking(move || {
@@ -894,6 +896,7 @@ async fn switch_to(st: &AppState, caller: &Caller, target: Option<&str>) -> Resu
             &detail,
         )
         .await;
+    crate::scan::restore(st).await;
     if let Some(n) = &name {
         touch_recent(st, n).await;
     }

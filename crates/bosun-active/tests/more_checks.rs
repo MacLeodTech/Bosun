@@ -8,7 +8,7 @@ use bosun_active::{Control, Options, Report, Strength, Target, scan};
 use bosun_http::Engine;
 use bosun_proxy::budget::MemoryBudget;
 use bosun_scope::{Gate, RuleSpec, Scope, ScopeSpec};
-use bosun_testbed::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid};
+use bosun_testbed::{RS256_TOKEN, STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid};
 
 type Found = Vec<(String, String, String)>;
 
@@ -297,7 +297,9 @@ async fn graphql_issues_are_found_and_not_in_the_twin() {
         want(&[
             ("active-graphql", "/graphql", "graphql:aliases"),
             ("active-graphql", "/graphql", "graphql:batching"),
+            ("active-graphql", "/graphql", "graphql:cost"),
             ("active-graphql", "/graphql", "graphql:debug-errors"),
+            ("active-graphql", "/graphql", "graphql:depth"),
             ("active-graphql", "/graphql", "graphql:directives"),
             ("active-graphql", "/graphql", "graphql:form-post"),
             ("active-graphql", "/graphql", "graphql:get"),
@@ -305,6 +307,55 @@ async fn graphql_issues_are_found_and_not_in_the_twin() {
             ("active-graphql", "/graphql", "graphql:suggestions"),
         ])
     );
+}
+
+#[tokio::test]
+async fn jwt_key_confusion_and_jwk_injection_are_found_and_not_in_the_twin() {
+    let strong = jwt_hs256(STRONG_SECRET, r#"{"sub":"alice"}"#);
+    let (got, ..) = run(&["active-jwt"], Strength::Medium, |b| {
+        vec![
+            bearer(format!("{b}/api/jwt-rs"), RS256_TOKEN),
+            bearer(format!("{b}/api/jwt-rs-safe"), RS256_TOKEN),
+            bearer(format!("{b}/api/jwt-jwk"), &strong),
+            bearer(format!("{b}/api/jwt-jwk-safe"), &strong),
+            target(format!("{b}/search?q=boat")),
+        ]
+    })
+    .await;
+    assert_eq!(
+        got,
+        want(&[
+            ("active-jwt", "/api/jwt-jwk", "jwt:jwk-injection"),
+            ("active-jwt", "/api/jwt-rs", "jwt:key-confusion"),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn jwt_key_confusion_is_found_at_low_strength() {
+    // Low strength tries the first key-set path and the first PEM layout only.
+    let (got, ..) = run(&["active-jwt"], Strength::Low, |b| {
+        vec![bearer(format!("{b}/api/jwt-rs"), RS256_TOKEN)]
+    })
+    .await;
+    assert_eq!(got, want(&[("active-jwt", "/api/jwt-rs", "jwt:key-confusion")]));
+}
+
+#[tokio::test]
+async fn graphql_depth_and_cost_limits_stay_quiet_in_the_twin() {
+    let q = r#"{"query":"{ __typename }"}"#;
+    let (got, ..) = run(&["active-graphql"], Strength::Medium, |b| {
+        vec![post(format!("{b}/graphql-safe"), "application/json", q)]
+    })
+    .await;
+    assert!(got.is_empty(), "{got:?}");
+    // At low strength the cost probe is skipped; the depth probe still finds the planted one.
+    let (got, ..) = run(&["active-graphql"], Strength::Low, |b| {
+        vec![post(format!("{b}/graphql"), "application/json", q)]
+    })
+    .await;
+    assert!(got.iter().any(|f| f.2 == "graphql:depth"));
+    assert!(!got.iter().any(|f| f.2 == "graphql:cost"));
 }
 
 #[tokio::test]
@@ -405,6 +456,10 @@ async fn a_default_scan_finds_exactly_the_planted_issues_of_the_new_checks() {
             bearer(format!("{b}/api/jwt"), &weak),
             bearer(format!("{b}/api/jwt-unsigned"), &strong),
             bearer(format!("{b}/api/jwt-safe"), &strong),
+            bearer(format!("{b}/api/jwt-rs"), RS256_TOKEN),
+            bearer(format!("{b}/api/jwt-rs-safe"), RS256_TOKEN),
+            bearer(format!("{b}/api/jwt-jwk"), &strong),
+            bearer(format!("{b}/api/jwt-jwk-safe"), &strong),
             target(format!("{b}/session/restore?data=abc")),
             target(format!("{b}/session/restore-safe?data=abc")),
             post(
@@ -431,10 +486,14 @@ async fn a_default_scan_finds_exactly_the_planted_issues_of_the_new_checks() {
             ("active-jwt", "/api/jwt", "jwt:alg-none"),
             ("active-jwt", "/api/jwt", "jwt:weak-secret"),
             ("active-jwt", "/api/jwt-unsigned", "jwt:signature-not-verified"),
+            ("active-jwt", "/api/jwt-rs", "jwt:key-confusion"),
+            ("active-jwt", "/api/jwt-jwk", "jwt:jwk-injection"),
             ("active-deserialization", "/session/restore", "query:data"),
             ("active-graphql", "/graphql", "graphql:aliases"),
             ("active-graphql", "/graphql", "graphql:batching"),
+            ("active-graphql", "/graphql", "graphql:cost"),
             ("active-graphql", "/graphql", "graphql:debug-errors"),
+            ("active-graphql", "/graphql", "graphql:depth"),
             ("active-graphql", "/graphql", "graphql:directives"),
             ("active-graphql", "/graphql", "graphql:form-post"),
             ("active-graphql", "/graphql", "graphql:get"),

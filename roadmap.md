@@ -21,16 +21,56 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ---
 
-## Where we are (updated 2026-11-28): resume here
+## Where we are (updated 2026-11-30): resume here
+
+### Starting point for the next session
+
+- **Branch:** `phase-6-scanning` (HEAD `9575bb3`), not yet pushed and no PR. It holds the Phase 6 work to date plus
+  batch 1 (below). The merged tree passes `cargo clippy --all-targets -- -D warnings`, `cargo test`, `npm run check`,
+  `npm run build` and the docs build. The e2e suite, the fuzzers and the changed CI workflows were not re-run on the
+  merged tree; do that before the PR. The owner confirms before anything is pushed.
+- **Batch 1 (done 2026-11-30), merged:** WP-54/56 (persistent scan queue, Scans panel), WP-82 (Technology panel,
+  back-port awareness, signed advisory feed in `release.yml`), WP-58 (Lookout crate and image recipe), WP-72 (ZAP
+  benchmark harness, never run live), WP-70 (first docs pages and the CI build). What each left is in its index row.
+- **Batch 2 (start here):** WP-59 (OAST client, payloads and checks; build against Lookout's polling API), WP-85
+  (issue tracker export), WP-53 (the crawler; needs WP-21's browser download, so start with the `BrowserEngine`
+  trait and the pooled-CDP parts that don't). Also the small WP-55 leftovers (JWT key confusion, GraphQL depth).
+- **Waiting on the owner (blocks work):** approve the `zip` dependency and a hash source (WP-21); approve
+  `@axe-core/playwright` (WP-73); approve a dependency or an in-house client for ACME (WP-58); create the repo
+  secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick where the docs site is published (WP-70);
+  say whether minisign-format feed signatures are wanted (needs a BLAKE2b dependency).
+- **Cleanup:** ten worktrees under `.claude/worktrees/` remain. Every agent branch in them is merged into
+  `phase-6-scanning`, so they can be removed (`git worktree remove`, then delete the branches).
+
+### How we work: batches
+
+Work goes in batches of work packages that touch different files, run in parallel, then merged together.
+
+1. **Pick the batch from the index.** Choose packages that don't share files. Packages that share the scan API or
+   UI (WP-54 and WP-56) go to one agent. New crates and docs make good parallel work.
+2. **One agent per package, each in its own worktree and branch.** The brief names the WP, points at this file and
+   `CLAUDE.md`, and says: follow the security rules, add tests, no new dependencies (report the need instead), do
+   not push or open a PR, commit on the worktree branch, update `roadmap.md` and `docs/releases.md` for what landed,
+   and report what is done and what is left.
+3. **Merge in order into the phase branch**, usually the one that changes shared code first. Expect conflicts in
+   `roadmap.md` (the branches start from an older base, so stale index rows reappear: keep the newer state), in
+   `web/src/lib/panelids.ts` and `panels.ts` (keep every panel), and in `fuzz/Cargo.toml` and the CI fuzz matrix
+   (keep every target).
+4. **Check the merged tree**, not just each branch: clippy, `cargo test`, `npm run check` and `npm run build`, the
+   docs build, then e2e and the fuzzers where a batch changed them.
+5. **One PR per phase** (as before), after the owner confirms. Agent reports are claims until checked: the code and
+   the tests are the evidence.
+
 
 - **Finished work** (the work packages, milestone items and what each phase delivered) is in `docs/releases.md`.
   This file lists only what is still to do.
-- **Code:** everything on `main`: Phases 0 to 2, Phase 3 track A (the manual tools: Repeater, Decoder, Comparer,
+- **Code:** on `main`: Phases 0 to 2, Phase 3 track A (the manual tools: Repeater, Decoder, Comparer,
   passive scanner, issues and reports), and early work from Phases 4 to 6 (Intruder, the history query language, the
   sequencer, active checks, content discovery, technology fingerprints). **v0.2.0 is released (2026-11-28)**, with
   signed binaries for six targets, a multi-arch image, an SBOM and checksums (`docs/releases-verify.md`). It shipped
   without the desktop shell, the docs site and the browser download (see "Next"). `bosun-desktop` still needs the
-  platform webview libraries to build, so CI builds it on Linux only.
+  platform webview libraries to build, so CI builds it on Linux only. Phase 6 work since v0.2 is on `phase-6-scanning`
+  (see above), not yet on `main`.
 - **Repo:** `MacLeodTech/Bosun` is **public**. `main` has branch protection with required status checks. CI runs on
   GitHub-hosted runners only (`ubuntu-latest`, plus `windows-latest` for the test job; the macOS test job is paused, see Housekeeping); never the homelab self-hosted
   pools for this repo, and no `RUNNER` variable. Every PR so far has gone in as one branch per phase. Open: PR #46
@@ -54,7 +94,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   under `podman compose`.
 - **Next, in order** (see the phase plan below):
   1. **Carried over from v0.2** (the gate named them, the tag went without them): WP-19 (Tauri shell on the
-     child-process model), WP-70 (docs site), WP-21 (the browser download, waiting on the `zip` approval and a hash
+     child-process model), WP-70 (docs site: first pages done, publishing left), WP-21 (the browser download, waiting on the `zip` approval and a hash
      source), the macOS test job (Housekeeping), and then WP-22 (packaging) and WP-18 if still wanted. Confirm that the
      v0.2 security review (security review 3) was done and recorded; I found no record of it.
   2. **Owner tasks:** look up the pending BOSUN Class 9 filing (serial 98940487); an Apple Developer account; decide
@@ -195,20 +235,19 @@ valid in the "Depends on" column.
 | [ ] | WP-19 | Tauri shell on the child-process model | 3 | M | WP-15 |
 | [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
-| [ ] | WP-70 | Docs site | 3 | M | WP-13 |
+| [~] | WP-70 | Docs site (first pages and the CI build done; rest: publishing with each release, hosting, later pages) | 3 | M | WP-13 |
 | [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
 | [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
-| [ ] | WP-53 | Browser crawler and the `BrowserEngine` trait | 6 | L | WP-01, WP-21, WP-24 |
-| [~] | WP-54 | Active scan engine and the testbed (rest: checks in WP-50's language, persistent queue, `scan_*` events, live progress) | 6 | L | WP-40, WP-49, WP-50 |
-| [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, JWT key confusion and `jwk`/`jku` headers, GraphQL depth and cost limits) | 6 | S | WP-54 |
-| [ ] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls; a scan panel in the UI with session fields) | 6 | M | WP-54, WP-68 |
-| [ ] | WP-72 | Scanner benchmarks against ZAP | 6 | M | WP-55 |
-| [ ] | WP-82 | Technology fingerprint and known-vulnerable components (rest: a published, regularly updated feed and its signing key in the release workflow (WP-69), a UI panel, back-port awareness for distro versions) | 6 | M | WP-49, WP-69 |
-| [ ] | WP-58 | Lookout, the OAST server | 7 | L | WP-23, WP-24 |
-| [ ] | WP-59 | OAST client, payloads and checks | 7 | M | WP-58, WP-41, WP-47, WP-54 |
-| [ ] | WP-85 | Issue tracker export | 7 | S | WP-49, WP-51 |
+| [~] | WP-53 | Browser crawler and the `BrowserEngine` trait (rest: starting the browser from WP-21's download with WP-01's clean environment, the seccomp profile, API/CLI/UI, a real-browser test on the testbed) | 6 | L | WP-01, WP-21, WP-24 |
+| [~] | WP-54 | Active scan engine and the testbed (rest: checks written in WP-50's language) | 6 | L | WP-40, WP-49, WP-50 |
+| [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59 including JWT `jku`; wider XXE coverage. Done: JWT key confusion and `jwk` injection, GraphQL depth and cost limits) | 6 | S | WP-54 |
+| [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
+| [ ] | WP-72 | Scanner benchmarks against ZAP (rest: run it and publish the numbers; ground truth for four of the five targets; DVWA and WebGoat logins; crAPI; the harness is untested against live containers) | 6 | M | WP-55 |
+| [~] | WP-58 | Lookout, the OAST server (rest: ACME, release publishing of the image, a real-VM run; see the details) | 7 | L | WP-23, WP-24 |
+| [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; rest: Repeater/Intruder payloads, interactsh; JWT `jku`) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
+| [~] | WP-85 | Issue tracker export (rest: a UI button and settings form, a `bosun` CLI command, remembering the created link on the issue so a second push is not a duplicate; tracker auth other than a token or basic credentials) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
 | [ ] | WP-63 | Advanced checks | 8 | L | WP-40, WP-53, WP-54 |
@@ -398,6 +437,13 @@ Open packages only; finished ones are in `docs/releases.md`.
   - The browser comes from WP-21's provisioning and is started with WP-01's clean environment.
   - A seccomp profile for the container, tested under Docker and Podman (WP-24).
   - A `BrowserEngine` trait so other engines can be added (WP-66).
+- **Progress:** `bosun-browser` has the `BrowserEngine`/`Browser`/`BrowserPage` traits, a CDP driver over a pluggable
+  `Transport` (loopback-only WebSocket included), a pool that starts the browser on demand and stops it when idle,
+  and the crawler (DOM links and forms, scope, state and URL dedupe, depth/page/concurrency limits, `GET` form
+  submission), all tested against a mock engine and a scripted CDP transport; fuzz target `cdp_messages`. Every
+  request the browser makes is paused (`Fetch`) and put to the gate. Not done: launching the browser process (needs
+  WP-21), the seccomp profile, API/CLI/UI, and a test against a real browser, so "finds script-generated links on
+  the testbed" is not shown yet (the testbed has no script-built pages either).
 - **Done when:** the crawler finds script-generated links on the testbed; idle browsers are stopped.
 
 #### WP-54 Active scan engine and the testbed · Phase 6 · L
@@ -405,7 +451,7 @@ Open packages only; finished ones are in `docs/releases.md`.
 - **Do:** the testbed (`bosun-testbed`), the engine (`bosun-active`), the `/scan/*` API, query/form/JSON/cookie/
   path/header insertion points, strength levels, pause and resume, and SQLi and reflected-XSS checks are done (see
   `docs/releases.md`; XML, multipart, nested-encoding and GraphQL-variable points landed too). Left:
-  - Checks written in WP-50's language, a persistent scan queue, `scan_*` events and a live progress view.
+  - Checks written in WP-50's language. (The persistent scan queue, `scan_*` events and the Scans panel with live progress are done: `docs/releases.md`.)
 - **Done when:** a scan of the testbed finds its planted issues, pauses and resumes, and stays in scope.
 
 #### WP-55 Core active checks · Phase 6 · S
@@ -431,14 +477,17 @@ Open packages only; finished ones are in `docs/releases.md`.
   request as each account and as nobody, compare with the owner's answer, findings for broken access control and
   missing authentication) and `Session` (a login macro that keeps cookies or a token, signs in again when an answer
   looks expired, and stops after one failed sign-in). `bosun_active::scan_with_session` keeps a scan logged in.
-- **Left:** API endpoints and a UI panel for the matrix; a login macro in the scan and crawl requests that takes
-  its credentials from the vault (`vault::open_secret`); recording a login from the browser; matrix findings
-  saved as issues; fuzz is not needed (nothing here parses untrusted input beyond HTTP responses already handled).
+- **Also done:** the `/auth-matrix` API and Access matrix panel, vault-backed login macros (`session`) on scan and
+  crawl requests, matrix findings saved as issues, and the Scans panel with session fields (see `docs/releases.md`).
+- **Left:** recording a login from the browser, and token refresh calls (a refresh request, as opposed to signing in
+  again). Fuzz is not needed (nothing here parses untrusted input beyond HTTP responses already handled).
 
 #### WP-72 Scanner benchmarks against ZAP · Phase 6 · M
 
 - **Do:** run Bosun and ZAP against OWASP Juice Shop, DVWA, WebGoat, VAmPI/crAPI and the OWASP Benchmark;
   compare detection rate, false positives, scan time and peak memory. Publish the results and repeat each release.
+- **Landed:** the harness in `bench/` (compose targets, `run.py`, scoring tests, manual `bench` workflow) and the method
+  and empty results table in `docs/benchmarks.md`. **Left:** a real run, ground truth files, signed-in targets, crAPI.
 - **Done when:** the numbers are published in the docs (WP-70).
 
 ### WP-58 to WP-60: M6 OAST and imports
@@ -452,6 +501,24 @@ Open packages only; finished ones are in `docs/releases.md`.
   - Reuses the server-mode features (WP-23) and the Docker and Podman pipeline, including a Quadlet unit (WP-24).
   - Its own threat model section.
 - **Done when:** a test client registers, triggers DNS and HTTP interactions and polls them back.
+- **Status (2026-11-30, branch `worktree-agent-aa116c8dd4e91be49`):** built and tested; the done-when is met by
+  `crates/bosun-lookout/tests/end_to_end.rs`.
+  - **Done:** crate `bosun-lookout` (library and binary `bosun-lookout`, `serve`, `keygen`, `healthcheck`); no
+    dependency on other Bosun crates. DNS over UDP and TCP (authoritative for one zone, never recursive), HTTP,
+    HTTPS from operator-provided PEM files, SMTP (receive only). Interactions are recorded under per-session
+    120-bit tokens found in any label of the name, in memory, with expiry. Polling API (`POST /v1/sessions`,
+    `GET /v1/sessions/{token}/interactions?after=`, `DELETE /v1/sessions/{token}`, `/healthz`) with per-client keys
+    (only SHA-256 in the config), ownership checks, auth-failure lockout and rate limits. Size caps, per-source
+    rate limits, connection caps and timeouts. Fuzz targets `lookout_dns` and `lookout_smtp` (in the CI matrix),
+    property tests, `docker/lookout.Dockerfile`, `docker/lookout.toml.example`, `compose.lookout.example.yaml`,
+    `deploy/podman/lookout.container`, a CI image job with a smoke test, `docs/containers.md`, and a Lookout section
+    in `docs/threat-model.md`.
+  - **Left:** ACME (HTTPS certificates are provided as files and read at start-up; ACME needs a client crate that is
+    not in `Cargo.lock`, so it needs the owner's approval to add one, or an in-house DNS-01/HTTP-01 client); publishing
+    the image from `release.yml`; running the container and the Quadlet unit on a real host with a delegated zone;
+    NS, SOA and glue answers for the apex (only A, AAAA and empty answers today, so delegation depends on resolvers
+    tolerating that; add before relying on it publicly); a `bosun-client` or interactsh-compatible surface is WP-59;
+    a footprint budget entry for the Lookout image and idle memory.
 
 #### WP-59 OAST client, payloads and checks · Phase 7 · M
 
@@ -460,6 +527,26 @@ Open packages only; finished ones are in `docs/releases.md`.
   - An OAST payload generator in Repeater (WP-41) and Intruder (WP-47).
   - OAST checks in the scanner (WP-54): blind SQL injection, SSRF, XXE, RCE, blind XSS, DNS rebinding probes.
 - **Done when:** the testbed's blind SSRF is found through a local Lookout.
+- **Progress (2026-12-01, branch `wp-59-oast-client`):**
+  - **Done:** crate `bosun-oast` (register, poll with a cursor, delete; payload hosts `<tag>.<token>.<domain>`, with
+    HTTP, HTTPS and email forms; lenient parsing and caps on what a poll returns; the API key never in `Debug`).
+    Every call goes through `Gate::check` and connects to the pinned address, so the Lookout API must be in scope
+    (a rule with `allow_private` for a local one). In `bosun-active`: `Options::oast` (`OastOptions`: the session and
+    how long to wait), check `active-ssrf-oast` (a probe host in every insertion point; at low strength only
+    URL-like names), and a collect step after the units that polls and reports the probes that were called back,
+    keyed by tag (HTTP is `certain`, a name lookup alone is `firm`). `Report::oast_error`. Testbed `GET /fetch?url=`
+    (blind SSRF, fetches in the background) and `/fetch-safe`, with `start_with_fetch`. The done-when is met by
+    `crates/bosun-active/tests/oast.rs` (real Lookout, planted case, safe twin, no callback, out-of-scope server).
+  - **Done (wiring):** `POST /scan/scans` takes `oast {api_url, vault_key, wait_secs}`; the engine opens the key
+    from the vault (kind `oast_key`) when the scan starts, connects through the gate, and a failed connect fails that
+    scan with the reason. Naming the check without a server is a 400. `ScanDetail.oast_error`; audit entry names the
+    server and entry id. `bosun scan --oast-url --oast-key <vault id> --oast-wait`. Scans panel fields.
+    Tests: `crates/bosun-api/tests/scan_oast.rs`. `docs/openapi.json` and the web types are regenerated.
+  - **Done (checks):** `active-cmdi-oast`, `active-sqli-oast`, `active-xxe-oast` (HTTP callback is `certain`) and
+    `active-xss-blind` (destructive, so only when named; `firm`), each with a planted testbed target and a `-safe`
+    twin (`/blind-cmd`, `/blind-sql`, `/blind-xml`, `/blind-note`); tests in `crates/bosun-active/tests/oast.rs`.
+  - **Left:** JWT `jku`/`x5u` and DNS rebinding probes; payload generator in Repeater and Intruder; an interactsh-compatible client; a fuzz target is not needed (the
+    only parser is serde on a typed struct, with caps).
 
 #### WP-60 Imports: what is left
 
@@ -538,6 +625,16 @@ Open packages only; finished ones are in `docs/releases.md`.
   proxy), the desktop apps, the CLI, and the API reference from the OpenAPI spec (WP-13). Later phases add
   writing checks (WP-50) and plugins (WP-62).
 - **Done when:** the site builds in CI and is published with each release.
+- **Progress (2026-11-30):** `scripts/build-docs.py` (Python standard library only, so no new dependency in the
+  Rust workspace or npm; mdBook is not installed here) builds `docs/` into static HTML: new pages in `docs/site/`
+  (home, install and quick start for a binary, Docker and Podman, the proxy and the CA, the desktop apps and the
+  CLI) plus the existing `containers`, `ui-tls`, `releases-verify`, `ci` (scanning), `query-language`,
+  `login-flows`, `api`, `architecture` and `threat-model` pages, and an API reference generated from
+  `docs/openapi.json`. The build fails on a missing page or a broken link. The `docs` job in `ci.yml` builds it on a
+  GitHub-hosted runner and uploads it as an artifact. Still open: publishing with each release (host, for example
+  GitHub Pages, needs a decision), pages for writing checks (WP-50) and plugins (WP-62), a reverse-proxy walkthrough
+  beyond `ui-tls.md`, search, and a re-read of the new pages against a clean install. The converter is deliberately
+  small; switch to mdBook if the pages outgrow it.
 
 #### WP-71 Migration guide from Burp and ZAP · Phase 9 · S
 
@@ -593,14 +690,6 @@ fuzz target; ones that send traffic go through the gate.
   tabs that can be reordered, grouped and moved by drag and drop, and the shared viewer are built, with Playwright
   tests. Still open: Repeater, Intruder results and Findings using the shared viewer when those panels land.
 
-#### WP-82 Technology fingerprint and known-vulnerable components · Phase 6 · M
-
-- **Do:**
-  - Passive fingerprinting of servers, frameworks and libraries from headers, cookies and script URLs (a finding
-    type under WP-49).
-  - Match detected versions to an offline advisory feed (OSV or similar), signed and updated like the check feeds
-    (WP-69), with no lookups to third parties by default.
-- **Done when:** fixtures with known versions produce the expected findings; the feed update verifies its signature.
 
 #### WP-83 SQL injection exploitation helper (opt-in) · Phase 8 · L
 
@@ -620,9 +709,15 @@ fuzz target; ones that send traffic go through the gate.
 #### WP-85 Issue tracker export · Phase 7 · S
 
 - **Do:** the export of a finding as a GitHub, Jira or Linear issue body is done (`GET /issues/{id}/tracker`,
-  redacted by default, audited; no UI button yet). Left: push a finding to GitHub issues, Jira or Linear. Credentials go in the vault (WP-68); the destination host
-  is on a user-set allow list; secrets in evidence are redacted by default.
-- **Done when:** tests against a mock tracker; a host off the allow list is refused.
+  redacted by default, audited). Pushing is done too: `PUT /trackers` (admin, audited) sets the allowed hosts and,
+  per tracker, the destination and the vault entry holding the credential (WP-68); `POST /issues/{id}/push` (tester,
+  audited, secrets redacted by default) creates the issue through the raw engine with a gate restricted to the
+  allowed hosts (`Gate::restricted_to`), so the kill switch, rate limit and private-address refusal still apply.
+  Only a key and a link are read from the tracker's answer (fuzz target `tracker_answer`). Left: a UI button and
+  settings form, a CLI command, storing the created link on the issue (a second push makes a second issue),
+  other authentication (OAuth, Jira Server personal tokens as bearer).
+- **Done when:** tests against a mock tracker; a host off the allow list is refused. Both are covered
+  (`crates/bosun-api/tests/trackers.rs`).
 
 #### WP-86 Optional AI assistance · Phase 9 · L
 
@@ -695,7 +790,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [ ] `bosun-report`: HTML (self-contained, no script), JSON, SARIF, JUnit and Markdown; secrets redacted by default
   → **WP-51**
 - [ ] An issues view in the UI with filters and grouping, and links back to the evidence → **WP-49**
-- [ ] Technology fingerprints and known-vulnerable component findings from an offline advisory feed → **WP-82**
+- [x] Technology fingerprints and known-vulnerable component findings from an offline advisory feed → **WP-82**
 
 ### M5 Active scanning
 
@@ -722,7 +817,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 
 ### M6 OAST server and API imports
 
-- [ ] **Lookout**: a separate, self-hostable OAST server binary and image with DNS, HTTP/HTTPS (ACME) and SMTP
+- [~] **Lookout** (built; ACME and image publishing left, see WP-58): a separate, self-hostable OAST server binary and image with DNS, HTTP/HTTPS (ACME) and SMTP
   listeners, per-payload correlation IDs, a polling API with per-client keys, automatic expiry of interactions,
   and no access to project data → **WP-58**
 - [ ] Client side: Lookout or interactsh-compatible servers, and an OAST payload generator in Repeater and Intruder →
@@ -768,7 +863,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
   delivered by **WP-69**
 - [ ] Desktop installers (MSIX/winget, dmg, AppImage/deb/rpm), code signing and notarisation: **WP-22**
 - [ ] Auto-update for the desktop app, signed, off by default in managed environments: **WP-22**
-- [ ] A docs site: getting started, CA and browser setup, container deployment behind a reverse proxy, the API
+- [~] A docs site (first pages built in CI, not yet published): getting started, CA and browser setup, container deployment behind a reverse proxy, the API
   reference (OpenAPI generated from code with `utoipa`, **WP-13**), writing checks and plugins; delivered by **WP-70**
 - [ ] A migration guide from Burp and ZAP (shortcut equivalents, importing projects and history) → **WP-71**
 

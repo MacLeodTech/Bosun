@@ -4,7 +4,13 @@
 //! Every request goes through the Repeater's engine, so the scope gate (scope, kill switch, per-host rate limit)
 //! decides each one first: a target outside the scope is listed in `refused`, never contacted. Each exchange is
 //! recorded as a flow with source `scanner`, and each finding becomes an issue (rule = the check id) that points at
-//! the flow that proves it. Starting, pausing, resuming and stopping are audited. Active scanning sends attack
+//! the flow that proves it. Starting, pausing, resuming and stopping are audited.
+//!
+//! Scans queue. At most two run at once; the rest wait their turn (oldest first), up to 50 in all. Every accepted scan
+//! is kept in the project file (`scan_queue`, the request sealed with the data key) until it ends, so after a
+//! restart the scans that were waiting start again by themselves (audited as `scan.restore`), and a scan that was
+//! running is listed as failed (it was cut off; start it again). Opening another project stops this project's
+//! scans and clears the list: their requests stay in the project they belong to. Active scanning sends attack
 //! probes, so starting one needs the tester role.
 
 use std::sync::{Arc, Mutex};
@@ -17,6 +23,7 @@ use bosun_active::{Control, Finding, Options, Report, Sink, Strength, Target};
 use bosun_http::Exchange;
 use bosun_model::{FlowSource, now_ms};
 use bosun_proxy::ProxyEvent;
+use bosun_store::Project;
 
 use bosun_store::{Confidence, NewIssue, Role, Severity};
 use serde::{Deserialize, Serialize};
@@ -28,7 +35,7 @@ use crate::security::reject;
 
 type R = Result<Response, Response>;
 
-/// Scans that may run at once, and scans kept.
+/// Scans that may run at once, and scans kept (finished ones; waiting and running ones are never dropped).
 const MAX_RUNNING: usize = 2;
 const MAX_KEPT: usize = 8;
 const MAX_TARGETS: usize = 2_000;
@@ -38,6 +45,8 @@ const MAX_REQUESTS: u64 = 200_000;
 #[serde(rename_all = "snake_case")]
 pub enum ScanState {
     Running,
+    /// Accepted and waiting for a free slot (at most two scans run at once).
+    Queued,
     /// No request starts until it is resumed.
     Paused,
     /// Every unit was run (or the request cap ended it: see `truncated`).
@@ -49,6 +58,8 @@ pub enum ScanState {
 
 #[derive(Default)]
 struct Inner {
+    /// Left the queue: its run was spawned.
+    started: bool,
     done: bool,
     stopped: bool,
     units_done: usize,
@@ -62,6 +73,10 @@ struct Inner {
 
 struct Job {
     id: u64,
+    /// The project whose queue holds this scan's row.
+    project: Arc<Project>,
+    /// The request, until the scan starts.
+    spec: Mutex<Option<ScanStartBody>>,
     targets: usize,
     created_ms: i64,
     ctl: Control,
@@ -72,7 +87,6 @@ struct Job {
 #[derive(Default)]
 pub struct Scans {
     jobs: Mutex<Vec<Arc<Job>>>,
-    next: Mutex<u64>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -82,7 +96,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn state_of(j: &Job) -> ScanState {
     let g = lock(&j.inner);
     if !g.done {
-        return if j.ctl.is_paused() {
+        return if !g.started {
+            ScanState::Queued
+        } else if j.ctl.is_paused() {
             ScanState::Paused
         } else {
             ScanState::Running
@@ -101,7 +117,17 @@ fn live(j: &Job) -> bool {
     !lock(&j.inner).done
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// Started and not ended: it holds one of the running slots.
+fn active(j: &Job) -> bool {
+    let g = lock(&j.inner);
+    g.started && !g.done
+}
+
+fn purpose(id: u64) -> String {
+    format!("scan-queue:{id}")
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ScanTarget {
     /// Absolute `http` or `https` URL; its query values are insertion points.
     pub url: String,
@@ -119,7 +145,7 @@ pub struct ScanTarget {
     pub content_type: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ScanStartBody {
     /// The requests to test (1 to 2000).
     pub targets: Vec<ScanTarget>,
@@ -146,6 +172,21 @@ pub struct ScanStartBody {
     /// Sign in before the scan and again whenever the session ends (vault entries may fill the login).
     #[serde(default)]
     pub session: Option<crate::sessionspec::SessionSpec>,
+    /// An out-of-band (OAST) server: turns on the blind SSRF check.
+    #[serde(default)]
+    pub oast: Option<OastSpec>,
+}
+
+/// The Lookout server a scan uses for out-of-band checks. The server's API address must be in scope.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OastSpec {
+    /// The server's API address, `http://host:port` or `https://host`.
+    pub api_url: String,
+    /// The vault entry (kind `oast_key`) holding the API key.
+    pub vault_key: i64,
+    /// How long to wait for callbacks after the last probe, seconds (1 to 300, default 20).
+    #[serde(default)]
+    pub wait_secs: Option<u32>,
 }
 
 fn header_pair(h: &str) -> Result<(String, String), Response> {
@@ -184,7 +225,18 @@ fn build(b: &ScanStartBody) -> Result<(Options, Vec<Target>), Response> {
     if o.max_requests > MAX_REQUESTS {
         return Err(bad("max_requests is at most 200000"));
     }
-    o.validate().map_err(|e| bad(&e.to_string()))?;
+    // The OAST session is connected when the scan starts; here it only has to be asked for.
+    let mut checked = o.clone();
+    if let Some(s) = &b.oast {
+        if !s.api_url.starts_with("http://") && !s.api_url.starts_with("https://") {
+            return Err(bad("oast.api_url must start with http:// or https://"));
+        }
+        if s.wait_secs.is_some_and(|w| !(1..=300).contains(&w)) {
+            return Err(bad("oast.wait_secs is 1 to 300"));
+        }
+        checked.checks.retain(|c| !bosun_active::is_oast_check(c));
+    }
+    checked.validate().map_err(|e| bad(&e.to_string()))?;
     let mut targets = Vec::new();
     for t in &b.targets {
         targets.push(Target {
@@ -248,6 +300,9 @@ pub struct ScanDetail {
     pub refused: Vec<String>,
     /// The request cap ended the scan with work left.
     pub truncated: bool,
+    /// Polling the OAST server failed, so callbacks may have been missed (the findings so far stand).
+    #[serde(default)]
+    pub oast_error: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -294,6 +349,7 @@ fn detail(j: &Job) -> ScanDetail {
         results: g.findings.clone(),
         refused: r.refused,
         truncated: r.truncated,
+        oast_error: r.oast_error,
     }
 }
 
@@ -409,6 +465,139 @@ impl Sink for ApiSink {
     }
 }
 
+/// The text of an error response, for the failure a queued scan reports.
+async fn why(r: Response) -> String {
+    let bytes = axum::body::to_bytes(r.into_body(), 4096)
+        .await
+        .unwrap_or_default();
+    serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .and_then(|v| v["error"].as_str().map(str::to_string))
+        .unwrap_or_else(|| "the scan could not be prepared".into())
+}
+
+async fn remove_row(job: &Arc<Job>) {
+    let (p, id) = (job.project.clone(), job.id as i64);
+    let _ = tokio::task::spawn_blocking(move || p.scan_queue_remove(id)).await;
+}
+
+/// Ends a scan that never ran (stopped while waiting, or its request could not be prepared).
+async fn end_unrun(st: &AppState, job: &Arc<Job>, stopped: bool, error: Option<String>) {
+    remove_row(job).await;
+    let ev = {
+        let mut g = lock(&job.inner);
+        g.done = true;
+        g.stopped = stopped;
+        g.error = error;
+        done_event(job.id, &g)
+    };
+    st.inner.events.send(ev);
+}
+
+fn done_event(id: u64, g: &Inner) -> ProxyEvent {
+    ProxyEvent::ScanDone {
+        id,
+        state: match (&g.error, g.stopped) {
+            (Some(_), _) => "failed",
+            (None, true) => "stopped",
+            (None, false) => "done",
+        }
+        .into(),
+        requests: g.requests,
+        findings: g.findings.len() as u64,
+        error: g.error.clone(),
+    }
+}
+
+type Prepared = (Options, Vec<Target>, Option<Arc<bosun_auth::Session>>);
+
+async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
+    let (opts, targets) = match build(b) {
+        Ok(x) => x,
+        Err(r) => return Err(why(r).await),
+    };
+    let session = match &b.session {
+        Some(s) => match crate::sessionspec::build(st, s).await {
+            Ok(s) => Some(s),
+            Err(r) => return Err(why(r).await),
+        },
+        None => None,
+    };
+    let mut opts = opts;
+    if let Some(spec) = &b.oast {
+        opts.oast = Some(connect_oast(st, spec).await?);
+    }
+    Ok((opts, targets, session))
+}
+
+/// Opens the API key from the vault and registers a session with the OAST server (through the scope gate).
+async fn connect_oast(st: &AppState, spec: &OastSpec) -> Result<bosun_active::OastOptions, String> {
+    let (p, key, id) = (st.project(), st.inner.data_key.clone(), spec.vault_key);
+    let secret = tokio::task::spawn_blocking(move || crate::vault::open_secret(&p, &key, id))
+        .await
+        .map_err(|_| "could not open the vault".to_string())?
+        .map_err(|e| e.to_string())?
+        .ok_or("the OAST key's vault entry does not exist")?;
+    let secret = String::from_utf8_lossy(&secret).trim().to_string();
+    let client = bosun_oast::Oast::connect(
+        &st.inner.gate,
+        bosun_oast::OastConfig::new(spec.api_url.clone(), secret),
+    )
+    .await
+    .map_err(|e| format!("the OAST server: {e}"))?;
+    Ok(bosun_active::OastOptions {
+        client: Arc::new(client),
+        wait: std::time::Duration::from_secs(u64::from(spec.wait_secs.unwrap_or(20))),
+    })
+}
+
+/// Starts the waiting scans, oldest first, while a running slot is free.
+pub(crate) fn pump(st: &AppState) {
+    loop {
+        let next = {
+            let jobs = lock(&st.inner.scans.jobs);
+            if jobs.iter().filter(|j| active(j)).count() >= MAX_RUNNING {
+                return;
+            }
+            let Some(j) = jobs.iter().find(|j| {
+                let g = lock(&j.inner);
+                !g.started && !g.done
+            }) else {
+                return;
+            };
+            lock(&j.inner).started = true;
+            j.clone()
+        };
+        tokio::spawn(launch(st.clone(), next));
+    }
+}
+
+async fn launch(st: AppState, job: Arc<Job>) {
+    let spec = lock(&job.spec).take();
+    let prepared = match &spec {
+        Some(b) => prepare(&st, b).await,
+        None => Err("the scan's request is missing".into()),
+    };
+    match prepared {
+        Ok((opts, targets, session)) => {
+            let (p, id) = (job.project.clone(), job.id as i64);
+            let _ = tokio::task::spawn_blocking(move || p.scan_queue_mark_running(id)).await;
+            st.inner.events.send(ProxyEvent::ScanProgress {
+                id: job.id,
+                units_done: 0,
+                units_total: 0,
+                requests: 0,
+                findings: 0,
+            });
+            run(st, job, opts, targets, session).await;
+        }
+        Err(e) => {
+            end_unrun(&st, &job, false, Some(e)).await;
+            pump(&st);
+        }
+    }
+}
+
 async fn run(
     st: AppState,
     job: Arc<Job>,
@@ -442,88 +631,180 @@ async fn run(
         let p = st.project();
         let _ = tokio::task::spawn_blocking(move || p.scan_commit(&[], &stored)).await;
     }
+    remove_row(&job).await;
     let ev = {
         let mut g = lock(&job.inner);
         g.done = true;
-        ProxyEvent::ScanDone {
-            id: job.id,
-            state: match (&g.error, g.stopped) {
-                (Some(_), _) => "failed",
-                (None, true) => "stopped",
-                (None, false) => "done",
-            }
-            .into(),
-            requests: g.requests,
-            findings: g.findings.len() as u64,
-            error: g.error.clone(),
-        }
+        done_event(job.id, &g)
     };
     st.inner.events.send(ev);
+    pump(&st);
+}
+
+fn evict(jobs: &mut Vec<Arc<Job>>) {
+    while jobs.len() > MAX_KEPT {
+        match jobs.iter().position(|j| !live(j)) {
+            Some(p) => {
+                jobs.remove(p);
+            }
+            None => break,
+        }
+    }
 }
 
 pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<ScanStartBody>) -> R {
     caller.require(Role::Tester)?;
+    // Everything is checked now, so a mistake is a 400 and not a failure later in the queue.
     let (opts, targets) = build(&b)?;
-    let session = match &b.session {
-        Some(s) => Some(crate::sessionspec::build(&st, s).await?),
-        None => None,
+    if let Some(s) = &b.session {
+        crate::sessionspec::build(&st, s).await?;
+    }
+    let with_session = b.session.is_some();
+    let b_oast = b
+        .oast
+        .as_ref()
+        .map(|o| {
+            format!(
+                ", out-of-band checks through {} (vault entry {})",
+                o.api_url, o.vault_key
+            )
+        })
+        .unwrap_or_default();
+    let body = serde_json::to_vec(&b)
+        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not queue the scan"))?;
+    let (p, key) = (st.project(), st.inner.data_key.clone());
+    let row = {
+        let p = p.clone();
+        tokio::task::spawn_blocking(move || {
+            p.scan_queue_add(now_ms(), |id| {
+                key.seal(&purpose(id as u64), &body)
+                    .map_err(|e| bosun_store::StoreError::Locked(e.to_string()))
+            })
+        })
+        .await
+        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not queue the scan"))?
     };
-    let job = {
+    let id = match row {
+        Ok(id) => id as u64,
+        Err(bosun_store::StoreError::Conflict(m)) => return Err(reject(StatusCode::TOO_MANY_REQUESTS, &m)),
+        Err(e) => return Err(reject(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())),
+    };
+    let n_targets = targets.len();
+    let job = Arc::new(Job {
+        id,
+        project: p,
+        targets: n_targets,
+        created_ms: now_ms(),
+        ctl: Control::new(),
+        spec: Mutex::new(Some(b)),
+        inner: Mutex::new(Inner::default()),
+    });
+    {
         let mut jobs = lock(&st.inner.scans.jobs);
-        if jobs.iter().filter(|j| live(j)).count() >= MAX_RUNNING {
-            return Err(reject(
-                StatusCode::TOO_MANY_REQUESTS,
-                "two scans are already running: stop one or wait",
-            ));
-        }
-        let id = {
-            let mut n = lock(&st.inner.scans.next);
-            *n += 1;
-            *n
-        };
-        let job = Arc::new(Job {
-            id,
-            targets: targets.len(),
-            created_ms: now_ms(),
-            ctl: Control::new(),
-            inner: Mutex::new(Inner::default()),
-        });
         jobs.push(job.clone());
-        while jobs.len() > MAX_KEPT {
-            match jobs.iter().position(|j| !live(j)) {
-                Some(p) => {
-                    jobs.remove(p);
-                }
-                None => break,
-            }
-        }
-        job
-    };
+        evict(&mut jobs);
+    }
     caller
         .audit(
             &st,
             "scan.start",
             &format!(
-                "scan {}: {} targets, strength {:?}, up to {} requests{}",
-                job.id,
-                targets.len(),
+                "scan {}: {} targets, strength {:?}, up to {} requests{}{}",
+                id,
+                n_targets,
                 opts.strength,
                 opts.max_requests,
-                if session.is_some() {
+                if with_session {
                     ", signed in by a login macro"
                 } else {
                     ""
-                }
+                },
+                b_oast,
             ),
         )
         .await;
-    let out = info(&job);
     st.inner.events.send(ProxyEvent::ScanStarted {
-        id: job.id,
-        targets: targets.len() as u64,
+        id,
+        targets: n_targets as u64,
     });
-    tokio::spawn(run(st.clone(), job, opts, targets, session));
-    Ok(Json(out).into_response())
+    pump(&st);
+    Ok(Json(info(&job)).into_response())
+}
+
+/// Brings back the scans a project's queue holds: waiting ones are queued again, one that was running when the
+/// server stopped is listed as failed. Called when the server starts and after another project is opened.
+pub async fn restore(st: &AppState) {
+    let (p, key) = (st.project(), st.inner.data_key.clone());
+    let rows = {
+        let p = p.clone();
+        tokio::task::spawn_blocking(move || p.scan_queue_list()).await
+    };
+    let Ok(Ok(rows)) = rows else { return };
+    for row in rows {
+        let id = row.id as u64;
+        if lock(&st.inner.scans.jobs).iter().any(|j| j.id == id) {
+            continue;
+        }
+        let spec = key
+            .open(&purpose(id), &row.sealed)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<ScanStartBody>(&b).ok());
+        let job = Arc::new(Job {
+            id,
+            project: p.clone(),
+            targets: spec.as_ref().map_or(0, |b| b.targets.len()),
+            created_ms: row.created_ms,
+            ctl: Control::new(),
+            spec: Mutex::new(None),
+            inner: Mutex::new(Inner::default()),
+        });
+        let (cut, bad) = (row.running, spec.is_none());
+        if cut || bad {
+            let reason = if cut {
+                "the server stopped while this scan was running: start it again"
+            } else {
+                "the queued request could not be read"
+            };
+            {
+                let mut g = lock(&job.inner);
+                g.started = true;
+                g.done = true;
+                g.error = Some(reason.into());
+            }
+            remove_row(&job).await;
+        } else {
+            *lock(&job.spec) = spec;
+        }
+        {
+            let mut jobs = lock(&st.inner.scans.jobs);
+            jobs.push(job);
+            evict(&mut jobs);
+        }
+        st.audit(
+            None,
+            "scan.restore",
+            &format!(
+                "scan {id}: {}",
+                if cut || bad {
+                    "listed as failed"
+                } else {
+                    "queued again"
+                }
+            ),
+            None,
+        )
+        .await;
+    }
+    pump(st);
+}
+
+/// Another project was opened: stop what this one was running and forget its list. Waiting scans keep their rows,
+/// so they are queued again when their project is opened.
+pub(crate) fn project_closed(st: &AppState) {
+    let jobs = std::mem::take(&mut *lock(&st.inner.scans.jobs));
+    for j in jobs.iter().filter(|j| active(j)) {
+        j.ctl.stop();
+    }
 }
 
 pub async fn list(State(st): State<AppState>, caller: Caller) -> R {
@@ -571,6 +852,19 @@ pub async fn stop(State(st): State<AppState>, caller: Caller, Path(id): Path<u64
     if running {
         job.ctl.stop();
         caller.audit(&st, "scan.stop", &format!("scan {id}")).await;
+        // One that is still waiting never runs, so it ends here.
+        let waiting = {
+            let mut g = lock(&job.inner);
+            let w = !g.started;
+            if w {
+                g.started = true;
+            }
+            w
+        };
+        if waiting {
+            lock(&job.spec).take();
+            end_unrun(&st, &job, true, None).await;
+        }
     }
     Ok(Json(ScanControlReply { changed: running }).into_response())
 }
@@ -578,7 +872,7 @@ pub async fn stop(State(st): State<AppState>, caller: Caller, Path(id): Path<u64
 pub async fn pause(State(st): State<AppState>, caller: Caller, Path(id): Path<u64>) -> R {
     caller.require(Role::Tester)?;
     let job = find(&st, id)?;
-    let changed = live(&job) && !job.ctl.is_paused();
+    let changed = active(&job) && !job.ctl.is_paused();
     if changed {
         job.ctl.pause();
         caller.audit(&st, "scan.pause", &format!("scan {id}")).await;
@@ -589,7 +883,7 @@ pub async fn pause(State(st): State<AppState>, caller: Caller, Path(id): Path<u6
 pub async fn resume(State(st): State<AppState>, caller: Caller, Path(id): Path<u64>) -> R {
     caller.require(Role::Tester)?;
     let job = find(&st, id)?;
-    let changed = live(&job) && job.ctl.is_paused();
+    let changed = active(&job) && job.ctl.is_paused();
     if changed {
         job.ctl.resume();
         caller.audit(&st, "scan.resume", &format!("scan {id}")).await;

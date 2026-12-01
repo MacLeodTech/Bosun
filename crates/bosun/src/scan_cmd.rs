@@ -87,6 +87,15 @@ pub struct ScanArgs {
     /// Run only these check ids (repeatable; `GET /scan/checks` lists them); default all.
     #[arg(long = "check")]
     pub checks: Vec<String>,
+    /// An OAST (Lookout) server's API address: turns on the blind SSRF check. Needs `--oast-key`.
+    #[arg(long, requires = "oast_key")]
+    pub oast_url: Option<String>,
+    /// The id of the vault entry (kind `oast_key`) holding the OAST server's API key.
+    #[arg(long, requires = "oast_url")]
+    pub oast_key: Option<i64>,
+    /// Seconds to wait for callbacks after the last probe.
+    #[arg(long, default_value_t = 20, requires = "oast_url")]
+    pub oast_wait: u32,
     /// The most requests the scan may send.
     #[arg(long, default_value_t = 5000)]
     pub max_requests: u64,
@@ -422,13 +431,15 @@ async fn scan(
     };
     targets.truncate(2000);
 
-    let started = c
-        .scan_start(&json!({
-            "targets": targets, "checks": a.checks, "strength": a.strength,
-            "concurrency": a.concurrency, "max_requests": a.max_requests,
-            "headers": a.headers, "verify_tls": a.verify_tls,
-        }))
-        .await?;
+    let mut body = json!({
+        "targets": targets, "checks": a.checks, "strength": a.strength,
+        "concurrency": a.concurrency, "max_requests": a.max_requests,
+        "headers": a.headers, "verify_tls": a.verify_tls,
+    });
+    if let (Some(url), Some(key)) = (&a.oast_url, a.oast_key) {
+        body["oast"] = json!({ "api_url": url, "vault_key": key, "wait_secs": a.oast_wait });
+    }
+    let started = c.scan_start(&body).await?;
     let id = started["id"]
         .as_u64()
         .context("the engine did not return a scan id")?;

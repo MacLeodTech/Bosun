@@ -1,0 +1,440 @@
+//! The CDP implementation of [`BrowserEngine`].
+//!
+//! One WebSocket per page, each with its own browser context (`disposeOnDetach`, so dropping the connection
+//! discards cookies and storage). The session is sequential: `&mut self` calls read messages inline, so there is
+//! no background reader to leak. While it waits it answers every `Fetch.requestPaused` through the
+//! [`RequestPolicy`]: allowed requests continue, refused ones are failed inside the browser. WebSocket requests
+//! (which `Fetch` does not see) are blocked outright with `Network.setBlockedURLs`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::time::{Instant, timeout_at};
+
+use crate::cdp::{self, Incoming};
+use crate::engine::{
+    Browser, BrowserEngine, BrowserError, BrowserPage, PageSnapshot, RequestPolicy, parse_snapshot,
+};
+use crate::transport::{Connector, Transport};
+
+/// Runs in the page after it settles and returns what the crawler needs as a JSON string.
+pub const EXTRACT_JS: &str = r#"(() => {
+  const links = [];
+  for (const e of document.querySelectorAll('a[href],area[href],iframe[src],frame[src]')) {
+    const u = e.href || e.src;
+    if (typeof u === 'string') links.push(u);
+  }
+  const forms = Array.from(document.forms).map(f => ({
+    action: f.action, method: f.method, enctype: f.enctype,
+    fields: Array.from(f.elements).filter(e => e.name).map(e => {
+      const kind = e.tagName === 'TEXTAREA' ? 'textarea' : e.tagName === 'SELECT' ? 'select' : (e.type || 'text');
+      const submitted = (kind === 'checkbox' || kind === 'radio') ? !!e.checked
+        : !['button', 'submit', 'reset', 'file', 'image'].includes(kind);
+      return { name: e.name, value: String(e.value || ''), kind, submitted };
+    }),
+  }));
+  return JSON.stringify({ url: location.href, title: document.title, links, forms });
+})()"#;
+
+#[derive(Debug, Clone)]
+pub struct CdpConfig {
+    /// Browser-level DevTools URL, e.g. `ws://127.0.0.1:9222/devtools/browser/<id>`.
+    pub ws_url: String,
+    /// For one command, and for a page to load.
+    pub timeout: Duration,
+    /// How long scripts get to build the page after `load`.
+    pub settle: Duration,
+}
+
+impl CdpConfig {
+    pub fn new(ws_url: impl Into<String>) -> Self {
+        Self {
+            ws_url: ws_url.into(),
+            timeout: Duration::from_secs(30),
+            settle: Duration::from_millis(500),
+        }
+    }
+}
+
+/// An engine for a browser that is already listening on a DevTools endpoint.
+pub struct CdpEngine<C: Connector> {
+    connector: Arc<C>,
+    cfg: CdpConfig,
+}
+
+impl<C: Connector> CdpEngine<C> {
+    pub fn new(connector: C, cfg: CdpConfig) -> Self {
+        Self {
+            connector: Arc::new(connector),
+            cfg,
+        }
+    }
+}
+
+pub struct CdpBrowser<C: Connector> {
+    connector: Arc<C>,
+    cfg: CdpConfig,
+}
+
+impl<C: Connector> BrowserEngine for CdpEngine<C> {
+    type Browser = CdpBrowser<C>;
+    async fn launch(&self) -> Result<CdpBrowser<C>, BrowserError> {
+        // Prove the endpoint answers before the pool counts on it.
+        drop(self.connector.connect(&self.cfg.ws_url).await?);
+        Ok(CdpBrowser {
+            connector: self.connector.clone(),
+            cfg: self.cfg.clone(),
+        })
+    }
+}
+
+impl<C: Connector> Browser for CdpBrowser<C> {
+    type Page = CdpPage<C::Transport>;
+    async fn new_page(&self, policy: Arc<dyn RequestPolicy>) -> Result<Self::Page, BrowserError> {
+        let t = self.connector.connect(&self.cfg.ws_url).await?;
+        let mut s = Session::new(t, policy, self.cfg.timeout);
+        let ctx = s
+            .call("Target.createBrowserContext", json!({"disposeOnDetach": true}))
+            .await?;
+        let ctx = str_field(&ctx, "browserContextId")?;
+        let target = s
+            .call(
+                "Target.createTarget",
+                json!({"url": "about:blank", "browserContextId": ctx}),
+            )
+            .await?;
+        let target = str_field(&target, "targetId")?;
+        let att = s
+            .call(
+                "Target.attachToTarget",
+                json!({"targetId": target, "flatten": true}),
+            )
+            .await?;
+        s.session = Some(str_field(&att, "sessionId")?);
+        s.call("Page.enable", json!({})).await?;
+        s.call("Network.enable", json!({})).await?;
+        s.call("Network.setBlockedURLs", json!({"urls": ["ws://*", "wss://*"]}))
+            .await?;
+        s.call("Fetch.enable", json!({"patterns": [{"urlPattern": "*"}]}))
+            .await?;
+        Ok(CdpPage {
+            s,
+            settle: self.cfg.settle,
+        })
+    }
+    async fn close(&self) {}
+}
+
+fn str_field(v: &Value, k: &str) -> Result<String, BrowserError> {
+    v.get(k)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| BrowserError::Protocol(format!("no {k} in the reply")))
+}
+
+pub struct CdpPage<T: Transport> {
+    s: Session<T>,
+    settle: Duration,
+}
+
+impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
+    async fn navigate(&mut self, url: &str) -> Result<PageSnapshot, BrowserError> {
+        // The document request is also paused and checked; checking here first saves the round trip and keeps
+        // the reason.
+        let policy = self.s.policy.clone();
+        let u = url.to_string();
+        match tokio::task::spawn_blocking(move || policy.check(&u)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(why)) => return Err(BrowserError::Navigation(why)),
+            Err(e) => return Err(BrowserError::Navigation(e.to_string())),
+        }
+        self.s.loaded = false;
+        self.s.blocked.clear();
+        self.s.allowed = 0;
+        let r = self.s.call("Page.navigate", json!({"url": url})).await?;
+        if let Some(e) = r.get("errorText").and_then(Value::as_str) {
+            return Err(BrowserError::Navigation(e.chars().take(200).collect()));
+        }
+        let deadline = Instant::now() + self.s.timeout;
+        while !self.s.loaded {
+            timeout_at(deadline, self.s.pump())
+                .await
+                .map_err(|_| BrowserError::Timeout(format!("loading {url}")))??;
+        }
+        // Keep answering requests while scripts run.
+        let settle_end = Instant::now() + self.settle;
+        while Instant::now() < settle_end {
+            if timeout_at(settle_end, self.s.pump()).await.is_err() {
+                break;
+            }
+        }
+        let r = self
+            .s
+            .call(
+                "Runtime.evaluate",
+                json!({"expression": EXTRACT_JS, "returnByValue": true, "awaitPromise": false}),
+            )
+            .await?;
+        if r.get("exceptionDetails").is_some() {
+            return Err(BrowserError::Protocol("the page script failed".into()));
+        }
+        let text = r
+            .get("result")
+            .and_then(|x| x.get("value"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| BrowserError::Protocol("no value from the page".into()))?;
+        let mut snap = parse_snapshot(text)?;
+        snap.blocked = std::mem::take(&mut self.s.blocked);
+        snap.requests = self.s.allowed;
+        Ok(snap)
+    }
+}
+
+/// One CDP connection.
+pub struct Session<T: Transport> {
+    t: T,
+    next_id: u64,
+    session: Option<String>,
+    policy: Arc<dyn RequestPolicy>,
+    timeout: Duration,
+    loaded: bool,
+    blocked: Vec<String>,
+    allowed: u64,
+}
+
+impl<T: Transport + 'static> Session<T> {
+    pub fn new(t: T, policy: Arc<dyn RequestPolicy>, timeout: Duration) -> Self {
+        Self {
+            t,
+            next_id: 0,
+            session: None,
+            policy,
+            timeout,
+            loaded: false,
+            blocked: Vec::new(),
+            allowed: 0,
+        }
+    }
+
+    async fn send(&mut self, method: &str, params: Value) -> Result<u64, BrowserError> {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.t
+            .send(cdp::encode_request(id, method, params, self.session.as_deref()))
+            .await?;
+        Ok(id)
+    }
+
+    /// Send a command and wait for its reply, answering paused requests meanwhile.
+    pub async fn call(&mut self, method: &str, params: Value) -> Result<Value, BrowserError> {
+        let id = self.send(method, params).await?;
+        let deadline = Instant::now() + self.timeout;
+        loop {
+            let m = timeout_at(deadline, self.recv())
+                .await
+                .map_err(|_| BrowserError::Timeout(method.to_string()))??;
+            match m {
+                Incoming::Response { id: rid, result, .. } if rid == id => {
+                    return result.map_err(|e| BrowserError::Protocol(format!("{method}: {e}")));
+                }
+                other => self.handle(other).await?,
+            }
+        }
+    }
+
+    /// Read and handle one message.
+    async fn pump(&mut self) -> Result<(), BrowserError> {
+        let m = self.recv().await?;
+        self.handle(m).await
+    }
+
+    async fn recv(&mut self) -> Result<Incoming, BrowserError> {
+        match self.t.recv().await? {
+            None => Err(BrowserError::Transport(
+                "the browser closed the connection".into(),
+            )),
+            Some(text) => cdp::parse_message(&text).map_err(|e| BrowserError::Protocol(e.to_string())),
+        }
+    }
+
+    async fn handle(&mut self, m: Incoming) -> Result<(), BrowserError> {
+        let Incoming::Event {
+            method,
+            session,
+            params,
+        } = m
+        else {
+            return Ok(()); // a late reply to something nobody waits for
+        };
+        if self.session.is_some() && session != self.session {
+            return Ok(());
+        }
+        match method.as_str() {
+            "Page.loadEventFired" => self.loaded = true,
+            "Fetch.requestPaused" => {
+                let Some((rid, url)) = cdp::paused_request(&params) else {
+                    return Ok(());
+                };
+                let policy = self.policy.clone();
+                let u = url.clone();
+                let verdict = tokio::task::spawn_blocking(move || policy.check(&u))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()));
+                // Fail closed: only an explicit `Ok` lets a request out.
+                if verdict.is_ok() {
+                    self.allowed += 1;
+                    self.send("Fetch.continueRequest", json!({"requestId": rid}))
+                        .await?;
+                } else {
+                    if self.blocked.len() < 1_000 {
+                        self.blocked.push(url);
+                    }
+                    self.send(
+                        "Fetch.failRequest",
+                        json!({"requestId": rid, "errorReason": "BlockedByClient"}),
+                    )
+                    .await?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::mock::{ScriptedConnector, ScriptedTransport};
+
+    struct Allow(&'static str);
+    impl RequestPolicy for Allow {
+        fn check(&self, url: &str) -> Result<(), String> {
+            if url.starts_with(self.0) {
+                Ok(())
+            } else {
+                Err(format!("{url} refused"))
+            }
+        }
+    }
+
+    /// A browser that answers the setup commands, then on Page.navigate pauses one allowed and one refused
+    /// request, fires load, and returns a scripted DOM.
+    fn browser(log: Arc<Mutex<Vec<Value>>>) -> impl FnMut(&Value) -> Vec<String> + Send + 'static {
+        move |m| {
+            log.lock().unwrap().push(m.clone());
+            let id = m["id"].clone();
+            let method = m["method"].as_str().unwrap_or("");
+            let reply = |result: Value| {
+                json!({"id": id, "result": result, "sessionId": m.get("sessionId")}).to_string()
+            };
+            let ev = |method: &str, params: Value| {
+                json!({"method": method, "params": params, "sessionId": "S1"}).to_string()
+            };
+            match method {
+                "Target.createBrowserContext" => vec![reply(json!({"browserContextId": "C"}))],
+                "Target.createTarget" => vec![reply(json!({"targetId": "T"}))],
+                "Target.attachToTarget" => vec![reply(json!({"sessionId": "S1"}))],
+                "Page.navigate" => vec![
+                    reply(json!({"frameId": "F"})),
+                    ev(
+                        "Fetch.requestPaused",
+                        json!({"requestId": "r1", "request": {"url": "http://ok.test/app.js"}}),
+                    ),
+                    ev(
+                        "Fetch.requestPaused",
+                        json!({"requestId": "r2", "request": {"url": "http://evil.test/t.gif"}}),
+                    ),
+                    ev("Page.loadEventFired", json!({})),
+                ],
+                "Runtime.evaluate" => {
+                    let dom = json!({"url": "http://ok.test/", "title": "T", "links": ["http://ok.test/js-link"], "forms": []});
+                    vec![reply(
+                        json!({"result": {"type": "string", "value": dom.to_string()}}),
+                    )]
+                }
+                _ => vec![reply(json!({}))],
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn page_flow_gates_browser_requests() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let conn = ScriptedConnector::new({
+            let log = log.clone();
+            move || ScriptedTransport::new(browser(log.clone()))
+        });
+        let mut cfg = CdpConfig::new("ws://127.0.0.1:1/devtools/browser/x");
+        cfg.settle = Duration::ZERO;
+        let engine = CdpEngine::new(conn, cfg);
+        let b = engine.launch().await.unwrap();
+        let mut p = b.new_page(Arc::new(Allow("http://ok.test"))).await.unwrap();
+        let snap = p.navigate("http://ok.test/").await.unwrap();
+        assert_eq!(snap.links, vec!["http://ok.test/js-link"]);
+        assert_eq!(snap.blocked, vec!["http://evil.test/t.gif"]);
+        assert_eq!(snap.requests, 1);
+
+        let sent = log.lock().unwrap().clone();
+        let find = |m: &str, rid: &str| {
+            sent.iter()
+                .any(|x| x["method"] == m && x["params"]["requestId"] == rid)
+        };
+        assert!(find("Fetch.continueRequest", "r1"));
+        assert!(find("Fetch.failRequest", "r2"));
+        assert!(!find("Fetch.continueRequest", "r2"));
+        // Setup: sandboxed context, interception on, websockets blocked.
+        let methods: Vec<_> = sent.iter().filter_map(|x| x["method"].as_str()).collect();
+        for m in [
+            "Target.createBrowserContext",
+            "Fetch.enable",
+            "Network.setBlockedURLs",
+        ] {
+            assert!(methods.contains(&m), "{m}");
+        }
+    }
+
+    #[tokio::test]
+    async fn refused_navigation_sends_nothing() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let conn = ScriptedConnector::new({
+            let log = log.clone();
+            move || ScriptedTransport::new(browser(log.clone()))
+        });
+        let engine = CdpEngine::new(conn, CdpConfig::new("ws://127.0.0.1:1/x"));
+        let b = engine.launch().await.unwrap();
+        let mut p = b.new_page(Arc::new(Allow("http://ok.test"))).await.unwrap();
+        let err = p.navigate("http://evil.test/").await.unwrap_err();
+        assert!(matches!(err, BrowserError::Navigation(_)));
+        assert!(!log.lock().unwrap().iter().any(|x| x["method"] == "Page.navigate"));
+    }
+
+    #[tokio::test]
+    async fn garbage_and_closed_connections_are_errors() {
+        let conn = ScriptedConnector::new(|| ScriptedTransport::new(|_m| vec!["not json".to_string()]));
+        let engine = CdpEngine::new(conn, CdpConfig::new("ws://127.0.0.1:1/x"));
+        let b = engine.launch().await.unwrap();
+        let r = b.new_page(Arc::new(Allow("http://"))).await;
+        assert!(matches!(r, Err(BrowserError::Protocol(_))));
+
+        let conn = ScriptedConnector::new(|| ScriptedTransport::new(|_m| Vec::new()).closed());
+        let engine = CdpEngine::new(conn, CdpConfig::new("ws://127.0.0.1:1/x"));
+        let b = engine.launch().await.unwrap();
+        let r = b.new_page(Arc::new(Allow("http://"))).await;
+        assert!(matches!(r, Err(BrowserError::Transport(_))));
+    }
+
+    #[tokio::test]
+    async fn silent_browser_times_out() {
+        let conn = ScriptedConnector::new(|| ScriptedTransport::new(|_m| Vec::new()).hold_open());
+        let mut cfg = CdpConfig::new("ws://127.0.0.1:1/x");
+        cfg.timeout = Duration::from_millis(50);
+        let engine = CdpEngine::new(conn, cfg);
+        let b = engine.launch().await.unwrap();
+        let r = b.new_page(Arc::new(Allow("http://"))).await;
+        assert!(matches!(r, Err(BrowserError::Timeout(_))));
+    }
+}

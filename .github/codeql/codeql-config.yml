@@ -5,3 +5,4 @@ paths-ignore:
   - "**/tests/**"
   - "e2e/**"
   - "fuzz/**"
+  - "crates/bosun-testbed/src/jwtkeys.rs"   # signs with a published, throw-away key on purpose

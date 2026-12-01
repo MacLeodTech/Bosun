@@ -3,8 +3,113 @@
 
 #![allow(clippy::unwrap_used)]
 use bosun_report::{
-    Confidence, Evidence, Format, Issue, Options, Severity, Status, html_csp, redact, render,
+    Confidence, Dest, Evidence, Format, Issue, Options, Severity, Status, Tracker, html_csp, parse_created,
+    push_plan, redact, render, tracker_export,
 };
+
+#[test]
+fn push_plans_carry_the_destination_and_reject_bad_ones() {
+    let issue = &fixture()[0];
+    let x = |t| tracker_export(issue, t, Options { redact: true });
+    let gh = push_plan(&x(Tracker::Github), &Dest::Github { repo: "acme/web" }).unwrap();
+    assert_eq!(gh.path, "/repos/acme/web/issues");
+    assert!(gh.body["title"].as_str().unwrap().contains("Session cookie"));
+    let jira = push_plan(
+        &x(Tracker::Jira),
+        &Dest::Jira {
+            project_key: "SEC",
+            issue_type: "Bug",
+        },
+    )
+    .unwrap();
+    assert_eq!(jira.body["fields"]["project"]["key"], "SEC");
+    assert_eq!(jira.body["fields"]["issuetype"]["name"], "Bug");
+    let lin = push_plan(&x(Tracker::Linear), &Dest::Linear { team_id: "ab-12" }).unwrap();
+    assert_eq!(lin.body["variables"]["input"]["teamId"], "ab-12");
+    assert!(lin.path.is_empty());
+    for repo in ["acme", "acme/web/x", "../x", "a/..", "a b/c", "a/b?x=1", ""] {
+        assert!(Dest::Github { repo }.validate().is_err(), "{repo}");
+    }
+    assert!(
+        Dest::Jira {
+            project_key: "S EC",
+            issue_type: "Bug"
+        }
+        .validate()
+        .is_err()
+    );
+    assert!(Dest::Linear { team_id: "a\"b" }.validate().is_err());
+}
+
+#[test]
+fn tracker_answers_are_read_defensively() {
+    let ok = |t, base: &str, s, b: &str| parse_created(t, base, s, b.as_bytes());
+    let c = ok(
+        Tracker::Github,
+        "",
+        201,
+        r#"{"number":12,"html_url":"https://example.test/acme/web/issues/12"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        (c.key.as_str(), c.url.as_str()),
+        ("#12", "https://example.test/acme/web/issues/12")
+    );
+    let c = ok(
+        Tracker::Jira,
+        "https://x.example/",
+        201,
+        r#"{"key":"SEC-7","self":"x"}"#,
+    )
+    .unwrap();
+    assert_eq!(c.url, "https://x.example/browse/SEC-7");
+    let c = ok(
+        Tracker::Linear,
+        "",
+        200,
+        r#"{"data":{"issueCreate":{"success":true,"issue":{"identifier":"ENG-3","url":"https://linear.app/a/issue/ENG-3"}}}}"#,
+    )
+    .unwrap();
+    assert_eq!(c.key, "ENG-3");
+    // Wrong status, junk, a link that is not http(s), a key that would break out of a URL, a Linear error.
+    assert!(
+        ok(Tracker::Github, "", 403, r#"{"message":"Bad credentials"}"#)
+            .unwrap_err()
+            .contains("Bad credentials")
+    );
+    assert!(ok(Tracker::Github, "", 201, "not json").is_err());
+    assert!(
+        ok(
+            Tracker::Github,
+            "",
+            201,
+            r#"{"number":1,"html_url":"javascript:alert(1)"}"#
+        )
+        .is_err()
+    );
+    assert!(ok(Tracker::Jira, "https://x.example", 201, r#"{"key":"A/../B"}"#).is_err());
+    assert!(
+        ok(
+            Tracker::Linear,
+            "",
+            200,
+            r#"{"errors":[{"message":"nope\u0007"}]}"#
+        )
+        .unwrap_err()
+        .ends_with("nope")
+    );
+    assert!(
+        ok(
+            Tracker::Linear,
+            "",
+            200,
+            r#"{"data":{"issueCreate":{"success":false}}}"#
+        )
+        .is_err()
+    );
+    let long = format!(r#"{{"message":"{}"}}"#, "x".repeat(5000));
+    assert!(ok(Tracker::Github, "", 422, &long).unwrap_err().len() < 300);
+}
 
 fn fixture() -> Vec<Issue> {
     vec![

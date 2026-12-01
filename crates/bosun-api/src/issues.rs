@@ -287,6 +287,23 @@ pub async fn report(State(st): State<AppState>, caller: Caller, Query(q): Query<
     Ok(r)
 }
 
+/// One stored issue as a report issue, with its request method and evidence read from its flow.
+pub(crate) fn report_issue_by_id(
+    p: &bosun_store::Project,
+    id: i64,
+) -> Result<Option<bosun_report::Issue>, bosun_store::StoreError> {
+    let Some(i) = p.issue(id)? else { return Ok(None) };
+    let flow = match i.flow_id {
+        Some(f) => p.get_flow(f)?,
+        None => None,
+    };
+    let method = flow
+        .as_ref()
+        .map(|f| f.summary.method.clone())
+        .unwrap_or_default();
+    Ok(Some(report_issue(&i, method, flow.as_ref())))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct TrackerQuery {
     /// github, jira or linear.
@@ -320,20 +337,9 @@ pub async fn tracker(
         .map_err(|e| reject(StatusCode::BAD_REQUEST, &e.to_string()))?;
     let redact = q.redact.as_deref() != Some("0");
     let p = st.project();
-    let found = blocking(move || {
-        let Some(i) = p.issue(id)? else { return Ok(None) };
-        let flow = match i.flow_id {
-            Some(f) => p.get_flow(f)?,
-            None => None,
-        };
-        let method = flow
-            .as_ref()
-            .map(|f| f.summary.method.clone())
-            .unwrap_or_default();
-        Ok::<_, bosun_store::StoreError>(Some(report_issue(&i, method, flow.as_ref())))
-    })
-    .await?
-    .map_err(internal)?;
+    let found = blocking(move || report_issue_by_id(&p, id))
+        .await?
+        .map_err(internal)?;
     let Some(issue) = found else {
         return Err(reject(StatusCode::NOT_FOUND, "no such issue"));
     };

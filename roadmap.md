@@ -212,7 +212,7 @@ valid in the "Depends on" column.
 | [ ] | WP-82 | Technology fingerprint and known-vulnerable components (rest: a published, regularly updated feed and its signing key in the release workflow (WP-69), a UI panel, back-port awareness for distro versions) | 6 | M | WP-49, WP-69 |
 | [ ] | WP-58 | Lookout, the OAST server | 7 | L | WP-23, WP-24 |
 | [ ] | WP-59 | OAST client, payloads and checks | 7 | M | WP-58, WP-41, WP-47, WP-54 |
-| [ ] | WP-85 | Issue tracker export | 7 | S | WP-49, WP-51 |
+| [~] | WP-85 | Issue tracker export (rest: a UI button and settings form, a `bosun` CLI command, remembering the created link on the issue so a second push is not a duplicate; tracker auth other than a token or basic credentials) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
 | [ ] | WP-63 | Advanced checks | 8 | L | WP-40, WP-53, WP-54 |
@@ -648,9 +648,15 @@ fuzz target; ones that send traffic go through the gate.
 #### WP-85 Issue tracker export · Phase 7 · S
 
 - **Do:** the export of a finding as a GitHub, Jira or Linear issue body is done (`GET /issues/{id}/tracker`,
-  redacted by default, audited; no UI button yet). Left: push a finding to GitHub issues, Jira or Linear. Credentials go in the vault (WP-68); the destination host
-  is on a user-set allow list; secrets in evidence are redacted by default.
-- **Done when:** tests against a mock tracker; a host off the allow list is refused.
+  redacted by default, audited). Pushing is done too: `PUT /trackers` (admin, audited) sets the allowed hosts and,
+  per tracker, the destination and the vault entry holding the credential (WP-68); `POST /issues/{id}/push` (tester,
+  audited, secrets redacted by default) creates the issue through the raw engine with a gate restricted to the
+  allowed hosts (`Gate::restricted_to`), so the kill switch, rate limit and private-address refusal still apply.
+  Only a key and a link are read from the tracker's answer (fuzz target `tracker_answer`). Left: a UI button and
+  settings form, a CLI command, storing the created link on the issue (a second push makes a second issue),
+  other authentication (OAuth, Jira Server personal tokens as bearer).
+- **Done when:** tests against a mock tracker; a host off the allow list is refused. Both are covered
+  (`crates/bosun-api/tests/trackers.rs`).
 
 #### WP-86 Optional AI assistance · Phase 9 · L
 

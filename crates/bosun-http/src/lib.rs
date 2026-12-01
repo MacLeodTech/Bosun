@@ -226,6 +226,14 @@ impl Engine {
         self
     }
 
+    /// The same engine (budget, connector, TLS settings) asking `gate` instead, with a pool of its own. For a gate
+    /// made by [`Gate::restricted_to`].
+    pub fn with_gate(mut self, gate: Gate) -> Self {
+        self.gate = gate;
+        self.pool = Arc::new(pool::Pool::default());
+        self
+    }
+
     pub fn gate(&self) -> &Gate {
         &self.gate
     }

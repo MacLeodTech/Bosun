@@ -663,3 +663,57 @@ pub struct HostAnalysis {
     pub params: Vec<ParamStat>,
     pub truncated: bool,
 }
+
+// --- issue tracker push (WP-85) -------------------------------------------------------------------------------
+
+/// Where issues go in GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GithubDest {
+    /// The API base URL; empty means the public GitHub API.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// `owner/name`.
+    pub repo: String,
+    pub vault_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct JiraDest {
+    pub base_url: String,
+    pub project_key: String,
+    pub issue_type: String,
+    pub email: String,
+    pub vault_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LinearDest {
+    /// The GraphQL endpoint; empty means Linear's public one.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    pub team_id: String,
+    pub vault_id: i64,
+}
+
+/// The issue tracker settings. Credentials are vault entries, referred to by id.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TrackerConfig {
+    /// The only hosts an issue may be sent to (a rule without a scheme means https).
+    #[serde(default)]
+    pub allowed_hosts: Vec<ScopeRule>,
+    #[serde(default)]
+    pub github: Option<GithubDest>,
+    #[serde(default)]
+    pub jira: Option<JiraDest>,
+    #[serde(default)]
+    pub linear: Option<LinearDest>,
+}
+
+/// The issue a push created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushedIssue {
+    pub tracker: String,
+    /// The tracker's reference, such as `#12` or `SEC-7`.
+    pub key: String,
+    pub url: String,
+}

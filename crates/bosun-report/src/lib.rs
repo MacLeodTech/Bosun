@@ -610,6 +610,217 @@ pub fn tracker_export(issue: &Issue, tracker: Tracker, opts: Options) -> Tracker
     }
 }
 
+// ---- Pushing an issue to a tracker ----
+
+/// Where an issue goes in one tracker. Every field is checked by [`Dest::validate`] before it is used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dest<'a> {
+    /// `owner/name`.
+    Github {
+        repo: &'a str,
+    },
+    Jira {
+        project_key: &'a str,
+        issue_type: &'a str,
+    },
+    Linear {
+        team_id: &'a str,
+    },
+}
+
+impl Dest<'_> {
+    pub fn tracker(&self) -> Tracker {
+        match self {
+            Dest::Github { .. } => Tracker::Github,
+            Dest::Jira { .. } => Tracker::Jira,
+            Dest::Linear { .. } => Tracker::Linear,
+        }
+    }
+
+    /// Refuse a destination that could change the shape of the request (a `/` or `?` in a path piece) or carry
+    /// control characters.
+    pub fn validate(&self) -> Result<(), String> {
+        fn ident(s: &str, extra: &str) -> bool {
+            !s.is_empty()
+                && s.len() <= 100
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+        }
+        match self {
+            Dest::Github { repo } => {
+                let ok = repo
+                    .split_once('/')
+                    .is_some_and(|(o, n)| ident(o, "-_.") && ident(n, "-_.") && n != ".." && o != "..");
+                ok.then_some(())
+                    .ok_or_else(|| "the repository must be `owner/name`".to_string())
+            }
+            Dest::Jira {
+                project_key,
+                issue_type,
+            } => {
+                if !ident(project_key, "_") {
+                    return Err("the Jira project key must be letters, digits and `_`".into());
+                }
+                if issue_type.trim().is_empty()
+                    || issue_type.chars().count() > 60
+                    || issue_type.chars().any(char::is_control)
+                {
+                    return Err("the Jira issue type must be 1 to 60 characters".into());
+                }
+                Ok(())
+            }
+            Dest::Linear { team_id } => ident(team_id, "-")
+                .then_some(())
+                .ok_or_else(|| "the Linear team id must be letters, digits and `-`".to_string()),
+        }
+    }
+}
+
+const LINEAR_MUTATION: &str = "mutation IssueCreate($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier url } } }";
+
+/// The request that creates the issue: a path to append to the tracker's base path (empty for Linear, whose base
+/// URL is the GraphQL endpoint itself) and the JSON body. The credential is added by the caller.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PushPlan {
+    pub path: String,
+    pub body: Value,
+}
+
+/// Plan the create-issue request for `export` (made with [`tracker_export`] for the same tracker).
+pub fn push_plan(export: &TrackerExport, dest: &Dest) -> Result<PushPlan, String> {
+    dest.validate()?;
+    Ok(match dest {
+        Dest::Github { repo } => PushPlan {
+            path: format!("/repos/{repo}/issues"),
+            body: export.payload.clone(),
+        },
+        Dest::Jira {
+            project_key,
+            issue_type,
+        } => {
+            let mut body = export.payload.clone();
+            if let Some(f) = body.get_mut("fields").and_then(Value::as_object_mut) {
+                f.insert("project".into(), json!({ "key": project_key }));
+                f.insert("issuetype".into(), json!({ "name": issue_type.trim() }));
+            }
+            PushPlan {
+                path: "/rest/api/3/issue".into(),
+                body,
+            }
+        }
+        Dest::Linear { team_id } => PushPlan {
+            path: String::new(),
+            body: json!({
+                "query": LINEAR_MUTATION,
+                "variables": { "input": {
+                    "teamId": team_id,
+                    "title": export.title,
+                    "description": export.body,
+                }},
+            }),
+        },
+    })
+}
+
+/// What the tracker made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Created {
+    /// A short reference: `#12`, `SEC-7`, `ENG-31`.
+    pub key: String,
+    /// A web link to it.
+    pub url: String,
+}
+
+fn clean(s: &str, max: usize) -> String {
+    s.chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
+fn web_url(s: &str) -> Option<String> {
+    let ok = (s.starts_with("https://") || s.starts_with("http://")) && s.len() <= 500;
+    (ok && !s.chars().any(|c| c.is_control() || c.is_whitespace())).then(|| s.to_string())
+}
+
+/// Read a tracker's answer to a create-issue request. The answer is untrusted: nothing in it is followed or
+/// rendered, only a key and a link are picked out, and error text is cut short and stripped of control characters.
+/// `base` is the Jira site's base URL (its API answer carries only the key and an API link).
+pub fn parse_created(tracker: Tracker, base: &str, status: u16, body: &[u8]) -> Result<Created, String> {
+    let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let text = |p: &str| v.pointer(p).and_then(Value::as_str);
+    let failure = |what: &str| {
+        let detail = match tracker {
+            Tracker::Github => text("/message").map(str::to_string),
+            Tracker::Jira => v
+                .get("errorMessages")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    v.get("errors")
+                        .and_then(Value::as_object)
+                        .and_then(|o| o.values().next())
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                }),
+            Tracker::Linear => text("/errors/0/message").map(str::to_string),
+        };
+        match detail {
+            Some(d) => format!("{what}: {}", clean(&d, 200)),
+            None => what.to_string(),
+        }
+    };
+    match tracker {
+        Tracker::Github => {
+            if status != 201 {
+                return Err(failure(&format!("GitHub answered {status}")));
+            }
+            let n = v.get("number").and_then(Value::as_u64);
+            let url = text("/html_url").and_then(web_url);
+            match (n, url) {
+                (Some(n), Some(url)) => Ok(Created {
+                    key: format!("#{n}"),
+                    url,
+                }),
+                _ => Err("GitHub's answer has no issue number and link".into()),
+            }
+        }
+        Tracker::Jira => {
+            if status != 201 {
+                return Err(failure(&format!("Jira answered {status}")));
+            }
+            let key = text("/key").filter(|k| {
+                !k.is_empty()
+                    && k.len() <= 60
+                    && k.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            });
+            match key {
+                Some(k) => Ok(Created {
+                    key: k.to_string(),
+                    url: format!("{}/browse/{k}", base.trim_end_matches('/')),
+                }),
+                None => Err("Jira's answer has no issue key".into()),
+            }
+        }
+        Tracker::Linear => {
+            if status != 200 {
+                return Err(failure(&format!("Linear answered {status}")));
+            }
+            if v.get("errors").is_some() {
+                return Err(failure("Linear refused the issue"));
+            }
+            let ok = v.pointer("/data/issueCreate/success").and_then(Value::as_bool) == Some(true);
+            let key = text("/data/issueCreate/issue/identifier")
+                .map(|k| clean(k, 60))
+                .filter(|k| !k.is_empty());
+            let url = text("/data/issueCreate/issue/url").and_then(web_url);
+            match (ok, key, url) {
+                (true, Some(key), Some(url)) => Ok(Created { key, url }),
+                _ => Err("Linear's answer does not confirm an issue".into()),
+            }
+        }
+    }
+}
+
 fn adf_para(text: &str) -> serde_json::Value {
     let t = if text.is_empty() { " " } else { text };
     serde_json::json!({ "type": "paragraph", "content": [{ "type": "text", "text": t }] })

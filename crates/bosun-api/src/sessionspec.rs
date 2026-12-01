@@ -14,14 +14,14 @@ use axum::response::Response;
 use bosun_auth::{Capture, Expiry, LoginMacro, Session};
 use bosun_model::Target;
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::AppState;
 use crate::security::reject;
 
 /// The login request.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct LoginSpec {
     /// Absolute `http` or `https` URL of the login endpoint.
     pub url: String,
@@ -38,7 +38,7 @@ pub struct LoginSpec {
 }
 
 /// What to keep from the login answer.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CaptureSpec {
     /// Every cookie the answer sets.
@@ -60,7 +60,7 @@ pub enum CaptureSpec {
 }
 
 /// When an answer means the session has ended (default: status 401, or a redirect to a `login` page).
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ExpirySpec {
     #[serde(default)]
     pub statuses: Vec<u16>,
@@ -70,7 +70,7 @@ pub struct ExpirySpec {
     pub body_contains: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SessionSpec {
     pub login: LoginSpec,
     pub capture: CaptureSpec,

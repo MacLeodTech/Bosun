@@ -575,6 +575,7 @@ pub fn router(st: AppState) -> Router {
 
 /// Serve the API until `shutdown` resolves.
 pub async fn serve(st: AppState, listener: TcpListener, shutdown: impl std::future::Future<Output = ()>) {
+    scan::restore(&st).await;
     let app = router(st.clone());
     let ui_tls = st.inner.ui_tls.clone();
     // SIGHUP re-reads configured certificate files.

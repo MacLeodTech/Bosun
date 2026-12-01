@@ -17,6 +17,7 @@ pub use project::intruder::{MAX_ATTACKS, NewAttack, StoredAttack, StoredRow};
 pub use project::issues::{
     Confidence, Evidence, EvidencePart, Issue, IssueFilter, IssueStatus, MAX_ISSUES, NewIssue, Severity,
 };
+pub use project::scanq::{MAX_QUEUED_SCANS, QueuedScan};
 pub use project::vault::{MAX_VAULT_ENTRIES, VaultEntry};
 pub use project::{
     FlowFilter, FlowMeta, FlowSort, HostRequest, MAX_ORGANIZER_NOTE, Message, NewFlow, NewWsMessage,

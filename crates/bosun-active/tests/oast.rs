@@ -5,7 +5,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bosun_active::{Control, OastOptions, Options, SSRF_OAST, Strength, Target, scan};
+use bosun_active::{
+    CMDI_OAST, Control, OastOptions, Options, SQLI_OAST, SSRF_OAST, Strength, Target, XSS_BLIND, XXE_OAST,
+    scan,
+};
 use bosun_http::Engine;
 use bosun_lookout::config::{ClientCfg, Config};
 use bosun_lookout::token::{hash_key, new_client_key};
@@ -76,6 +79,18 @@ async fn run(
     strength: Strength,
     wait: Duration,
 ) -> (Vec<(String, String, String)>, bosun_active::Report) {
+    let targets: Vec<(String, Option<(String, String)>)> =
+        paths.iter().map(|p| ((*p).to_string(), None)).collect();
+    run_checks(&targets, &[SSRF_OAST], strength, wait).await
+}
+
+/// [`run`] for chosen checks and targets that may carry a body: `(path, Some((content type, body)))`.
+async fn run_checks(
+    paths: &[(String, Option<(String, String)>)],
+    checks: &[&str],
+    strength: Strength,
+    wait: Duration,
+) -> (Vec<(String, String, String)>, bosun_active::Report) {
     let env = lookout().await;
     let http = env.lookout.addrs.http.unwrap();
     let api = env.lookout.addrs.api.unwrap();
@@ -88,9 +103,20 @@ async fn run(
         .unwrap();
     let engine = Engine::new(gate, MemoryBudget::new(64 << 20));
     let base = format!("http://127.0.0.1:{}", tb.addr.port());
-    let targets: Vec<Target> = paths.iter().map(|p| target(format!("{base}{p}"))).collect();
+    let targets: Vec<Target> = paths
+        .iter()
+        .map(|(p, body)| {
+            let mut t = target(format!("{base}{p}"));
+            if let Some((ct, b)) = body {
+                t.method = Some("POST".into());
+                t.content_type = Some(ct.clone());
+                t.body = Some(b.clone());
+            }
+            t
+        })
+        .collect();
     let opts = Options {
-        checks: vec![SSRF_OAST.into()],
+        checks: checks.iter().map(|c| (*c).into()).collect(),
         strength,
         oast: Some(OastOptions {
             client: Arc::new(client),
@@ -194,4 +220,98 @@ async fn an_oast_server_outside_the_scope_is_refused() {
     .await
     .unwrap_err();
     assert!(matches!(e, bosun_oast::OastError::Refused(_)), "{e}");
+}
+
+fn get(p: &str) -> (String, Option<(String, String)>) {
+    (p.to_string(), None)
+}
+
+fn post(p: &str, ct: &str, body: &str) -> (String, Option<(String, String)>) {
+    (p.to_string(), Some((ct.to_string(), body.to_string())))
+}
+
+/// Findings for one check on a planted target and its twin: only the planted one may report.
+async fn planted(
+    check: &str,
+    planted: (String, Option<(String, String)>),
+    twin: (String, Option<(String, String)>),
+) -> bosun_active::Report {
+    let (got, r) = run_checks(
+        &[planted.clone(), twin],
+        &[check],
+        Strength::Medium,
+        Duration::from_secs(5),
+    )
+    .await;
+    let path = planted.0.split('?').next().unwrap().to_string();
+    assert!(!got.is_empty(), "{:?}", r.findings);
+    assert!(
+        got.iter().all(|(c, p, _)| c == check && *p == path),
+        "only {path} may report: {got:?}"
+    );
+    assert_eq!(r.oast_error, None);
+    r
+}
+
+#[tokio::test]
+async fn blind_command_injection_is_found_and_the_twin_is_quiet() {
+    let r = planted(
+        CMDI_OAST,
+        get("/blind-cmd?addr=127.0.0.1"),
+        get("/blind-cmd-safe?addr=127.0.0.1"),
+    )
+    .await;
+    assert_eq!(r.findings[0].confidence, bosun_active::Confidence::Certain);
+    assert_eq!(r.findings[0].cwe, vec![78]);
+}
+
+#[tokio::test]
+async fn blind_sql_injection_is_found_and_the_twin_is_quiet() {
+    let r = planted(SQLI_OAST, get("/blind-sql?id=1"), get("/blind-sql-safe?id=1")).await;
+    assert_eq!(r.findings[0].confidence, bosun_active::Confidence::Certain);
+    assert_eq!(r.findings[0].cwe, vec![89]);
+}
+
+#[tokio::test]
+async fn blind_xxe_is_found_and_the_twin_is_quiet() {
+    let xml = "<order><item>boat</item></order>";
+    let r = planted(
+        XXE_OAST,
+        post("/blind-xml", "application/xml", xml),
+        post("/blind-xml-safe", "application/xml", xml),
+    )
+    .await;
+    assert_eq!(r.findings[0].confidence, bosun_active::Confidence::Certain);
+    assert_eq!(r.findings[0].cwe, vec![611]);
+}
+
+#[tokio::test]
+async fn blind_xss_is_found_when_named_and_only_firm() {
+    let form = "application/x-www-form-urlencoded";
+    let r = planted(
+        XSS_BLIND,
+        post("/blind-note", form, "text=hi"),
+        post("/blind-note-safe", form, "text=hi"),
+    )
+    .await;
+    // A fetched script source proves that something rendered the markup, not that it ran.
+    assert_eq!(r.findings[0].confidence, bosun_active::Confidence::Firm);
+    assert_eq!(r.findings[0].cwe, vec![79]);
+}
+
+#[tokio::test]
+async fn blind_xss_saves_data_so_it_is_off_unless_named() {
+    assert!(bosun_active::is_destructive(XSS_BLIND));
+    assert!(!bosun_active::is_destructive(CMDI_OAST));
+}
+
+#[tokio::test]
+async fn every_out_of_band_check_needs_a_session() {
+    for c in [CMDI_OAST, SQLI_OAST, XXE_OAST, XSS_BLIND] {
+        let opts = Options {
+            checks: vec![c.into()],
+            ..Options::default()
+        };
+        assert!(opts.validate().is_err(), "{c}");
+    }
 }

@@ -747,6 +747,15 @@ internet sent to that server.
   lone DNS lookup is reported as `firm`, not `certain`, because a resolver or filter on the way may have made it.
 - **Probes are inert.** The payload is a URL to the user's own server. It can make the target contact that server
   (the point of the check), which also reveals the target's address to whoever runs it: use a server you operate.
+- **The blind checks run commands on the target, by design.** `active-cmdi-oast` sends `curl` and `nslookup`
+  commands to the OAST host and `active-sqli-oast` sends statements that call out (`xp_dirtree`, `UTL_HTTP`,
+  `load_file`, `dblink_connect`); none of them reads, writes or deletes anything, but they do run if the target is
+  vulnerable. `active-xxe-oast` adds an external entity that points at the OAST host. They are in the default set
+  only when the scan has an OAST session, like the SSRF check.
+- **Blind XSS stores data.** `active-xss-blind` saves markup that loads a script from the OAST host in whatever the
+  application stores, and a reviewer's browser may load it later; it is on the destructive list, so it runs only
+  when named. A callback proves something loaded the script source, not that it ran, so it is a `firm` finding.
+  The stored markup stays in the application until someone removes it.
 - **Tags are not secret.** The session token is the secret (120 bits); a tag only says which probe it was.
 - **The key lives in the vault.** A scan names a vault entry (kind `oast_key`); the engine opens it when the scan
   starts and never returns it. A queued scan keeps only the entry id and the server address in its sealed request.

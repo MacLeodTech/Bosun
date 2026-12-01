@@ -26,6 +26,9 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(XXE) {
         xxe(sh, req).await;
     }
+    if o.enabled(crate::oast::XXE_OAST) {
+        crate::oast::xxe(sh, req).await;
+    }
     if o.enabled(FILE_UPLOAD) {
         file_upload(sh, req).await;
     }
@@ -96,7 +99,7 @@ fn split_text(doc: &str) -> Option<(&str, &str)> {
 }
 
 /// The XML text with a DOCTYPE that declares `xxe` as `system_id` and the first text node replaced by `&xxe;`.
-fn with_entity(xml: &str, system_id: &str) -> Option<String> {
+pub(crate) fn with_entity(xml: &str, system_id: &str) -> Option<String> {
     let (head, tail) = split_text(xml_body(xml)?)?;
     Some(format!(
         "<?xml version=\"1.0\"?><!DOCTYPE bsn [<!ENTITY xxe SYSTEM \"{system_id}\">]>{head}&xxe;{tail}"
@@ -115,7 +118,7 @@ fn with_xinclude(xml: &str, href: &str) -> Option<String> {
 
 /// The XML text with a parameter entity for `system_id` declared and used in the DOCTYPE: some parsers refuse
 /// general external entities but still load this one (the answer only shows an error, never the file).
-fn with_parameter_entity(xml: &str, system_id: &str) -> Option<String> {
+pub(crate) fn with_parameter_entity(xml: &str, system_id: &str) -> Option<String> {
     let doc = xml_body(xml)?;
     split_text(doc)?;
     Some(format!(

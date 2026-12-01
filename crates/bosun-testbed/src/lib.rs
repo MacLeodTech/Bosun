@@ -14,6 +14,7 @@
 //! - `GET /ping?host=` runs `;`, `|`, `&` and `$(..)` commands, `echo` and `sleep` (OS command injection); and `/ping-blind` runs them but prints nothing (only the delay shows);
 //! - `GET /download?file=` reads from a virtual file system without checking `..` (path traversal);
 //! - `GET /fetch?url=` fetches the URL in the background and answers the same page either way (blind SSRF; `/fetch-safe`);
+//! - blind, out-of-band (see `oast.rs`): `GET /blind-cmd?addr=`, `GET /blind-sql?id=`, `POST /blind-xml` and `POST /blind-note` (form field `text`), each with a `-safe` twin;
 //! - `GET /go?url=` redirects anywhere (open redirect);
 //! - `GET /lang?set=` writes the value into a `Set-Cookie` header as it is (CRLF injection);
 //! - `GET /api/profile` reflects `Origin` and allows credentials (CORS);
@@ -199,6 +200,16 @@ impl Reply {
         self.headers.push(line.into());
         self
     }
+}
+
+/// A blind target: whatever calls out in `text` is fetched in the background; the page is always the same.
+fn blind(st: &State, kind: oast::Kind, text: &str) -> Reply {
+    if let Some(to) = st.fetch_to {
+        for url in oast::callbacks(kind, text) {
+            tokio::spawn(oast::fetch(url, to));
+        }
+    }
+    html("queued")
 }
 
 fn html(body: &str) -> Reply {
@@ -419,6 +430,13 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             html("queued")
         }
         ("GET", "/fetch-safe") => html("queued"),
+        ("GET", "/blind-cmd") => blind(st, oast::Kind::Command, &param(query, "addr")),
+        ("GET", "/blind-sql") => blind(st, oast::Kind::Sql, &param(query, "id")),
+        ("POST", "/blind-xml") => blind(st, oast::Kind::Xml, body),
+        ("POST", "/blind-note") => blind(st, oast::Kind::Note, &param(body, "text")),
+        ("GET", "/blind-cmd-safe" | "/blind-sql-safe") | ("POST", "/blind-xml-safe" | "/blind-note-safe") => {
+            html("queued")
+        }
         ("GET", "/about") => html("<a href=\"/\">home</a><a href=\"/about/team\">team</a>"),
         ("GET", "/about/team") => html("the crew"),
         ("GET", "/search") => html(&format!("Results for {}", param(query, "q"))),

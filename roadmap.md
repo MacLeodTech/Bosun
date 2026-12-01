@@ -246,7 +246,7 @@ valid in the "Depends on" column.
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP (rest: run it and publish the numbers; ground truth for four of the five targets; DVWA and WebGoat logins; crAPI; the harness is untested against live containers) | 6 | M | WP-55 |
 | [~] | WP-58 | Lookout, the OAST server (rest: ACME, release publishing of the image, a real-VM run; see the details) | 7 | L | WP-23, WP-24 |
-| [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; rest: the other blind checks, Repeater/Intruder payloads, interactsh) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
+| [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; rest: Repeater/Intruder payloads, interactsh; JWT `jku`) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
 | [~] | WP-85 | Issue tracker export (rest: a UI button and settings form, a `bosun` CLI command, remembering the created link on the issue so a second push is not a duplicate; tracker auth other than a token or basic credentials) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
@@ -542,8 +542,10 @@ Open packages only; finished ones are in `docs/releases.md`.
     scan with the reason. Naming the check without a server is a 400. `ScanDetail.oast_error`; audit entry names the
     server and entry id. `bosun scan --oast-url --oast-key <vault id> --oast-wait`. Scans panel fields.
     Tests: `crates/bosun-api/tests/scan_oast.rs`. `docs/openapi.json` and the web types are regenerated.
-  - **Left:** blind XXE, command injection, SQLi and blind XSS variants (WP-55 list);
-    payload generator in Repeater and Intruder; an interactsh-compatible client; a fuzz target is not needed (the
+  - **Done (checks):** `active-cmdi-oast`, `active-sqli-oast`, `active-xxe-oast` (HTTP callback is `certain`) and
+    `active-xss-blind` (destructive, so only when named; `firm`), each with a planted testbed target and a `-safe`
+    twin (`/blind-cmd`, `/blind-sql`, `/blind-xml`, `/blind-note`); tests in `crates/bosun-active/tests/oast.rs`.
+  - **Left:** JWT `jku`/`x5u` and DNS rebinding probes; payload generator in Repeater and Intruder; an interactsh-compatible client; a fuzz target is not needed (the
     only parser is serde on a typed struct, with caps).
 
 #### WP-60 Imports: what is left

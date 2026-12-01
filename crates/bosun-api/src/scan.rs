@@ -234,7 +234,7 @@ fn build(b: &ScanStartBody) -> Result<(Options, Vec<Target>), Response> {
         if s.wait_secs.is_some_and(|w| !(1..=300).contains(&w)) {
             return Err(bad("oast.wait_secs is 1 to 300"));
         }
-        checked.checks.retain(|c| c != bosun_active::SSRF_OAST);
+        checked.checks.retain(|c| !bosun_active::is_oast_check(c));
     }
     checked.validate().map_err(|e| bad(&e.to_string()))?;
     let mut targets = Vec::new();

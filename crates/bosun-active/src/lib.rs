@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
 pub use bodies::Layer;
-pub use oast::{OastOptions, SSRF_OAST};
+pub use oast::{CMDI_OAST, OastOptions, SQLI_OAST, SSRF_OAST, XSS_BLIND, XXE_OAST, is_oast_check};
 pub use points::{Point, Req};
 
 /// The checks this engine has: `(id, what it looks for)`.
@@ -121,13 +121,29 @@ pub const CHECKS: &[(&str, &str)] = &[
         "Server-side request forgery, out of band (needs an OAST server): a host on the scan's OAST server is put in each insertion point, and the application fetches it or looks it up, possibly long after answering",
     ),
     (
+        oast::CMDI_OAST,
+        "OS command injection, out of band (needs an OAST server): shell commands that fetch or look up a host on the scan's OAST server are put in each insertion point, so a command whose output is never shown is still found",
+    ),
+    (
+        oast::SQLI_OAST,
+        "SQL injection, out of band (needs an OAST server): statements that make the database call out (SQL Server, Oracle, MySQL and PostgreSQL forms) are put in each insertion point",
+    ),
+    (
+        oast::XXE_OAST,
+        "XML external entity injection, out of band (needs an OAST server): an XML body gets an external entity (and a parameter entity) that points at the scan's OAST server",
+    ),
+    (
+        oast::XSS_BLIND,
+        "Blind cross-site scripting (needs an OAST server; saves data, so only when named): markup that loads a script from the scan's OAST server is stored, and a callback proves something rendered it, possibly long after",
+    ),
+    (
         checks::TLS,
         "TLS configuration: TLS 1.1 or older, RC4, 3DES, NULL or export suites accepted, an expired or self-signed certificate",
     ),
 ];
 
 /// Checks that change state in the application (they save data), off unless named in [`Options::checks`].
-pub const DESTRUCTIVE: &[&str] = &[checks::XSS_STORED, checks::FILE_UPLOAD];
+pub const DESTRUCTIVE: &[&str] = &[checks::XSS_STORED, checks::FILE_UPLOAD, oast::XSS_BLIND];
 
 pub fn is_destructive(id: &str) -> bool {
     DESTRUCTIVE.contains(&id)
@@ -217,7 +233,7 @@ impl Options {
         if let Some(c) = self.checks.iter().find(|c| !CHECKS.iter().any(|(id, _)| id == c)) {
             return Err(ScanError::BadOption(format!("no such check: {c}")));
         }
-        if self.oast.is_none() && self.checks.iter().any(|c| c == oast::SSRF_OAST) {
+        if self.oast.is_none() && self.checks.iter().any(|c| oast::is_oast_check(c)) {
             return bad("the out-of-band checks need an OAST server");
         }
         if self.headers.iter().any(|(k, v)| !points::clean_header(k, v)) {
@@ -227,7 +243,7 @@ impl Options {
     }
 
     fn enabled(&self, id: &str) -> bool {
-        if id == oast::SSRF_OAST && self.oast.is_none() {
+        if oast::is_oast_check(id) && self.oast.is_none() {
             return false;
         }
         if self.checks.is_empty() {

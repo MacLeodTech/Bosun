@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-active"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "bosun-auth",
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-auth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bosun-http",
  "bosun-model",
@@ -225,8 +225,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bosun-browser"
+version = "0.2.0"
+dependencies = [
+ "bosun-crawl",
+ "bosun-http",
+ "bosun-model",
+ "bosun-scope",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "bosun-ca"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "chacha20poly1305",
@@ -243,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-checks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "bosun-model",
@@ -261,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-codec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "brotli",
@@ -278,7 +294,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-crawl"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bosun-auth",
  "bosun-http",
@@ -294,6 +310,7 @@ name = "bosun-fuzz"
 version = "0.0.0"
 dependencies = [
  "bosun-active",
+ "bosun-browser",
  "bosun-checks",
  "bosun-codec",
  "bosun-crawl",
@@ -311,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-http"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bosun-model",
  "bosun-proxy",
@@ -329,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-import"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "quick-xml",
@@ -343,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-intruder"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bosun-codec",
  "bosun-http",
@@ -358,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "httparse",
  "serde",
@@ -368,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-proxy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "bosun-ca",
@@ -405,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-scan"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bosun-checks",
  "bosun-model",
@@ -415,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-scope"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bosun-model",
  "regex",
@@ -426,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-sequencer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "regex",
  "serde",
@@ -436,7 +453,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bosun-model",
  "brotli",
@@ -749,7 +766,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -851,8 +868,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
  "futures-core",
+ "futures-sink",
  "futures-task",
  "pin-project-lite",
+ "slab",
 ]
 
 [[package]]
@@ -2080,6 +2099,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
+dependencies = [
+ "futures-util",
+ "log",
+ "tokio",
+ "tungstenite",
+]
+
+[[package]]
 name = "tokio-util"
 version = "0.7.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2135,6 +2166,22 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
+name = "tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand",
+ "sha1",
+ "thiserror",
+]
 
 [[package]]
 name = "typenum"

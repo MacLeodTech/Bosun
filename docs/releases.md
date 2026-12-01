@@ -9,6 +9,10 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Browser crawler, first slice (WP-53, 2026-12-01)
+
+- New crate `bosun-browser`: the `BrowserEngine` trait, a CDP driver over a pluggable transport (WebSocket to loopback only), a pool (browser on demand, stopped when idle, page cap), and a crawler that reports with `bosun-crawl`'s types. Tested with a mock engine and a scripted transport; no real browser yet, no API/CLI/UI, the browser process is not launched by Bosun yet. Fuzz target `cdp_messages`.
+
 ## Pipeline improvements (branch `ci-improvements`, 2026-11-30)
 
 - **Speed:** a build cache (`actions/cache`, per job and per lockfile, no incremental builds) on the Rust, Windows, desktop, footprint, e2e, fuzz and coverage jobs; `cargo-fuzz` and the

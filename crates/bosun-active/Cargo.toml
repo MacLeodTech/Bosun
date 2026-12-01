@@ -13,6 +13,7 @@ bosun-http.workspace = true
 bosun-auth.workspace = true
 bosun-scope.workspace = true
 bosun-crawl.workspace = true
+bosun-oast.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -23,6 +24,7 @@ base64.workspace = true
 x509-parser.workspace = true
 
 [dev-dependencies]
+bosun-lookout = { path = "../bosun-lookout" }
 bosun-proxy.workspace = true
 bosun-testbed = { path = "../bosun-testbed" }
 

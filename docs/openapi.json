@@ -13415,6 +13415,34 @@
           "hex"
         ]
       },
+      "OastSpec": {
+        "type": "object",
+        "description": "The Lookout server a scan uses for out-of-band checks. The server's API address must be in scope.",
+        "required": [
+          "api_url",
+          "vault_key"
+        ],
+        "properties": {
+          "api_url": {
+            "type": "string",
+            "description": "The server's API address, `http://host:port` or `https://host`."
+          },
+          "vault_key": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The vault entry (kind `oast_key`) holding the API key."
+          },
+          "wait_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long to wait for callbacks after the last probe, seconds (1 to 300, default 20).",
+            "minimum": 0
+          }
+        }
+      },
       "Op": {
         "type": "string",
         "description": "One step of a chain.",
@@ -15478,6 +15506,13 @@
               "truncated"
             ],
             "properties": {
+              "oast_error": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Polling the OAST server failed, so callbacks may have been missed (the findings so far stand)."
+              },
               "refused": {
                 "type": "array",
                 "items": {
@@ -15659,6 +15694,17 @@
             "format": "int64",
             "description": "The most requests the scan may send (1 to 200000, default 5000).",
             "minimum": 0
+          },
+          "oast": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OastSpec",
+                "description": "An out-of-band (OAST) server: turns on the blind SSRF check."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "session": {
             "oneOf": [

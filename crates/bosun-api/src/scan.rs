@@ -172,6 +172,21 @@ pub struct ScanStartBody {
     /// Sign in before the scan and again whenever the session ends (vault entries may fill the login).
     #[serde(default)]
     pub session: Option<crate::sessionspec::SessionSpec>,
+    /// An out-of-band (OAST) server: turns on the blind SSRF check.
+    #[serde(default)]
+    pub oast: Option<OastSpec>,
+}
+
+/// The Lookout server a scan uses for out-of-band checks. The server's API address must be in scope.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OastSpec {
+    /// The server's API address, `http://host:port` or `https://host`.
+    pub api_url: String,
+    /// The vault entry (kind `oast_key`) holding the API key.
+    pub vault_key: i64,
+    /// How long to wait for callbacks after the last probe, seconds (1 to 300, default 20).
+    #[serde(default)]
+    pub wait_secs: Option<u32>,
 }
 
 fn header_pair(h: &str) -> Result<(String, String), Response> {
@@ -210,7 +225,18 @@ fn build(b: &ScanStartBody) -> Result<(Options, Vec<Target>), Response> {
     if o.max_requests > MAX_REQUESTS {
         return Err(bad("max_requests is at most 200000"));
     }
-    o.validate().map_err(|e| bad(&e.to_string()))?;
+    // The OAST session is connected when the scan starts; here it only has to be asked for.
+    let mut checked = o.clone();
+    if let Some(s) = &b.oast {
+        if !s.api_url.starts_with("http://") && !s.api_url.starts_with("https://") {
+            return Err(bad("oast.api_url must start with http:// or https://"));
+        }
+        if s.wait_secs.is_some_and(|w| !(1..=300).contains(&w)) {
+            return Err(bad("oast.wait_secs is 1 to 300"));
+        }
+        checked.checks.retain(|c| c != bosun_active::SSRF_OAST);
+    }
+    checked.validate().map_err(|e| bad(&e.to_string()))?;
     let mut targets = Vec::new();
     for t in &b.targets {
         targets.push(Target {
@@ -274,6 +300,9 @@ pub struct ScanDetail {
     pub refused: Vec<String>,
     /// The request cap ended the scan with work left.
     pub truncated: bool,
+    /// Polling the OAST server failed, so callbacks may have been missed (the findings so far stand).
+    #[serde(default)]
+    pub oast_error: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -320,6 +349,7 @@ fn detail(j: &Job) -> ScanDetail {
         results: g.findings.clone(),
         refused: r.refused,
         truncated: r.truncated,
+        oast_error: r.oast_error,
     }
 }
 
@@ -437,7 +467,9 @@ impl Sink for ApiSink {
 
 /// The text of an error response, for the failure a queued scan reports.
 async fn why(r: Response) -> String {
-    let bytes = axum::body::to_bytes(r.into_body(), 4096).await.unwrap_or_default();
+    let bytes = axum::body::to_bytes(r.into_body(), 4096)
+        .await
+        .unwrap_or_default();
     serde_json::from_slice::<serde_json::Value>(&bytes)
         .ok()
         .and_then(|v| v["error"].as_str().map(str::to_string))
@@ -491,7 +523,32 @@ async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
         },
         None => None,
     };
+    let mut opts = opts;
+    if let Some(spec) = &b.oast {
+        opts.oast = Some(connect_oast(st, spec).await?);
+    }
     Ok((opts, targets, session))
+}
+
+/// Opens the API key from the vault and registers a session with the OAST server (through the scope gate).
+async fn connect_oast(st: &AppState, spec: &OastSpec) -> Result<bosun_active::OastOptions, String> {
+    let (p, key, id) = (st.project(), st.inner.data_key.clone(), spec.vault_key);
+    let secret = tokio::task::spawn_blocking(move || crate::vault::open_secret(&p, &key, id))
+        .await
+        .map_err(|_| "could not open the vault".to_string())?
+        .map_err(|e| e.to_string())?
+        .ok_or("the OAST key's vault entry does not exist")?;
+    let secret = String::from_utf8_lossy(&secret).trim().to_string();
+    let client = bosun_oast::Oast::connect(
+        &st.inner.gate,
+        bosun_oast::OastConfig::new(spec.api_url.clone(), secret),
+    )
+    .await
+    .map_err(|e| format!("the OAST server: {e}"))?;
+    Ok(bosun_active::OastOptions {
+        client: Arc::new(client),
+        wait: std::time::Duration::from_secs(u64::from(spec.wait_secs.unwrap_or(20))),
+    })
 }
 
 /// Starts the waiting scans, oldest first, while a running slot is free.
@@ -603,7 +660,18 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
         crate::sessionspec::build(&st, s).await?;
     }
     let with_session = b.session.is_some();
-    let body = serde_json::to_vec(&b).map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not queue the scan"))?;
+    let b_oast = b
+        .oast
+        .as_ref()
+        .map(|o| {
+            format!(
+                ", out-of-band checks through {} (vault entry {})",
+                o.api_url, o.vault_key
+            )
+        })
+        .unwrap_or_default();
+    let body = serde_json::to_vec(&b)
+        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not queue the scan"))?;
     let (p, key) = (st.project(), st.inner.data_key.clone());
     let row = {
         let p = p.clone();
@@ -641,7 +709,7 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
             &st,
             "scan.start",
             &format!(
-                "scan {}: {} targets, strength {:?}, up to {} requests{}",
+                "scan {}: {} targets, strength {:?}, up to {} requests{}{}",
                 id,
                 n_targets,
                 opts.strength,
@@ -650,7 +718,8 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
                     ", signed in by a login macro"
                 } else {
                     ""
-                }
+                },
+                b_oast,
             ),
         )
         .await;
@@ -714,7 +783,14 @@ pub async fn restore(st: &AppState) {
         st.audit(
             None,
             "scan.restore",
-            &format!("scan {id}: {}", if cut || bad { "listed as failed" } else { "queued again" }),
+            &format!(
+                "scan {id}: {}",
+                if cut || bad {
+                    "listed as failed"
+                } else {
+                    "queued again"
+                }
+            ),
             None,
         )
         .await;

@@ -19,9 +19,10 @@
 mod bodies;
 mod checks;
 mod extra;
+mod oast;
 mod points;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -33,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
 pub use bodies::Layer;
+pub use oast::{OastOptions, SSRF_OAST};
 pub use points::{Point, Req};
 
 /// The checks this engine has: `(id, what it looks for)`.
@@ -114,6 +116,10 @@ pub const CHECKS: &[(&str, &str)] = &[
         "Session weaknesses: a session cookie without HttpOnly, Secure or SameSite, and a session id chosen by the client that the server adopts",
     ),
     (
+        oast::SSRF_OAST,
+        "Server-side request forgery, out of band (needs an OAST server): a host on the scan's OAST server is put in each insertion point, and the application fetches it or looks it up, possibly long after answering",
+    ),
+    (
         checks::TLS,
         "TLS configuration: TLS 1.1 or older, RC4, 3DES, NULL or export suites accepted, an expired or self-signed certificate",
     ),
@@ -174,6 +180,8 @@ pub struct Options {
     pub verify_tls: bool,
     pub timeout_secs: u64,
     pub max_body: usize,
+    /// The OAST session for the out-of-band checks; without one they do not run (and naming one is an error).
+    pub oast: Option<OastOptions>,
 }
 
 impl Default for Options {
@@ -188,6 +196,7 @@ impl Default for Options {
             verify_tls: false,
             timeout_secs: 20,
             max_body: 2 << 20,
+            oast: None,
         }
     }
 }
@@ -207,6 +216,9 @@ impl Options {
         if let Some(c) = self.checks.iter().find(|c| !CHECKS.iter().any(|(id, _)| id == c)) {
             return Err(ScanError::BadOption(format!("no such check: {c}")));
         }
+        if self.oast.is_none() && self.checks.iter().any(|c| c == oast::SSRF_OAST) {
+            return bad("the out-of-band checks need an OAST server");
+        }
         if self.headers.iter().any(|(k, v)| !points::clean_header(k, v)) {
             return bad("headers must be `Name: value` on a single line");
         }
@@ -214,6 +226,9 @@ impl Options {
     }
 
     fn enabled(&self, id: &str) -> bool {
+        if id == oast::SSRF_OAST && self.oast.is_none() {
+            return false;
+        }
         if self.checks.is_empty() {
             !is_destructive(id) && !is_opt_in(id)
         } else {
@@ -334,6 +349,9 @@ pub struct Report {
     /// Sign-ins the session handling did, and why it stopped signing in (when it did).
     pub sign_ins: u32,
     pub session_error: Option<String>,
+    /// Why polling the OAST server failed, when it did (probes sent stay unproven).
+    #[serde(default)]
+    pub oast_error: Option<String>,
 }
 
 /// State shared by the units of one scan.
@@ -352,6 +370,8 @@ pub(crate) struct Shared {
     /// Signs in and keeps the scan logged in, when the scan has a login macro.
     session: Option<Arc<bosun_auth::Session>>,
     session_error: Mutex<Option<String>>,
+    /// Out-of-band probes sent, by tag, waiting for a callback.
+    pending: Mutex<HashMap<String, oast::Pending>>,
 }
 
 /// A response, parsed far enough for checks.
@@ -636,6 +656,7 @@ pub async fn scan_with_session(
         tls_done: Mutex::default(),
         session,
         session_error: Mutex::default(),
+        pending: Mutex::default(),
     });
     let mut queue = units.into_iter();
     let mut running: JoinSet<()> = JoinSet::new();
@@ -665,6 +686,7 @@ pub async fn scan_with_session(
             sink.progress(done, total, shared.requests.load(Ordering::SeqCst));
         }
     }
+    let oast_error = oast::collect(&shared).await;
     let mut refused: Vec<String> = shared
         .refused
         .lock()
@@ -686,6 +708,7 @@ pub async fn scan_with_session(
         refused,
         truncated: shared.capped.load(Ordering::SeqCst) && done < total,
         stopped: ctl.is_stopped(),
+        oast_error,
         sign_ins: shared.session.as_ref().map_or(0, |s| s.sign_ins()),
         session_error: shared
             .session_error

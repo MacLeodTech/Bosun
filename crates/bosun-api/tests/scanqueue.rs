@@ -91,10 +91,23 @@ async fn a_third_scan_waits_in_the_queue_and_starts_when_a_slot_frees() {
     wait_state(&s, &c, ids[0], "stopped").await;
     wait_state(&s, &c, ids[2], "done").await;
     // Finished scans leave the queue; the paused one is still in it.
-    let left: Vec<i64> = s.project.scan_queue_list().unwrap().iter().map(|r| r.id).collect();
+    let left: Vec<i64> = s
+        .project
+        .scan_queue_list()
+        .unwrap()
+        .iter()
+        .map(|r| r.id)
+        .collect();
     assert_eq!(left, vec![ids[1] as i64]);
     // Resume it, and the queue is empty once it ends.
-    post(&s, &c, &csrf, &format!("/scan/scans/{}/resume", ids[1]), json!({})).await;
+    post(
+        &s,
+        &c,
+        &csrf,
+        &format!("/scan/scans/{}/resume", ids[1]),
+        json!({}),
+    )
+    .await;
     wait_state(&s, &c, ids[1], "done").await;
     assert!(s.project.scan_queue_list().unwrap().is_empty());
 }
@@ -136,7 +149,12 @@ async fn waiting_scans_come_back_with_their_project() {
     assert_eq!(state_of(&s, &c, ids[2]).await, "queued");
     // Another project: nothing of alpha's is listed, and its running scans are stopped.
     post(&s, &c, &csrf, "/projects/beta/open", json!({})).await;
-    assert!(get(&s, &c, "/scan/scans").await["scans"].as_array().unwrap().is_empty());
+    assert!(
+        get(&s, &c, "/scan/scans").await["scans"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     tokio::time::sleep(Duration::from_millis(400)).await;
     // Back in alpha the waiting scan is queued again; it starts and ends. The two that were running were stopped
     // by the switch, which removed their rows, so they do not return.

@@ -3088,6 +3088,21 @@ export interface components {
         };
         /** @enum {string} */
         NumberBase: "decimal" | "hex";
+        /** @description The Lookout server a scan uses for out-of-band checks. The server's API address must be in scope. */
+        OastSpec: {
+            /** @description The server's API address, `http://host:port` or `https://host`. */
+            api_url: string;
+            /**
+             * Format: int64
+             * @description The vault entry (kind `oast_key`) holding the API key.
+             */
+            vault_key: number;
+            /**
+             * Format: int32
+             * @description How long to wait for callbacks after the last probe, seconds (1 to 300, default 20).
+             */
+            wait_secs?: number | null;
+        };
         /**
          * @description One step of a chain.
          * @enum {string}
@@ -3698,6 +3713,8 @@ export interface components {
             changed: boolean;
         };
         ScanDetail: components["schemas"]["ScanInfo"] & {
+            /** @description Polling the OAST server failed, so callbacks may have been missed (the findings so far stand). */
+            oast_error?: string | null;
             /** @description Targets the gate refused (outside the scope). Never contacted. Filled when the scan has ended. */
             refused: string[];
             results: components["schemas"]["ScanFinding"][];
@@ -3757,6 +3774,7 @@ export interface components {
              * @description The most requests the scan may send (1 to 200000, default 5000).
              */
             max_requests?: number | null;
+            oast?: components["schemas"]["OastSpec"] | null;
             session?: components["schemas"]["SessionSpec"] | null;
             /** @description `low`, `medium` (default) or `high`: more insertion points and probes. */
             strength?: string | null;

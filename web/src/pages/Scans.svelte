@@ -25,7 +25,11 @@
   let signIn = $state(false);
   let loginUrl = $state('http://');
   let loginBody = $state('user=&pass=');
-  let vault = $state<{ id: number; name: string }[]>([]);
+  let vault = $state<{ id: number; name: string; kind: string }[]>([]);
+  let useOast = $state(false);
+  let oastUrl = $state('http://');
+  let oastKey = $state('');
+  let oastWait = $state(20);
   let error = $state('');
   let scans = $state<Info[]>([]);
   let selected = $state<number | null>(null);
@@ -78,6 +82,8 @@
         checks: named,
         // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
         session: signIn ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
+        // Out-of-band checks: the Lookout server's API address and the vault entry holding its key.
+        oast: useOast && oastKey ? { api_url: oastUrl.trim(), vault_key: Number(oastKey), wait_secs: oastWait } : undefined,
       });
       selected = i.id;
       await refresh();
@@ -99,7 +105,7 @@
     await refresh();
     timer = setInterval(() => { if (scans.some(live)) void refreshSoon(); }, 5000);
     try { checks = (await api.get<{ checks: Check[] }>('/scan/checks')).checks; } catch { checks = []; }
-    try { vault = (await api.get<{ entries: { id: number; name: string }[] }>('/vault')).entries; } catch { vault = []; }
+    try { vault = (await api.get<{ entries: { id: number; name: string; kind: string }[] }>('/vault')).entries; } catch { vault = []; }
   });
   onDestroy(() => { clearInterval(timer); off(); });
 </script>
@@ -125,6 +131,17 @@
       <option value="">add a vault secret…</option>
       {#each vault as v (v.id)}<option value={String(v.id)}>{v.name}</option>{/each}
     </select>
+  {/if}
+</div>
+<div class="toolbar">
+  <label class="small"><input type="checkbox" aria-label="Use an OAST server" bind:checked={useOast} /> Out-of-band checks (OAST server)</label>
+  {#if useOast}
+    <input class="mono grow" aria-label="OAST server API address" placeholder="https://oast.example:8443" bind:value={oastUrl} />
+    <select aria-label="OAST key" bind:value={oastKey}>
+      <option value="">key from the vault…</option>
+      {#each vault.filter((v) => v.kind === 'oast_key') as v (v.id)}<option value={String(v.id)}>{v.name}</option>{/each}
+    </select>
+    <label class="small">Wait (s) <input class="num" type="number" min="1" max="300" aria-label="OAST wait seconds" bind:value={oastWait} /></label>
   {/if}
 </div>
 {#if checks.length}
@@ -180,6 +197,7 @@
       <h4>Outside the scope (not requested)</h4>
       <ul class="mono">{#each detail.refused as u (u)}<li>{u}</li>{/each}</ul>
     {/if}
+    {#if detail.oast_error}<p class="small pad bad">The OAST server could not be polled, so callbacks may have been missed: {detail.oast_error}</p>{/if}
     {#if detail.truncated}<p class="small pad">Stopped at the request limit with work left.</p>{/if}
   {/if}
 </div>

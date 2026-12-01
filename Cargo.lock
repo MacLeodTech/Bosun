@@ -653,7 +653,9 @@ dependencies = [
  "bosun-auth",
  "bosun-crawl",
  "bosun-http",
+ "bosun-lookout",
  "bosun-model",
+ "bosun-oast",
  "bosun-proxy",
  "bosun-scope",
  "bosun-testbed",
@@ -684,7 +686,9 @@ dependencies = [
  "bosun-http",
  "bosun-import",
  "bosun-intruder",
+ "bosun-lookout",
  "bosun-model",
+ "bosun-oast",
  "bosun-proxy",
  "bosun-report",
  "bosun-scan",
@@ -949,6 +953,20 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "utoipa",
+]
+
+[[package]]
+name = "bosun-oast"
+version = "0.2.0"
+dependencies = [
+ "bosun-lookout",
+ "bosun-model",
+ "bosun-scope",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

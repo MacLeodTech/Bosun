@@ -24,6 +24,7 @@ bosun-intruder.workspace = true
 bosun-crawl.workspace = true
 bosun-discover.workspace = true
 bosun-active.workspace = true
+bosun-oast.workspace = true
 bosun-auth.workspace = true
 bosun-import.workspace = true
 url = "2"
@@ -64,6 +65,7 @@ tokio-tungstenite.workspace = true
 rsa = { version = "0.9", features = ["sha2"] }
 sha2.workspace = true
 flate2.workspace = true
+bosun-lookout = { path = "../bosun-lookout" }
 bosun-testbed = { path = "../bosun-testbed" }
 ring.workspace = true
 

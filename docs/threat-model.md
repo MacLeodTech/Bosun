@@ -698,6 +698,25 @@ a request for a token.
   Lookout answers. It does not authenticate callbacks (see above). A host-level firewall or provider DDoS
   protection, not Lookout, is what handles a volumetric attack on its public ports.
 
+## The OAST client (WP-59)
+
+The scanner's client for Lookout (`bosun-oast`) sends the API key to a server the user chose, and reads what the
+internet sent to that server.
+
+- **The key goes only to the pinned address.** Every call passes `Gate::check`, so the server must be in scope, the
+  stop switch and rate limit apply, and a name that resolves to an internal address is refused unless a rule allows
+  it. The client takes no proxy and follows no redirect, so the key cannot be sent to another host. It is not in
+  `Debug` output or in findings.
+- **A poll answer is untrusted.** It is parsed into a typed struct, capped (500 interactions, 4 MiB, 255 characters
+  per name), and used only to match a probe's tag. A callback proves that something looked up or fetched the name; a
+  lone DNS lookup is reported as `firm`, not `certain`, because a resolver or filter on the way may have made it.
+- **Probes are inert.** The payload is a URL to the user's own server. It can make the target contact that server
+  (the point of the check), which also reveals the target's address to whoever runs it: use a server you operate.
+- **Tags are not secret.** The session token is the secret (120 bits); a tag only says which probe it was.
+- **The key lives in the vault.** A scan names a vault entry (kind `oast_key`); the engine opens it when the scan
+  starts and never returns it. A queued scan keeps only the entry id and the server address in its sealed request.
+  The audit entry for `scan.start` names the server and the entry id, not the key.
+
 ## Out of scope
 
 - An attacker who already controls the machine, the data directory or the data key.

@@ -246,7 +246,7 @@ valid in the "Depends on" column.
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP (rest: run it and publish the numbers; ground truth for four of the five targets; DVWA and WebGoat logins; crAPI; the harness is untested against live containers) | 6 | M | WP-55 |
 | [~] | WP-58 | Lookout, the OAST server (rest: ACME, release publishing of the image, a real-VM run; see the details) | 7 | L | WP-23, WP-24 |
-| [ ] | WP-59 | OAST client, payloads and checks | 7 | M | WP-58, WP-41, WP-47, WP-54 |
+| [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; rest: the other blind checks, Repeater/Intruder payloads, interactsh) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
 | [ ] | WP-85 | Issue tracker export | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
@@ -520,6 +520,24 @@ Open packages only; finished ones are in `docs/releases.md`.
   - An OAST payload generator in Repeater (WP-41) and Intruder (WP-47).
   - OAST checks in the scanner (WP-54): blind SQL injection, SSRF, XXE, RCE, blind XSS, DNS rebinding probes.
 - **Done when:** the testbed's blind SSRF is found through a local Lookout.
+- **Progress (2026-12-01, branch `wp-59-oast-client`):**
+  - **Done:** crate `bosun-oast` (register, poll with a cursor, delete; payload hosts `<tag>.<token>.<domain>`, with
+    HTTP, HTTPS and email forms; lenient parsing and caps on what a poll returns; the API key never in `Debug`).
+    Every call goes through `Gate::check` and connects to the pinned address, so the Lookout API must be in scope
+    (a rule with `allow_private` for a local one). In `bosun-active`: `Options::oast` (`OastOptions`: the session and
+    how long to wait), check `active-ssrf-oast` (a probe host in every insertion point; at low strength only
+    URL-like names), and a collect step after the units that polls and reports the probes that were called back,
+    keyed by tag (HTTP is `certain`, a name lookup alone is `firm`). `Report::oast_error`. Testbed `GET /fetch?url=`
+    (blind SSRF, fetches in the background) and `/fetch-safe`, with `start_with_fetch`. The done-when is met by
+    `crates/bosun-active/tests/oast.rs` (real Lookout, planted case, safe twin, no callback, out-of-scope server).
+  - **Done (wiring):** `POST /scan/scans` takes `oast {api_url, vault_key, wait_secs}`; the engine opens the key
+    from the vault (kind `oast_key`) when the scan starts, connects through the gate, and a failed connect fails that
+    scan with the reason. Naming the check without a server is a 400. `ScanDetail.oast_error`; audit entry names the
+    server and entry id. `bosun scan --oast-url --oast-key <vault id> --oast-wait`. Scans panel fields.
+    Tests: `crates/bosun-api/tests/scan_oast.rs`. `docs/openapi.json` and the web types are regenerated.
+  - **Left:** blind XXE, command injection, SQLi and blind XSS variants (WP-55 list);
+    payload generator in Repeater and Intruder; an interactsh-compatible client; a fuzz target is not needed (the
+    only parser is serde on a typed struct, with caps).
 
 #### WP-60 Imports: what is left
 

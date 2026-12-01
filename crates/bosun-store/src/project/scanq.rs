@@ -41,7 +41,10 @@ impl Project {
         )?;
         let id = tx.last_insert_rowid();
         let sealed = seal(id)?;
-        tx.execute("UPDATE scan_queue SET sealed = ?1 WHERE id = ?2", params![sealed, id])?;
+        tx.execute(
+            "UPDATE scan_queue SET sealed = ?1 WHERE id = ?2",
+            params![sealed, id],
+        )?;
         tx.commit()?;
         Ok(id)
     }
@@ -54,7 +57,9 @@ impl Project {
     }
 
     pub fn scan_queue_remove(&self, id: i64) -> Result<(), StoreError> {
-        self.db.write().execute("DELETE FROM scan_queue WHERE id = ?1", [id])?;
+        self.db
+            .write()
+            .execute("DELETE FROM scan_queue WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -81,7 +86,9 @@ mod tests {
     #[test]
     fn rows_are_bound_to_their_id_marked_and_removed_and_capped() {
         let p = Project::open_in_memory().unwrap();
-        let a = p.scan_queue_add(1, |id| Ok(format!("sealed-{id}").into_bytes())).unwrap();
+        let a = p
+            .scan_queue_add(1, |id| Ok(format!("sealed-{id}").into_bytes()))
+            .unwrap();
         let b = p.scan_queue_add(2, |_| Ok(vec![9])).unwrap();
         assert!(b > a);
         p.scan_queue_mark_running(a).unwrap();
@@ -92,7 +99,10 @@ mod tests {
         p.scan_queue_remove(a).unwrap();
         assert_eq!(p.scan_queue_list().unwrap().len(), 1);
         // A failed seal leaves no row behind.
-        assert!(p.scan_queue_add(3, |_| Err(StoreError::Locked("x".into()))).is_err());
+        assert!(
+            p.scan_queue_add(3, |_| Err(StoreError::Locked("x".into())))
+                .is_err()
+        );
         assert_eq!(p.scan_queue_list().unwrap().len(), 1);
         // Ids are not reused.
         let c = p.scan_queue_add(4, |_| Ok(vec![1])).unwrap();
@@ -100,6 +110,9 @@ mod tests {
         for _ in 0..MAX_QUEUED_SCANS - 2 {
             p.scan_queue_add(5, |_| Ok(vec![1])).unwrap();
         }
-        assert!(matches!(p.scan_queue_add(6, |_| Ok(vec![1])), Err(StoreError::Conflict(_))));
+        assert!(matches!(
+            p.scan_queue_add(6, |_| Ok(vec![1])),
+            Err(StoreError::Conflict(_))
+        ));
     }
 }

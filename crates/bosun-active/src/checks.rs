@@ -88,6 +88,9 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     if o.enabled(CRLF_INJECTION) {
         crlf_injection(sh, req, point).await;
     }
+    if o.enabled(crate::oast::SSRF_OAST) {
+        crate::oast::ssrf(sh, req, point).await;
+    }
     if o.enabled(DESERIALIZATION) {
         crate::extra::deserialization(sh, req, point).await;
     }

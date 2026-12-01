@@ -13,6 +13,7 @@
 //! - `GET /render?name=` evaluates `{{a*b}}` and `${a*b}` (template injection);
 //! - `GET /ping?host=` runs `;`, `|`, `&` and `$(..)` commands, `echo` and `sleep` (OS command injection); and `/ping-blind` runs them but prints nothing (only the delay shows);
 //! - `GET /download?file=` reads from a virtual file system without checking `..` (path traversal);
+//! - `GET /fetch?url=` fetches the URL in the background and answers the same page either way (blind SSRF; `/fetch-safe`);
 //! - `GET /go?url=` redirects anywhere (open redirect);
 //! - `GET /lang?set=` writes the value into a `Set-Cookie` header as it is (CRLF injection);
 //! - `GET /api/profile` reflects `Origin` and allows credentials (CORS);
@@ -43,6 +44,7 @@ mod auth;
 mod bodies;
 mod extra;
 mod found;
+mod oast;
 
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
 
@@ -73,11 +75,23 @@ impl Testbed {
 /// Start the testbed on `bind` (use `127.0.0.1:0` for a free port). `external` is a URL the home page links to,
 /// for testing that a crawl or scan does not leave the scope.
 pub async fn start(bind: &str, external: Option<String>) -> std::io::Result<Testbed> {
+    start_with_fetch(bind, external, None).await
+}
+
+/// [`start`], with `/fetch?url=` (a blind SSRF) connecting to `fetch_to` for any `http://` URL it is given.
+pub async fn start_with_fetch(
+    bind: &str,
+    external: Option<String>,
+    fetch_to: Option<SocketAddr>,
+) -> std::io::Result<Testbed> {
     let l = TcpListener::bind(bind).await?;
     let addr = l.local_addr()?;
     let hits: Arc<Mutex<Vec<String>>> = Arc::default();
     let log = hits.clone();
-    let state: Arc<State> = Arc::default();
+    let state = Arc::new(State {
+        fetch_to,
+        ..State::default()
+    });
     tokio::spawn(async move {
         loop {
             let Ok((s, _)) = l.accept().await else { return };
@@ -154,6 +168,8 @@ struct State {
     seq: std::sync::atomic::AtomicU64,
     /// Signed-in sessions: (token, user), see `auth.rs`.
     sessions: Mutex<Vec<(String, String)>>,
+    /// Where `/fetch` connects, whatever the name (see `oast.rs`); `None`: it fetches nothing.
+    fetch_to: Option<SocketAddr>,
 }
 
 struct Reply {
@@ -392,6 +408,14 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
                 "<a href=\"{e}/outside\">elsewhere</a>"
             ))
         )),
+        ("GET", "/fetch") => {
+            // Blind: the page is the same whether or not the fetch worked.
+            if let Some(to) = st.fetch_to {
+                tokio::spawn(oast::fetch(param(query, "url"), to));
+            }
+            html("queued")
+        }
+        ("GET", "/fetch-safe") => html("queued"),
         ("GET", "/about") => html("<a href=\"/\">home</a><a href=\"/about/team\">team</a>"),
         ("GET", "/about/team") => html("the crew"),
         ("GET", "/search") => html(&format!("Results for {}", param(query, "q"))),

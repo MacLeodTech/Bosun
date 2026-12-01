@@ -576,6 +576,7 @@ fn oauth(token: &Mock, refresh: i64, secret: Option<i64>) -> OAuthRefresh {
         client_id: "bosun-app".into(),
         client_secret_vault_id: secret,
         refresh_vault_id: refresh,
+        token_format: TokenFormat::Form,
     }
 }
 
@@ -686,6 +687,72 @@ async fn an_expired_oauth_token_is_refreshed_once_stored_and_the_push_retried() 
     ] {
         assert!(!text.contains(secret), "{secret} leaked into the audit log");
     }
+}
+
+#[tokio::test]
+async fn a_token_endpoint_that_wants_json_gets_a_json_body() {
+    let s = stack(true).await;
+    let c = admin(&s).await;
+    let id = one_issue(&s, &c).await;
+    let jira = mock_with(
+        0,
+        Box::new(|req| {
+            if req.contains("Authorization: Bearer fresh-access-token-5678\r\n") {
+                (201, r#"{"key":"SEC-5"}"#.into())
+            } else {
+                (401, r#"{"message":"expired"}"#.into())
+            }
+        }),
+    )
+    .await;
+    let tok = mock(
+        200,
+        r#"{"access_token":"fresh-access-token-5678","refresh_token":"rotated-refresh-token-0042"}"#,
+    )
+    .await;
+    let v_acc = c
+        .create_vault_entry("j-access", "token", "expired-access-token-1111")
+        .await
+        .unwrap();
+    let v_ref = c
+        .create_vault_entry("j-refresh", "token", "old-refresh-token-0001")
+        .await
+        .unwrap();
+    let v_cs = c
+        .create_vault_entry("j-secret", "token", "client \"secret\" & more")
+        .await
+        .unwrap();
+    let mut o = oauth(&tok, v_ref.id, Some(v_cs.id));
+    o.token_format = TokenFormat::Json;
+    c.put_trackers(&TrackerConfig {
+        allowed_hosts: vec![local_rule()],
+        jira: Some(JiraDest {
+            base_url: base(&jira),
+            project_key: "SEC".into(),
+            issue_type: "Bug".into(),
+            vault_id: v_acc.id,
+            auth: AuthKind::Bearer,
+            oauth: Some(o),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(c.push_issue(id, "jira", true).await.unwrap().key, "SEC-5");
+    let t = tok.seen.lock().unwrap().clone();
+    assert_eq!(t.len(), 1);
+    assert!(t[0].contains("Content-Type: application/json\r\n"), "{}", t[0]);
+    let body: serde_json::Value = serde_json::from_str(t[0].split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "grant_type": "refresh_token",
+            "refresh_token": "old-refresh-token-0001",
+            "client_id": "bosun-app",
+            "client_secret": "client \"secret\" & more"
+        })
+    );
 }
 
 #[tokio::test]

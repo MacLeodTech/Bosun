@@ -3343,6 +3343,8 @@ export interface components {
              * @description The vault entry holding the refresh token.
              */
             refresh_vault_id: number;
+            /** @description How the request to the token endpoint is encoded. Default `form`; Atlassian wants `json`. */
+            token_format?: components["schemas"]["TokenFormat"];
             /** @description The token endpoint (RFC 6749 section 6, form-encoded). Its host must be on the allowed list too. */
             token_url: string;
         };
@@ -4442,6 +4444,11 @@ export interface components {
             cipher: string;
             version: string;
         };
+        /**
+         * @description How the refresh request's body is encoded.
+         * @enum {string}
+         */
+        TokenFormat: "form" | "json";
         /**
          * @description What an API token may do. A `Read` token can only make requests that don't change anything (GET, HEAD).
          * @enum {string}

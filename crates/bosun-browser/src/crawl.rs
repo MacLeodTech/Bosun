@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
 use crate::engine::{BrowserEngine, BrowserError, GatePolicy, PageSnapshot, RequestPolicy};
+use crate::observe::Observed;
 use crate::pool::Pool;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +74,30 @@ struct Task {
 
 fn key(u: &bosun_http::redirect::Url) -> String {
     format!("{}://{}{}", u.scheme.as_str(), u.authority(), u.path)
+}
+
+/// The route in a link's fragment. `#/about` and `#!/about` name a page of a single-page app (the server sees
+/// only `/`), so they are crawled as pages of their own; `#top` is an anchor on the same page and is not.
+fn route(link: &str) -> Option<String> {
+    let (_, f) = link.split_once('#')?;
+    (f.starts_with('/') || f.starts_with("!/"))
+        .then(|| format!("#{}", f.chars().take(512).collect::<String>()))
+}
+
+/// The page a task or a link names: the URL without its fragment, plus the route if it has one.
+fn page_key(u: &bosun_http::redirect::Url, link: &str) -> String {
+    format!("{}{}", key(u), route(link).unwrap_or_default())
+}
+
+/// The exchange for the page itself among what the browser reported: the document loaded at `url`.
+fn document<'a>(url: &str, seen: &'a [Observed]) -> Option<&'a Observed> {
+    let bare = |u: &str| u.split('#').next().unwrap_or("").to_string();
+    let at = bare(url);
+    let docs = || {
+        seen.iter()
+            .filter(|o| o.resource == "Document" && o.status.is_some())
+    };
+    docs().rfind(|o| bare(&o.url) == at).or_else(|| docs().next())
 }
 
 fn form_query(fields: &[(&str, &str)]) -> String {
@@ -144,6 +169,20 @@ pub async fn crawl_observed<E: BrowserEngine>(
     stop: &Stop,
     on_page: &(dyn Fn(&Page) + Sync),
 ) -> Result<Report, CrawlError> {
+    crawl_recorded(pool, gate, policy, opts, stop, on_page, &|_| {}).await
+}
+
+/// As [`crawl_observed`], also telling `on_request` about every request the browser made, with what came back,
+/// so the caller can store them as flows.
+pub async fn crawl_recorded<E: BrowserEngine>(
+    pool: &Pool<E>,
+    gate: &Gate,
+    policy: Arc<dyn RequestPolicy>,
+    opts: &Options,
+    stop: &Stop,
+    on_page: &(dyn Fn(&Page) + Sync),
+    on_request: &(dyn Fn(&Observed) + Sync),
+) -> Result<Report, CrawlError> {
     opts.validate()?;
     let mut report = Report::default();
     let mut queue: VecDeque<Task> = VecDeque::new();
@@ -160,12 +199,13 @@ pub async fn crawl_observed<E: BrowserEngine>(
     };
     for s in &opts.start {
         let Some(u) = parse_url(s) else { continue };
-        if !seen.insert(key(&u)) {
+        let start_key = page_key(&u, s);
+        if !seen.insert(start_key.clone()) {
             continue;
         }
         if in_scope(&u) {
             queue.push_back(Task {
-                url: key(&u),
+                url: start_key,
                 depth: 0,
                 found_on: None,
             });
@@ -218,6 +258,9 @@ pub async fn crawl_observed<E: BrowserEngine>(
             }
             Ok(snap) => {
                 report.requests += snap.requests;
+                for o in &snap.observed {
+                    on_request(o);
+                }
                 for b in &snap.blocked {
                     if out_of_scope.insert(b.clone()) {
                         report.out_of_scope.push(b.clone());
@@ -225,17 +268,26 @@ pub async fn crawl_observed<E: BrowserEngine>(
                 }
                 let at =
                     parse_url(&snap.url).unwrap_or_else(|| parse_url(&task.url).expect("queued URLs parse"));
-                seen.insert(key(&at));
+                // The page keeps the route it ended on (`#/about`), which the browser reports with the URL.
+                let here = page_key(&at, &snap.url);
+                seen.insert(here.clone());
+                let doc = document(&snap.url, &snap.observed);
                 report.pages.push(Page {
-                    url: key(&at),
+                    url: here.clone(),
                     method: "GET".into(),
                     depth: task.depth,
-                    status: None,
-                    content_type: None,
-                    bytes: 0,
+                    status: doc.and_then(|d| d.status),
+                    content_type: doc.and_then(|d| {
+                        d.response_headers
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                            .map(|(_, v)| v.clone())
+                            .or_else(|| (!d.mime.is_empty()).then(|| d.mime.clone()))
+                    }),
+                    bytes: doc.map_or(0, |d| usize::try_from(d.bytes).unwrap_or(usize::MAX)),
                     title: (!snap.title.is_empty()).then(|| snap.title.clone()),
                     found_on: task.found_on.clone(),
-                    location: (key(&at) != task.url).then(|| key(&at)),
+                    location: (here != task.url).then(|| here.clone()),
                     error: None,
                 });
                 if let Some(p) = report.pages.last() {
@@ -248,7 +300,7 @@ pub async fn crawl_observed<E: BrowserEngine>(
                     let names: Vec<&str> = f.fields.iter().map(|x| x.name.as_str()).collect();
                     if form_keys.insert(format!("{}|{action}|{}", f.method, names.join(","))) {
                         report.forms.push(FormFound {
-                            page: key(&at),
+                            page: here.clone(),
                             action: action.clone(),
                             method: f.method.clone(),
                             enctype: f.enctype.clone(),
@@ -260,8 +312,12 @@ pub async fn crawl_observed<E: BrowserEngine>(
                 if !states.insert(fingerprint(&snap)) || task.depth >= opts.max_depth {
                     continue;
                 }
-                let mut next: Vec<bosun_http::redirect::Url> =
-                    snap.links.iter().filter_map(|l| join(&at, l)).collect();
+                // Each target with the link it came from: the link carries the route that `join` drops.
+                let mut next: Vec<(bosun_http::redirect::Url, String)> = snap
+                    .links
+                    .iter()
+                    .filter_map(|l| join(&at, l).map(|u| (u, l.clone())))
+                    .collect();
                 if opts.submit_get_forms {
                     for f in snap
                         .forms
@@ -280,25 +336,25 @@ pub async fn crawl_observed<E: BrowserEngine>(
                         let base = key(&action);
                         let base = base.split('?').next().unwrap_or(&base);
                         if let Some(u) = parse_url(&format!("{base}?{}", form_query(&pairs))) {
-                            next.push(u);
+                            next.push((u, String::new()));
                         }
                     }
                 }
-                for u in next {
-                    let k = key(&u);
+                for (u, link) in next {
+                    let k = page_key(&u, &link);
                     if !seen.insert(k.clone()) {
                         continue;
                     }
                     if !in_scope(&u) {
-                        if out_of_scope.insert(k.clone()) {
-                            report.out_of_scope.push(k);
+                        if out_of_scope.insert(key(&u)) {
+                            report.out_of_scope.push(key(&u));
                         }
                         continue;
                     }
                     queue.push_back(Task {
                         url: k,
                         depth: task.depth + 1,
-                        found_on: Some(key(&at)),
+                        found_on: Some(here.clone()),
                     });
                 }
             }
@@ -423,6 +479,89 @@ mod tests {
                 .any(|u| u.contains("tracker.test"))
         );
         assert!(!r.truncated && !r.stopped);
+    }
+
+    #[tokio::test]
+    async fn routes_in_the_fragment_are_pages_and_plain_anchors_are_not() {
+        let engine = MockEngine::new([
+            (
+                "http://a.test/".to_string(),
+                page(&[
+                    "http://a.test/#/about",
+                    "http://a.test/#!/shop",
+                    "http://a.test/#top",
+                ]),
+            ),
+            (
+                "http://a.test/#/about".to_string(),
+                page(&["http://a.test/#/team"]),
+            ),
+            ("http://a.test/#!/shop".to_string(), page(&[])),
+            ("http://a.test/#/team".to_string(), page(&[])),
+        ]);
+        let pool = Pool::new(engine.clone(), 2);
+        let g = gate(&["a.test"]);
+        let r = crawl(&pool, &g, &opts("http://a.test/"), &Stop::new())
+            .await
+            .unwrap();
+        let mut urls: Vec<_> = r.pages.iter().map(|p| p.url.as_str()).collect();
+        urls.sort();
+        assert_eq!(
+            urls,
+            [
+                "http://a.test/",
+                "http://a.test/#!/shop",
+                "http://a.test/#/about",
+                "http://a.test/#/team"
+            ]
+        );
+        let team = r.pages.iter().find(|p| p.url.ends_with("#/team")).unwrap();
+        assert_eq!(team.found_on.as_deref(), Some("http://a.test/#/about"));
+        assert_eq!(team.depth, 2);
+        // The anchor on the same page was not loaded again, and a start URL may carry a route too.
+        assert!(!engine.navigations().iter().any(|u| u.ends_with("#top")));
+        let r = crawl(&pool, &g, &opts("http://a.test/#/team"), &Stop::new())
+            .await
+            .unwrap();
+        assert_eq!(r.pages[0].url, "http://a.test/#/team");
+    }
+
+    #[tokio::test]
+    async fn every_request_the_browser_made_is_reported_and_the_page_gets_its_status_and_size() {
+        let seen = |url: &str, resource: &str, status: u16, bytes: u64| Observed {
+            method: "GET".into(),
+            url: url.into(),
+            resource: resource.into(),
+            status: Some(status),
+            mime: "text/html".into(),
+            response_headers: vec![("Content-Type".into(), "text/html; charset=utf-8".into())],
+            bytes,
+            ..Observed::default()
+        };
+        let mut home = page(&[]);
+        home.exchanges = vec![
+            seen("http://a.test/app.js", "Script", 200, 90),
+            seen("http://a.test/", "Document", 200, 1234),
+        ];
+        let engine = MockEngine::new([("http://a.test/".to_string(), home)]);
+        let pool = Pool::new(engine, 1);
+        let g = gate(&["a.test"]);
+        let told = Mutex::new(Vec::new());
+        let r = crawl_recorded(
+            &pool,
+            &g,
+            Arc::new(GatePolicy::new(g.clone())),
+            &opts("http://a.test/"),
+            &Stop::new(),
+            &|_| {},
+            &|o| told.lock().unwrap().push(o.url.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(*told.lock().unwrap(), ["http://a.test/app.js", "http://a.test/"]);
+        let p = &r.pages[0];
+        assert_eq!((p.status, p.bytes), (Some(200), 1234));
+        assert_eq!(p.content_type.as_deref(), Some("text/html; charset=utf-8"));
     }
 
     #[tokio::test]

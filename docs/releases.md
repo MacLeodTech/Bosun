@@ -9,6 +9,26 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## OAuth refresh: JSON token requests (WP-85, 2026-12-01)
+
+- `oauth.token_format` (`form`, the default, or `json`) sets how the refresh request is encoded. Atlassian's token
+  endpoint (Jira Cloud) takes a JSON body, GitHub and Linear a form. The settings form has a selector; the test
+  `a_token_endpoint_that_wants_json_gets_a_json_body` checks the body, including a secret that needs escaping.
+  Still only tried against mock endpoints, and a refresh is still triggered by a 401 alone (Linear's behaviour on
+  an expired token is not confirmed).
+
+## Browser crawl: routes and recorded requests (WP-53, 2026-12-01)
+
+- The browser crawl follows single-page-app routes: links to `#/route` and `#!/route` are pages of their own (an
+  anchor like `#top` is not), and Angular's `routerLink` is read where the app routes by fragment. Against Juice
+  Shop the crawl went from 2 pages to 12.
+- Every request the browser made is recorded as a `crawler` flow from the DevTools `Network` events, with status,
+  size and the decoded body of text responses (`bosun_browser::observe`); the crawl's request count is the number of
+  those, and each page carries the status, content type and size of its own document. Juice Shop's `/api` and `/rest`
+  calls now show in the history for the scanner to work on.
+- Tests: `observe` (events to exchanges, redirects, refused requests, caps, header injection, a property test),
+  the driver (scripted `Network` events), the crawler (routes, reported requests) and the API's flow conversion.
+
 ## OAST CLI and DNS rebinding probe (WP-59 leftovers, 2026-12-01)
 
 - `bosun oast status|set|clear|payload|poll|callbacks [--json]` over the project's OAST API, using `bosun-client`

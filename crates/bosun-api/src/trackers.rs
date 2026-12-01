@@ -58,6 +58,17 @@ pub enum AuthKind {
     Bearer,
 }
 
+/// How the refresh request's body is encoded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenFormat {
+    /// `application/x-www-form-urlencoded`, as RFC 6749 section 6 says (GitHub, Linear).
+    #[default]
+    Form,
+    /// `application/json` with the same fields (Atlassian's token endpoint, which Jira Cloud's OAuth uses).
+    Json,
+}
+
 /// Refreshing an OAuth access token. When the tracker answers 401 the refresh token is exchanged, through the
 /// token endpoint, for a new access token and the push is tried once more. The new access token and a rotated
 /// refresh token are written back to the vault.
@@ -71,6 +82,9 @@ pub struct OAuthRefresh {
     pub client_secret_vault_id: Option<i64>,
     /// The vault entry holding the refresh token.
     pub refresh_vault_id: i64,
+    /// How the request to the token endpoint is encoded. Default `form`; Atlassian wants `json`.
+    #[serde(default)]
+    pub token_format: TokenFormat,
 }
 
 /// Where GitHub issues go.
@@ -602,15 +616,31 @@ async fn refresh_access_token(
     };
     let base = parse_base(&o.token_url)?;
     // Built in a block: the serializer is not `Send` and must not live across the await below.
-    let form_body = {
-        let mut form = url::form_urlencoded::Serializer::new(String::new());
-        form.append_pair("grant_type", "refresh_token")
-            .append_pair("refresh_token", &refresh)
-            .append_pair("client_id", o.client_id.trim());
-        if let Some(c) = &client_secret {
-            form.append_pair("client_secret", c);
+    let (content_type, form_body) = match o.token_format {
+        TokenFormat::Form => {
+            let mut form = url::form_urlencoded::Serializer::new(String::new());
+            form.append_pair("grant_type", "refresh_token")
+                .append_pair("refresh_token", &refresh)
+                .append_pair("client_id", o.client_id.trim());
+            if let Some(c) = &client_secret {
+                form.append_pair("client_secret", c);
+            }
+            ("application/x-www-form-urlencoded", form.finish().into_bytes())
         }
-        form.finish().into_bytes()
+        TokenFormat::Json => {
+            let mut v = serde_json::json!({
+                "grant_type": "refresh_token",
+                "refresh_token": refresh,
+                "client_id": o.client_id.trim(),
+            });
+            if let (Some(c), Some(m)) = (&client_secret, v.as_object_mut()) {
+                m.insert("client_secret".into(), serde_json::Value::String(c.clone()));
+            }
+            (
+                "application/json",
+                serde_json::to_vec(&v).map_err(|e| e.to_string())?,
+            )
+        }
     };
     let (status, body) = transmit(
         st,
@@ -619,7 +649,7 @@ async fn refresh_access_token(
         Req {
             method: "POST",
             path: base.path.clone(),
-            content_type: "application/x-www-form-urlencoded",
+            content_type,
             authorization: None,
             github_version: false,
             body: form_body,

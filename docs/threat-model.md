@@ -355,7 +355,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   exchange the refresh token for a new access token at the configured token endpoint, once per push, and retry. The
   token endpoint must be on the same allowed-hosts list (checked when saved) and its request goes through the same
   restricted gate; the client secret and refresh token are vault entries opened server-side and sent only in that
-  form body. The answer is capped at 256 KiB and only `access_token` and `refresh_token` are read; a refused refresh
+  request body (form-encoded, or JSON for endpoints such as Atlassian's that want it; the setting is `token_format`). The answer is capped at 256 KiB and only `access_token` and `refresh_token` are read; a refused refresh
   reports the status and the `error` code only (restricted to a plain character set), never the body. New secrets
   are written back to the vault (the access token, and a rotated refresh token), and each refresh is audited
   (`trackers.oauth_refresh`, vault entry ids only). The refresh runs under the push lock so a rotating refresh token
@@ -633,8 +633,16 @@ This document says what is protected, from whom, and how. Code comments refer ba
   sandbox on as a non-root user; Podman and rootless Docker are not yet tested, and Bosun does not install a
   seccomp filter into the process itself (that needs `unsafe` or a new dependency). Not yet: starting the browser
   from WP-21's download (it needs a `zip` dependency and a hash source), so the browser must be installed or named
-  with `browser.path`. The browser's own traffic is not recorded as flows (the spider's is); pages are never
-  rendered in the UI's origin.
+  with `browser.path`. *Recording.* Each request the browser made and was allowed to make is stored as a `crawler`
+  flow, built from the DevTools `Network` events (method, URL, headers as DevTools reports them, status, size, and
+  the decoded body of text responses, up to 256 KiB each and 8 MiB per page load; binary bodies are never kept).
+  What the target sends in those events is untrusted: every list and string is capped (2,000 exchanges per page,
+  100 headers, 4 KiB per string), header names and values are stripped of CR, LF and NUL before they are written
+  into the stored message, and requests the policy refused (never sent) are not flows. The flows are an
+  approximation of the wire (HTTP/1.1 framing built from DevTools' view; the browser's own `Host` and some headers
+  may be absent), so a replay from the Repeater goes through the gate like any other request. Fragment routes
+  (`#/about`, `#!/about`) are crawled as pages of their own, since single-page apps keep their routes there; plain
+  anchors (`#top`) are not. Pages are never rendered in the UI's origin.
 - *The spider (`bosun-crawl`, API `/crawl/*`, `bosun crawl run`, the Spider panel).* Every request, `robots.txt` and sitemaps
   included, goes through `Engine::send` and so through the gate as source `crawler` (an automated source: out of
   scope is refused, never prompted). Links are also checked against the scope before they are queued, so an

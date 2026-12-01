@@ -451,7 +451,7 @@ Open packages only; finished ones are in `docs/releases.md`.
     skips when no browser is available (`BOSUN_BROWSER`, `PATH`, or a Playwright download).
   - Not done: starting the browser from WP-21's download (blocked: needs the `zip` dependency and a hash source, see
     WP-21); the seccomp profile under Podman and rootless Docker; the run against the testbed (it has no script-built
-    pages yet); the browser's own requests are not recorded as flows.
+    pages yet).
 - **Done when:** the crawler finds script-generated links on the testbed; idle browsers are stopped.
 
 #### WP-54 Active scan engine and the testbed · Phase 6 · L

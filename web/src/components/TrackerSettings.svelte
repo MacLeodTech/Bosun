@@ -22,10 +22,11 @@
   let allowPrivate = $state(false);
 
   type AuthKind = components['schemas']['AuthKind'];
+  type TokenFormat = components['schemas']['TokenFormat'];
   type OAuth = components['schemas']['OAuthRefresh'];
   /** How the credential is sent, and an optional OAuth refresh (token endpoint, client, refresh token). */
-  type AuthForm = { auth: AuthKind; refresh: boolean; token_url: string; client_id: string; client_secret_id: number; refresh_id: number };
-  const noAuth = (): AuthForm => ({ auth: 'token', refresh: false, token_url: '', client_id: '', client_secret_id: 0, refresh_id: 0 });
+  type AuthForm = { auth: AuthKind; refresh: boolean; token_url: string; client_id: string; client_secret_id: number; refresh_id: number; token_format: TokenFormat };
+  const noAuth = (): AuthForm => ({ auth: 'token', refresh: false, token_url: '', client_id: '', client_secret_id: 0, refresh_id: 0, token_format: 'form' });
   const authOf = (d: { auth?: AuthKind; oauth?: OAuth | null }): AuthForm => ({
     auth: d.auth ?? 'token',
     refresh: !!d.oauth,
@@ -33,10 +34,11 @@
     client_id: d.oauth?.client_id ?? '',
     client_secret_id: d.oauth?.client_secret_vault_id ?? 0,
     refresh_id: d.oauth?.refresh_vault_id ?? 0,
+    token_format: d.oauth?.token_format ?? 'form',
   });
   const oauthOf = (a: AuthForm): OAuth | null =>
     a.auth === 'bearer' && a.refresh
-      ? { token_url: a.token_url.trim(), client_id: a.client_id.trim(), client_secret_vault_id: a.client_secret_id || null, refresh_vault_id: a.refresh_id }
+      ? { token_url: a.token_url.trim(), client_id: a.client_id.trim(), client_secret_vault_id: a.client_secret_id || null, refresh_vault_id: a.refresh_id, token_format: a.token_format }
       : null;
 
   let gh = $state({ on: false, base_url: '', repo: '', vault_id: 0, ...noAuth() });
@@ -125,6 +127,10 @@
     <div class="row">
       <input placeholder="Token endpoint URL (its host must be allowed too)" aria-label="{label} OAuth token endpoint" bind:value={f.token_url} required />
       <input placeholder="Client id" aria-label="{label} OAuth client id" bind:value={f.client_id} required />
+      <select aria-label="{label} OAuth token request format" bind:value={f.token_format}>
+        <option value="form">Request as a form (GitHub, Linear)</option>
+        <option value="json">Request as JSON (Atlassian)</option>
+      </select>
       <select aria-label="{label} OAuth refresh token (vault entry)" bind:value={f.refresh_id} required>
         <option value={0} disabled>Refresh token in the vault…</option>
         {#each vault as v (v.id)}<option value={v.id}>{v.name} ({v.kind})</option>{/each}

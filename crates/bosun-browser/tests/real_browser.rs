@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bosun_browser::crawl::{Options, crawl};
+use bosun_browser::crawl::{Options, crawl_recorded};
+use bosun_browser::engine::GatePolicy;
 use bosun_browser::engine::{BrowserError, RequestPolicy};
 use bosun_browser::launch::{LaunchConfig, Pins, ProcessEngine};
 use bosun_browser::pool::Pool;
@@ -88,13 +89,21 @@ async fn serve() -> u16 {
                     "/" => {
                         "<html><title>home</title><body><script>\
                          var a=document.createElement('a');a.href='/built-by-script';a.textContent='x';\
-                         document.body.appendChild(a);</script></body></html>"
+                         document.body.appendChild(a);\
+                         var r=document.createElement('a');r.href='#/shop';r.textContent='shop';\
+                         document.body.appendChild(r);fetch('/data.json');</script></body></html>"
                     }
+                    "/data.json" => "{\"ok\":true}",
                     "/built-by-script" => "<html><title>script</title><body>ok</body></html>",
                     _ => "<html><title>other</title></html>",
                 };
+                let ct = if path == "/data.json" {
+                    "application/json"
+                } else {
+                    "text/html"
+                };
                 let r = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 200 OK\r\ncontent-type: {ct}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = s.write_all(r.as_bytes()).await;
@@ -193,12 +202,41 @@ async fn crawls_script_built_links_and_resolves_only_what_the_gate_approved() {
         concurrency: 2,
         submit_get_forms: false,
     };
-    let report = crawl(&pool, &gate, &opts, &Stop::new()).await.unwrap();
+    let told = std::sync::Mutex::new(Vec::new());
+    let report = crawl_recorded(
+        &pool,
+        &gate,
+        Arc::new(GatePolicy::new(gate.clone())),
+        &opts,
+        &Stop::new(),
+        &|_| {},
+        &|o| told.lock().unwrap().push(o.clone()),
+    )
+    .await
+    .unwrap();
     let urls: Vec<&str> = report.pages.iter().map(|p| p.url.as_str()).collect();
     assert!(
         urls.contains(&format!("http://app.test:{port}/built-by-script").as_str()),
         "{urls:?} {:?}",
         report.pages
+    );
+    // A route in the fragment is a page of its own, and the page has its status and size.
+    assert!(
+        urls.contains(&format!("http://app.test:{port}/#/shop").as_str()),
+        "{urls:?}"
+    );
+    let home = &report.pages[0];
+    assert_eq!(home.status, Some(200), "{home:?}");
+    assert!(home.bytes > 0, "{home:?}");
+    // What the page fetched on its own is reported with its status and decoded body.
+    let told = told.into_inner().unwrap();
+    let data = told
+        .iter()
+        .find(|o| o.url.ends_with("/data.json"))
+        .expect("the script's request");
+    assert_eq!(
+        (data.status, data.body.as_slice()),
+        (Some(200), b"{\"ok\":true}".as_slice())
     );
     assert!(
         report.pages.iter().all(|p| p.error.is_none()),

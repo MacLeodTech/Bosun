@@ -25,3 +25,10 @@ paths = ['''^web/src/''']
 description = "Fake PEM fixture in the scanner's tests"
 targetRules = ["private-key"]
 paths = ['''^crates/bosun-scan/src/rules\.rs$''']
+
+# The testbed (a deliberately vulnerable app that never ships) holds one sample RS256 token signed with its published
+# throw-away key, so the JWT checks have a real token to attack. Only that rule, only in that file.
+[[allowlists]]
+description = "Sample JWT in the testbed"
+targetRules = ["jwt"]
+paths = ['''^crates/bosun-testbed/src/jwtkeys\.rs$''']

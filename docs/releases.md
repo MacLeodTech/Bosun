@@ -145,7 +145,27 @@ WebSocket inflation).
   (admin to change, audited, refusals too); the stored feed is verified again at every load, so changing the keys or
   editing the project file by hand cannot make an unsigned feed count. Loading a feed queues a rescan of the recorded
   traffic. `bosun advisory keygen|sign` make keys and signatures (a feed the engine would refuse is not signed). Fuzz
-  target `advisory_feed`. No request ever leaves the machine for a lookup. Left: see the roadmap row.
+  target `advisory_feed`. No request ever leaves the machine for a lookup.
+- **WP-82 (done, 2026-11-30):** three more parts.
+  - *Technology panel* (`web/src/pages/Technology.svelte`, id `technology`, with its own `technology.*` commands): the
+    fingerprints per site with the advisories that cover each version, a filter for vulnerable ones, the database in
+    use (built-in or feed, sequence, date), a rescan, and for an admin loading a signed feed file and trusting a key
+    through the existing audited endpoints. The evidence excerpt is the shared `IssueEvidence.svelte` (moved out of
+    the Issues panel); the grouping is `web/src/lib/technology.ts` with unit tests.
+  - *Back-port awareness:* the banner's distribution (`(Ubuntu)`, `4ubuntu2.19`, `.el8`, `.amzn2`) and package
+    revision are read; an advisory may list `backports` (distribution and first fixed package version, checked
+    by `package_cmp`, a dpkg/rpm-style comparison). A package at or past the fix raises nothing; an older one is
+    reported and says so; a distribution package with no revision or no known fix is lowered one severity and
+    tells the tester to check the distribution's tracker. Fuzz target `components` covers the fingerprint code.
+  - *Release:* the `advisory-feed` job in `release.yml` merges `crates/bosun-checks/src/advisories/*.json` into
+    `bosun-advisories.json` (sequence is the UTC time), has `bosun advisory sign` check and sign it with the
+    `ADVISORY_SIGNING_KEY` secret, verifies it with `bosun advisory verify`, and `publish` adds the cosign keyless
+    bundle and the checksum. A tag build fails without the secret; a test run checks the feed with a throwaway key.
+    New `bosun advisory pubkey|verify`. `docs/releases-verify.md` says how to use it.
+  - Left: advisory content beyond the starter set (an OSV importer), and minisign-format signatures (its default
+    mode hashes with BLAKE2b, which needs a new dependency; the detached Ed25519 signature plus cosign cover the need).
+    The repository secret `ADVISORY_SIGNING_KEY` must be created by the owner, and the e2e UI test for the panel was
+    not written or run here.
 
 ## Content and parameter discovery (branch `wp-43`, 2026-11-27)
 

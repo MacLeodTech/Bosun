@@ -13,6 +13,7 @@ import Discover from '../pages/Discover.svelte';
 import Findings from '../pages/Findings.svelte';
 import Issues from '../pages/Issues.svelte';
 import Checks from '../pages/Checks.svelte';
+import Technology from '../pages/Technology.svelte';
 import Analysis from '../pages/Analysis.svelte';
 import Organizer from '../pages/Organizer.svelte';
 import Import from '../pages/Import.svelte';
@@ -44,6 +45,7 @@ export const panels: PanelDef[] = [
   { id: 'issues', title: 'Issues', component: Issues },
   { id: 'checks', title: 'Checks', component: Checks },
   { id: 'findings', title: 'Findings', component: Findings },
+  { id: 'technology', title: 'Technology', component: Technology },
   { id: 'analysis', title: 'Host analysis', component: Analysis },
   { id: 'decoder', title: 'Decoder', component: Decoder },
   { id: 'comparer', title: 'Comparer', component: Comparer },

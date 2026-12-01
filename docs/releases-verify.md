@@ -31,6 +31,22 @@ The image also carries a build provenance and an SBOM attestation (`docker build
 `bosun-vX.Y.Z.cdx.json` is a CycloneDX 1.5 SBOM of everything the `bosun` binary links, taken from `Cargo.lock`.
 The weekly CI run publishes a fresh one for `main` as the `sbom-weekly` artifact.
 
+## Advisory feed
+
+Each release also carries the offline advisory feed the scanner matches component versions against:
+`bosun-advisories.json`, its detached Ed25519 signature `bosun-advisories.json.sig` (base64) and the signing public key
+`bosun-advisories.pub`. All three have a cosign bundle like every other file, and are listed in `SHA256SUMS`. Nothing
+downloads them for you: fetch them, check the cosign bundle as above, then either use the Technology panel
+(Update the advisories from a signed feed; trust the key first) or the API (`PUT /advisories/trust`,
+`POST /advisories/feed`). The engine verifies the signature itself and refuses a feed that is not newer than the one in use.
+To check by hand: `bosun advisory verify "$(cat bosun-advisories.pub)" bosun-advisories.json bosun-advisories.json.sig`.
+Compare the public key with a copy you got another way (the repository or an earlier release) before trusting it.
+
+Maintainers: the feed is built by the `advisory-feed` job from `crates/bosun-checks/src/advisories/*.json` (add a file
+there; the newest entry for an advisory id wins). The job needs the repository secret `ADVISORY_SIGNING_KEY`, the file
+`bosun advisory keygen` wrote (base64 PKCS#8); a tag build fails without it, a test run builds and checks the feed with
+a throwaway key and leaves it unsigned. Rotate by trusting the new public key, then switching the secret.
+
 ## Maintainers: cutting a release
 
 1. Update `version` in `Cargo.toml`, merge, and wait for CI on `main`.

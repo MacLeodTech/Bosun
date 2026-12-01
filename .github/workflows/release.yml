@@ -223,9 +223,66 @@ jobs:
           path: bosun-*.cdx.json
           retention-days: 7
 
+  # The offline advisory feed (WP-82): the advisory sources in the repo merged into one file, checked by the program's
+  # own feed reader, and signed with the project's Ed25519 key (the signature `bosun advisory` and the engine verify).
+  # `publish` then adds the cosign keyless signature and the checksum, like every other release file.
+  advisory-feed:
+    name: Advisory feed
+    needs: [binaries]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: bin-x86_64-unknown-linux-gnu
+          path: bin
+      - name: Build, sign and verify the feed
+        env:
+          ADVISORY_SIGNING_KEY: ${{ secrets.ADVISORY_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          tar -xzf bin/bosun-*-x86_64-unknown-linux-gnu.tar.gz -C bin --strip-components=1
+          bosun=bin/bosun
+          mkdir out
+          # One file per source; the newest version of an advisory id wins, `sequence` is the UTC time (it only has
+          # to rise with every feed, and an old feed must not be loadable over a newer one).
+          jq -s --argjson seq "$(date -u +%Y%m%d%H%M%S)" --arg day "$(date -u +%F)" '
+            {schema: 1, sequence: $seq, generated: $day,
+             advisories: ([.[].advisories[]] | group_by(.id) | map(last) | sort_by(.id))}
+          ' crates/bosun-checks/src/advisories/*.json > out/bosun-advisories.json
+          umask 077
+          key=$(mktemp)
+          if [ -n "$ADVISORY_SIGNING_KEY" ]; then
+            printf '%s' "$ADVISORY_SIGNING_KEY" > "$key"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::the ADVISORY_SIGNING_KEY secret is not set, so a release cannot sign the advisory feed"
+            exit 1
+          else
+            # A test run still proves the feed is one the engine accepts, with a throwaway key whose signature is dropped.
+            rm "$key"; "$bosun" advisory keygen "$key" >/dev/null
+          fi
+          # `sign` refuses a feed the engine would refuse, so a bad source file fails the release here.
+          "$bosun" advisory sign "$key" out/bosun-advisories.json > out/bosun-advisories.json.sig
+          pub=$("$bosun" advisory pubkey "$key")
+          rm -f "$key"
+          "$bosun" advisory verify "$pub" out/bosun-advisories.json out/bosun-advisories.json.sig
+          if [ -n "$ADVISORY_SIGNING_KEY" ]; then
+            echo "$pub" > out/bosun-advisories.pub
+          else
+            rm out/bosun-advisories.json.sig
+          fi
+          ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: advisory-feed
+          path: out/*
+          retention-days: 7
+
   publish:
     name: Checksums, signatures, release
-    needs: [binaries, sbom, image]
+    needs: [binaries, sbom, image, advisory-feed]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -236,7 +293,7 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          pattern: "{bin-*,sbom}"
+          pattern: "{bin-*,sbom,advisory-feed}"
           path: dist
           merge-multiple: true
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
@@ -260,6 +317,8 @@ jobs:
             echo "Image: \`$IMAGE:${ver#v}\` (digest \`$IMAGE_DIGEST\`, signed with cosign)."
             echo
             echo "Verify any file here with the \`.sigstore.json\` next to it; see docs/releases-verify.md."
+            echo
+            echo "Advisory feed for offline vulnerable-component matching: \`bosun-advisories.json\`, its Ed25519 signature \`bosun-advisories.json.sig\` and public key \`bosun-advisories.pub\`; see docs/releases-verify.md."
           } > notes.md
       - name: Publish
         if: github.ref_type == 'tag'

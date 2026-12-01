@@ -550,6 +550,15 @@ enum AdvisoryCmd {
     Keygen { out: PathBuf },
     /// Print the base64 detached signature of a feed file (the feed is checked first).
     Sign { key: PathBuf, feed: PathBuf },
+    /// Print the public key (base64) of a key file made by `keygen`.
+    Pubkey { key: PathBuf },
+    /// Check a feed file against its detached signature (a file with the base64 signature) under a public key;
+    /// prints the feed's sequence. Exits non-zero when it does not verify.
+    Verify {
+        public_key: String,
+        feed: PathBuf,
+        signature: PathBuf,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1083,6 +1092,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Advisory { cmd } => match cmd {
             AdvisoryCmd::Keygen { out } => println!("{}", advisory_cmd::keygen(&out)?),
             AdvisoryCmd::Sign { key, feed } => println!("{}", advisory_cmd::sign(&key, &feed)?),
+            AdvisoryCmd::Pubkey { key } => println!("{}", advisory_cmd::pubkey(&key)?),
+            AdvisoryCmd::Verify {
+                public_key,
+                feed,
+                signature,
+            } => println!("{}", advisory_cmd::verify(&public_key, &feed, &signature)?),
         },
         Cmd::Completions { shell } => return admin_cmd::completions(shell, Cli::command()),
         Cmd::Man { out } => return admin_cmd::man_pages(Cli::command(), &out),

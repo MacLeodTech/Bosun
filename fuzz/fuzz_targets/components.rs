@@ -39,8 +39,9 @@ fuzz_target!(|data: &[u8]| {
     let _ = fingerprint(&flow);
     let _ = scan_flow(&flow, 1, AdvisoryDb::bundled());
     if let Ok(s) = std::str::from_utf8(data) {
-        let (a, b) = s.split_at(s.len() / 2);
+        // Split in the middle, on a character boundary (the two bytes of "Ц" and "}" have none at half their length).
         if s.is_char_boundary(s.len() / 2) {
+            let (a, b) = s.split_at(s.len() / 2);
             let _ = package_cmp(a, b);
         }
     }

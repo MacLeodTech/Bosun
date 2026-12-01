@@ -1337,6 +1337,12 @@ impl Client {
         .await
     }
 
+    /// The tracker issues already created for issue `id` by a push.
+    pub async fn issue_links(&self, id: i64) -> Result<Vec<IssueLink>> {
+        self.json(self.req(Method::GET, &format!("/issues/{id}/links")))
+            .await
+    }
+
     /// Queue every recorded flow for the scanner again.
     pub async fn rescan_issues(&self) -> Result<()> {
         self.unit(self.req(Method::POST, "/issues/rescan")).await

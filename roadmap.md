@@ -242,12 +242,12 @@ valid in the "Depends on" column.
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
 | [~] | WP-53 | Browser crawler and the `BrowserEngine` trait (rest: starting the browser from WP-21's download with WP-01's clean environment, the seccomp profile, API/CLI/UI, a real-browser test on the testbed) | 6 | L | WP-01, WP-21, WP-24 |
 | [~] | WP-54 | Active scan engine and the testbed (rest: checks written in WP-50's language) | 6 | L | WP-40, WP-49, WP-50 |
-| [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59 including JWT `jku`; wider XXE coverage. Done: JWT key confusion and `jwk` injection, GraphQL depth and cost limits) | 6 | S | WP-54 |
+| [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59 including wider XXE coverage. Done: JWT key confusion and `jwk` injection, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP (rest: run it and publish the numbers; ground truth for four of the five targets; DVWA and WebGoat logins; crAPI; the harness is untested against live containers) | 6 | M | WP-55 |
 | [~] | WP-58 | Lookout, the OAST server (rest: ACME, release publishing of the image, a real-VM run; see the details) | 7 | L | WP-23, WP-24 |
-| [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; rest: Repeater/Intruder payloads, interactsh; JWT `jku`) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
-| [~] | WP-85 | Issue tracker export (rest: a UI button and settings form, a `bosun` CLI command, remembering the created link on the issue so a second push is not a duplicate; tracker auth other than a token or basic credentials) | 7 | S | WP-49, WP-51 |
+| [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; done also: JWT `jku`/`x5u`; rest: Repeater/Intruder payloads, interactsh, DNS rebinding) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
+| [~] | WP-85 | Issue tracker export (UI settings form and push button, `bosun issue push` and kept links done; rest: tracker auth other than a token or basic credentials) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
 | [ ] | WP-63 | Advanced checks | 8 | L | WP-40, WP-53, WP-54 |
@@ -545,7 +545,8 @@ Open packages only; finished ones are in `docs/releases.md`.
   - **Done (checks):** `active-cmdi-oast`, `active-sqli-oast`, `active-xxe-oast` (HTTP callback is `certain`) and
     `active-xss-blind` (destructive, so only when named; `firm`), each with a planted testbed target and a `-safe`
     twin (`/blind-cmd`, `/blind-sql`, `/blind-xml`, `/blind-note`); tests in `crates/bosun-active/tests/oast.rs`.
-  - **Left:** JWT `jku`/`x5u` and DNS rebinding probes; payload generator in Repeater and Intruder; an interactsh-compatible client; a fuzz target is not needed (the
+  - **Done (JWT):** `active-jwt-jku-oast` (each token resent with `jku` and `x5u` pointing at the OAST host, original signature kept; HTTP callback is `certain`), testbed `/api/jwt-jku` and `-safe`.
+  - **Left:** DNS rebinding probes; payload generator in Repeater and Intruder; an interactsh-compatible client; a fuzz target is not needed (the
     only parser is serde on a typed struct, with caps).
 
 #### WP-60 Imports: what is left
@@ -713,9 +714,12 @@ fuzz target; ones that send traffic go through the gate.
   per tracker, the destination and the vault entry holding the credential (WP-68); `POST /issues/{id}/push` (tester,
   audited, secrets redacted by default) creates the issue through the raw engine with a gate restricted to the
   allowed hosts (`Gate::restricted_to`), so the kill switch, rate limit and private-address refusal still apply.
-  Only a key and a link are read from the tracker's answer (fuzz target `tracker_answer`). Left: a UI button and
-  settings form, a CLI command, storing the created link on the issue (a second push makes a second issue),
-  other authentication (OAuth, Jira Server personal tokens as bearer).
+  Only a key and a link are read from the tracker's answer (fuzz target `tracker_answer`). The created link is kept
+  per issue and tracker (table `issue_links`, project schema 14): a second push sends nothing and returns it
+  (`already: true`); `GET /issues/{id}/links` (viewer) lists them. The Settings page has the tracker form
+  (admin; the credential is picked from the vault) and an issue has a push button per configured tracker;
+  `bosun issue push ID --tracker T` does the same from the CLI. Left: other authentication (OAuth, Jira Server
+  personal tokens as bearer).
 - **Done when:** tests against a mock tracker; a host off the allow list is refused. Both are covered
   (`crates/bosun-api/tests/trackers.rs`).
 

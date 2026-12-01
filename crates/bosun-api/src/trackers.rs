@@ -326,6 +326,18 @@ pub struct PushReply {
     pub key: String,
     /// A web link to it.
     pub url: String,
+    /// `true` when this issue had already been pushed to that tracker: nothing was sent and this is the link
+    /// kept from the first push.
+    pub already: bool,
+}
+
+/// `GET /issues/{id}/links`: the tracker issues already created for this issue. Viewer role: a key and a link,
+/// no secret and no request.
+pub async fn links(State(st): State<AppState>, caller: Caller, Path(id): Path<i64>) -> R {
+    caller.require(Role::Viewer)?;
+    let p = st.project();
+    let l = blocking(move || p.issue_links(id)).await?.map_err(internal)?;
+    Ok(Json(l).into_response())
 }
 
 fn secret_text(bytes: Vec<u8>) -> Option<String> {
@@ -346,11 +358,37 @@ pub async fn push(
     let tracker = Tracker::parse(&b.tracker).map_err(|e| reject(StatusCode::BAD_REQUEST, &e.to_string()))?;
     let redact = b.redact != Some(false);
     let p = st.project();
+    let name = b.tracker.to_ascii_lowercase();
+    // A second push of the same issue to the same tracker makes no request: the first link is returned.
+    let known = {
+        let (p, name) = (p.clone(), name.clone());
+        blocking(move || p.issue_link(id, &name))
+            .await?
+            .map_err(internal)?
+    };
+    if let Some(l) = known {
+        caller
+            .audit(
+                &st,
+                "issues.tracker_push",
+                &format!(
+                    "issue {id} was already pushed to {name} as {}; nothing sent",
+                    l.key
+                ),
+            )
+            .await;
+        return Ok(Json(PushReply {
+            tracker: name,
+            key: l.key,
+            url: l.url,
+            already: true,
+        })
+        .into_response());
+    }
     let cfg = {
         let p = p.clone();
         blocking(move || load(&p)).await?.map_err(internal)?
     };
-    let name = b.tracker.to_ascii_lowercase();
     let not_set = || {
         reject(
             StatusCode::CONFLICT,
@@ -484,6 +522,18 @@ pub async fn push(
     };
     match result {
         Ok(c) => {
+            // Keep the link so a second push is not a duplicate. A failure to write it must not hide the
+            // issue that now exists in the tracker, so it is logged and the link is still returned.
+            let link = bosun_store::IssueLink {
+                tracker: name.clone(),
+                key: c.key.clone(),
+                url: c.url.clone(),
+                created_ms: bosun_model::now_ms(),
+            };
+            let p2 = p.clone();
+            if let Ok(Err(e)) = blocking(move || p2.issue_link_add(id, &link)).await {
+                tracing::error!(error = %e, "could not keep the tracker link");
+            }
             caller
                 .audit(
                     &st,
@@ -495,6 +545,7 @@ pub async fn push(
                 tracker: name,
                 key: c.key,
                 url: c.url,
+                already: false,
             })
             .into_response())
         }

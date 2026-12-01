@@ -952,6 +952,7 @@ fn the_client_covers_every_documented_operation() {
         ("get", "/issues/report", "issues_report"),
         ("get", "/issues/{id}/tracker", "issue_tracker"),
         ("post", "/issues/{id}/push", "push_issue"),
+        ("get", "/issues/{id}/links", "issue_links"),
         ("get", "/trackers", "trackers"),
         ("put", "/trackers", "put_trackers"),
         ("get", "/issues/{id}", "issue"),

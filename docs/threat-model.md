@@ -343,7 +343,12 @@ This document says what is protected, from whom, and how. Code comments refer ba
   response is not followed or rendered, and no redirect is followed. Residual risks: an admin can allow a plain-http
   or private host, which sends the credential in the clear or to an internal service (their explicit choice, visible
   in the settings and the audit entry); redaction is best effort, so an issue pushed with `redact` off, or with an
-  unusual secret, can leak into the tracker; a second push of the same issue creates a second issue.
+  unusual secret, can leak into the tracker. The created key and link are kept per issue and tracker, so a second
+  push sends nothing and returns them (`already`; audited as `issues.tracker_push`); `GET /issues/{id}/links` shows
+  them to a viewer (a key and an http(s) link already validated, never a credential), and the UI opens a link with
+  `rel="noopener noreferrer"`. Two pushes racing can still both reach the tracker (the first link kept wins); a
+  failed push keeps nothing, so a retry is allowed. The settings form and `bosun issue push` use the same routes and
+  roles as the API; no credential is typed into the form (a vault id is picked).
 - *An open proxy.* The proxy refuses to start on a non-loopback address without proxy authentication or a
   client allowlist. The same check applies to every listener added while running (`POST /proxy/listeners`), so an
   admin cannot open one by mistake; each listener has its own credentials and allowlist, and a listener's
@@ -635,8 +640,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
   confusion probe also reads the target's public key set (`GET /.well-known/jwks.json` and two other usual paths, on
   the request's own origin, through `Gate::check` like every request) and signs an HS256 copy of the token, with its
   claims unchanged, using that public key as the secret; the `jwk` probe signs a copy with a throwaway key it puts in
-  the header. Neither changes claims, and both run only after a changed signature was refused. A `jku` probe is not
-  done: it needs a server of ours to be fetched (WP-59);
+  the header. Neither changes claims, and both run only after a changed signature was refused. A `jku`/`x5u` probe
+  (`active-jwt-jku-oast`) is out of band and only runs with an OAST session: see the OAST client section;
   deserialization probes are cut-off objects that cannot run code; GraphQL probes read `__typename`, the schema, 25 aliases and 25 directives of `__typename`, one query over GET, one as a
   form post, one with a syntax error, 500 aliases and 30 nested inline fragments on the root type to test the cost and depth limits (one request each, and the answer of an unlimited server is small) (never a mutation); prototype pollution (opt-in) sets one inert property with a random name, which stays in the
   target until it restarts. The TLS check sends bare ClientHello messages (no key exchange) and one ordinary
@@ -752,6 +757,10 @@ internet sent to that server.
   `load_file`, `dblink_connect`); none of them reads, writes or deletes anything, but they do run if the target is
   vulnerable. `active-xxe-oast` adds an external entity that points at the OAST host. They are in the default set
   only when the scan has an OAST session, like the SSRF check.
+- **`active-jwt-jku-oast` sends a token with a foreign key-set URL.** Each token the request carries is sent again
+  with `jku` (and above low strength `x5u`) set to the OAST host and its original signature kept, so no forged token
+  could be accepted as valid; a server that fetches the URL calls out, and that is all it proves (`certain` on an
+  HTTP callback). It is a request to the URL the token came from, through `Gate::check`, like the other probes.
 - **Blind XSS stores data.** `active-xss-blind` saves markup that loads a script from the OAST host in whatever the
   application stores, and a reviewer's browser may load it later; it is on the destructive list, so it runs only
   when named. A callback proves something loaded the script source, not that it ran, so it is a `firm` finding.

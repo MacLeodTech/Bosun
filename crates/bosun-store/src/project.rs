@@ -511,6 +511,21 @@ const MIGRATIONS: &[migrate::Migration] = &[
             );
         "#,
     },
+    migrate::Migration {
+        version: 14,
+        rebuild: false,
+        what: "issue tracker links: the tracker issue created for an issue, so a second push is not a duplicate",
+        sql: r#"
+            CREATE TABLE issue_links (
+                issue_id INTEGER NOT NULL,
+                tracker TEXT NOT NULL,
+                key TEXT NOT NULL,
+                url TEXT NOT NULL,
+                created_ms INTEGER NOT NULL,
+                PRIMARY KEY (issue_id, tracker)
+            );
+        "#,
+    },
 ];
 
 /// The schema objects in a database as (type, name, sql), ignoring SQLite's own bookkeeping tables.

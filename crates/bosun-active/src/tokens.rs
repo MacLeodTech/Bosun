@@ -2,7 +2,7 @@
 //! `jwk` header that carries the key the token is verified with. Both reuse the token the request already carries,
 //! keep its claims as they are, and report only when the forged token gets the same answer as the original after
 //! the control (a changed signature) was refused. A `jku` header (a key set fetched from a URL of the attacker's
-//! choosing) cannot be proved in band; it waits for the out-of-band channel (WP-59).
+//! choosing) cannot be proved in band; `active-jwt-jku-oast` (in `oast.rs`) sends it through the out-of-band channel.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD as B64};

@@ -1073,6 +1073,23 @@ export interface paths {
         patch: operations["change_issue"];
         trace?: never;
     };
+    "/issues/{id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The tracker issues already created for this issue by a push (tracker, key, link). Needs the viewer role or above. */
+        get: operations["issue_links"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/issues/{id}/push": {
         parameters: {
             query?: never;
@@ -1082,7 +1099,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Create the issue in GitHub, Jira or Linear, using the settings and the vault credential of PUT /trackers. The request goes through the scope gate restricted to the allowed hosts list: a host that is not on it, or that resolves to a private address its rule does not allow, is refused (403). Secrets in the text are redacted unless redact is false. Needs the tester role; every push is audited, failures too. */
+        /** @description Create the issue in GitHub, Jira or Linear (once: a second push of the same issue to the same tracker sends nothing and returns the kept link with already=true), using the settings and the vault credential of PUT /trackers. The request goes through the scope gate restricted to the allowed hosts list: a host that is not on it, or that resolves to a private address its rule does not allow, is refused (403). Secrets in the text are redacted unless redact is false. Needs the tester role; every push is audited, failures too. */
         post: operations["push_issue"];
         delete?: never;
         options?: never;
@@ -2943,6 +2960,16 @@ export interface components {
         IssueChange: {
             status: components["schemas"]["IssueStatus"];
         };
+        /** @description The issue a push created in a tracker, kept so a second push does not make a duplicate. */
+        IssueLink: {
+            /** Format: int64 */
+            created_ms: number;
+            /** @description The tracker's reference, such as `#12` or `SEC-7`. */
+            key: string;
+            /** @description github, jira or linear. */
+            tracker: string;
+            url: string;
+        };
         IssueList: {
             /** @description Newest sighting first. */
             issues: components["schemas"]["Issue"][];
@@ -3681,6 +3708,11 @@ export interface components {
             tracker: string;
         };
         PushReply: {
+            /**
+             * @description `true` when this issue had already been pushed to that tracker: nothing was sent and this is the link
+             *     kept from the first push.
+             */
+            already: boolean;
             /** @description The tracker's reference for the new issue, such as `#12` or `SEC-7`. */
             key: string;
             tracker: string;
@@ -8561,6 +8593,46 @@ export interface operations {
             };
             /** @description No such issue */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    issue_links: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueLink"][];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

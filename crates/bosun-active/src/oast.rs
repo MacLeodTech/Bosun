@@ -16,12 +16,15 @@ pub const SSRF_OAST: &str = "active-ssrf-oast";
 pub const CMDI_OAST: &str = "active-cmdi-oast";
 pub const SQLI_OAST: &str = "active-sqli-oast";
 pub const XXE_OAST: &str = "active-xxe-oast";
+/// A JWT whose `jku` and `x5u` headers name the OAST host: a server that fetches the key set a token points at
+/// calls out before it checks anything.
+pub const JWT_JKU_OAST: &str = "active-jwt-jku-oast";
 /// Stores markup that loads a script from the OAST server when a reviewer's browser renders it: it saves data in
 /// the application, so it is off unless named.
 pub const XSS_BLIND: &str = "active-xss-blind";
 
 /// The checks that need an OAST session.
-pub const OAST_CHECKS: &[&str] = &[SSRF_OAST, CMDI_OAST, SQLI_OAST, XXE_OAST, XSS_BLIND];
+pub const OAST_CHECKS: &[&str] = &[SSRF_OAST, CMDI_OAST, SQLI_OAST, XXE_OAST, JWT_JKU_OAST, XSS_BLIND];
 
 pub fn is_oast_check(id: &str) -> bool {
     OAST_CHECKS.contains(&id)
@@ -63,6 +66,14 @@ fn kind(check: &str) -> Kind {
             http_confidence: Confidence::Certain,
             remediation: "Turn off DTDs, external entities and XInclude in the XML parser.",
             cwe: 611,
+        },
+        JWT_JKU_OAST => Kind {
+            title: "JWT key set fetched from the token's own header (jku/x5u, out-of-band)",
+            title_dns: "JWT key set host looked up from the token's own header (jku/x5u, out-of-band)",
+            severity: Severity::High,
+            http_confidence: Confidence::Certain,
+            remediation: "Ignore the `jku` and `x5u` headers, or fetch them only from a short list of hosts you trust; verify with keys the server was configured with.",
+            cwe: 918,
         },
         XSS_BLIND => Kind {
             title: "Blind cross-site scripting (out-of-band)",
@@ -249,6 +260,50 @@ pub(crate) async fn xxe(sh: &Shared, req: &Req) {
         let r = req.with_body(req.method(), &ct, &doc);
         let raw = r.bytes(None);
         fire(sh, &r, XXE_OAST, probe.tag, point.into(), doc, raw).await;
+    }
+}
+
+/// Tokens the request carries, each sent again with its `jku` and `x5u` headers pointing at the OAST host (the
+/// original signature kept, so nothing is forged that a server could accept without fetching the key).
+pub(crate) async fn jwt_jku(sh: &Shared, req: &Req) {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+    let Some(o) = &sh.opts.oast else { return };
+    let raw = req.bytes(None);
+    for tok in crate::extra::tokens(&raw) {
+        let parts: Vec<&str> = tok.split('.').collect();
+        let [h, p, s] = parts[..] else { continue };
+        let Some(mut head) = B64
+            .decode(h)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .filter(serde_json::Value::is_object)
+        else {
+            continue;
+        };
+        let names: &[&str] = if sh.opts.strength == Strength::Low {
+            &["jku"]
+        } else {
+            &["jku", "x5u"]
+        };
+        for name in names {
+            let probe = o.client.payload(&sh.marker());
+            let url = probe.http_url();
+            head[*name] = serde_json::Value::String(url.clone());
+            let forged = format!("{}.{p}.{s}", B64.encode(head.to_string()));
+            head.as_object_mut().map(|m| m.remove(*name));
+            let bytes = crate::extra::replace(&raw, &tok, &forged);
+            fire(
+                sh,
+                req,
+                JWT_JKU_OAST,
+                probe.tag,
+                format!("jwt:{name}"),
+                url,
+                bytes,
+            )
+            .await;
+        }
     }
 }
 

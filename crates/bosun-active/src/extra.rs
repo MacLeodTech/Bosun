@@ -29,6 +29,9 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(crate::oast::XXE_OAST) {
         crate::oast::xxe(sh, req).await;
     }
+    if o.enabled(crate::oast::JWT_JKU_OAST) {
+        crate::oast::jwt_jku(sh, req).await;
+    }
     if o.enabled(FILE_UPLOAD) {
         file_upload(sh, req).await;
     }
@@ -419,7 +422,7 @@ fn hmac_sign(alg: &str, input: &str, key: &[u8]) -> Option<Vec<u8>> {
 const KID_EMPTY_KEY: &str = "../../../../../../../../dev/null";
 
 /// JWTs written in the request (a header, a cookie, a value), at most two.
-fn tokens(raw: &[u8]) -> Vec<String> {
+pub(crate) fn tokens(raw: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(raw);
     let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
     let mut out: Vec<String> = Vec::new();

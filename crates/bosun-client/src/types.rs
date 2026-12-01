@@ -759,6 +759,18 @@ pub struct PushedIssue {
     /// The tracker's reference, such as `#12` or `SEC-7`.
     pub key: String,
     pub url: String,
+    /// `true` when the issue had been pushed before: nothing was sent and this is the first push's link.
+    #[serde(default)]
+    pub already: bool,
+}
+
+/// A tracker issue kept for a Bosun issue by a push.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueLink {
+    pub tracker: String,
+    pub key: String,
+    pub url: String,
+    pub created_ms: i64,
 }
 
 #[cfg(test)]

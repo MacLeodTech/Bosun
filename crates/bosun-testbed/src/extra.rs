@@ -441,6 +441,8 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
         ("GET", "/.well-known/jwks.json") => super::jwtkeys::jwks(),
         ("GET", "/api/jwt-rs") => super::jwtkeys::rs(rq, true),
         ("GET", "/api/jwt-rs-safe") => super::jwtkeys::rs(rq, false),
+        ("GET", "/api/jwt-jku") => super::jwtkeys::jku(rq, true, st.fetch_to),
+        ("GET", "/api/jwt-jku-safe") => super::jwtkeys::jku(rq, false, st.fetch_to),
         ("GET", "/api/jwt-jwk") => super::jwtkeys::jwk(rq, true),
         ("GET", "/api/jwt-jwk-safe") => super::jwtkeys::jwk(rq, false),
         ("GET", "/session/restore") => restore(&super::param(query, "data"), true),

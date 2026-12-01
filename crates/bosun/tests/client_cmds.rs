@@ -115,6 +115,24 @@ fn login_status_and_repeater_send_work_against_a_running_engine() {
     let v: serde_json::Value = serde_json::from_slice(&st.stdout).unwrap();
     assert_eq!(v["user"], "alice");
 
+    // `issue push`: the tracker name is checked before anything is asked of the engine, and an engine without
+    // tracker settings says so (the push itself is covered against a mock tracker in the bosun-api tests).
+    let bad = bosun(data.path(), cdir.path())
+        .args(["issue", "push", "1", "--tracker", "bugzilla"])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    let unset = bosun(data.path(), cdir.path())
+        .args(["issue", "push", "1", "--tracker", "github"])
+        .output()
+        .unwrap();
+    assert!(!unset.status.success());
+    assert!(
+        String::from_utf8_lossy(&unset.stderr).contains("not set up"),
+        "{}",
+        String::from_utf8_lossy(&unset.stderr)
+    );
+
     let (port, srv) = target();
     let req = cdir.path().join("req.txt");
     std::fs::write(

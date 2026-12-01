@@ -5253,12 +5253,67 @@
         }
       }
     },
+    "/issues/{id}/links": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "description": "The tracker issues already created for this issue by a push (tracker, key, link). Needs the viewer role or above.",
+        "operationId": "issue_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IssueLink"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/issues/{id}/push": {
       "post": {
         "tags": [
           "issues"
         ],
-        "description": "Create the issue in GitHub, Jira or Linear, using the settings and the vault credential of PUT /trackers. The request goes through the scope gate restricted to the allowed hosts list: a host that is not on it, or that resolves to a private address its rule does not allow, is refused (403). Secrets in the text are redacted unless redact is false. Needs the tester role; every push is audited, failures too.",
+        "description": "Create the issue in GitHub, Jira or Linear (once: a second push of the same issue to the same tracker sends nothing and returns the kept link with already=true), using the settings and the vault credential of PUT /trackers. The request goes through the scope gate restricted to the allowed hosts list: a host that is not on it, or that resolves to a private address its rule does not allow, is refused (403). Secrets in the text are redacted unless redact is false. Needs the tester role; every push is audited, failures too.",
         "operationId": "push_issue",
         "parameters": [
           {
@@ -13060,6 +13115,33 @@
           }
         }
       },
+      "IssueLink": {
+        "type": "object",
+        "description": "The issue a push created in a tracker, kept so a second push does not make a duplicate.",
+        "required": [
+          "tracker",
+          "key",
+          "url",
+          "created_ms"
+        ],
+        "properties": {
+          "created_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "key": {
+            "type": "string",
+            "description": "The tracker's reference, such as `#12` or `SEC-7`."
+          },
+          "tracker": {
+            "type": "string",
+            "description": "github, jira or linear."
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "IssueList": {
         "type": "object",
         "required": [
@@ -15472,9 +15554,14 @@
         "required": [
           "tracker",
           "key",
-          "url"
+          "url",
+          "already"
         ],
         "properties": {
+          "already": {
+            "type": "boolean",
+            "description": "`true` when this issue had already been pushed to that tracker: nothing was sent and this is the link\nkept from the first push."
+          },
           "key": {
             "type": "string",
             "description": "The tracker's reference for the new issue, such as `#12` or `SEC-7`."

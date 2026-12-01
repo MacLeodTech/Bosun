@@ -159,6 +159,7 @@ See [docs/testing.md](docs/testing.md) for the details.
 | `bosun example-config` | An annotated configuration file |
 | `bosun login --server URL [--profile NAME] [-u USER]` | Sign in to an engine and keep an API token in a profile (password on stdin) |
 | `bosun status [--server URL] [--profile NAME] [--json]` | Show the engine you are signed in to |
+| `bosun issue push ID --tracker github\|jira\|linear [--no-redact] [--json]` | Create an issue in the tracker an admin set up; a second push of the same issue prints the first link and sends nothing |
 | `bosun repeater send TARGET [FILE] [--http2] [--count N] [--mode sequential\|parallel\|single-packet] [-i] [--json]` | Send a raw request file (or stdin) through the Repeater; exit code 3 when the scope refused it, 4 when nothing came back |
 
 Which CA to use: the default CA (valid for any name) is for the launched browser, which pins it without

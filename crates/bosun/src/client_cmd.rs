@@ -689,6 +689,31 @@ fn summary(r: &Value) -> String {
     format!("#{} {status}{ms}{flow}", r["index"].as_u64().unwrap_or(0))
 }
 
+/// `bosun issue push`: create the issue in a tracker (or print the link from an earlier push).
+pub async fn issue_push(
+    server: Option<&str>,
+    profile: Option<&str>,
+    id: i64,
+    tracker: &str,
+    redact: bool,
+    json_out: bool,
+) -> Result<ExitCode> {
+    let (url, token) = resolve(server, profile)?;
+    let c = client(&url, token)?;
+    let r = c.push_issue(id, tracker, redact).await?;
+    if json_out {
+        println!(
+            "{}",
+            json!({ "tracker": r.tracker, "key": r.key, "url": r.url, "already": r.already })
+        );
+    } else if r.already {
+        println!("already pushed to {}: {} {}", r.tracker, r.key, r.url);
+    } else {
+        println!("created in {}: {} {}", r.tracker, r.key, r.url);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 /// `bosun report` against an engine: the report is rendered (and redacted) by the engine.
 pub async fn report_remote(
     server: Option<&str>,

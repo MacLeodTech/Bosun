@@ -35,7 +35,9 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
 pub use bodies::Layer;
-pub use oast::{CMDI_OAST, OastOptions, SQLI_OAST, SSRF_OAST, XSS_BLIND, XXE_OAST, is_oast_check};
+pub use oast::{
+    CMDI_OAST, JWT_JKU_OAST, OastOptions, SQLI_OAST, SSRF_OAST, XSS_BLIND, XXE_OAST, is_oast_check,
+};
 pub use points::{Point, Req};
 
 /// The checks this engine has: `(id, what it looks for)`.
@@ -131,6 +133,10 @@ pub const CHECKS: &[(&str, &str)] = &[
     (
         oast::XXE_OAST,
         "XML external entity injection, out of band (needs an OAST server): an XML body gets an external entity (and a parameter entity) that points at the scan's OAST server",
+    ),
+    (
+        oast::JWT_JKU_OAST,
+        "JWT `jku`/`x5u` header injection, out of band (needs an OAST server): each token the request carries is sent again with its `jku` and `x5u` headers pointing at the scan's OAST server; a server that fetches the key set a token names calls out before it checks the signature",
     ),
     (
         oast::XSS_BLIND,

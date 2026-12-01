@@ -320,3 +320,123 @@ async fn pushing_needs_the_right_roles_and_reports_tracker_errors() {
             .any(|e| e.action == "issues.tracker_push" && e.detail.contains("not created"))
     );
 }
+
+#[tokio::test]
+async fn a_second_push_returns_the_kept_link_and_sends_nothing() {
+    let s = stack(true).await;
+    let c = admin(&s).await;
+    let id = one_issue(&s, &c).await;
+    let m = mock(
+        201,
+        r#"{"number":7,"html_url":"https://tracker.test/acme/web/issues/7"}"#,
+    )
+    .await;
+    let v = c
+        .create_vault_entry("gh", "token", "ghp_secrettoken123")
+        .await
+        .unwrap();
+    c.put_trackers(&TrackerConfig {
+        allowed_hosts: vec![local_rule()],
+        github: Some(GithubDest {
+            base_url: Some(format!("http://127.0.0.1:{}", m.port)),
+            repo: "acme/web".into(),
+            vault_id: v.id,
+        }),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert!(c.issue_links(id).await.unwrap().is_empty());
+
+    let first = c.push_issue(id, "github", true).await.unwrap();
+    assert!(!first.already);
+    let second = c.push_issue(id, "GitHub", true).await.unwrap();
+    assert!(second.already);
+    assert_eq!(
+        (second.key.as_str(), second.url.as_str()),
+        (first.key.as_str(), first.url.as_str())
+    );
+    assert_eq!(
+        m.seen.lock().unwrap().len(),
+        1,
+        "the second push must not reach the tracker"
+    );
+
+    let links = c.issue_links(id).await.unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(
+        (links[0].tracker.as_str(), links[0].key.as_str()),
+        ("github", "#7")
+    );
+    // The settings can go away; the link is still returned and still nothing is sent.
+    c.put_trackers(&TrackerConfig::default()).await.unwrap();
+    assert!(c.push_issue(id, "github", true).await.unwrap().already);
+}
+
+#[tokio::test]
+async fn a_failed_push_is_not_remembered() {
+    let s = stack(true).await;
+    let c = admin(&s).await;
+    let id = one_issue(&s, &c).await;
+    let m = mock(401, r#"{"message":"Bad credentials"}"#).await;
+    let v = c
+        .create_vault_entry("gh", "token", "ghp_secrettoken123")
+        .await
+        .unwrap();
+    c.put_trackers(&TrackerConfig {
+        allowed_hosts: vec![local_rule()],
+        github: Some(GithubDest {
+            base_url: Some(format!("http://127.0.0.1:{}", m.port)),
+            repo: "acme/web".into(),
+            vault_id: v.id,
+        }),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert!(c.push_issue(id, "github", true).await.is_err());
+    assert!(c.issue_links(id).await.unwrap().is_empty());
+    // A retry reaches the tracker again.
+    assert!(c.push_issue(id, "github", true).await.is_err());
+    assert_eq!(m.seen.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_viewer_cannot_push_or_change_the_settings_but_can_read_them() {
+    let s = stack(true).await;
+    let c = admin(&s).await;
+    let id = one_issue(&s, &c).await;
+    let m = mock(201, r#"{"number":1,"html_url":"https://t.test/1"}"#).await;
+    let v = c
+        .create_vault_entry("gh", "token", "ghp_secrettoken123")
+        .await
+        .unwrap();
+    let cfg = TrackerConfig {
+        allowed_hosts: vec![local_rule()],
+        github: Some(GithubDest {
+            base_url: Some(format!("http://127.0.0.1:{}", m.port)),
+            repo: "acme/web".into(),
+            vault_id: v.id,
+        }),
+        ..Default::default()
+    };
+    c.put_trackers(&cfg).await.unwrap();
+    c.create_user("vic", "a viewer password!", Role::Viewer)
+        .await
+        .unwrap();
+    let vc = Client::new(url(&s)).unwrap();
+    vc.login("vic", "a viewer password!").await.unwrap();
+
+    assert!(
+        vc.push_issue(id, "github", true)
+            .await
+            .unwrap_err()
+            .is_forbidden()
+    );
+    assert!(vc.put_trackers(&cfg).await.unwrap_err().is_forbidden());
+    assert!(m.seen.lock().unwrap().is_empty(), "a refused push sends nothing");
+    assert!(vc.issue_links(id).await.unwrap().is_empty());
+    assert_eq!(vc.trackers().await.unwrap(), cfg);
+    // Refused before anything was kept: an admin's push still goes out.
+    assert!(!c.push_issue(id, "github", true).await.unwrap().already);
+}

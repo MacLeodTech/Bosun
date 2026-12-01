@@ -203,6 +203,26 @@ fn issue_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Issue> {
     })
 }
 
+/// The issue a push created in a tracker, kept so a second push does not make a duplicate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct IssueLink {
+    /// github, jira or linear.
+    pub tracker: String,
+    /// The tracker's reference, such as `#12` or `SEC-7`.
+    pub key: String,
+    pub url: String,
+    pub created_ms: i64,
+}
+
+fn link_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<IssueLink> {
+    Ok(IssueLink {
+        tracker: r.get(0)?,
+        key: r.get(1)?,
+        url: r.get(2)?,
+        created_ms: r.get(3)?,
+    })
+}
+
 fn json<T: Serialize>(v: &T) -> Result<String, StoreError> {
     serde_json::to_string(v).map_err(StoreError::Json)
 }
@@ -359,6 +379,38 @@ impl Project {
         let n = self.db.write().execute(
             "UPDATE issues SET status = ?2 WHERE id = ?1",
             params![id, status.as_str()],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// The tracker issue already created for `id` in `tracker`, if any.
+    pub fn issue_link(&self, id: i64, tracker: &str) -> Result<Option<IssueLink>, StoreError> {
+        let conn = self.db.read()?;
+        Ok(conn
+            .query_row(
+                "SELECT tracker, key, url, created_ms FROM issue_links WHERE issue_id = ?1 AND tracker = ?2",
+                params![id, tracker],
+                link_of,
+            )
+            .optional()?)
+    }
+
+    /// Every tracker issue created for `id`.
+    pub fn issue_links(&self, id: i64) -> Result<Vec<IssueLink>, StoreError> {
+        let conn = self.db.read()?;
+        let mut stmt = conn.prepare(
+            "SELECT tracker, key, url, created_ms FROM issue_links WHERE issue_id = ?1 ORDER BY tracker",
+        )?;
+        let rows = stmt.query_map([id], link_of)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Remember the tracker issue created for `id`. The first link for an issue and tracker wins (`false` when one
+    /// was already there), so two pushes racing cannot replace the record of the first.
+    pub fn issue_link_add(&self, id: i64, link: &IssueLink) -> Result<bool, StoreError> {
+        let n = self.db.write().execute(
+            "INSERT OR IGNORE INTO issue_links (issue_id, tracker, key, url, created_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, link.tracker, link.key, link.url, link.created_ms],
         )?;
         Ok(n > 0)
     }

@@ -225,6 +225,11 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Issues the scanner found.
+    Issue {
+        #[command(subcommand)]
+        cmd: IssueCmd,
+    },
     /// The Repeater: send a request again.
     Repeater {
         #[command(subcommand)]
@@ -470,6 +475,27 @@ enum IntruderCmd {
         /// Write the results here instead of stdout.
         #[arg(short, long)]
         out: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum IssueCmd {
+    /// Create issue ID in GitHub, Jira or Linear using the settings an admin saved (`PUT /trackers`) and the vault
+    /// credential. The issue text leaves Bosun: secrets are redacted unless --no-redact. Pushing the same issue to
+    /// the same tracker again sends nothing and prints the first link. Tester role; audited.
+    Push {
+        /// The issue's id (see the Issues page or `GET /issues`).
+        id: i64,
+        /// github, jira or linear.
+        #[arg(long, short, value_parser = ["github", "jira", "linear"])]
+        tracker: String,
+        #[command(flatten)]
+        conn: Conn,
+        /// Keep secrets (cookies, tokens, passwords) in the issue text.
+        #[arg(long)]
+        no_redact: bool,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1077,6 +1103,25 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 conn.server.as_deref(),
                 conn.profile.as_deref(),
                 a,
+            ));
+        }
+        Cmd::Issue {
+            cmd:
+                IssueCmd::Push {
+                    id,
+                    tracker,
+                    conn,
+                    no_redact,
+                    json,
+                },
+        } => {
+            return tokio::runtime::Runtime::new()?.block_on(client_cmd::issue_push(
+                conn.server.as_deref(),
+                conn.profile.as_deref(),
+                id,
+                &tracker,
+                !no_redact,
+                json,
             ));
         }
         Cmd::Decode {

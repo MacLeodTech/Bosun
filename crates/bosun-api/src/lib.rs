@@ -566,6 +566,7 @@ pub fn router(st: AppState) -> Router {
         .route("/issues/rescan", post(issues::rescan))
         .route("/issues/{id}/tracker", get(issues::tracker))
         .route("/issues/{id}/push", post(trackers::push))
+        .route("/issues/{id}/links", get(trackers::links))
         .route("/trackers", get(trackers::get).put(trackers::put))
         .route("/issues/{id}", get(issues::get).patch(issues::change))
         .route("/audit", get(h::audit_log))

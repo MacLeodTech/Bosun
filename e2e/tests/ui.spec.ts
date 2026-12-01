@@ -1600,6 +1600,18 @@ test('spider: a crawl finds the linked pages, leaves the out-of-scope link alone
   expect(hist).not.toContain('/spider/post');
 });
 
+test('scans: a queued scan shows live progress, ends in Done and its probes are in the history as the scanner\'s', async () => {
+  await page.getByRole('navigation').getByRole('button', { name: 'Scans' }).click();
+  const sc = page.getByRole('tabpanel', { name: 'Scans', exact: true });
+  await sc.getByLabel('URLs to scan').fill(`${TARGET}/spider/a?q=boat`);
+  await sc.getByTestId('scans-start').click();
+  const list = sc.getByTestId('scans-list');
+  await expect(list.getByTestId('scan-state').first()).toContainText('Done');
+  await expect(list.getByRole('progressbar').first()).toHaveAttribute('aria-valuenow', '100');
+  const hist = await page.evaluate(async () => (await fetch('/api/v1/flows?limit=200', { credentials: 'same-origin' })).text());
+  expect(hist).toContain('scanner');
+});
+
 test('discover: finds the real page on a site that answers 200 to everything, and reports nothing for made-up names', async () => {
   await page.getByRole('navigation').getByRole('button', { name: 'Discover content' }).click();
   const dp = page.getByRole('tabpanel', { name: 'Discover content', exact: true });

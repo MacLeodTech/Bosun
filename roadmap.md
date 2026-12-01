@@ -201,9 +201,9 @@ valid in the "Depends on" column.
 | [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
 | [ ] | WP-53 | Browser crawler and the `BrowserEngine` trait | 6 | L | WP-01, WP-21, WP-24 |
-| [~] | WP-54 | Active scan engine and the testbed (rest: checks in WP-50's language, persistent queue, `scan_*` events, live progress) | 6 | L | WP-40, WP-49, WP-50 |
+| [~] | WP-54 | Active scan engine and the testbed (rest: checks written in WP-50's language) | 6 | L | WP-40, WP-49, WP-50 |
 | [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, JWT key confusion and `jwk`/`jku` headers, GraphQL depth and cost limits) | 6 | S | WP-54 |
-| [ ] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls; a scan panel in the UI with session fields) | 6 | M | WP-54, WP-68 |
+| [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP | 6 | M | WP-55 |
 | [ ] | WP-82 | Technology fingerprint and known-vulnerable components (rest: a published, regularly updated feed and its signing key in the release workflow (WP-69), a UI panel, back-port awareness for distro versions) | 6 | M | WP-49, WP-69 |
 | [ ] | WP-58 | Lookout, the OAST server | 7 | L | WP-23, WP-24 |
@@ -405,7 +405,7 @@ Open packages only; finished ones are in `docs/releases.md`.
 - **Do:** the testbed (`bosun-testbed`), the engine (`bosun-active`), the `/scan/*` API, query/form/JSON/cookie/
   path/header insertion points, strength levels, pause and resume, and SQLi and reflected-XSS checks are done (see
   `docs/releases.md`; XML, multipart, nested-encoding and GraphQL-variable points landed too). Left:
-  - Checks written in WP-50's language, a persistent scan queue, `scan_*` events and a live progress view.
+  - Checks written in WP-50's language. (The persistent scan queue, `scan_*` events and the Scans panel with live progress are done: `docs/releases.md`.)
 - **Done when:** a scan of the testbed finds its planted issues, pauses and resumes, and stays in scope.
 
 #### WP-55 Core active checks · Phase 6 · S
@@ -431,9 +431,10 @@ Open packages only; finished ones are in `docs/releases.md`.
   request as each account and as nobody, compare with the owner's answer, findings for broken access control and
   missing authentication) and `Session` (a login macro that keeps cookies or a token, signs in again when an answer
   looks expired, and stops after one failed sign-in). `bosun_active::scan_with_session` keeps a scan logged in.
-- **Left:** API endpoints and a UI panel for the matrix; a login macro in the scan and crawl requests that takes
-  its credentials from the vault (`vault::open_secret`); recording a login from the browser; matrix findings
-  saved as issues; fuzz is not needed (nothing here parses untrusted input beyond HTTP responses already handled).
+- **Also done:** the `/auth-matrix` API and Access matrix panel, vault-backed login macros (`session`) on scan and
+  crawl requests, matrix findings saved as issues, and the Scans panel with session fields (see `docs/releases.md`).
+- **Left:** recording a login from the browser, and token refresh calls (a refresh request, as opposed to signing in
+  again). Fuzz is not needed (nothing here parses untrusted input beyond HTTP responses already handled).
 
 #### WP-72 Scanner benchmarks against ZAP · Phase 6 · M
 

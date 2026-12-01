@@ -323,13 +323,27 @@ This document says what is protected, from whom, and how. Code comments refer ba
   API's CSP layer keeps a handler's stricter policy), and the UI saves it as a file instead of showing it. A
   Playwright test opens a saved report and checks that no script exists and nothing is requested. `bosun report
   --input` renders a file offline.
-- *Issue tracker export (WP-85).* `GET /issues/{id}/tracker` prepares one issue (title, Markdown body, the
-  create-issue JSON for GitHub, Jira or Linear) for the user to copy or post by hand. Bosun makes no request to any
-  tracker, so there is no tracker credential, destination or outbound path to guard; the vault-backed push in the
-  roadmap is not built. Because the text leaves Bosun, the endpoint needs the tester role, redacts secrets by
-  default (the same redaction as reports; `redact=0` keeps them), and every export is audited
-  (`issues.tracker_export`). Content goes into JSON string fields and Markdown that is escaped and fenced, never
-  rendered in the UI's origin.
+- *Issue tracker export and push (WP-85).* `GET /issues/{id}/tracker` prepares one issue (title, Markdown body, the
+  create-issue JSON for GitHub, Jira or Linear) for the user to copy or post by hand; it makes no request. Because the
+  text leaves Bosun, it needs the tester role, redacts secrets by default (the same redaction as reports; `redact=0`
+  keeps them) and every export is audited (`issues.tracker_export`). Content goes into JSON string fields and
+  Markdown that is escaped and fenced, never rendered in the UI's origin.
+  `POST /issues/{id}/push` sends that text to the tracker. Rules: the settings (`PUT /trackers`) are admin only and
+  audited (`trackers.update`, names of hosts and trackers, never a credential); the credential is a vault entry
+  referred to by id, opened server-side for the one request, never returned, logged or audited; every destination
+  must be on the user's allowed-hosts list when saved, and the request itself goes through `Gate::check` on a gate
+  restricted to that list (`Gate::restricted_to`: the target's scope does not apply to it and the Repeater's
+  out-of-scope policy never lifts the list; the kill switch, per-host rate limit and the refusal of
+  loopback, link-local, host-network and internal addresses, including a name that resolves to one, still apply
+  unless the rule sets `allow_private`; a rule without a scheme means https; a rule that names a literal address
+  allows it, as in the scope). The connection goes to the pinned address with TLS verified against the public roots. Pushing needs the tester role
+  (the text leaves Bosun), redacts secrets by default, and is audited whatever the outcome (`issues.tracker_push`).
+  The tracker's answer is untrusted: it is capped at 256 KiB, parsed as JSON only, and only a key and an http(s) link
+  are used; error text is cut to 200 characters without control characters (fuzz target `tracker_answer`). The
+  response is not followed or rendered, and no redirect is followed. Residual risks: an admin can allow a plain-http
+  or private host, which sends the credential in the clear or to an internal service (their explicit choice, visible
+  in the settings and the audit entry); redaction is best effort, so an issue pushed with `redact` off, or with an
+  unusual secret, can leak into the tracker; a second push of the same issue creates a second issue.
 - *An open proxy.* The proxy refuses to start on a non-loopback address without proxy authentication or a
   client allowlist. The same check applies to every listener added while running (`POST /proxy/listeners`), so an
   admin cannot open one by mistake; each listener has its own credentials and allowlist, and a listener's

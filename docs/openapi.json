@@ -5253,6 +5253,108 @@
         }
       }
     },
+    "/issues/{id}/push": {
+      "post": {
+        "tags": [
+          "issues"
+        ],
+        "description": "Create the issue in GitHub, Jira or Linear, using the settings and the vault credential of PUT /trackers. The request goes through the scope gate restricted to the allowed hosts list: a host that is not on it, or that resolves to a private address its rule does not allow, is refused (403). Secrets in the text are redacted unless redact is false. Needs the tester role; every push is audited, failures too.",
+        "operationId": "push_issue",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed, or the host is refused by the gate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "That tracker is not set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The tracker did not create the issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/issues/{id}/tracker": {
       "get": {
         "tags": [
@@ -8896,6 +8998,106 @@
         }
       }
     },
+    "/trackers": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "description": "The issue tracker settings: the hosts Bosun may send an issue to, and for each of GitHub, Jira and Linear where issues go and which vault entry holds the credential. Never a secret. Needs the viewer role or above.",
+        "operationId": "get_trackers",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackerConfig"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "issues"
+        ],
+        "description": "Replace the issue tracker settings. Every destination's host must be on the allowed hosts list (a rule without a scheme means https) and every vault_id must exist. Needs the admin role; audited.",
+        "operationId": "put_trackers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackerConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackerConfig"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/users": {
       "get": {
         "tags": [
@@ -12438,6 +12640,32 @@
           }
         }
       },
+      "GithubDest": {
+        "type": "object",
+        "description": "Where GitHub issues go.",
+        "required": [
+          "repo",
+          "vault_id"
+        ],
+        "properties": {
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The API's base URL; empty means `https://api.github.com`. GitHub Enterprise Server: `https://host/api/v3`."
+          },
+          "repo": {
+            "type": "string",
+            "description": "`owner/name`."
+          },
+          "vault_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The vault entry holding a personal access token."
+          }
+        }
+      },
       "GrepExtract": {
         "type": "object",
         "description": "Pull a value out of the response: the first group of the regular expression, or the whole match without one.",
@@ -12869,6 +13097,39 @@
           "false_positive"
         ]
       },
+      "JiraDest": {
+        "type": "object",
+        "description": "Where Jira issues go (Jira Cloud or a site that takes the v3 REST API and basic authentication).",
+        "required": [
+          "base_url",
+          "project_key",
+          "issue_type",
+          "email",
+          "vault_id"
+        ],
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "description": "The site's base URL, such as `https://example.atlassian.net`."
+          },
+          "email": {
+            "type": "string",
+            "description": "The account's email, the user half of the basic credentials."
+          },
+          "issue_type": {
+            "type": "string",
+            "description": "An issue type name of the project, such as `Bug` or `Task`."
+          },
+          "project_key": {
+            "type": "string"
+          },
+          "vault_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The vault entry holding the account's API token."
+          }
+        }
+      },
       "Launched": {
         "type": "object",
         "required": [
@@ -12877,6 +13138,31 @@
         "properties": {
           "launched": {
             "type": "string"
+          }
+        }
+      },
+      "LinearDest": {
+        "type": "object",
+        "description": "Where Linear issues go.",
+        "required": [
+          "team_id",
+          "vault_id"
+        ],
+        "properties": {
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The GraphQL endpoint; empty means `https://api.linear.app/graphql`."
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "vault_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The vault entry holding a personal API key."
           }
         }
       },
@@ -15162,6 +15448,46 @@
           }
         }
       },
+      "PushBody": {
+        "type": "object",
+        "required": [
+          "tracker"
+        ],
+        "properties": {
+          "redact": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`false` keeps secrets in the issue text. Default `true`: they are redacted."
+          },
+          "tracker": {
+            "type": "string",
+            "description": "github, jira or linear."
+          }
+        }
+      },
+      "PushReply": {
+        "type": "object",
+        "required": [
+          "tracker",
+          "key",
+          "url"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The tracker's reference for the new issue, such as `#12` or `SEC-7`."
+          },
+          "tracker": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "A web link to it."
+          }
+        }
+      },
       "QueryCheck": {
         "type": "object",
         "description": "What a history query means: each recognised term with its place in the text, and every mistake. Nothing is\nrun. A front end uses this for chips and messages while the person types.",
@@ -16730,6 +17056,49 @@
           "setup_required": {
             "type": "boolean",
             "description": "This account must set up a second factor before it can do anything else."
+          }
+        }
+      },
+      "TrackerConfig": {
+        "type": "object",
+        "description": "The tracker settings of the open project. No secrets: each tracker names a vault entry.",
+        "properties": {
+          "allowed_hosts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScopeRule"
+            },
+            "description": "The only hosts Bosun may send an issue to. A rule without a scheme means `https`. Empty means none:\npushing is off. Private and loopback addresses stay refused unless a rule sets `allow_private`."
+          },
+          "github": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GithubDest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jira": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JiraDest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "linear": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinearDest"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

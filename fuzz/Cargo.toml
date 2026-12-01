@@ -21,6 +21,7 @@ bosun-crawl = { path = "../crates/bosun-crawl" }
 bosun-browser = { path = "../crates/bosun-browser" }
 bosun-active = { path = "../crates/bosun-active" }
 bosun-checks = { path = "../crates/bosun-checks" }
+bosun-report = { path = "../crates/bosun-report" }
 serde_json = "1"
 bosun-import = { path = "../crates/bosun-import" }
 bosun-lookout = { path = "../crates/bosun-lookout" }
@@ -192,6 +193,13 @@ bench = false
 [[bin]]
 name = "cdp_messages"
 path = "fuzz_targets/cdp_messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tracker_answer"
+path = "fuzz_targets/tracker_answer.rs"
 test = false
 doc = false
 bench = false

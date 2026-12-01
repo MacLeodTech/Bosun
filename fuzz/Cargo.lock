@@ -439,6 +439,7 @@ dependencies = [
  "bosun-lookout",
  "bosun-model",
  "bosun-proxy",
+ "bosun-report",
  "bosun-scope",
  "bosun-sequencer",
  "bosun-store",
@@ -576,6 +577,18 @@ dependencies = [
  "utoipa",
  "webpki-roots",
  "x509-parser",
+]
+
+[[package]]
+name = "bosun-report"
+version = "0.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

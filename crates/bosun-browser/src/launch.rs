@@ -201,6 +201,7 @@ fn fresh_profile_dir() -> std::io::Result<PathBuf> {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir().join(format!("bosun-browser-{}-{nanos}", std::process::id()));
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut b = std::fs::DirBuilder::new();
     // Owner-only on Unix; on Windows the temp directory is already private to the user.
     #[cfg(unix)]

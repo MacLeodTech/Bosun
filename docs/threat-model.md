@@ -560,6 +560,22 @@ This document says what is protected, from whom, and how. Code comments refer ba
   asked for by scan id (`/issues/report?scan=`, viewer role like the rest of the report): the issues are picked by
   fingerprint from the scan's own findings, so another scan's or the passive scanner's issues are not disclosed into
   a CI artifact; an unknown id is a 404. It reads events from `/events`, which carry counts only, never content.
+- *The browser crawler (`bosun-browser`, WP-53, library only so far).* A real browser runs the target's scripts, so
+  the page is hostile and a page can make requests of its own. Every request the browser makes (the navigation,
+  scripts, images, frames, redirects) is held with CDP `Fetch.requestPaused` and checked by `Gate::check` as source
+  `crawler` before it is continued; a refused one is failed inside the browser, a failed check or a crashed check
+  fails closed, and the refused URLs are listed as out of scope. WebSocket requests are not visible to `Fetch`, so
+  `ws://*` and `wss://*` are blocked outright. Each page has its own browser context (cookies and storage are not
+  shared between tasks and are discarded when the connection closes). Links the DOM yields are checked against the
+  scope before they are queued, as the spider does, and the crawl is bounded by depth, pages (at most 100,000) and
+  concurrency (at most 8). The DevTools endpoint is full control of the browser: the WebSocket transport accepts
+  only `ws://` to localhost and 127.0.0.1/::1, and caps a message at 16 MiB. Everything read back from the browser
+  (CDP messages, and the DOM snapshot a page's own script output goes into) is untrusted and has caps and a fuzz
+  target (`cdp_messages`). Known gaps, to close before the browser is launched by Bosun: the browser resolves names
+  itself, so the gate's pinned addresses are not used and DNS rebinding between check and connect is possible
+  (plan: `--host-resolver-rules` from the gate's resolved addresses, or route through the proxy); the sandbox,
+  seccomp profile and clean environment belong to the launch step (WP-01, WP-21, WP-24); the target's pages are
+  never rendered in the UI's origin.
 - *The spider (`bosun-crawl`, API `/crawl/*`, `bosun crawl run`, the Spider panel).* Every request, `robots.txt` and sitemaps
   included, goes through `Engine::send` and so through the gate as source `crawler` (an automated source: out of
   scope is refused, never prompted). Links are also checked against the scope before they are queued, so an

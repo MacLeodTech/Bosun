@@ -748,6 +748,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bosun-browser"
+version = "0.2.0"
+dependencies = [
+ "bosun-crawl",
+ "bosun-http",
+ "bosun-model",
+ "bosun-scope",
+ "futures-util",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+]
+
+[[package]]
 name = "bosun-ca"
 version = "0.2.0"
 dependencies = [

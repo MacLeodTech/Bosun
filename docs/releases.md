@@ -9,6 +9,10 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Browser crawler, first slice (WP-53, 2026-12-01)
+
+- New crate `bosun-browser`: the `BrowserEngine` trait, a CDP driver over a pluggable transport (WebSocket to loopback only), a pool (browser on demand, stopped when idle, page cap), and a crawler that reports with `bosun-crawl`'s types. Tested with a mock engine and a scripted transport; no real browser yet, no API/CLI/UI, the browser process is not launched by Bosun yet. Fuzz target `cdp_messages`.
+
 ## Check language: look-around and size matchers (branch `worktree-agent-a3d3b02803f411541`, 2026-11-30)
 
 - **WP-87 (done).** Brief: add the matchers the check language lacks (a regex with look-around, or a size test on the

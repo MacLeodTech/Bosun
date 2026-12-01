@@ -240,7 +240,7 @@ valid in the "Depends on" column.
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
 | [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
-| [ ] | WP-53 | Browser crawler and the `BrowserEngine` trait | 6 | L | WP-01, WP-21, WP-24 |
+| [~] | WP-53 | Browser crawler and the `BrowserEngine` trait (rest: starting the browser from WP-21's download with WP-01's clean environment, the seccomp profile, API/CLI/UI, a real-browser test on the testbed) | 6 | L | WP-01, WP-21, WP-24 |
 | [~] | WP-54 | Active scan engine and the testbed (rest: checks written in WP-50's language) | 6 | L | WP-40, WP-49, WP-50 |
 | [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59 including JWT `jku`; wider XXE coverage. Done: JWT key confusion and `jwk` injection, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
@@ -437,6 +437,13 @@ Open packages only; finished ones are in `docs/releases.md`.
   - The browser comes from WP-21's provisioning and is started with WP-01's clean environment.
   - A seccomp profile for the container, tested under Docker and Podman (WP-24).
   - A `BrowserEngine` trait so other engines can be added (WP-66).
+- **Progress:** `bosun-browser` has the `BrowserEngine`/`Browser`/`BrowserPage` traits, a CDP driver over a pluggable
+  `Transport` (loopback-only WebSocket included), a pool that starts the browser on demand and stops it when idle,
+  and the crawler (DOM links and forms, scope, state and URL dedupe, depth/page/concurrency limits, `GET` form
+  submission), all tested against a mock engine and a scripted CDP transport; fuzz target `cdp_messages`. Every
+  request the browser makes is paused (`Fetch`) and put to the gate. Not done: launching the browser process (needs
+  WP-21), the seccomp profile, API/CLI/UI, and a test against a real browser, so "finds script-generated links on
+  the testbed" is not shown yet (the testbed has no script-built pages either).
 - **Done when:** the crawler finds script-generated links on the testbed; idle browsers are stopped.
 
 #### WP-54 Active scan engine and the testbed · Phase 6 · L

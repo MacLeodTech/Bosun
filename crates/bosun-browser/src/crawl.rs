@@ -1,0 +1,584 @@
+//! The browser crawler: the spider's job, but links and forms come from the DOM after scripts have run.
+//!
+//! It reports with the spider's types ([`bosun_crawl::Report`]), so everything downstream reads both alike.
+//! Three layers keep it in scope: links outside the scope are listed and never queued; the browser's own
+//! navigation is checked by the policy; and every request the page makes on its own is checked by the same
+//! policy inside the browser ([`crate::engine::RequestPolicy`], the gate in production).
+
+use std::collections::{HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+use bosun_crawl::{CrawlError, FormFound, Page, Report, Stop, join, parse_url};
+use bosun_scope::Gate;
+use serde::{Deserialize, Serialize};
+use tokio::task::JoinSet;
+
+use crate::engine::{BrowserEngine, BrowserError, GatePolicy, PageSnapshot, RequestPolicy};
+use crate::pool::Pool;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Options {
+    /// Where to begin: absolute `http` or `https` URLs.
+    pub start: Vec<String>,
+    /// Links followed from a start URL; 0 visits only the start URLs.
+    pub max_depth: u32,
+    /// Pages loaded, 1 to 100,000.
+    pub max_pages: u32,
+    /// Pages open at once, 1 to 8.
+    pub concurrency: u32,
+    /// Load `GET` forms with the values the page gives them. `POST` forms are listed, never sent.
+    pub submit_get_forms: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            start: Vec::new(),
+            max_depth: 5,
+            max_pages: 500,
+            concurrency: 2,
+            submit_get_forms: false,
+        }
+    }
+}
+
+impl Options {
+    pub fn validate(&self) -> Result<(), CrawlError> {
+        if self.start.is_empty() {
+            return Err(CrawlError::BadOption("no start URL".into()));
+        }
+        if let Some(bad) = self.start.iter().find(|s| parse_url(s).is_none()) {
+            return Err(CrawlError::BadStart(bad.clone()));
+        }
+        if !(1..=100_000).contains(&self.max_pages) {
+            return Err(CrawlError::BadOption("max_pages must be 1 to 100000".into()));
+        }
+        if !(1..=8).contains(&self.concurrency) {
+            return Err(CrawlError::BadOption("concurrency must be 1 to 8".into()));
+        }
+        if self.max_depth > 50 {
+            return Err(CrawlError::BadOption("max_depth must be at most 50".into()));
+        }
+        Ok(())
+    }
+}
+
+struct Task {
+    url: String,
+    depth: u32,
+    found_on: Option<String>,
+}
+
+fn key(u: &bosun_http::redirect::Url) -> String {
+    format!("{}://{}{}", u.scheme.as_str(), u.authority(), u.path)
+}
+
+fn form_query(fields: &[(&str, &str)]) -> String {
+    fn enc(s: &str, out: &mut String) {
+        for b in s.bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(b as char),
+                b' ' => out.push('+'),
+                _ => out.push_str(&format!("%{b:02X}")),
+            }
+        }
+    }
+    let mut out = String::new();
+    for (i, (k, v)) in fields.iter().enumerate() {
+        if i > 0 {
+            out.push('&');
+        }
+        enc(k, &mut out);
+        out.push('=');
+        enc(v, &mut out);
+    }
+    out
+}
+
+/// A hash of what a page offers (links and forms), so a state reached by two URLs is expanded once.
+fn fingerprint(s: &PageSnapshot) -> u64 {
+    let mut links: Vec<&str> = s.links.iter().map(String::as_str).collect();
+    links.sort_unstable();
+    links.dedup();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    links.hash(&mut h);
+    for f in &s.forms {
+        f.action.hash(&mut h);
+        f.method.hash(&mut h);
+        for x in &f.fields {
+            x.name.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+/// Crawl with `pool`, staying inside `gate`'s scope. The policy is the gate as source `crawler`.
+pub async fn crawl<E: BrowserEngine>(
+    pool: &Pool<E>,
+    gate: &Gate,
+    opts: &Options,
+    stop: &Stop,
+) -> Result<Report, CrawlError> {
+    crawl_with_policy(pool, gate, Arc::new(GatePolicy::new(gate.clone())), opts, stop).await
+}
+
+/// As [`crawl`], with the policy given (tests use this to watch it).
+pub async fn crawl_with_policy<E: BrowserEngine>(
+    pool: &Pool<E>,
+    gate: &Gate,
+    policy: Arc<dyn RequestPolicy>,
+    opts: &Options,
+    stop: &Stop,
+) -> Result<Report, CrawlError> {
+    opts.validate()?;
+    let mut report = Report::default();
+    let mut queue: VecDeque<Task> = VecDeque::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut states: HashSet<u64> = HashSet::new();
+    let mut form_keys: HashSet<String> = HashSet::new();
+    let mut out_of_scope: HashSet<String> = HashSet::new();
+    let mut started: u32 = 0;
+    let mut tasks: JoinSet<(Task, Result<PageSnapshot, BrowserError>)> = JoinSet::new();
+
+    let in_scope = |u: &bosun_http::redirect::Url| {
+        let path = u.path.split('?').next().unwrap_or("/");
+        gate.scope().contains(u.scheme, &u.host, u.port, path)
+    };
+    for s in &opts.start {
+        let Some(u) = parse_url(s) else { continue };
+        if !seen.insert(key(&u)) {
+            continue;
+        }
+        if in_scope(&u) {
+            queue.push_back(Task {
+                url: key(&u),
+                depth: 0,
+                found_on: None,
+            });
+        } else if out_of_scope.insert(key(&u)) {
+            report.out_of_scope.push(key(&u));
+        }
+    }
+
+    loop {
+        while tasks.len() < opts.concurrency as usize
+            && started < opts.max_pages
+            && !stop.is_stopped()
+            && !gate.is_stopped()
+        {
+            let Some(task) = queue.pop_front() else { break };
+            started += 1;
+            let pool = pool.clone();
+            let policy = policy.clone();
+            tasks.spawn(async move {
+                let r = async {
+                    let mut page = pool.page(policy).await?;
+                    page.navigate(&task.url).await
+                }
+                .await;
+                (task, r)
+            });
+        }
+        let Some(joined) = tasks.join_next().await else {
+            break;
+        };
+        let Ok((task, result)) = joined else { continue };
+        report.requests += 1;
+        match result {
+            Err(e) => report.pages.push(Page {
+                url: task.url.clone(),
+                method: "GET".into(),
+                depth: task.depth,
+                status: None,
+                content_type: None,
+                bytes: 0,
+                title: None,
+                found_on: task.found_on.clone(),
+                location: None,
+                error: Some(e.to_string()),
+            }),
+            Ok(snap) => {
+                report.requests += snap.requests;
+                for b in &snap.blocked {
+                    if out_of_scope.insert(b.clone()) {
+                        report.out_of_scope.push(b.clone());
+                    }
+                }
+                let at =
+                    parse_url(&snap.url).unwrap_or_else(|| parse_url(&task.url).expect("queued URLs parse"));
+                seen.insert(key(&at));
+                report.pages.push(Page {
+                    url: key(&at),
+                    method: "GET".into(),
+                    depth: task.depth,
+                    status: None,
+                    content_type: None,
+                    bytes: 0,
+                    title: (!snap.title.is_empty()).then(|| snap.title.clone()),
+                    found_on: task.found_on.clone(),
+                    location: (key(&at) != task.url).then(|| key(&at)),
+                    error: None,
+                });
+                for f in &snap.forms {
+                    let action = join(&at, &f.action)
+                        .map(|u| key(&u))
+                        .unwrap_or_else(|| f.action.clone());
+                    let names: Vec<&str> = f.fields.iter().map(|x| x.name.as_str()).collect();
+                    if form_keys.insert(format!("{}|{action}|{}", f.method, names.join(","))) {
+                        report.forms.push(FormFound {
+                            page: key(&at),
+                            action: action.clone(),
+                            method: f.method.clone(),
+                            enctype: f.enctype.clone(),
+                            fields: f.fields.clone(),
+                        });
+                    }
+                }
+                // A state already expanded through another URL adds nothing; so does the depth limit.
+                if !states.insert(fingerprint(&snap)) || task.depth >= opts.max_depth {
+                    continue;
+                }
+                let mut next: Vec<bosun_http::redirect::Url> =
+                    snap.links.iter().filter_map(|l| join(&at, l)).collect();
+                if opts.submit_get_forms {
+                    for f in snap
+                        .forms
+                        .iter()
+                        .filter(|f| f.method.is_empty() || f.method == "get")
+                    {
+                        let Some(action) = join(&at, &f.action) else {
+                            continue;
+                        };
+                        let pairs: Vec<(&str, &str)> = f
+                            .fields
+                            .iter()
+                            .filter(|x| x.submitted)
+                            .map(|x| (x.name.as_str(), x.value.as_str()))
+                            .collect();
+                        let base = key(&action);
+                        let base = base.split('?').next().unwrap_or(&base);
+                        if let Some(u) = parse_url(&format!("{base}?{}", form_query(&pairs))) {
+                            next.push(u);
+                        }
+                    }
+                }
+                for u in next {
+                    let k = key(&u);
+                    if !seen.insert(k.clone()) {
+                        continue;
+                    }
+                    if !in_scope(&u) {
+                        if out_of_scope.insert(k.clone()) {
+                            report.out_of_scope.push(k);
+                        }
+                        continue;
+                    }
+                    queue.push_back(Task {
+                        url: k,
+                        depth: task.depth + 1,
+                        found_on: Some(key(&at)),
+                    });
+                }
+            }
+        }
+    }
+    report.truncated = !queue.is_empty() && started >= opts.max_pages;
+    report.stopped = stop.is_stopped() || gate.is_stopped();
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use bosun_scope::{Resolver, RuleSpec, Scope, ScopeSpec};
+
+    use super::*;
+    use crate::engine::FormSnapshot;
+    use crate::mock::{MockEngine, MockPage};
+
+    #[derive(Debug)]
+    struct Fixed;
+    impl Resolver for Fixed {
+        fn resolve(&self, _: &str, _: u16) -> std::io::Result<Vec<std::net::IpAddr>> {
+            Ok(vec!["203.0.113.5".parse().unwrap()])
+        }
+    }
+
+    fn gate(hosts: &[&str]) -> Gate {
+        Gate::with_resolver(
+            Scope::compile(ScopeSpec {
+                include: hosts
+                    .iter()
+                    .map(|h| RuleSpec {
+                        host: (*h).into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+            .unwrap(),
+            Box::new(Fixed),
+        )
+    }
+
+    fn page(links: &[&str]) -> MockPage {
+        MockPage {
+            title: "t".into(),
+            links: links.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn opts(start: &str) -> Options {
+        Options {
+            start: vec![start.into()],
+            ..Default::default()
+        }
+    }
+
+    /// A policy that records what it was asked, over the real gate.
+    struct Watch(GatePolicy, Mutex<Vec<String>>);
+    impl RequestPolicy for Watch {
+        fn check(&self, url: &str) -> Result<(), String> {
+            self.1.lock().unwrap().push(url.to_string());
+            self.0.check(url)
+        }
+    }
+
+    #[tokio::test]
+    async fn finds_script_links_dedupes_and_respects_scope() {
+        let mut home = page(&[
+            "http://a.test/js-1",
+            "http://a.test/js-1#again",
+            "http://a.test/js-2",
+            "http://out.test/x",
+            "mailto:x@a.test",
+        ]);
+        home.subresources = vec!["http://a.test/app.js".into(), "http://tracker.test/p.gif".into()];
+        let engine = MockEngine::new([
+            ("http://a.test/".to_string(), home),
+            (
+                "http://a.test/js-1".to_string(),
+                page(&["http://a.test/", "http://a.test/deep"]),
+            ),
+            ("http://a.test/js-2".to_string(), page(&["http://a.test/deep"])),
+            ("http://a.test/deep".to_string(), page(&[])),
+        ]);
+        let pool = Pool::new(engine.clone(), 2);
+        let g = gate(&["a.test"]);
+        let policy = Arc::new(Watch(GatePolicy::new(g.clone()), Mutex::default()));
+        let r = crawl_with_policy(&pool, &g, policy.clone(), &opts("http://a.test/"), &Stop::new())
+            .await
+            .unwrap();
+
+        let mut urls: Vec<_> = r.pages.iter().map(|p| p.url.as_str()).collect();
+        urls.sort();
+        assert_eq!(
+            urls,
+            [
+                "http://a.test/",
+                "http://a.test/deep",
+                "http://a.test/js-1",
+                "http://a.test/js-2"
+            ]
+        );
+        // Each page is loaded once, and the out-of-scope link was never handed to the browser.
+        let mut nav = engine.navigations();
+        nav.sort();
+        nav.dedup();
+        assert_eq!(nav.len(), 4);
+        assert!(!nav.iter().any(|u| u.contains("out.test")));
+        assert!(r.out_of_scope.contains(&"http://out.test/x".to_string()));
+        // The page's own request to a tracker was refused by the policy, the script request allowed.
+        assert!(r.out_of_scope.contains(&"http://tracker.test/p.gif".to_string()));
+        assert!(
+            policy
+                .1
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|u| u.contains("tracker.test"))
+        );
+        assert!(!r.truncated && !r.stopped);
+    }
+
+    #[tokio::test]
+    async fn limits_depth_pages_and_concurrency() {
+        let mut site = Vec::new();
+        for i in 0..10 {
+            site.push((
+                format!("http://a.test/p{i}"),
+                page(&[&format!("http://a.test/p{}", i + 1)]),
+            ));
+        }
+        let engine = MockEngine::new(site);
+        let pool = Pool::new(engine.clone(), 2);
+        let g = gate(&["a.test"]);
+
+        let mut o = opts("http://a.test/p0");
+        o.max_depth = 2;
+        let r = crawl(&pool, &g, &o, &Stop::new()).await.unwrap();
+        assert_eq!(r.pages.len(), 3);
+
+        let mut o = opts("http://a.test/p0");
+        o.max_pages = 4;
+        let r = crawl(&pool, &g, &o, &Stop::new()).await.unwrap();
+        assert_eq!(r.pages.len(), 4);
+        assert!(r.truncated);
+
+        // A cycle ends.
+        let engine = MockEngine::new([
+            ("http://a.test/a".to_string(), page(&["http://a.test/b"])),
+            ("http://a.test/b".to_string(), page(&["http://a.test/a"])),
+        ]);
+        let pool = Pool::new(engine.clone(), 1);
+        let r = crawl(&pool, &g, &opts("http://a.test/a"), &Stop::new())
+            .await
+            .unwrap();
+        assert_eq!(r.pages.len(), 2);
+        assert!(engine.max_open_pages() <= 1);
+    }
+
+    #[tokio::test]
+    async fn same_state_under_two_urls_is_expanded_once() {
+        let shared = page(&["http://a.test/x", "http://a.test/y"]);
+        let engine = MockEngine::new([
+            (
+                "http://a.test/".to_string(),
+                page(&["http://a.test/s1", "http://a.test/s2"]),
+            ),
+            ("http://a.test/s1".to_string(), shared.clone()),
+            ("http://a.test/s2".to_string(), shared),
+            ("http://a.test/x".to_string(), page(&[])),
+            ("http://a.test/y".to_string(), page(&[])),
+        ]);
+        let pool = Pool::new(engine, 1);
+        let g = gate(&["a.test"]);
+        let r = crawl(&pool, &g, &opts("http://a.test/"), &Stop::new())
+            .await
+            .unwrap();
+        // /, s1, s2, then x and y once (found on s1, the first to be expanded).
+        assert_eq!(r.pages.len(), 5);
+        assert!(
+            r.pages
+                .iter()
+                .filter(|p| p.url.ends_with("/x"))
+                .all(|p| p.found_on.as_deref() == Some("http://a.test/s1"))
+        );
+    }
+
+    #[tokio::test]
+    async fn forms_are_listed_and_only_get_forms_are_loaded_on_request() {
+        let form = |method: &str, action: &str| FormSnapshot {
+            action: action.into(),
+            method: method.into(),
+            enctype: String::new(),
+            fields: vec![
+                bosun_crawl::Field {
+                    name: "q".into(),
+                    value: "a b".into(),
+                    kind: "text".into(),
+                    submitted: true,
+                },
+                bosun_crawl::Field {
+                    name: "go".into(),
+                    value: "1".into(),
+                    kind: "submit".into(),
+                    submitted: false,
+                },
+            ],
+        };
+        let mut home = page(&[]);
+        home.forms = vec![
+            form("get", "http://a.test/search"),
+            form("post", "http://a.test/save"),
+        ];
+        let engine = MockEngine::new([
+            ("http://a.test/".to_string(), home),
+            ("http://a.test/search?q=a+b".to_string(), page(&[])),
+        ]);
+        let g = gate(&["a.test"]);
+
+        let pool = Pool::new(engine.clone(), 1);
+        let r = crawl(&pool, &g, &opts("http://a.test/"), &Stop::new())
+            .await
+            .unwrap();
+        assert_eq!(r.forms.len(), 2);
+        assert_eq!(r.pages.len(), 1);
+
+        let mut o = opts("http://a.test/");
+        o.submit_get_forms = true;
+        let r = crawl(&pool, &g, &o, &Stop::new()).await.unwrap();
+        assert_eq!(r.pages.len(), 2);
+        let nav = engine.navigations();
+        assert!(nav.iter().any(|u| u.ends_with("/search?q=a+b")));
+        assert!(!nav.iter().any(|u| u.contains("/save")));
+    }
+
+    #[tokio::test]
+    async fn redirect_out_of_scope_is_refused_and_reported_as_error() {
+        let mut r1 = page(&[]);
+        r1.redirect_to = Some("http://out.test/landing".into());
+        let engine = MockEngine::new([
+            ("http://a.test/".to_string(), page(&["http://a.test/r"])),
+            ("http://a.test/r".to_string(), r1),
+            (
+                "http://out.test/landing".to_string(),
+                page(&["http://out.test/more"]),
+            ),
+        ]);
+        let pool = Pool::new(engine.clone(), 1);
+        let g = gate(&["a.test"]);
+        let r = crawl(&pool, &g, &opts("http://a.test/"), &Stop::new())
+            .await
+            .unwrap();
+        let bad = r.pages.iter().find(|p| p.url.ends_with("/r")).unwrap();
+        assert!(bad.error.as_deref().unwrap().contains("out of scope"));
+        assert!(!r.pages.iter().any(|p| p.url.contains("out.test")));
+    }
+
+    #[tokio::test]
+    async fn stop_and_kill_switch_end_the_crawl() {
+        let engine = MockEngine::new([("http://a.test/".to_string(), page(&[]))]);
+        let pool = Pool::new(engine.clone(), 1);
+        let g = gate(&["a.test"]);
+        let stop = Stop::new();
+        stop.stop();
+        let r = crawl(&pool, &g, &opts("http://a.test/"), &stop).await.unwrap();
+        assert!(r.stopped && r.pages.is_empty());
+
+        g.set_stopped(true);
+        let r = crawl(&pool, &g, &opts("http://a.test/"), &Stop::new())
+            .await
+            .unwrap();
+        assert!(r.stopped && r.pages.is_empty());
+        assert!(engine.navigations().is_empty());
+    }
+
+    #[tokio::test]
+    async fn out_of_scope_start_is_never_loaded() {
+        let engine = MockEngine::new([("http://out.test/".to_string(), page(&[]))]);
+        let pool = Pool::new(engine.clone(), 1);
+        let r = crawl(&pool, &gate(&["a.test"]), &opts("http://out.test/"), &Stop::new())
+            .await
+            .unwrap();
+        assert!(r.pages.is_empty());
+        assert_eq!(r.out_of_scope.len(), 1);
+        assert_eq!(engine.launches(), 0);
+    }
+
+    #[test]
+    fn bad_options() {
+        let mut o = Options::default();
+        assert!(o.validate().is_err());
+        o.start = vec!["ftp://x/".into()];
+        assert!(o.validate().is_err());
+        o.start = vec!["http://x/".into()];
+        assert!(o.validate().is_ok());
+        o.concurrency = 9;
+        assert!(o.validate().is_err());
+    }
+}

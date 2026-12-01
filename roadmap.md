@@ -204,7 +204,7 @@ valid in the "Depends on" column.
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
 | [ ] | WP-53 | Browser crawler and the `BrowserEngine` trait | 6 | L | WP-01, WP-21, WP-24 |
 | [~] | WP-54 | Active scan engine and the testbed (rest: checks in WP-50's language, persistent queue, `scan_*` events, live progress) | 6 | L | WP-40, WP-49, WP-50 |
-| [ ] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, wider JWT/GraphQL/XXE coverage, prototype pollution is non-destructive by default, decide) | 6 | S | WP-54 |
+| [ ] | WP-55 | Core active checks (rest: out-of-band variants via WP-59 including JWT `jku`; wider XXE coverage; prototype pollution is non-destructive by default, decide. Done: JWT key confusion and `jwk` injection, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [ ] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls; a scan panel in the UI with session fields) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-57 | `bosun scan` (rest: consume `scan_*` events in the client, drive a `--no-ui` engine, scope SARIF to the scan, container recipes untested in CI) | 6 | S | WP-25, WP-26, WP-51, WP-54 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP | 6 | M | WP-55 |

@@ -577,9 +577,15 @@ This document says what is protected, from whom, and how. Code comments refer ba
   `checks`; the upload sends one text file named with a script extension and nothing else. The other core checks
   (XXE, JWT, deserialization, prototype pollution, GraphQL, session cookies, TLS) stay in-band: XXE asks for a
   system file or a missing one, never an outside host; JWT forging and weak-secret guessing use only tokens the
-  request already carries (the guess runs offline, a forged token is sent only to the URL it came from);
+  request already carries (the guess runs offline, a forged token is sent only to the URL it came from). The key
+  confusion probe also reads the target's public key set (`GET /.well-known/jwks.json` and two other usual paths, on
+  the request's own origin, through `Gate::check` like every request) and signs an HS256 copy of the token, with its
+  claims unchanged, using that public key as the secret; the `jwk` probe signs a copy with a throwaway key it puts in
+  the header. Neither changes claims, and both run only after a changed signature was refused. A `jku` probe is not
+  done: it needs a server of ours to be fetched (WP-59);
   deserialization probes are cut-off objects that cannot run code; GraphQL probes read `__typename`, the schema and
-  25 aliases of `__typename`; prototype pollution sets one inert property with a random name, which stays in the
+  25 aliases of `__typename`, 500 aliases and 30 nested inline fragments on the root type to test the depth and
+  cost limits (one request each, no schema needed, and the answer of an unlimited server is small); prototype pollution sets one inert property with a random name, which stays in the
   target until it restarts. The TLS check sends bare ClientHello messages (no key exchange) and one ordinary
   handshake that accepts any certificate to read it; both go through `Gate::check` as source `scanner` and count
   against the request cap. Findings of these checks carry a point of their own (`jwt:alg-none`, `tls:rc4`) so that

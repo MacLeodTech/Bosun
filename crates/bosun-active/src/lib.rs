@@ -20,6 +20,7 @@ mod bodies;
 mod checks;
 mod extra;
 mod points;
+mod tokens;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -95,7 +96,7 @@ pub const CHECKS: &[(&str, &str)] = &[
     ),
     (
         checks::JWT,
-        "JWT attacks: a token signed with a weak secret, accepted with `alg: none`, or accepted with a changed signature",
+        "JWT attacks: a token signed with a weak secret, accepted with `alg: none`, accepted with a changed signature, an RS256 token forged as HS256 with the public key as secret (key confusion), or verified with a key from its own `jwk` header",
     ),
     (
         checks::DESERIALIZATION,
@@ -107,7 +108,7 @@ pub const CHECKS: &[(&str, &str)] = &[
     ),
     (
         checks::GRAPHQL,
-        "GraphQL issues: introspection enabled, field suggestions in errors, query batching and unlimited aliases",
+        "GraphQL issues: introspection enabled, field suggestions in errors, query batching, unlimited aliases, no query depth limit (30 nested selections answered) and no cost limit (500 fields answered)",
     ),
     (
         checks::SESSION,

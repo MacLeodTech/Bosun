@@ -47,7 +47,7 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
 }
 
 /// Like [`checks::report`], with the finding's own point.
-fn report_at(sh: &Shared, req: &Req, point: String, flow_id: i64, h: Hit<'_>) {
+pub(crate) fn report_at(sh: &Shared, req: &Req, point: String, flow_id: i64, h: Hit<'_>) {
     sh.report(Finding {
         check: h.check.into(),
         title: h.title.into(),
@@ -304,7 +304,7 @@ fn tokens(raw: &[u8]) -> Vec<String> {
     out
 }
 
-fn replace(raw: &[u8], from: &str, to: &str) -> Vec<u8> {
+pub(crate) fn replace(raw: &[u8], from: &str, to: &str) -> Vec<u8> {
     let (f, mut out, mut i) = (from.as_bytes(), Vec::new(), 0);
     while i < raw.len() {
         if raw[i..].starts_with(f) {
@@ -438,6 +438,13 @@ async fn jwt(sh: &Shared, req: &Req) {
                 );
                 break;
             }
+        }
+        // Key confusion and `jwk` injection: only worth trying on a token whose signature is checked.
+        if crate::tokens::attack(sh, req, &raw, &tok, p, &head, b)
+            .await
+            .is_none()
+        {
+            return;
         }
     }
 }
@@ -720,7 +727,56 @@ async fn graphql(sh: &Shared, req: &Req) {
             "Limit the number of aliases and the cost of a query.",
         );
     }
+    // Depth: nested inline fragments on the root type (the one type name every schema has, so no schema is read).
+    let nest = |n: usize| {
+        let mut q = String::from("{ __typename ");
+        for _ in 0..n {
+            q.push_str("... on Query { __typename ");
+        }
+        q.push_str(&"} ".repeat(n + 1));
+        json!({"query": q}).to_string()
+    };
+    if let Some(a) = ask(nest(DEPTH_PROBE)).await
+        && a.body.contains("__typename")
+        && a.body.contains("\"data\"")
+        && !a.body.contains("\"errors\"")
+    {
+        hit(
+            "depth",
+            &a,
+            "GraphQL query depth not limited",
+            Severity::Low,
+            format!(
+                "A query nested {DEPTH_PROBE} selections deep was answered: deeply nested queries over \
+                 self-referencing types (author, posts, author, ...) can exhaust the server."
+            ),
+            "Limit the depth of a query (about 10) and its cost.",
+        );
+    }
+    // Cost: many fields in one query (a large alias count, well past the 25 above).
+    if sh.opts.strength != Strength::Low {
+        let big: String = (1..=COST_PROBE).map(|n| format!("c{n}:__typename ")).collect();
+        if let Some(a) = ask(json!({"query": format!("{{ {big}}}")}).to_string()).await
+            && a.body.contains(&format!("\"c{COST_PROBE}\""))
+        {
+            hit(
+                "cost",
+                &a,
+                "GraphQL query cost not limited",
+                Severity::Low,
+                format!(
+                    "A query of {COST_PROBE} fields was answered in full: with no limit on the cost of a query, one \
+                     request can ask for as much work as the schema allows."
+                ),
+                "Limit the cost of a query (fields, aliases and list sizes counted), not only its depth.",
+            );
+        }
+    }
 }
+
+/// How deep, and how wide, the GraphQL limit probes go.
+const DEPTH_PROBE: usize = 30;
+const COST_PROBE: usize = 500;
 
 // ---- session cookies -------------------------------------------------------------------------------------------
 

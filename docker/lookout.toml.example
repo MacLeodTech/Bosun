@@ -1,0 +1,35 @@
+# Lookout in a container: copy to lookout.toml, fill in the domain and a client, and mount it at
+# /etc/lookout/lookout.toml (see compose.lookout.example.yaml). Lookout keeps nothing on disk.
+#
+# Setup: delegate a zone to this host. At your registrar or DNS provider, make `oast.example.com` an NS-delegated
+# zone whose name server is a glue host (ns1.oast.example.com) pointing at this machine's public address. Then
+# the host's port 53 (UDP and TCP) must reach container port 5353.
+
+domain = "oast.example.com"
+public_ipv4 = "203.0.113.10"      # what names in the zone resolve to: this server's public address
+# public_ipv6 = "2001:db8::10"
+
+# Inside the container these must bind 0.0.0.0 to be reachable through published ports.
+dns_listen = "0.0.0.0:5353"
+http_listen = "0.0.0.0:8080"
+smtp_listen = "0.0.0.0:2525"
+# HTTPS needs a certificate for *.oast.example.com (for example from an ACME client run next to Lookout, DNS-01).
+# The files are read at start-up; restart to pick up a renewed one.
+# https_listen = "0.0.0.0:8443"
+# tls_cert = "/etc/lookout/tls/fullchain.pem"
+# tls_key = "/etc/lookout/tls/privkey.pem"
+
+# The polling API. Publish it on 127.0.0.1 and put a TLS reverse proxy in front, or keep it on a private network.
+api_listen = "0.0.0.0:8090"
+
+# One entry per client. Make one with `bosun-lookout keygen NAME`; only the key's SHA-256 goes here.
+[[client]]
+name = "me"
+key_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+# Every limit has a default; see crates/bosun-lookout/src/config.rs. For example:
+# [limits]
+# session_ttl_secs = 86400
+# interaction_ttl_secs = 3600
+# callback_rate_per_sec = 20
+# max_stored_bytes = 67108864

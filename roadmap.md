@@ -205,7 +205,7 @@ valid in the "Depends on" column.
 | [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, JWT key confusion and `jwk`/`jku` headers, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP | 6 | M | WP-55 |
-| [ ] | WP-58 | Lookout, the OAST server | 7 | L | WP-23, WP-24 |
+| [~] | WP-58 | Lookout, the OAST server (rest: ACME, release publishing of the image, a real-VM run; see the details) | 7 | L | WP-23, WP-24 |
 | [ ] | WP-59 | OAST client, payloads and checks | 7 | M | WP-58, WP-41, WP-47, WP-54 |
 | [ ] | WP-85 | Issue tracker export | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
@@ -452,6 +452,24 @@ Open packages only; finished ones are in `docs/releases.md`.
   - Reuses the server-mode features (WP-23) and the Docker and Podman pipeline, including a Quadlet unit (WP-24).
   - Its own threat model section.
 - **Done when:** a test client registers, triggers DNS and HTTP interactions and polls them back.
+- **Status (2026-11-30, branch `worktree-agent-aa116c8dd4e91be49`):** built and tested; the done-when is met by
+  `crates/bosun-lookout/tests/end_to_end.rs`.
+  - **Done:** crate `bosun-lookout` (library and binary `bosun-lookout`, `serve`, `keygen`, `healthcheck`); no
+    dependency on other Bosun crates. DNS over UDP and TCP (authoritative for one zone, never recursive), HTTP,
+    HTTPS from operator-provided PEM files, SMTP (receive only). Interactions are recorded under per-session
+    120-bit tokens found in any label of the name, in memory, with expiry. Polling API (`POST /v1/sessions`,
+    `GET /v1/sessions/{token}/interactions?after=`, `DELETE /v1/sessions/{token}`, `/healthz`) with per-client keys
+    (only SHA-256 in the config), ownership checks, auth-failure lockout and rate limits. Size caps, per-source
+    rate limits, connection caps and timeouts. Fuzz targets `lookout_dns` and `lookout_smtp` (in the CI matrix),
+    property tests, `docker/lookout.Dockerfile`, `docker/lookout.toml.example`, `compose.lookout.example.yaml`,
+    `deploy/podman/lookout.container`, a CI image job with a smoke test, `docs/containers.md`, and a Lookout section
+    in `docs/threat-model.md`.
+  - **Left:** ACME (HTTPS certificates are provided as files and read at start-up; ACME needs a client crate that is
+    not in `Cargo.lock`, so it needs the owner's approval to add one, or an in-house DNS-01/HTTP-01 client); publishing
+    the image from `release.yml`; running the container and the Quadlet unit on a real host with a delegated zone;
+    NS, SOA and glue answers for the apex (only A, AAAA and empty answers today, so delegation depends on resolvers
+    tolerating that; add before relying on it publicly); a `bosun-client` or interactsh-compatible surface is WP-59;
+    a footprint budget entry for the Lookout image and idle memory.
 
 #### WP-59 OAST client, payloads and checks · Phase 7 · M
 
@@ -714,7 +732,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 
 ### M6 OAST server and API imports
 
-- [ ] **Lookout**: a separate, self-hostable OAST server binary and image with DNS, HTTP/HTTPS (ACME) and SMTP
+- [~] **Lookout** (built; ACME and image publishing left, see WP-58): a separate, self-hostable OAST server binary and image with DNS, HTTP/HTTPS (ACME) and SMTP
   listeners, per-payload correlation IDs, a polling API with per-client keys, automatic expiry of interactions,
   and no access to project data → **WP-58**
 - [ ] Client side: Lookout or interactsh-compatible servers, and an OAST payload generator in Repeater and Intruder →

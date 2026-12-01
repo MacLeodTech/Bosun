@@ -22,6 +22,7 @@ bosun-active = { path = "../crates/bosun-active" }
 bosun-checks = { path = "../crates/bosun-checks" }
 serde_json = "1"
 bosun-import = { path = "../crates/bosun-import" }
+bosun-lookout = { path = "../crates/bosun-lookout" }
 
 # Not part of the main workspace: it needs nightly and is built only by `cargo fuzz`.
 [workspace]
@@ -169,6 +170,20 @@ bench = false
 [[bin]]
 name = "components"
 path = "fuzz_targets/components.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lookout_dns"
+path = "fuzz_targets/lookout_dns.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lookout_smtp"
+path = "fuzz_targets/lookout_smtp.rs"
 test = false
 doc = false
 bench = false

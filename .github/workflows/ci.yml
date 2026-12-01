@@ -342,6 +342,66 @@ jobs:
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4
         with: {sarif_file: trivy-image.sarif, category: trivy-image}
 
+  # Lookout, the OAST server, has its own image (docker/lookout.Dockerfile). Smoke test: it starts from a config, a
+  # client registers, an HTTP callback arrives and is polled back.
+  image-lookout:
+    name: Container image (Lookout)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: docker/lookout.Dockerfile
+          load: true
+          tags: bosun-lookout:ci
+      - name: Smoke test (starts read-only without capabilities, records a callback)
+        run: |
+          set -euo pipefail
+          docker run --rm bosun-lookout:ci --version
+          keys=$(docker run --rm bosun-lookout:ci keygen ci 2>/dev/null)
+          key=$(sed -n 's/^key: //p' <<<"$keys")
+          hash=$(sed -n 's/^key_sha256 = "\(.*\)"$/\1/p' <<<"$keys")
+          d=$(mktemp -d)
+          printf 'domain = "oast.test"\npublic_ipv4 = "192.0.2.1"\napi_listen = "0.0.0.0:8090"\n[[client]]\nname = "ci"\nkey_sha256 = "%s"\n' "$hash" > "$d/lookout.toml"
+          chmod 755 "$d"; chmod 644 "$d/lookout.toml"
+          docker run -d --name lookout --read-only --cap-drop ALL -p 127.0.0.1:18090:8090 -p 127.0.0.1:18080:8080 \
+            -v "$d/lookout.toml:/etc/lookout/lookout.toml:ro" bosun-lookout:ci
+          for _ in $(seq 1 30); do docker exec lookout /usr/local/bin/bosun-lookout healthcheck && break; sleep 1; done
+          docker exec lookout /usr/local/bin/bosun-lookout healthcheck
+          curl -sf http://127.0.0.1:18090/healthz
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18090/v1/sessions)" = 401
+          reg=$(curl -sf -X POST -H "Authorization: Bearer $key" http://127.0.0.1:18090/v1/sessions)
+          host=$(sed -n 's/.*"host":"\([^"]*\)".*/\1/p' <<<"$reg")
+          token=${host%%.*}
+          curl -sf -H "Host: $host" "http://127.0.0.1:18080/ci-probe"
+          polled=$(curl -sf -H "Authorization: Bearer $key" "http://127.0.0.1:18090/v1/sessions/$token/interactions")
+          grep -q '"protocol":"http"' <<<"$polled"
+          grep -q '/ci-probe' <<<"$polled"
+          docker rm -f lookout
+      - name: Trivy image (a fixable HIGH or CRITICAL fails)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          scan-type: image
+          image-ref: bosun-lookout:ci
+          severity: CRITICAL,HIGH
+          trivyignores: .trivyignore
+          ignore-unfixed: true
+          exit-code: "1"
+          format: sarif
+          output: trivy-lookout.sarif
+          limit-severities-for-sarif: true
+      - name: Upload Trivy image results
+        if: ${{ always() && hashFiles('trivy-lookout.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4
+        with: {sarif_file: trivy-lookout.sarif, category: trivy-lookout}
+
   # The same image under rootless Podman (the runner user is not root): built in Docker format so the HEALTHCHECK is
   # kept, then started read-only with every capability dropped and a volume chowned with `:U`.
   image-podman:
@@ -543,7 +603,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [http_messages, ws_frames, decode_body, scope_rules, rewrite_rules, import_project, raw_framing, codec, history_query, engage, sequencer, intruder_plan, crawl_html, active_targets, active_bodies, check_language, import_formats, client_cert, advisory_feed, grpc_graphql, components]
+        target: [http_messages, ws_frames, decode_body, scope_rules, rewrite_rules, import_project, raw_framing, codec, history_query, engage, sequencer, intruder_plan, crawl_html, active_targets, active_bodies, check_language, import_formats, client_cert, advisory_feed, grpc_graphql, components, lookout_dns, lookout_smtp]
     env:
       FUZZ_SECONDS: ${{ github.event_name == 'schedule' && 600 || 30 }}
       NIGHTLY: nightly-2026-11-22

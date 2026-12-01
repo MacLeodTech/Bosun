@@ -625,6 +625,79 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - Containers run as nonroot on a distroless base, read-only root, all capabilities dropped.
 - The desktop window exposes no Tauri IPC commands and may only navigate to the engine's own origin.
 
+## Lookout (the OAST server, WP-58)
+
+Lookout (`crates/bosun-lookout`, binary `bosun-lookout`) records out-of-band interactions: a client registers a
+session, gets a token, puts `<token>.<domain>` in a payload, and polls what hit that name. It is a different
+program on a different, usually public, machine from the engine. This section is its own threat model; the rest of
+this document does not apply to it, except that code comments refer here.
+
+**What is protected.** (1) The recorded interactions of each client: they show which of a client's targets reached
+out, and what they sent (headers, bodies, mail). (2) The client keys. (3) The host Lookout runs on, and third
+parties it could be used against.
+
+**Trust boundaries.** Every callback listener (DNS on UDP and TCP, HTTP, HTTPS, SMTP) is open to the whole internet
+and trusts nothing it receives. The polling API is open to anyone who can reach it but answers only to a valid
+client key. Lookout shares no code, files or credentials with the engine, and it has no access to project data:
+the crate depends on no other Bosun crate, it has no data directory, and the engine pushes nothing to it. The
+only thing a client learns from Lookout is its own interactions, and the only thing Lookout learns from a client is
+a request for a token.
+
+- *Guessing a token to read or plant interactions.* A token is 24 base32 characters (120 random bits from the OS
+  generator), registered per session. Only a callback whose name contains a live token is recorded, so noise on the
+  internet is dropped, never stored. Anyone who sees a payload (the target, anything on the path) knows its token and
+  can plant fake interactions under it; they cannot read any, because reading needs the client's key. Findings built
+  on an interaction therefore treat it as evidence that the name was resolved or fetched by someone, not as proof of
+  which system did it.
+- *Reading another client's interactions.* A session belongs to the client that registered it. Polling or deleting
+  another client's token gets the same 404 as a token that does not exist.
+- *Stealing or guessing a client key.* Keys are 256 random bits. Only their SHA-256 is in the configuration, so a
+  leaked config does not give API access. The key is compared against every configured client in constant time.
+  Failed authentications are rate limited per source address (10 in a burst, then one every five seconds by
+  default), and a locked-out source is refused even with a correct key until it refills. The API is plain HTTP on
+  its own port: keep it on loopback or a private network, or put a TLS reverse proxy in front. A key sent over the
+  open internet in clear is exposed.
+- *Memory exhaustion.* Everything is held in memory and expires. Limits, all configurable: sessions in total and
+  per client; interactions per session (the oldest are evicted and counted in `dropped`); total bytes of stored
+  interactions (further ones are dropped and counted); an HTTP body (16 KiB read, then the rest ignored), header
+  and target lengths (2 KiB each, 64 headers); an SMTP message (256 KiB accepted, 16 KiB recorded), 100
+  recipients, 300 commands and 1 KiB per line; a DNS message (1232 bytes); API request bodies (1 KiB). Sessions
+  expire after 24 hours and interactions after one hour by default, so a client that stops polling cannot hold
+  memory.
+- *Connection and request floods.* Callbacks are rate limited per source address (IPv6 per /64): 20 a second with a
+  burst of 100 by default; over the limit a DNS or SMTP peer gets silence and an HTTP peer gets 429, and nothing is
+  recorded. The limiter tables are bounded: when full, idle entries go first, and a new source is refused rather than
+  the table growing. Each TCP listener serves at most 512 connections at once and closes any connection after 30
+  seconds, whatever it is doing; HTTP also has a 10 second header timeout (slowloris). A source that has no budget
+  left spends none of the store's capacity.
+- *Use as a DNS amplifier or open resolver.* Lookout never recurses and answers only names under its own zone
+  (everything else is REFUSED, which is no larger than the query). A reply is at most the query plus one 16-byte
+  record, responses are never answered, compression pointers are not followed, and EDNS is not echoed, so the
+  amplification factor is below 2. It also answers over TCP, where the handshake rules out spoofed sources.
+  Per-source limiting applies to UDP as well.
+- *Use as a mail relay.* SMTP recipients must be under the zone, everything else gets 550. A message is never
+  delivered, forwarded or bounced: it is recorded or dropped. There is no STARTTLS and no authentication, no
+  outbound connection of any kind.
+- *Hostile content in recorded fields.* Headers, bodies, DNS names and mail are attacker-chosen. They are stored as
+  lossy UTF-8 text with caps, returned as JSON strings and never interpreted. DNS names show non-printable bytes as
+  `?`. The client (WP-59) must treat them as it treats target content: show them as text, never as markup, and never
+  follow anything in them.
+- *Logs.* Lookout logs start-up, configuration problems and session deletions (client name and nothing from the
+  token's traffic). It does not log callback contents or client keys.
+- *Parsers of untrusted input.* `bosun_lookout::dns::handle` (one datagram or TCP message) and
+  `bosun_lookout::smtp::Session::feed` (bytes in arbitrary pieces) have property tests and the `lookout_dns` and
+  `lookout_smtp` fuzz targets, which also assert the no-amplification and size bounds. The HTTP side is hyper's
+  parser with a 32 KiB buffer limit; Lookout reads no more than the body cap.
+- *TLS.* HTTPS uses a certificate and key from files the operator provides (for example from an ACME client run next
+  to Lookout). It is read at start-up, so a renewed certificate needs a restart. ACME inside Lookout is not built
+  yet. The key file must be readable only by Lookout; the container runs as nonroot with a read-only root and no
+  capabilities, and the image holds no secrets.
+- *A hostile DNS zone setup.* Lookout trusts its configuration. Delegating a zone to it (NS records and glue at the
+  registrar) is the operator's job; pointing the zone at the wrong machine only loses interactions.
+- *Not covered.* Lookout does not hide itself: a target that scans the internet can find the server and learn what a
+  Lookout answers. It does not authenticate callbacks (see above). A host-level firewall or provider DDoS
+  protection, not Lookout, is what handles a volumetric attack on its public ports.
+
 ## Out of scope
 
 - An attacker who already controls the machine, the data directory or the data key.

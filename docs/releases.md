@@ -289,6 +289,10 @@ WebSocket inflation).
   `active-prototype-pollution`, `active-graphql`, `active-session` and `active-tls`, each with a planted testbed target
   and a safe twin. TLS probes go through `Gate::check`. Prototype pollution sets one inert property and is not marked
   destructive.
+  - **WP-55 (leftovers):** `active-jwt` adds `jwt:key-confusion` (an RS256 token forged as HS256 with the published
+    public key as the secret, three PEM layouts) and `jwt:jwk-injection` (HS256 signed with a key in the token's own
+    `jwk` header); `active-graphql` adds `graphql:depth` and `graphql:cost`. Testbed: `/api/jwt-rs`, `/api/jwt-jwk`,
+    `/.well-known/jwks.json`, a limit-less `/graphql`, each with a `-safe` twin. `jku` is left for WP-59.
 - **WP-68:** sealed `vault` table (migration 10), `/vault` API (admin writes, audited, masked hints only), client
   methods and a Vault panel. Tests show secrets absent from the project file and API responses. Client certificate
   passwords are not stored, so nothing migrated. `vault::open_secret` is ready for WP-56 and WP-59.

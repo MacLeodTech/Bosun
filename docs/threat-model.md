@@ -601,9 +601,14 @@ This document says what is protected, from whom, and how. Code comments refer ba
   system file or a missing one, never an outside host (the probes are an external entity, an XInclude, a parameter
   entity, and a JSON or form body sent again as XML); JWT forging and weak-secret guessing use only tokens the
   request already carries (the guess runs offline, a forged token is sent only to the URL it came from; a `kid` probe signs with an empty key and
-  names `/dev/null`, a file that only holds nothing);
+  names `/dev/null`, a file that only holds nothing). The key
+  confusion probe also reads the target's public key set (`GET /.well-known/jwks.json` and two other usual paths, on
+  the request's own origin, through `Gate::check` like every request) and signs an HS256 copy of the token, with its
+  claims unchanged, using that public key as the secret; the `jwk` probe signs a copy with a throwaway key it puts in
+  the header. Neither changes claims, and both run only after a changed signature was refused. A `jku` probe is not
+  done: it needs a server of ours to be fetched (WP-59);
   deserialization probes are cut-off objects that cannot run code; GraphQL probes read `__typename`, the schema, 25 aliases and 25 directives of `__typename`, one query over GET, one as a
-  form post and one with a syntax error (never a mutation); prototype pollution (opt-in) sets one inert property with a random name, which stays in the
+  form post, one with a syntax error, 500 aliases and 30 nested inline fragments on the root type to test the cost and depth limits (one request each, and the answer of an unlimited server is small) (never a mutation); prototype pollution (opt-in) sets one inert property with a random name, which stays in the
   target until it restarts. The TLS check sends bare ClientHello messages (no key exchange) and one ordinary
   handshake that accepts any certificate to read it; both go through `Gate::check` as source `scanner` and count
   against the request cap. Findings of these checks carry a point of their own (`jwt:alg-none`, `tls:rc4`) so that

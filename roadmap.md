@@ -242,7 +242,7 @@ valid in the "Depends on" column.
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
 | [ ] | WP-53 | Browser crawler and the `BrowserEngine` trait | 6 | L | WP-01, WP-21, WP-24 |
 | [~] | WP-54 | Active scan engine and the testbed (rest: checks written in WP-50's language) | 6 | L | WP-40, WP-49, WP-50 |
-| [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, JWT key confusion and `jwk`/`jku` headers, GraphQL depth and cost limits) | 6 | S | WP-54 |
+| [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59 including JWT `jku`; wider XXE coverage. Done: JWT key confusion and `jwk` injection, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP (rest: run it and publish the numbers; ground truth for four of the five targets; DVWA and WebGoat logins; crAPI; the harness is untested against live containers) | 6 | M | WP-55 |
 | [~] | WP-58 | Lookout, the OAST server (rest: ACME, release publishing of the image, a real-VM run; see the details) | 7 | L | WP-23, WP-24 |

@@ -21,12 +21,13 @@
 //!
 //! More planted issues, each with a safe twin (see `extra.rs`): `POST /xml/import` (XXE; `/xml/import-blind` shows only errors; `/xml/import-safe`),
 //! `POST /upload` (any file type; `/upload-safe`), `GET /api/jwt` (accepts `alg: none`, signed with a weak secret),
-//! `/api/jwt-unsigned` (never checks the signature; `/api/jwt-safe`), `GET /session/restore?data=` (deserialization
+//! `/api/jwt-unsigned` (never checks the signature; `/api/jwt-safe`), `/api/jwt-rs` (RS256 key confusion, key at
+//! `/.well-known/jwks.json`; `/api/jwt-rs-safe`), `/api/jwt-jwk` (trusts a `jwk` header; `/api/jwt-jwk-safe`), `GET /session/restore?data=` (deserialization
 //! errors; `/session/restore-safe`), `POST /api/settings` (prototype pollution; `/api/settings-safe`),
 //! `POST /xml/import-param` (parameter entities only, error shown), `/xml/import-xinclude` (no DOCTYPE, XInclude
 //! included), `POST /api/convert` (JSON, but XML with entities when the `Content-Type` says so; `/api/convert-safe`),
 //! `GET /api/jwt-kid` (the `kid` is read as a path; `/api/jwt-kid-safe`),
-//! `POST /graphql` (introspection, suggestions, batching, aliases, directives, GET and form requests, stack traces in errors; `/graphql-safe`), `GET /session/start` (cookie
+//! `POST /graphql` (introspection, suggestions, batching, aliases, directives, GET and form requests, stack traces in errors, no depth or cost limit; `/graphql-safe`), `GET /session/start` (cookie
 //! without flags, adopts a client's session id; `/session/start-safe`), and [`start_tls`] servers (expired,
 //! self-signed, legacy protocols and ciphers; `Good` is the twin).
 //! - Other body formats (WP-54), each reflecting a decoded value unescaped, with a `-safe` twin that escapes:
@@ -44,9 +45,11 @@ mod auth;
 mod bodies;
 mod extra;
 mod found;
+mod jwtkeys;
 mod oast;
 
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
+pub use jwtkeys::{RS256_TOKEN, RSA_N, RSA_PUBLIC_PEM};
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

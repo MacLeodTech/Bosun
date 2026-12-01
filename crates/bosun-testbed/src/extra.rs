@@ -331,6 +331,21 @@ fn gql_one(q: &str, safe: bool) -> Value {
         if safe && data.len() > 10 {
             return json!({"errors": [{"message": "Too many aliases"}]});
         }
+        // The safe twin limits the nesting of selections to 10.
+        let (mut depth, mut deepest) = (0, 0);
+        for c in q.chars() {
+            match c {
+                '{' => {
+                    depth += 1;
+                    deepest = deepest.max(depth);
+                }
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        if safe && deepest > 10 {
+            return json!({"errors": [{"message": "Query is too deep"}]});
+        }
         return json!({"data": data});
     }
     let field = q.trim().trim_start_matches('{').trim_end_matches('}').trim();
@@ -423,6 +438,11 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
         ("GET", "/api/jwt") => jwt(rq, "secret", true, true),
         ("GET", "/api/jwt-unsigned") => jwt(rq, STRONG_SECRET, false, false),
         ("GET", "/api/jwt-safe") => jwt(rq, STRONG_SECRET, true, false),
+        ("GET", "/.well-known/jwks.json") => super::jwtkeys::jwks(),
+        ("GET", "/api/jwt-rs") => super::jwtkeys::rs(rq, true),
+        ("GET", "/api/jwt-rs-safe") => super::jwtkeys::rs(rq, false),
+        ("GET", "/api/jwt-jwk") => super::jwtkeys::jwk(rq, true),
+        ("GET", "/api/jwt-jwk-safe") => super::jwtkeys::jwk(rq, false),
         ("GET", "/session/restore") => restore(&super::param(query, "data"), true),
         ("GET", "/session/restore-safe") => restore(&super::param(query, "data"), false),
         ("POST", "/api/settings") => settings(rq.body, st, true),

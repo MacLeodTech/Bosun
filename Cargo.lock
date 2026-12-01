@@ -977,14 +977,18 @@ dependencies = [
 name = "bosun-oast"
 version = "0.2.0"
 dependencies = [
+ "aes 0.8.4",
  "axum",
  "base64 0.23.1",
  "bosun-lookout",
  "bosun-model",
  "bosun-scope",
+ "rand_core 0.6.4",
  "reqwest 0.12.28",
+ "rsa",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
 ]

@@ -1168,7 +1168,7 @@ export interface paths {
         };
         /** @description The project's out-of-band (OAST) server and session: the setting, whether the session is running (it starts on first use and is shared by Repeater, Intruder and scans), the zone payload hosts end in, how many probes were sent and callbacks came back, and whether this build can talk to an interactsh server. Needs the viewer role or above. */
         get: operations["oast_status"];
-        /** @description Set the project's OAST server: Lookout, or an interactsh-compatible server (refused in a build without the RSA and AES it needs). The key is a vault entry of kind `oast_key`. A running session for the old setting is closed; the new one starts on first use. The server's API address must be in scope. Needs the tester role or above; audited. */
+        /** @description Set the project's OAST server: Lookout, or an interactsh-compatible server. The key is a vault entry of kind `oast_key`. A running session for the old setting is closed; the new one starts on first use. The server's API address must be in scope. Needs the tester role or above; audited. */
         put: operations["oast_set"];
         post?: never;
         /** @description Remove the project's OAST server and close its session. Probes and callbacks already recorded stay. Needs the tester role or above; audited. */

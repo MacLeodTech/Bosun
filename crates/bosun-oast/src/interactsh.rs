@@ -40,11 +40,64 @@ pub trait Crypto: Send + Sync {
     fn open(&self, key: &[u8], item: &[u8]) -> Result<Vec<u8>, OastError>;
 }
 
-/// The cryptography built into this program: none yet. A build that has RSA and AES returns it here.
+/// The cryptography of this program: a fresh 2048-bit RSA key pair, which unseals the AES key with OAEP (SHA-256)
+/// and opens each interaction with AES-256 in CFB-128 mode (the first 16 bytes are the IV).
 pub fn builtin_crypto() -> Result<Box<dyn Crypto>, OastError> {
-    Err(OastError::Unavailable(
-        "interactsh needs RSA and AES, which this build does not include".into(),
-    ))
+    Ok(Box::new(RsaAes::generate()?))
+}
+
+/// The key pair of one session. It never leaves memory.
+pub struct RsaAes {
+    key: rsa::RsaPrivateKey,
+}
+
+impl RsaAes {
+    pub fn generate() -> Result<Self, OastError> {
+        let key = rsa::RsaPrivateKey::new(&mut rand_core_06::OsRng, 2048)
+            .map_err(|e| OastError::Unavailable(format!("could not make an RSA key: {e}")))?;
+        Ok(Self { key })
+    }
+}
+
+impl Crypto for RsaAes {
+    fn public_key_pem(&self) -> String {
+        use rsa::pkcs8::{EncodePublicKey, LineEnding};
+        rsa::RsaPublicKey::from(&self.key)
+            .to_public_key_pem(LineEnding::LF)
+            .unwrap_or_default()
+    }
+
+    fn open(&self, key: &[u8], item: &[u8]) -> Result<Vec<u8>, OastError> {
+        let aes_key = self
+            .key
+            .decrypt(rsa::Oaep::new::<sha2_010::Sha256>(), key)
+            .map_err(|_| OastError::Unavailable("the key does not open".into()))?;
+        cfb_decrypt(&aes_key, item)
+    }
+}
+
+/// AES-256-CFB with a 128-bit feedback: `iv ‖ ciphertext` in, plaintext out.
+fn cfb_decrypt(key: &[u8], data: &[u8]) -> Result<Vec<u8>, OastError> {
+    use aes::Aes256;
+    use aes::cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray};
+    let cipher = Aes256::new_from_slice(key)
+        .map_err(|_| OastError::Unavailable("the AES key has the wrong length".into()))?;
+    if data.len() < 16 {
+        return Err(OastError::Unavailable("the entry is too short".into()));
+    }
+    let (iv, body) = data.split_at(16);
+    let mut prev = [0u8; 16];
+    prev.copy_from_slice(iv);
+    let mut out = Vec::with_capacity(body.len());
+    for chunk in body.chunks(16) {
+        let mut block = GenericArray::clone_from_slice(&prev);
+        cipher.encrypt_block(&mut block);
+        out.extend(chunk.iter().zip(block.iter()).map(|(c, k)| c ^ k));
+        if chunk.len() == 16 {
+            prev.copy_from_slice(chunk);
+        }
+    }
+    Ok(out)
 }
 
 /// Where the server is and who the client is.
@@ -436,6 +489,58 @@ mod tests {
                 .check()
                 .is_err()
         );
-        assert!(builtin_crypto().is_err());
+    }
+
+    #[test]
+    fn cfb_matches_the_nist_vector() {
+        // NIST SP 800-38A F.3.17 (CFB128-AES256), first block.
+        let key = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
+        let mut data = hex("000102030405060708090a0b0c0d0e0f");
+        data.extend(hex("dc7e84bfda79164b7ecd8486985d3860"));
+        assert_eq!(
+            cfb_decrypt(&key, &data).unwrap(),
+            hex("6bc1bee22e409f96e93d7e117393172a")
+        );
+    }
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len() / 2)
+            .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_built_in_crypto_unseals_a_key_and_opens_an_entry() {
+        use aes::Aes256;
+        use aes::cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray};
+        use rsa::pkcs8::DecodePublicKey;
+        let c = RsaAes::generate().unwrap();
+        let public = rsa::RsaPublicKey::from_public_key_pem(&c.public_key_pem()).unwrap();
+        let aes_key = [7u8; 32];
+        let sealed = public
+            .encrypt(
+                &mut rand_core_06::OsRng,
+                rsa::Oaep::new::<sha2_010::Sha256>(),
+                &aes_key,
+            )
+            .unwrap();
+        // Encrypt 40 bytes (two blocks and a part) the way the server does.
+        let plain = br#"{"protocol":"dns","full-id":"abc"} padding"#;
+        let cipher = Aes256::new_from_slice(&aes_key).unwrap();
+        let iv = [3u8; 16];
+        let mut prev = iv;
+        let mut item = iv.to_vec();
+        for chunk in plain.chunks(16) {
+            let mut b = GenericArray::clone_from_slice(&prev);
+            cipher.encrypt_block(&mut b);
+            let ct: Vec<u8> = chunk.iter().zip(b.iter()).map(|(p, k)| p ^ k).collect();
+            if ct.len() == 16 {
+                prev.copy_from_slice(&ct);
+            }
+            item.extend(ct);
+        }
+        assert_eq!(c.open(&sealed, &item).unwrap(), plain);
+        assert!(c.open(&sealed[1..], &item).is_err());
+        assert!(c.open(&sealed, &item[..8]).is_err());
     }
 }

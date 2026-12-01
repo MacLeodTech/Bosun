@@ -108,7 +108,6 @@ impl OastSettings {
                 {
                     return Err("domain is not a host name".into());
                 }
-                bosun_oast::interactsh::builtin_crypto().map_err(|e| e.to_string())?;
             }
         }
         Ok(())
@@ -634,7 +633,7 @@ async fn status_of(st: &AppState) -> Result<OastStatus, Response> {
         zone,
         probes: counts.0,
         callbacks: counts.1,
-        interactsh_available: bosun_oast::interactsh::builtin_crypto().is_ok(),
+        interactsh_available: true,
     })
 }
 
@@ -883,14 +882,14 @@ mod tests {
             .validate()
             .is_err()
         );
-        // interactsh is refused while this build has no RSA and AES.
+        // interactsh is accepted: the build has its RSA and AES.
         assert!(
             OastSettings {
                 backend: BackendKind::Interactsh,
                 ..ok
             }
             .validate()
-            .is_err()
+            .is_ok()
         );
     }
 }

@@ -4,7 +4,7 @@
 //! (`POST /deregister`), the payload host layout (`<correlation id: 20><nonce: 13>.<domain>`) and reading the
 //! interactions back. What is not built here is the cryptography the protocol needs: the client registers an RSA
 //! public key, and the server answers a poll with an AES-256 key sealed to it (RSA-OAEP with SHA-256) and with
-//! interactions encrypted by that key (AES-256-CFB, a 16-byte IV in front). That sits behind [`Crypto`]. This
+//! interactions encrypted by that key (AES-256-CTR in current servers, CFB-128 in old ones; a 16-byte IV in front). That sits behind [`Crypto`]. This
 //! program does not yet ship an implementation ([`builtin_crypto`] says so), because RSA and AES crates are
 //! not dependencies of Bosun; the tests use a stand-in that sends the interactions in the clear.
 //!
@@ -35,13 +35,13 @@ pub trait Crypto: Send + Sync {
     /// The public key to register, as PEM (`-----BEGIN PUBLIC KEY-----`, PKIX).
     fn public_key_pem(&self) -> String;
     /// Open one entry of a poll answer. `key` is the `aes_key` of the answer (RSA-OAEP-SHA256 sealed to the public
-    /// key), `item` is an entry of `data` after base64 decoding (IV, then AES-256-CFB ciphertext). Returns the
+    /// key), `item` is an entry of `data` after base64 decoding (IV, then AES-256 ciphertext). Returns the
     /// interaction's JSON. Any failure is an error; nothing about a bad entry is trusted.
     fn open(&self, key: &[u8], item: &[u8]) -> Result<Vec<u8>, OastError>;
 }
 
 /// The cryptography of this program: a fresh 2048-bit RSA key pair, which unseals the AES key with OAEP (SHA-256)
-/// and opens each interaction with AES-256 in CFB-128 mode (the first 16 bytes are the IV).
+/// and opens each interaction with AES-256 (CTR, or CFB-128 for old servers; the first 16 bytes are the IV).
 pub fn builtin_crypto() -> Result<Box<dyn Crypto>, OastError> {
     Ok(Box::new(RsaAes::generate()?))
 }
@@ -72,8 +72,38 @@ impl Crypto for RsaAes {
             .key
             .decrypt(rsa::Oaep::new::<sha2_010::Sha256>(), key)
             .map_err(|_| OastError::Unavailable("the key does not open".into()))?;
-        cfb_decrypt(&aes_key, item)
+        // Current servers encrypt with AES-256-CTR, older ones with CFB-128 (the IV is the first 16 bytes either way).
+        // Only the right mode gives JSON, so that decides.
+        for open in [ctr_decrypt, cfb_decrypt] {
+            if let Ok(plain) = open(&aes_key, item)
+                && serde_json::from_slice::<serde_json::Value>(&plain).is_ok()
+            {
+                return Ok(plain);
+            }
+        }
+        Err(OastError::Unavailable("the entry does not open".into()))
     }
+}
+
+/// AES-256-CTR: `iv ‖ ciphertext` in, plaintext out. The counter is the IV as a 128-bit big-endian number.
+fn ctr_decrypt(key: &[u8], data: &[u8]) -> Result<Vec<u8>, OastError> {
+    use aes::Aes256;
+    use aes::cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray};
+    let cipher = Aes256::new_from_slice(key)
+        .map_err(|_| OastError::Unavailable("the AES key has the wrong length".into()))?;
+    if data.len() < 16 {
+        return Err(OastError::Unavailable("the entry is too short".into()));
+    }
+    let (iv, body) = data.split_at(16);
+    let mut counter = u128::from_be_bytes(iv.try_into().unwrap_or_default());
+    let mut out = Vec::with_capacity(body.len());
+    for chunk in body.chunks(16) {
+        let mut block = GenericArray::clone_from_slice(&counter.to_be_bytes());
+        cipher.encrypt_block(&mut block);
+        out.extend(chunk.iter().zip(block.iter()).map(|(c, k)| c ^ k));
+        counter = counter.wrapping_add(1);
+    }
+    Ok(out)
 }
 
 /// AES-256-CFB with a 128-bit feedback: `iv ‖ ciphertext` in, plaintext out.
@@ -175,10 +205,19 @@ impl std::fmt::Debug for Interactsh {
 
 #[derive(Deserialize)]
 struct PollAnswer {
-    #[serde(default)]
+    // A real server answers `"data": null` (and possibly a null key) when nothing has arrived.
+    #[serde(default, deserialize_with = "null_is_empty")]
     data: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_is_empty")]
     aes_key: String,
+}
+
+fn null_is_empty<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
 #[derive(Deserialize)]
@@ -492,14 +531,43 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_with_null_data_is_an_empty_poll() {
+        // What a real interactsh server sends when nothing has arrived.
+        let mut n = 0;
+        for body in [
+            br#"{"data":null,"extra":null,"aes_key":"","tlddata":null}"#.as_slice(),
+            br#"{"data":null,"aes_key":null}"#,
+            br#"{"data":[],"aes_key":""}"#,
+        ] {
+            assert!(parse_poll(body, CID, "d", &Plain, &mut n).unwrap().is_empty());
+        }
+    }
+
+    #[test]
     fn cfb_matches_the_nist_vector() {
-        // NIST SP 800-38A F.3.17 (CFB128-AES256), first block.
+        // NIST SP 800-38A F.3.17 (CFB128-AES256), first two blocks.
         let key = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
         let mut data = hex("000102030405060708090a0b0c0d0e0f");
-        data.extend(hex("dc7e84bfda79164b7ecd8486985d3860"));
+        data.extend(hex(
+            "dc7e84bfda79164b7ecd8486985d386039ffed143b28b1c832113c6331e5407b",
+        ));
         assert_eq!(
             cfb_decrypt(&key, &data).unwrap(),
-            hex("6bc1bee22e409f96e93d7e117393172a")
+            hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51")
+        );
+    }
+
+    #[test]
+    fn ctr_matches_the_nist_vector() {
+        // NIST SP 800-38A F.5.5 (CTR-AES256), first two blocks.
+        let key = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
+        let mut data = hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+        data.extend(hex(
+            "601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5",
+        ));
+        assert_eq!(
+            ctr_decrypt(&key, &data).unwrap(),
+            hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51")
         );
     }
 
@@ -518,9 +586,9 @@ mod tests {
         let public = rsa::RsaPublicKey::from_public_key_pem(&c.public_key_pem()).unwrap();
         // A random key and IV: the test has no secret of its own to hard-code.
         use rand_core_06::RngCore;
-        let (mut aes_key, mut iv) = ([0u8; 32], [0u8; 16]);
-        rand_core_06::OsRng.fill_bytes(&mut aes_key);
-        rand_core_06::OsRng.fill_bytes(&mut iv);
+        let random_byte = || rand_core_06::OsRng.next_u32().to_le_bytes()[0];
+        let aes_key: [u8; 32] = std::array::from_fn(|_| random_byte());
+        let iv: [u8; 16] = std::array::from_fn(|_| random_byte());
         let sealed = public
             .encrypt(
                 &mut rand_core_06::OsRng,
@@ -528,8 +596,8 @@ mod tests {
                 &aes_key,
             )
             .unwrap();
-        // Encrypt 40 bytes (two blocks and a part) the way the server does.
-        let plain = br#"{"protocol":"dns","full-id":"abc"} padding"#;
+        // Encrypt several blocks and a part the way the server does.
+        let plain = br#"{"protocol":"dns","full-id":"abcdefghijklmnopqrstuvwxyz","q-type":"A"}"#;
         let cipher = Aes256::new_from_slice(&aes_key).unwrap();
         let mut prev = iv;
         let mut item = iv.to_vec();
@@ -543,6 +611,10 @@ mod tests {
             item.extend(ct);
         }
         assert_eq!(c.open(&sealed, &item).unwrap(), plain);
+        // The same entry as a current server sends it (CTR; the keystream is symmetric).
+        let mut ctr = iv.to_vec();
+        ctr.extend(ctr_decrypt(&aes_key, &[&iv[..], &plain[..]].concat()).unwrap());
+        assert_eq!(c.open(&sealed, &ctr).unwrap(), plain);
         assert!(c.open(&sealed[1..], &item).is_err());
         assert!(c.open(&sealed, &item[..8]).is_err());
     }

@@ -336,11 +336,17 @@ impl Observer for Obs {
     }
 }
 
+/// A random tag. Its alphabet is what both kinds of server accept: an interactsh server only recognises a
+/// correlation id made of `0-9a-v` and a nonce made of the z-base-32 alphabet (`ybndrfg8ejkmcpqxot1uwisza345h769`),
+/// and Lookout takes anything of letters and digits, so the tag uses the characters common to all of them.
+const TAG_ALPHABET: &[u8; 28] = b"bndrfg8ejkmcpqot1uisa345h769";
+
 fn new_tag(len: usize) -> String {
-    const A: &[u8; 36] = b"abcdefghijklmnopqrstuvwxyz0123456789";
     let mut b = vec![0u8; len];
     rand::rng().fill_bytes(&mut b);
-    b.iter().map(|x| char::from(A[usize::from(*x) % 36])).collect()
+    b.iter()
+        .map(|x| char::from(TAG_ALPHABET[usize::from(*x) % TAG_ALPHABET.len()]))
+        .collect()
 }
 
 fn load(p: &Project) -> Option<OastSettings> {
@@ -821,6 +827,20 @@ mod tests {
         fn close<'a>(&'a self, _: &'a Gate) -> BoxFuture<'a, ()> {
             Box::pin(async {})
         }
+    }
+
+    #[test]
+    fn tags_use_only_characters_every_server_accepts() {
+        const XID: &str = "0123456789abcdefghijklmnopqrstuv";
+        const ZBASE32: &str = "ybndrfg8ejkmcpqxot1uwisza345h769";
+        assert_eq!(TAG_ALPHABET.len(), 28);
+        for c in TAG_ALPHABET {
+            let c = char::from(*c);
+            assert!(XID.contains(c) && ZBASE32.contains(c), "{c}");
+        }
+        let t = new_tag(200);
+        assert_eq!(t.len(), 200);
+        assert!(t.bytes().all(|b| TAG_ALPHABET.contains(&b)));
     }
 
     #[test]

@@ -64,7 +64,9 @@
     '&': { flex: '1 1 0', minHeight: '0', backgroundColor: 'var(--surface-1)', color: 'var(--text-1)', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-data)' },
     '&.cm-focused': { outline: '1px solid var(--focus-ring)' },
     '.cm-scroller': { fontFamily: 'inherit', lineHeight: '1.4', overflow: 'auto' },
-    '.cm-content': { caretColor: 'var(--text-1)', padding: '.4rem 0' },
+    // Tab width from the stylesheet: CodeMirror also sets it as an inline style, which the CSP blocks (the browser logs
+    // that, and nothing else breaks), so without this tabs would show at the browser's default of 8.
+    '.cm-content': { caretColor: 'var(--text-1)', padding: '.4rem 0', tabSize: '4', MozTabSize: '4' },
     '.cm-cursor': { borderLeftColor: 'var(--text-1)' },
     '.cm-gutters': { backgroundColor: 'var(--surface-0)', color: 'var(--text-2)', border: 'none' },
     '.cm-activeLine': { backgroundColor: 'var(--surface-2)' },

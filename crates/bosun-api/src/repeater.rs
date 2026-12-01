@@ -311,7 +311,7 @@ pub async fn send(State(st): State<AppState>, caller: Caller, Json(b): Json<Send
         }
         Protocol::H2 => {
             let scheme = b.scheme.as_str();
-            let mut reqs = Vec::with_capacity(b.count as usize);
+            let mut reqs = Vec::new();
             for i in 0..b.count {
                 match H2Request::from_http1(req_of(i), scheme) {
                     Ok(r) => reqs.push(r),

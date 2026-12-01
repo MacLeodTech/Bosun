@@ -516,7 +516,11 @@ mod tests {
         use rsa::pkcs8::DecodePublicKey;
         let c = RsaAes::generate().unwrap();
         let public = rsa::RsaPublicKey::from_public_key_pem(&c.public_key_pem()).unwrap();
-        let aes_key = [7u8; 32];
+        // A random key and IV: the test has no secret of its own to hard-code.
+        use rand_core_06::RngCore;
+        let (mut aes_key, mut iv) = ([0u8; 32], [0u8; 16]);
+        rand_core_06::OsRng.fill_bytes(&mut aes_key);
+        rand_core_06::OsRng.fill_bytes(&mut iv);
         let sealed = public
             .encrypt(
                 &mut rand_core_06::OsRng,
@@ -527,7 +531,6 @@ mod tests {
         // Encrypt 40 bytes (two blocks and a part) the way the server does.
         let plain = br#"{"protocol":"dns","full-id":"abc"} padding"#;
         let cipher = Aes256::new_from_slice(&aes_key).unwrap();
-        let iv = [3u8; 16];
         let mut prev = iv;
         let mut item = iv.to_vec();
         for chunk in plain.chunks(16) {

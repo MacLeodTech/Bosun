@@ -196,13 +196,19 @@ impl ProcessEngine {
 }
 
 fn fresh_profile_dir() -> std::io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir().join(format!("bosun-browser-{}-{nanos}", std::process::id()));
-    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    let mut b = std::fs::DirBuilder::new();
+    // Owner-only on Unix; on Windows the temp directory is already private to the user.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(&dir)?;
     Ok(dir)
 }
 

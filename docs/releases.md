@@ -9,6 +9,18 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## OAST CLI and DNS rebinding probe (WP-59 leftovers, 2026-12-01)
+
+- `bosun oast status|set|clear|payload|poll|callbacks [--json]` over the project's OAST API, using `bosun-client`
+  (tests in `crates/bosun/tests/client_cmds.rs`).
+- `active-dns-rebinding-oast`: per target, one `GET` as recorded and two with the `Host` of fresh OAST names, to the
+  same address. Reported (`low`, `firm`, CWE-346) only when all three answers are the same 2xx page of at least 64
+  bytes, so redirects, errors, 421s and pages that vary or echo the host stay quiet. The first name is also a probe: a
+  server that connects to or looks up its Host header is reported when the callback comes (`certain` on HTTP). It
+  needs an OAST session like the other out-of-band checks and is not destructive. Testbed `/internal/console` and
+  `/internal/console-safe`; tests in `crates/bosun-active/tests/oast.rs`. Left of WP-59: a run against a real
+  interactsh server.
+
 ## Browser crawler, first slice (WP-53, 2026-12-01)
 
 - New crate `bosun-browser`: the `BrowserEngine` trait, a CDP driver over a pluggable transport (WebSocket to loopback only), a pool (browser on demand, stopped when idle, page cap), and a crawler that reports with `bosun-crawl`'s types. Tested with a mock engine and a scripted transport; no real browser yet, no API/CLI/UI, the browser process is not launched by Bosun yet. Fuzz target `cdp_messages`.

@@ -480,8 +480,8 @@ jobs:
       - *cargo-cache
       - name: Web UI
         run: npm --prefix web ci --no-fund --ignore-scripts && npm --prefix web run build
-      - name: Build bosun (embeds the UI)
-        run: cargo build --locked -p bosun
+      - name: Build bosun (embeds the UI), Lookout and the testbed
+        run: cargo build --locked -p bosun -p bosun-lookout -p bosun-testbed
       - name: Install the tests (lockfile only, no install scripts)
         working-directory: e2e
         run: npm ci --no-fund --ignore-scripts && npm audit --audit-level=high

@@ -23,8 +23,21 @@ pub const JWT_JKU_OAST: &str = "active-jwt-jku-oast";
 /// the application, so it is off unless named.
 pub const XSS_BLIND: &str = "active-xss-blind";
 
+/// DNS rebinding: the page asked for under the `Host` of a fresh OAST name. The same answer as under the real
+/// host means the server has no Host check, so a rebinding domain can reach it; a call to the name means the server
+/// uses the Host header to pick where to connect.
+pub const DNS_REBINDING_OAST: &str = "active-dns-rebinding-oast";
+
 /// The checks that need an OAST session.
-pub const OAST_CHECKS: &[&str] = &[SSRF_OAST, CMDI_OAST, SQLI_OAST, XXE_OAST, JWT_JKU_OAST, XSS_BLIND];
+pub const OAST_CHECKS: &[&str] = &[
+    SSRF_OAST,
+    CMDI_OAST,
+    SQLI_OAST,
+    XXE_OAST,
+    JWT_JKU_OAST,
+    DNS_REBINDING_OAST,
+    XSS_BLIND,
+];
 
 pub fn is_oast_check(id: &str) -> bool {
     OAST_CHECKS.contains(&id)
@@ -73,6 +86,14 @@ fn kind(check: &str) -> Kind {
             severity: Severity::High,
             http_confidence: Confidence::Certain,
             remediation: "Ignore the `jku` and `x5u` headers, or fetch them only from a short list of hosts you trust; verify with keys the server was configured with.",
+            cwe: 918,
+        },
+        DNS_REBINDING_OAST => Kind {
+            title: "Server connects to the host named in the Host header (out-of-band)",
+            title_dns: "Server looks up the host named in the Host header (out-of-band)",
+            severity: Severity::High,
+            http_confidence: Confidence::Certain,
+            remediation: "Route by a configured list of host names and refuse any other Host; never connect to a name taken from the request.",
             cwe: 918,
         },
         XSS_BLIND => Kind {
@@ -308,6 +329,86 @@ pub(crate) async fn jwt_jku(sh: &Shared, req: &Req) {
             .await;
         }
     }
+}
+
+/// Whether two answers are the same page: the same status, type and very same body.
+fn same_page(a: &crate::Answer, b: &crate::Answer) -> bool {
+    a.status == b.status && a.content_type == b.content_type && a.body == b.body
+}
+
+/// DNS rebinding exposure, measured once per target from a plain `GET` of the request's path. A rebinding attack
+/// makes the victim's browser send requests to the target with the attacker's domain as `Host`; only a server that
+/// answers whatever the `Host` is gives the attacker's page anything to read. So the page is fetched under its own
+/// host (the baseline) and under two fresh names on the OAST server, always to the same address. It is reported
+/// only when all three answers are a 2xx with the same type and the very same body of at least 64 bytes: a page
+/// that varies between requests, a redirect, an error or a 404 for unknown hosts is never reported, and neither
+/// is a page that echoes the host. The first name's tag is also registered as a probe, so a server that connects
+/// to or looks up the Host (routing by Host header) is reported when the callback comes.
+pub(crate) async fn dns_rebinding(sh: &Shared, req: &Req) {
+    let Some(o) = &sh.opts.oast else { return };
+    let page = req.page(None);
+    let Some(base) = sh.send(&page, page.bytes(None)).await else {
+        return;
+    };
+    if !(200..300).contains(&base.status) || base.body.trim().len() < 64 {
+        return;
+    }
+    if !sh.first_rebind(req) {
+        return;
+    }
+    let suffix = page.port_suffix();
+    let mut probes: Vec<(String, i64)> = Vec::new();
+    for _ in 0..2 {
+        let probe = o.client.payload(&sh.marker());
+        let host = format!("{}{suffix}", probe.host);
+        let Some(a) = sh.send(&page, page.bytes_with(Some(&host), &[])).await else {
+            return;
+        };
+        if probes.is_empty() {
+            // Only the first name is watched for a callback.
+            let point = format!("Host: {host}");
+            o.client
+                .note(&probe.tag, a.flow_id, &format!("{DNS_REBINDING_OAST}: {point}"))
+                .await;
+            sh.pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(
+                    probe.tag.clone(),
+                    Pending {
+                        check: DNS_REBINDING_OAST,
+                        url: page.base_url(),
+                        point: "Host".into(),
+                        payload: point,
+                        flow_id: a.flow_id,
+                    },
+                );
+        }
+        if !same_page(&base, &a) {
+            return;
+        }
+        probes.push((host, a.flow_id));
+    }
+    sh.report(Finding {
+        check: DNS_REBINDING_OAST.into(),
+        title: "Server answers for any Host (open to DNS rebinding)".into(),
+        severity: Severity::Low,
+        confidence: Confidence::Firm,
+        url: page.base_url(),
+        point: "Host".into(),
+        payload: format!("Host: {}", probes[0].0),
+        detail: format!(
+            "The page answered {} with the same {} body ({} bytes) for its own host and for the unknown hosts {} and {}, sent to the same address. A server with no Host check can be read from a page on a domain whose address is switched to this server (DNS rebinding), which matters most when it is not reachable from the internet.",
+            base.status,
+            base.content_type,
+            base.body.len(),
+            probes[0].0,
+            probes[1].0
+        ),
+        remediation: "Check the Host header against the names the service is meant to answer to and refuse any other with a 4xx; for a service on a private network, also require authentication.".into(),
+        cwe: vec![346],
+        flow_id: probes[1].1,
+    });
 }
 
 /// Poll for callbacks until every probe has had an HTTP callback, the wait is over or the scan is stopped; report

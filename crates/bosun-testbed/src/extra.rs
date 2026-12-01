@@ -454,6 +454,17 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
         ("POST", "/graphql-safe") => graphql(rq, true),
         ("GET", "/graphql") => json_reply(200, &gql_one(&super::param(query, "query"), false)),
         ("GET", "/graphql-safe") => json_reply(405, &json!({"errors": [{"message": "POST only"}]})),
+        ("GET", "/internal/console") => html("internal console: users, keys, logs and the job queue"),
+        ("GET", "/internal/console-safe") => {
+            // Answers only to its own names (the Host check a rebinding target lacks).
+            let host = rq.header("host");
+            let name = host.rsplit_once(':').map_or(host, |(h, _)| h);
+            if matches!(name, "127.0.0.1" | "localhost" | "[::1]") {
+                html("internal console: users, keys, logs and the job queue")
+            } else {
+                Reply::new(421, "text/plain", "misdirected request: unknown host")
+            }
+        }
         ("GET", "/session/start") => session(rq, st, false),
         ("GET", "/session/start-safe") => session(rq, st, true),
         _ => return None,

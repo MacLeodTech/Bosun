@@ -23,7 +23,7 @@
 //! More planted issues, each with a safe twin (see `extra.rs`): `POST /xml/import` (XXE; `/xml/import-blind` shows only errors; `/xml/import-safe`),
 //! `POST /upload` (any file type; `/upload-safe`), `GET /api/jwt` (accepts `alg: none`, signed with a weak secret),
 //! `/api/jwt-unsigned` (never checks the signature; `/api/jwt-safe`), `/api/jwt-rs` (RS256 key confusion, key at
-//! `/.well-known/jwks.json`; `/api/jwt-rs-safe`), `/api/jwt-jwk` (trusts a `jwk` header; `/api/jwt-jwk-safe`), `/api/jwt-jku` (fetches the key set named by a `jku` or `x5u` header, blind; `/api/jwt-jku-safe`), `GET /session/restore?data=` (deserialization
+//! `/.well-known/jwks.json`; `/api/jwt-rs-safe`), `/api/jwt-jwk` (trusts a `jwk` header; `/api/jwt-jwk-safe`), `/internal/console` (answers for any `Host`, so it is open to DNS rebinding; `/internal/console-safe` answers 421 to a `Host` that is not its own), `/api/jwt-jku` (fetches the key set named by a `jku` or `x5u` header, blind; `/api/jwt-jku-safe`), `GET /session/restore?data=` (deserialization
 //! errors; `/session/restore-safe`), `POST /api/settings` (prototype pollution; `/api/settings-safe`),
 //! `POST /xml/import-param` (parameter entities only, error shown), `/xml/import-xinclude` (no DOCTYPE, XInclude
 //! included), `POST /api/convert` (JSON, but XML with entities when the `Content-Type` says so; `/api/convert-safe`),

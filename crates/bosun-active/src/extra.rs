@@ -32,6 +32,9 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(crate::oast::JWT_JKU_OAST) {
         crate::oast::jwt_jku(sh, req).await;
     }
+    if o.enabled(crate::oast::DNS_REBINDING_OAST) {
+        crate::oast::dns_rebinding(sh, req).await;
+    }
     if o.enabled(FILE_UPLOAD) {
         file_upload(sh, req).await;
     }

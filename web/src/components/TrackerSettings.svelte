@@ -82,7 +82,7 @@
   async function load() {
     try {
       fill(await api.get<Config>('/trackers'));
-      if (canEdit) vault = await api.get<Vault[]>('/vault');
+      if (canEdit) vault = (await api.get<{ entries: Vault[] }>('/vault')).entries;
     } catch (e) {
       toasts.push({ text: `Could not load the tracker settings: ${e instanceof Error ? e.message : e}` });
     }

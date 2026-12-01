@@ -6,7 +6,7 @@ Everything below runs in CI (`.github/workflows/ci.yml`). Run the same things lo
 |---|---|---|
 | Unit and integration tests | `crates/*/src`, `crates/*/tests` | `cargo test` |
 | Property tests (`proptest`) | the `properties` module inside the unit tests of `bosun-scope`, `bosun-model` and `bosun-proxy` (`ws.rs`) | `cargo test` |
-| End-to-end (Playwright) | `e2e/` | `cargo build -p bosun`, then `cd e2e && npm ci && npx playwright install chromium && npm test` |
+| End-to-end (Playwright) | `e2e/` | `cargo build -p bosun -p bosun-lookout -p bosun-testbed`, then `cd e2e && npm ci && npx playwright install chromium && npm test` |
 | Layout model, tokeniser, pretty-printer, diff, hex helpers (`node --test`) | `web/tests/*.test.ts` | `cd web && npm test` |
 | Fuzzing (`cargo-fuzz`) | `fuzz/` | `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=30` |
 | The container recipe of `docs/ci.md` (the image scans the testbed, exit 2 and SARIF) | the `image` job in `ci.yml` | `docker build -t bosun:ci .`, run `target/debug/bosun-testbed`, then the `docker run ... scan` line |
@@ -39,6 +39,14 @@ stand-in "hostile" site (`e2e/target.ts`), then drives the UI in Chromium: first
 live history, intercept edit/forward/drop, the Repeater (send, diff, groups, out-of-scope refusal), the viewer (a 256 KiB-class JSON body is pretty-printed, windowed, searchable and scrolls, the Changes diff, header filters, the render view's colour scheme), pop-out windows (a panel moves out, follows the selection and returns), the dock (layout survives a reload, a corrupt layout falls back, keyboard and mouse docking, a background panel ignores keys, saved and imported layouts), and the check that the render view cannot run a hostile page's script. The
 ports are 18080 (proxy), 18090 (UI) and 18099 (target); override with `BOSUN_E2E_PROXY_PORT`, `BOSUN_E2E_UI_PORT`
 and `BOSUN_E2E_TARGET_PORT`. A failed CI run keeps the Playwright traces as an artifact.
+
+Global setup also starts a real Lookout (`bosun-lookout`, loopback listeners on 18180 to 18190, a key made by `keygen`) and the
+testbed binary with its blind SSRF (`/fetch`) pointed at Lookout's HTTP listener, so the out-of-band tests (Scans settings and
+callbacks, Repeater tokens, Intruder OAST payloads, the flow's callbacks) run end to end. Issue trackers are driven against a
+stand-in tracker and token endpoint started by the test (`e2e/tracker.ts`, port 18097). The Spider's "Use a real browser" test
+uses `BOSUN_BROWSER`, else the Chromium Playwright installed (the engine runs it with `browser.no_sandbox`), and is skipped when
+there is none; the "no browser" answer is checked against a second engine started with `BOSUN_BROWSER` pointing nowhere
+(ports 18081 and 18091). Binaries: `BOSUN_BIN`, `BOSUN_LOOKOUT_BIN`, `BOSUN_TESTBED_BIN`.
 
 The suite also audits accessibility in both themes (names, ARIA references, duplicate ids) and drives the dock, palette,
 menus and list by keyboard alone. Performance at 100,000 rows is not a CI test (it takes minutes); the method used for

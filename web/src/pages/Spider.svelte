@@ -79,7 +79,8 @@
             // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
             session: signIn ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
           });
-      status = { id: i.id, state: 'running' } as Detail;
+      // Until the first answer arrives the page reads these lists (`out_of_scope.length`), so they start empty.
+      status = { id: i.id, state: 'running', pages: 0, requests: 0, out_of_scope: [], forms: [], truncated: false, results: [] } as unknown as Detail;
       timer = setInterval(() => void poll(i.id), 5000);
       await poll(i.id);
     } catch (e) {

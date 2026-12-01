@@ -655,3 +655,134 @@ fn issue_push_creates_the_issue_in_a_mock_tracker_once_using_a_jira_personal_acc
     let _ = engine.kill();
     let _ = engine.wait();
 }
+
+#[test]
+fn oast_commands_set_show_and_clear_the_projects_server_and_list_callbacks() {
+    let data = tempfile::tempdir().unwrap();
+    let cdir = tempfile::tempdir().unwrap();
+    let add = run_with_stdin(
+        {
+            let mut c = bosun(data.path(), cdir.path());
+            c.args(["user", "add", "alice", "--role", "admin"]);
+            c
+        },
+        "correct horse battery staple\n",
+    );
+    assert!(add.status.success(), "{}", String::from_utf8_lossy(&add.stderr));
+    let mut engine = bosun(data.path(), cdir.path())
+        .args(["serve", "--embedded"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(engine.stdout.as_mut().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let hs: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let api = hs["api_url"].as_str().unwrap().to_string();
+    let login = run_with_stdin(
+        {
+            let mut c = bosun(data.path(), cdir.path());
+            c.args(["login", "--server", &api, "--username", "alice"]);
+            c
+        },
+        "correct horse battery staple\n",
+    );
+    assert!(
+        login.status.success(),
+        "{}",
+        String::from_utf8_lossy(&login.stderr)
+    );
+
+    let oast = |args: &[&str]| {
+        let mut c = bosun(data.path(), cdir.path());
+        c.arg("oast").args(args);
+        c.output().unwrap()
+    };
+    let json = |args: &[&str]| -> serde_json::Value {
+        let mut a = args.to_vec();
+        a.push("--json");
+        let o = oast(&a);
+        assert!(
+            o.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    let text = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).to_string();
+
+    // Nothing is set at first.
+    let v = json(&["status"]);
+    assert!(v["settings"].is_null());
+    assert_eq!(v["running"], false);
+    assert!(text(&oast(&["status"])).contains("not set"));
+
+    // The engine refuses what it would refuse over the API: a Lookout server without its key, and a bad address.
+    assert!(!oast(&["set", "--api-url", "http://127.0.0.1:9"]).status.success());
+    let bad = oast(&["set", "--api-url", "ftp://x", "--backend", "interactsh"]);
+    assert!(!bad.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad.stderr).contains("http"),
+        "{}",
+        String::from_utf8_lossy(&bad.stderr)
+    );
+    // A backend name the engine does not know is refused before anything is asked of it.
+    assert!(
+        !oast(&["set", "--api-url", "http://127.0.0.1:9", "--backend", "burp"])
+            .status
+            .success()
+    );
+
+    let v = json(&[
+        "set",
+        "--api-url",
+        "http://127.0.0.1:9",
+        "--backend",
+        "interactsh",
+        "--domain",
+        "oast.example",
+        "--wait-secs",
+        "7",
+    ]);
+    assert_eq!(v["settings"]["api_url"], "http://127.0.0.1:9");
+    assert_eq!(v["settings"]["backend"], "interactsh");
+    assert_eq!(v["settings"]["domain"], "oast.example");
+    assert_eq!(v["settings"]["wait_secs"], 7);
+    let shown = text(&oast(&["status"]));
+    assert!(shown.contains("http://127.0.0.1:9 (interactsh)"), "{shown}");
+    assert!(shown.contains("domain   oast.example"), "{shown}");
+    assert!(shown.contains("not running"), "{shown}");
+
+    // The server is not in scope (and nothing listens there), so a payload cannot be made; that is an error, not a
+    // made-up host.
+    let p = oast(&["payload", "--label", "login form"]);
+    assert!(!p.status.success());
+
+    // Nothing calls back: an empty list, and a poll that does nothing without a running session.
+    let v = json(&[
+        "callbacks",
+        "--flow-id",
+        "3",
+        "--tag",
+        "a b",
+        "--after",
+        "0",
+        "--limit",
+        "5",
+    ]);
+    assert_eq!(v["callbacks"], serde_json::json!([]));
+    assert!(text(&oast(&["callbacks"])).contains("no callbacks"));
+    let v = json(&["poll"]);
+    assert_eq!(v["callbacks"], 0);
+    assert!(text(&oast(&["poll"])).contains("0 callbacks stored"));
+
+    let v = json(&["clear"]);
+    assert!(v["settings"].is_null());
+    assert!(text(&oast(&["status"])).contains("not set"));
+
+    let _ = engine.kill();
+    let _ = engine.wait();
+}

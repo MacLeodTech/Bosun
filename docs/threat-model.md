@@ -801,6 +801,15 @@ internet sent to that server.
   with `jku` (and above low strength `x5u`) set to the OAST host and its original signature kept, so no forged token
   could be accepted as valid; a server that fetches the URL calls out, and that is all it proves (`certain` on an
   HTTP callback). It is a request to the URL the token came from, through `Gate::check`, like the other probes.
+- **`active-dns-rebinding-oast` sends the page under foreign `Host` names.** Once per target it sends three plain
+  `GET`s of one request's path (no query, no body, so nothing it changes can be state): one as recorded, two with
+  the `Host` of a fresh name on the OAST server, all to the target's own address through `Gate::check`. It reports
+  only when all three answers are a 2xx of the same type with the same body of at least 64 bytes, so a redirect, an
+  error, a 421 or 404 for unknown hosts, or a page that varies or echoes the host is never reported; the finding is
+  `low` and `firm` (it shows the server has no Host check, not that anyone can reach it). The first name is also a
+  probe: if the server connects to or looks up that name (it routes by the Host header), the callback is reported
+  as `active-dns-rebinding-oast` too (`certain` on HTTP), and that is the only case where the OAST server adds
+  certainty. Nothing is resolved from the scanner's side, and no rebinding domain is used.
 - **Blind XSS stores data.** `active-xss-blind` saves markup that loads a script from the OAST host in whatever the
   application stores, and a reviewer's browser may load it later; it is on the destructive list, so it runs only
   when named. A callback proves something loaded the script source, not that it ran, so it is a `firm` finding.

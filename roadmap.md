@@ -246,7 +246,7 @@ valid in the "Depends on" column.
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP (rest: run it and publish the numbers; ground truth for four of the five targets; DVWA and WebGoat logins; crAPI; the harness is untested against live containers) | 6 | M | WP-55 |
 | [~] | WP-58 | Lookout, the OAST server (rest: ACME, release publishing of the image, a real-VM run; see the details) | 7 | L | WP-23, WP-24 |
-| [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; done also: JWT `jku`/`x5u`; done also: Repeater/Intruder payloads on one shared project session, interactsh client behind a trait; interactsh crypto done (`rsa`, `aes`, `rand_core` approved); rest: DNS rebinding probes, a real interactsh server run) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
+| [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; done also: JWT `jku`/`x5u`; done also: Repeater/Intruder payloads on one shared project session, interactsh client behind a trait; interactsh crypto done (`rsa`, `aes`, `rand_core` approved); done also: `bosun oast` CLI group and the DNS rebinding probe; rest: a real interactsh server run) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
 | [x] | WP-85 | Issue tracker export (settings form, push button, `bosun issue push`, kept links, bearer and OAuth-refresh authentication, atomic push) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
@@ -571,8 +571,12 @@ Open packages only; finished ones are in `docs/releases.md`.
     host layout, lenient parsing with caps) behind a `Crypto` trait, with a built-in RSA-OAEP-SHA256 and AES-256-CFB
     implementation (`rsa` 0.9, `aes` 0.8, `rand_core` 0.6; owner approved). Tested against a stand-in server and the
     NIST CFB vector, never a real interactsh server. Fuzz target `oast_interactsh`.
-  - **Left:** DNS rebinding probes; a run against a real interactsh server; a `bosun oast` CLI group (scans still take
-    `--oast-url/--oast-key`, which set the project's server).
+  - **Done (leftovers):** `bosun oast status|set|clear|payload|poll|callbacks` (`--json`; through `bosun-client`);
+    `active-dns-rebinding-oast` (the page fetched under its own `Host` and under two fresh OAST names, same address;
+    reported `low`/`firm` only when all three are the same 2xx page of at least 64 bytes; the first name is also a
+    probe, so a server that connects to its Host header is reported `certain`), testbed `/internal/console` and
+    `-safe` (421 for an unknown Host). Design and limits in `docs/threat-model.md`.
+  - **Left:** a run against a real interactsh server.
 
 #### WP-60 Imports: what is left
 

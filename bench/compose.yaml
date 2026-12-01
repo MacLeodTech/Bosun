@@ -1,0 +1,44 @@
+# Targets for the scanner benchmarks (WP-72). Local containers only: every port is bound to 127.0.0.1 and the
+# scanners join the same network. Nothing here is started by `cargo test` or CI; see docs/benchmarks.md.
+#
+#   docker compose -f bench/compose.yaml --profile juice-shop up -d
+#
+# Image tags are placeholders to pin: run.py records the image digests it ran against in the results.
+name: bosun-bench
+
+services:
+  juice-shop:
+    profiles: [juice-shop]
+    image: docker.io/bkimminich/juice-shop:latest
+    ports: ["127.0.0.1:13000:3000"]
+  dvwa:
+    profiles: [dvwa]
+    image: ghcr.io/digininja/dvwa:latest
+    environment: {DB_SERVER: dvwa-db}
+    depends_on: [dvwa-db]
+    ports: ["127.0.0.1:14280:80"]
+  dvwa-db:
+    profiles: [dvwa]
+    image: docker.io/library/mariadb:11
+    environment:
+      MYSQL_ROOT_PASSWORD: dvwa
+      MYSQL_DATABASE: dvwa
+      MYSQL_USER: dvwa
+      MYSQL_PASSWORD: p@ssw0rd
+  webgoat:
+    profiles: [webgoat]
+    image: docker.io/webgoat/webgoat:latest
+    ports: ["127.0.0.1:18081:8080"]
+  vampi:
+    profiles: [vampi]
+    image: docker.io/erev0s/vampi:latest
+    environment: {vulnerable: "1"}
+    ports: ["127.0.0.1:15000:5000"]
+  benchmark:
+    # The OWASP Benchmark has no maintained image: it is built from the project's source (large, slow, needs the
+    # network at build time). Pin BENCHMARK_REF to a commit.
+    profiles: [benchmark]
+    build:
+      context: ./benchmark
+      args: {BENCHMARK_REF: "${BENCHMARK_REF:-master}"}
+    ports: ["127.0.0.1:18443:8443"]

@@ -1,0 +1,18 @@
+{
+  "sqli":         {"cwe": [89],        "bosun": ["^active-sqli-"]},
+  "xss":          {"cwe": [79],        "bosun": ["^active-xss-"]},
+  "cmdi":         {"cwe": [78],        "bosun": ["^active-cmd-injection$"]},
+  "pathtraver":   {"cwe": [22],        "bosun": ["^active-path-traversal$"]},
+  "xxe":          {"cwe": [611],       "bosun": ["^active-xxe$"]},
+  "ssti":         {"cwe": [1336, 94],  "bosun": ["^active-ssti$"]},
+  "redirect":     {"cwe": [601],       "bosun": ["^active-open-redirect$"]},
+  "crlf":         {"cwe": [113],       "bosun": ["^active-crlf-injection$"]},
+  "deserial":     {"cwe": [502],       "bosun": ["^active-deserialization$"]},
+  "ldapi":        {"cwe": [90],        "bosun": []},
+  "xpathi":       {"cwe": [643],       "bosun": []},
+  "securecookie": {"cwe": [614],       "bosun": []},
+  "trustbound":   {"cwe": [501],       "bosun": []},
+  "weakrand":     {"cwe": [330],       "bosun": []},
+  "hash":         {"cwe": [328],       "bosun": []},
+  "crypto":       {"cwe": [327],       "bosun": []}
+}

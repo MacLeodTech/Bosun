@@ -204,7 +204,7 @@ valid in the "Depends on" column.
 | [~] | WP-54 | Active scan engine and the testbed (rest: checks written in WP-50's language) | 6 | L | WP-40, WP-49, WP-50 |
 | [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59, JWT key confusion and `jwk`/`jku` headers, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
-| [ ] | WP-72 | Scanner benchmarks against ZAP | 6 | M | WP-55 |
+| [ ] | WP-72 | Scanner benchmarks against ZAP (rest: run it and publish the numbers; ground truth for four of the five targets; DVWA and WebGoat logins; crAPI; the harness is untested against live containers) | 6 | M | WP-55 |
 | [~] | WP-58 | Lookout, the OAST server (rest: ACME, release publishing of the image, a real-VM run; see the details) | 7 | L | WP-23, WP-24 |
 | [ ] | WP-59 | OAST client, payloads and checks | 7 | M | WP-58, WP-41, WP-47, WP-54 |
 | [ ] | WP-85 | Issue tracker export | 7 | S | WP-49, WP-51 |
@@ -439,6 +439,8 @@ Open packages only; finished ones are in `docs/releases.md`.
 
 - **Do:** run Bosun and ZAP against OWASP Juice Shop, DVWA, WebGoat, VAmPI/crAPI and the OWASP Benchmark;
   compare detection rate, false positives, scan time and peak memory. Publish the results and repeat each release.
+- **Landed:** the harness in `bench/` (compose targets, `run.py`, scoring tests, manual `bench` workflow) and the method
+  and empty results table in `docs/benchmarks.md`. **Left:** a real run, ground truth files, signed-in targets, crAPI.
 - **Done when:** the numbers are published in the docs (WP-70).
 
 ### WP-58 to WP-60: M6 OAST and imports

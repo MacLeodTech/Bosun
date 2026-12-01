@@ -1,0 +1,52 @@
+# Lookout (the Bosun OAST server) under systemd-managed rootless Podman (Quadlet).
+#
+#   mkdir -p ~/.config/containers/systemd ~/.config/lookout
+#   cp lookout.container ~/.config/containers/systemd/
+#   cp ../../docker/lookout.toml.example ~/.config/lookout/lookout.toml     # then edit it
+#   sudo sysctl -w net.ipv4.ip_unprivileged_port_start=25                   # rootless Podman binding 25, 53, 80
+#   systemctl --user daemon-reload && systemctl --user start lookout
+#   loginctl enable-linger "$USER"                                          # keep it running after you log out
+#
+# See docs/containers.md. Lookout keeps nothing on disk, so there is no volume.
+[Unit]
+Description=Bosun Lookout, the out-of-band interaction server
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=ghcr.io/macleodtech/bosun-lookout:latest
+ContainerName=lookout
+AutoUpdate=registry
+
+# Callback listeners are public by design. The API stays on loopback; put a TLS reverse proxy in front of it.
+PublishPort=53:5353/udp
+PublishPort=53:5353/tcp
+PublishPort=80:8080
+PublishPort=25:2525
+#PublishPort=443:8443
+PublishPort=127.0.0.1:8090:8090
+
+# Read-only mount of the config (domain, public address, client key hashes), and optionally the certificate.
+Volume=%h/.config/lookout/lookout.toml:/etc/lookout/lookout.toml:ro,Z
+#Volume=%h/.config/lookout/tls:/etc/lookout/tls:ro,Z
+
+# Hardening (the same as compose.lookout.example.yaml).
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+PidsLimit=256
+Memory=256m
+
+# Podman keeps the image's HEALTHCHECK only in Docker-format images, so say it here.
+HealthCmd=/usr/local/bin/bosun-lookout healthcheck
+HealthInterval=30s
+HealthStartPeriod=10s
+HealthOnFailure=kill
+
+[Service]
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

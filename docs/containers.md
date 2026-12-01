@@ -71,6 +71,26 @@ podman run ... --secret bosun_data_key,type=mount,target=bosun_data_key \
 - **Behind a reverse proxy.** Terminate TLS in front of port 8090 only, and set `api.hosts`, `api.origins` and
   `api.secure_cookies` in the config to match. Never put the proxy port (8080) on the public internet.
 
+## Lookout (the OAST server)
+
+Lookout is a separate image, `ghcr.io/macleodtech/bosun-lookout` (recipe: `docker/lookout.Dockerfile`; the release
+workflow does not publish it yet, so build it with `docker build -f docker/lookout.Dockerfile -t bosun-lookout .`).
+Run it on a public machine, not next to the engine. It keeps nothing on disk: no volume, only a read-only config.
+
+1. Make a client key: `docker run --rm bosun-lookout keygen me`. Give the key to the client; the `[[client]]` block it
+   prints goes in the config.
+2. Copy `docker/lookout.toml.example` to `lookout.toml` and set `domain`, `public_ipv4` and the client.
+3. Delegate the zone: at your DNS provider, add an NS record for `oast.example.com` pointing at a glue host that
+   resolves to this machine's public address.
+4. `docker compose -f compose.lookout.example.yaml up -d`, or the Quadlet unit `deploy/podman/lookout.container`.
+
+Inside the container the listeners use unprivileged ports (DNS 5353, HTTP 8080, HTTPS 8443, SMTP 2525, API 8090) and
+the compose file and the Quadlet unit publish them as 53, 80, 443 and 25. Rootless Docker and Podman cannot bind
+those host ports unless `net.ipv4.ip_unprivileged_port_start` is lowered (or a firewall redirects them). The
+polling API is published on `127.0.0.1` only: put a TLS reverse proxy in front for remote clients. For HTTPS,
+mount a certificate and key for `*.oast.example.com` and set `https_listen`, `tls_cert` and `tls_key`.
+`docs/threat-model.md` has Lookout's threat model, including its limits and rate limits.
+
 ## Checking the image
 
 See [releases-verify.md](releases-verify.md).

@@ -21,6 +21,7 @@ members = [
   "crates/bosun-import",
   "crates/bosun-api",
   "crates/bosun-client",
+  "crates/bosun-lookout",
   "crates/bosun",
   "crates/bosun-desktop",
 ]
@@ -47,6 +48,7 @@ default-members = [
   "crates/bosun-import",
   "crates/bosun-api",
   "crates/bosun-client",
+  "crates/bosun-lookout",
   "crates/bosun",
 ]
 

@@ -1,0 +1,46 @@
+[package]
+name = "bosun-lookout"
+description = "Lookout: a self-hostable out-of-band (OAST) interaction server with DNS, HTTP(S) and SMTP listeners."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "bosun_lookout"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bosun-lookout"
+path = "src/main.rs"
+
+# Deliberately no dependency on any other bosun crate: Lookout must never be able to reach project data.
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+bytes.workspace = true
+clap.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rand.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+toml.workspace = true
+tower.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+rcgen.workspace = true
+
+[lints]
+workspace = true

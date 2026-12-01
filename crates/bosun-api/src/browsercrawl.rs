@@ -12,12 +12,14 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use bosun_browser::crawl::{Options, crawl_observed};
+use bosun_browser::crawl::{Options, crawl_recorded};
 use bosun_browser::engine::GatePolicy;
 use bosun_browser::launch::{LaunchConfig, Pins, ProcessEngine};
+use bosun_browser::observe::{Observed, raw_request, raw_response};
 use bosun_browser::pool::Pool;
+use bosun_model::FlowSource;
 use bosun_proxy::ProxyEvent;
-use bosun_store::Role;
+use bosun_store::{NewFlow, Role};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -67,6 +69,44 @@ fn options(b: &BrowserCrawlStartBody) -> Result<Options, Response> {
     Ok(o)
 }
 
+/// The flow for a request the browser made. It is what the browser reports, put back into an HTTP/1.1 message:
+/// the headers as DevTools gives them (the browser's own `Host`, cookies and so on may be missing), the decoded
+/// body for text responses, and no body for the rest.
+fn flow_of(o: &Observed, id: i64) -> Option<NewFlow> {
+    let u = bosun_crawl::parse_url(&o.url)?;
+    let request = raw_request(o, &u.authority(), &u.path);
+    let response = raw_response(o);
+    Some(NewFlow {
+        id,
+        source: FlowSource::Crawler,
+        started_ms: if o.started_ms > 0 { o.started_ms } else { now_ms() },
+        duration_ms: Some(i64::try_from(o.duration_ms).unwrap_or(i64::MAX)),
+        ttfb_ms: None,
+        scheme: u.scheme,
+        host: u.host,
+        port: u.port,
+        method: o.method.clone(),
+        path: u.path,
+        http_version: "HTTP/1.1".into(),
+        status: o.status,
+        // The gate allowed it, or the browser would not have sent it.
+        in_scope: true,
+        edited: false,
+        error: o.error.clone(),
+        request,
+        original_request: None,
+        response_truncated: o.body_truncated,
+        response,
+        original_response: None,
+    })
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
 async fn run(st: AppState, job: Arc<Job>, opts: Options, bin: std::path::PathBuf, no_sandbox: bool) {
     let gate = st.inner.gate.clone();
     // Resolve through the gate now; the browser may then resolve only what it approved (no DNS rebinding).
@@ -83,15 +123,22 @@ async fn run(st: AppState, job: Arc<Job>, opts: Options, bin: std::path::PathBuf
     let observer = {
         let (st, job) = (st.clone(), job.clone());
         move |p: &bosun_crawl::Page| {
-            {
-                let mut g = lock(&job.inner);
-                g.pages.push(p.clone());
-                g.requests += 1;
-            }
+            lock(&job.inner).pages.push(p.clone());
             progress(&st, &job, false);
         }
     };
-    let result = crawl_observed(&pool, &gate, policy, &opts, &job.stop, &observer).await;
+    // Every request the browser made becomes a crawler flow, so the history shows what the pages loaded.
+    let recorder = {
+        let (st, job) = (st.clone(), job.clone());
+        move |o: &Observed| {
+            let id = st.project().next_flow_id();
+            if let Some(f) = flow_of(o, id) {
+                st.inner.proxy.record(f);
+            }
+            lock(&job.inner).requests += 1;
+        }
+    };
+    let result = crawl_recorded(&pool, &gate, policy, &opts, &job.stop, &observer, &recorder).await;
     pool.shutdown().await;
     finish(&st, &job, result.map_err(|e| e.to_string()));
 }
@@ -135,4 +182,58 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Bro
     });
     tokio::spawn(run(st.clone(), job, opts, bin, no_sandbox));
     Ok(Json(out).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_browser_exchanged_is_stored_as_a_crawler_flow() {
+        let o = Observed {
+            method: "GET".into(),
+            url: "https://app.test:8443/rest/products?q=a#frag".into(),
+            request_headers: vec![("Accept".into(), "application/json".into())],
+            status: Some(200),
+            status_text: "OK".into(),
+            response_headers: vec![("Content-Type".into(), "application/json".into())],
+            mime: "application/json".into(),
+            body: b"[]".to_vec(),
+            started_ms: 1_700_000_000_000,
+            duration_ms: 12,
+            ..Observed::default()
+        };
+        let f = flow_of(&o, 9).unwrap();
+        assert_eq!(
+            (f.id, f.source, f.status, f.port),
+            (9, FlowSource::Crawler, Some(200), 8443)
+        );
+        assert_eq!(
+            (f.host.as_str(), f.path.as_str()),
+            ("app.test", "/rest/products?q=a")
+        );
+        let req = String::from_utf8(f.request).unwrap();
+        assert!(
+            req.starts_with(
+                "GET /rest/products?q=a HTTP/1.1\r\nAccept: application/json\r\nHost: app.test:8443\r\n"
+            ),
+            "{req}"
+        );
+        assert!(
+            String::from_utf8(f.response.unwrap())
+                .unwrap()
+                .ends_with("\r\n\r\n[]")
+        );
+        // A request that was not for a web address is not a flow.
+        assert!(
+            flow_of(
+                &Observed {
+                    url: "data:,x".into(),
+                    ..o
+                },
+                10
+            )
+            .is_none()
+        );
+    }
 }

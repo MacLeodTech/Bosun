@@ -80,7 +80,7 @@ pub struct FormSnapshot {
 }
 
 /// What a page holds once its scripts have run.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PageSnapshot {
     /// Where the page ended up (after redirects and `history.pushState`).
     pub url: String,
@@ -92,6 +92,9 @@ pub struct PageSnapshot {
     pub blocked: Vec<String>,
     /// Requests the page made that the policy allowed.
     pub requests: u64,
+    /// Those requests with what came back, for storing as flows.
+    #[serde(default)]
+    pub observed: Vec<crate::observe::Observed>,
 }
 
 pub const MAX_LINKS: usize = 5_000;
@@ -152,6 +155,7 @@ pub fn parse_snapshot(text: &str) -> Result<PageSnapshot, BrowserError> {
         forms,
         blocked: Vec::new(),
         requests: 0,
+        observed: Vec::new(),
     })
 }
 

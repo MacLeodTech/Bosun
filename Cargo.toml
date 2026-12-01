@@ -115,6 +115,8 @@ proptest = { version = "1.12", default-features = false, features = ["std"] }
 flate2 = "1"
 brotli = { version = "9", default-features = false, features = ["std"] }
 sha2 = "0.11"
+# Unpacking the Chrome for Testing download (WP-21): inflate only, no encryption or other compression.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 md-5 = "0.11"
 sha1 = "0.11"
 base64 = "0.23"

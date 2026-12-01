@@ -720,6 +720,17 @@ pub enum AuthKind {
     Bearer,
 }
 
+/// How the refresh request is encoded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenFormat {
+    /// Form-encoded, as RFC 6749 says.
+    #[default]
+    Form,
+    /// JSON, as Atlassian's token endpoint wants.
+    Json,
+}
+
 /// Refreshing an OAuth access token on a 401 through the token endpoint.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct OAuthRefresh {
@@ -730,6 +741,8 @@ pub struct OAuthRefresh {
     pub client_secret_vault_id: Option<i64>,
     /// Vault entry holding the refresh token.
     pub refresh_vault_id: i64,
+    #[serde(default)]
+    pub token_format: TokenFormat,
 }
 
 /// Where issues go in GitHub.

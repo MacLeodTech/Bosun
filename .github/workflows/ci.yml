@@ -178,6 +178,49 @@ jobs:
       - name: cargo deny
         run: cargo deny --workspace check
 
+  # The interactsh client against a real interactsh-server (built from a pinned release; the Go module proxy and
+  # checksum database verify the source), on loopback with its own ports, so the cryptography and the polling
+  # protocol are checked against the real thing and not only against our stand-in.
+  interactsh-live:
+    name: Interactsh (live server)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - name: Toolchain
+        run: *toolchain
+      - *cargo-cache
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Build and start interactsh-server
+        env:
+          VERSION: v1.4.1
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/bin" go install "github.com/projectdiscovery/interactsh/cmd/interactsh-server@$VERSION"
+          "$RUNNER_TEMP/bin/interactsh-server" -domain oast.test -ip 127.0.0.1 -listen-ip 127.0.0.1 -skip-acme \
+            -t tok123 -duc -http-port 18080 -https-port 18443 -dns-port 15353 -smtp-port 18025 -smtps-port 18587 \
+            -smtp-autotls-port 18465 -ldap-port 18389 -ftp-port 18021 -ftps-port 18990 \
+            > "$RUNNER_TEMP/interactsh.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -s -o /dev/null http://127.0.0.1:18080/ && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/interactsh.log"
+          exit 1
+      - name: Test against it
+        env:
+          BOSUN_INTERACTSH_URL: http://127.0.0.1:18080
+          BOSUN_INTERACTSH_DOMAIN: oast.test
+          BOSUN_INTERACTSH_TOKEN: tok123
+        run: cargo test --locked -p bosun-oast --test interactsh_live -- --nocapture
+      - name: Server log
+        if: failure()
+        run: cat "$RUNNER_TEMP/interactsh.log"
+
   docs:
     name: Docs site (build)
     runs-on: ubuntu-latest
@@ -462,6 +505,32 @@ jobs:
           d=$(mktemp -d); mkdir "$d/in" "$d/out"; cp deploy/podman/* "$d/in/"
           QUADLET_UNIT_DIRS="$d/in" "$gen" -user -dryrun | tee "$d/out/dry.txt"
           grep -q "ExecStart=.*podman run" "$d/out/dry.txt"
+
+  # The browser's seccomp profile against a real Chromium with its own sandbox on, as a non-root user: under rootful
+  # Docker and under rootless Podman. The stock profile is run too and must fail, so the check proves it can tell
+  # the two apart (a profile that blocks `clone`/`unshare` stops Chromium's namespace sandbox from starting).
+  seccomp-browser:
+    name: Browser seccomp profile (Docker, rootless Podman)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IMAGE: mcr.microsoft.com/playwright:v1.65.1-noble
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - name: Docker, with the profile
+        run: |
+          docker run --rm --user pwuser --security-opt seccomp="$PWD/deploy/seccomp/bosun-browser.json" \
+            -v "$PWD/deploy/seccomp/check-sandbox.sh:/check.sh:ro" "$IMAGE" sh /check.sh
+      - name: Podman (rootless), with the profile
+        run: |
+          podman run --rm --user pwuser --security-opt seccomp="$PWD/deploy/seccomp/bosun-browser.json" \
+            -v "$PWD/deploy/seccomp/check-sandbox.sh:/check.sh:ro,z" "$IMAGE" sh /check.sh
+      - name: Docker, with the stock profile (must fail)
+        run: |
+          if docker run --rm --user pwuser -v "$PWD/deploy/seccomp/check-sandbox.sh:/check.sh:ro" "$IMAGE" sh /check.sh; then
+            echo "the stock profile let the sandbox start, so this check proves nothing"; exit 1
+          fi
 
   # Drives the real UI in Chromium against a real `bosun serve` (a throw-away data directory and a stand-in
   # hostile target). Includes the check that the render view cannot run a hostile page's script.

@@ -14364,6 +14364,10 @@
             "format": "int64",
             "description": "The vault entry holding the refresh token."
           },
+          "token_format": {
+            "$ref": "#/components/schemas/TokenFormat",
+            "description": "How the request to the token endpoint is encoded. Default `form`; Atlassian wants `json`."
+          },
           "token_url": {
             "type": "string",
             "description": "The token endpoint (RFC 6749 section 6, form-encoded). Its host must be on the allowed list too."
@@ -17868,6 +17872,14 @@
             "type": "string"
           }
         }
+      },
+      "TokenFormat": {
+        "type": "string",
+        "description": "How the refresh request's body is encoded.",
+        "enum": [
+          "form",
+          "json"
+        ]
       },
       "TokenScope": {
         "type": "string",

@@ -166,7 +166,7 @@ pub fn run(cfg: &Config) -> Vec<Finding> {
         None => push(
             &mut out,
             Level::Warn,
-            "no Chromium-based browser found; \"Open browser\" won't work",
+            "no Chromium-based browser found; \"Open browser\" and the browser crawler won't work (run `bosun install-browser` to download one)",
         ),
     }
     out

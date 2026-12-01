@@ -23,6 +23,7 @@ pub mod driver;
 pub mod engine;
 pub mod launch;
 pub mod mock;
+pub mod observe;
 pub mod pool;
 pub mod transport;
 

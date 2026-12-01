@@ -16,6 +16,7 @@ use crate::cdp::{self, Incoming};
 use crate::engine::{
     Browser, BrowserEngine, BrowserError, BrowserPage, PageSnapshot, RequestPolicy, parse_snapshot,
 };
+use crate::observe::{self, Recorder};
 use crate::transport::{Connector, Transport};
 
 /// Runs in the page after it settles and returns what the crawler needs as a JSON string.
@@ -24,6 +25,14 @@ pub const EXTRACT_JS: &str = r#"(() => {
   for (const e of document.querySelectorAll('a[href],area[href],iframe[src],frame[src]')) {
     const u = e.href || e.src;
     if (typeof u === 'string') links.push(u);
+  }
+  // Single-page apps often route without an `href`: Angular's `routerLink` names the route. Where the app routes
+  // by fragment (the address has `#/`) the route belongs after the `#`.
+  const byHash = location.hash.startsWith('#/') || location.hash.startsWith('#!/');
+  for (const e of document.querySelectorAll('[routerlink],[ng-reflect-router-link]')) {
+    const r = e.getAttribute('routerlink') || e.getAttribute('ng-reflect-router-link');
+    if (!r || r.length > 512) continue;
+    try { links.push(new URL(byHash ? '#' + (r.startsWith('/') ? r : '/' + r) : r, location.href).href); } catch (_) {}
   }
   const forms = Array.from(document.forms).map(f => ({
     action: f.action, method: f.method, enctype: f.enctype,
@@ -152,6 +161,7 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
         self.s.loaded = false;
         self.s.blocked.clear();
         self.s.allowed = 0;
+        self.s.rec.clear();
         let r = self.s.call("Page.navigate", json!({"url": url})).await?;
         if let Some(e) = r.get("errorText").and_then(Value::as_str) {
             return Err(BrowserError::Navigation(e.chars().take(200).collect()));
@@ -169,6 +179,7 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
                 break;
             }
         }
+        self.collect_bodies().await;
         let r = self
             .s
             .call(
@@ -187,7 +198,38 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
         let mut snap = parse_snapshot(text)?;
         snap.blocked = std::mem::take(&mut self.s.blocked);
         snap.requests = self.s.allowed;
+        snap.observed = self.s.rec.take();
         Ok(snap)
+    }
+}
+
+impl<T: Transport + 'static> CdpPage<T> {
+    /// Ask the browser for the bodies of the text responses it just loaded (what it holds is already decoded).
+    /// A body that is gone, or a failure, only means that exchange is stored without one.
+    async fn collect_bodies(&mut self) {
+        let mut budget = observe::MAX_BODIES;
+        for (id, index) in self.s.rec.wanted_bodies().into_iter().take(200) {
+            if budget == 0 {
+                break;
+            }
+            let Ok(r) = self
+                .s
+                .call("Network.getResponseBody", json!({"requestId": id}))
+                .await
+            else {
+                continue;
+            };
+            let Some(text) = r.get("body").and_then(Value::as_str) else {
+                continue;
+            };
+            // Binary bodies come base64-encoded; only text is kept.
+            if r.get("base64Encoded").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let bytes = text.as_bytes().to_vec();
+            budget = budget.saturating_sub(bytes.len().min(observe::MAX_BODY));
+            self.s.rec.set_body(index, bytes);
+        }
     }
 }
 
@@ -201,6 +243,7 @@ pub struct Session<T: Transport> {
     loaded: bool,
     blocked: Vec<String>,
     allowed: u64,
+    rec: Recorder,
 }
 
 impl<T: Transport + 'static> Session<T> {
@@ -214,6 +257,7 @@ impl<T: Transport + 'static> Session<T> {
             loaded: false,
             blocked: Vec::new(),
             allowed: 0,
+            rec: Recorder::default(),
         }
     }
 
@@ -272,6 +316,7 @@ impl<T: Transport + 'static> Session<T> {
         }
         match method.as_str() {
             "Page.loadEventFired" => self.loaded = true,
+            m if m.starts_with("Network.") => self.rec.event(m, &params),
             "Fetch.requestPaused" => {
                 let Some((rid, url)) = cdp::paused_request(&params) else {
                     return Ok(());
@@ -395,6 +440,80 @@ mod tests {
         ] {
             assert!(methods.contains(&m), "{m}");
         }
+    }
+
+    #[tokio::test]
+    async fn network_events_become_observed_exchanges_with_text_bodies() {
+        let conn = ScriptedConnector::new(|| {
+            ScriptedTransport::new(move |m| {
+                let id = m["id"].clone();
+                let reply = |result: Value| {
+                    json!({"id": id, "result": result, "sessionId": m.get("sessionId")}).to_string()
+                };
+                let ev = |method: &str, params: Value| {
+                    json!({"method": method, "params": params, "sessionId": "S1"}).to_string()
+                };
+                match m["method"].as_str().unwrap_or("") {
+                    "Target.createBrowserContext" => vec![reply(json!({"browserContextId": "C"}))],
+                    "Target.createTarget" => vec![reply(json!({"targetId": "T"}))],
+                    "Target.attachToTarget" => vec![reply(json!({"sessionId": "S1"}))],
+                    "Page.navigate" => vec![
+                        reply(json!({"frameId": "F"})),
+                        ev(
+                            "Network.requestWillBeSent",
+                            json!({"requestId": "n1", "timestamp": 5.0, "type": "Document",
+                            "request": {"url": "http://ok.test/", "method": "GET", "headers": {"Accept": "*/*"}}}),
+                        ),
+                        ev(
+                            "Network.responseReceived",
+                            json!({"requestId": "n1", "response":
+                            {"status": 200, "mimeType": "text/html", "headers": {"Content-Type": "text/html"}}}),
+                        ),
+                        ev(
+                            "Network.loadingFinished",
+                            json!({"requestId": "n1", "timestamp": 5.5, "encodedDataLength": 77}),
+                        ),
+                        ev(
+                            "Network.requestWillBeSent",
+                            json!({"requestId": "n2", "timestamp": 5.1, "type": "Image",
+                            "request": {"url": "http://ok.test/a.png", "method": "GET"}}),
+                        ),
+                        ev(
+                            "Network.responseReceived",
+                            json!({"requestId": "n2", "response": {"status": 200, "mimeType": "image/png"}}),
+                        ),
+                        ev(
+                            "Network.loadingFinished",
+                            json!({"requestId": "n2", "encodedDataLength": 10}),
+                        ),
+                        ev("Page.loadEventFired", json!({})),
+                    ],
+                    "Network.getResponseBody" => {
+                        assert_eq!(m["params"]["requestId"], "n1", "only text is asked for");
+                        vec![reply(json!({"body": "<p>hi</p>", "base64Encoded": false}))]
+                    }
+                    "Runtime.evaluate" => {
+                        let dom =
+                            json!({"url": "http://ok.test/#/x", "title": "T", "links": [], "forms": []});
+                        vec![reply(
+                            json!({"result": {"type": "string", "value": dom.to_string()}}),
+                        )]
+                    }
+                    _ => vec![reply(json!({}))],
+                }
+            })
+        });
+        let mut cfg = CdpConfig::new("ws://127.0.0.1:1/x");
+        cfg.settle = Duration::ZERO;
+        let b = CdpEngine::new(conn, cfg).launch().await.unwrap();
+        let mut p = b.new_page(Arc::new(Allow("http://ok.test"))).await.unwrap();
+        let snap = p.navigate("http://ok.test/").await.unwrap();
+        assert_eq!(snap.observed.len(), 2);
+        let (doc, img) = (&snap.observed[0], &snap.observed[1]);
+        assert_eq!((doc.status, doc.bytes, doc.duration_ms), (Some(200), 77, 500));
+        assert_eq!(doc.body, b"<p>hi</p>");
+        assert_eq!((img.resource.as_str(), img.bytes), ("Image", 10));
+        assert!(img.body.is_empty());
     }
 
     #[tokio::test]

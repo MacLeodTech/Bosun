@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 use crate::engine::{
     Browser, BrowserEngine, BrowserError, BrowserPage, FormSnapshot, PageSnapshot, RequestPolicy,
 };
+use crate::observe::Observed;
 use crate::transport::{Connector, Transport};
 
 /// A transport whose far end is a closure: every sent message is given to it as JSON, and the strings it
@@ -91,6 +92,8 @@ pub struct MockPage {
     pub subresources: Vec<String>,
     /// Answer with a redirect to this URL first.
     pub redirect_to: Option<String>,
+    /// What the browser would report having exchanged (the page's own request is added by the engine).
+    pub exchanges: Vec<Observed>,
 }
 
 #[derive(Debug, Default)]
@@ -208,6 +211,7 @@ impl BrowserPage for MockBrowserPage {
             forms: page.forms.clone(),
             blocked,
             requests,
+            observed: page.exchanges.clone(),
         })
     }
 }

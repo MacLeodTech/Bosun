@@ -57,6 +57,14 @@ enum Cmd {
     },
     /// Check the install for common problems.
     Doctor,
+    /// Download Chrome for Testing into the data directory, for the browser crawler and "Open browser". The file is
+    /// fetched over HTTPS from Google's storage bucket and checked against the size and SHA-256 pinned in this
+    /// release before anything is unpacked.
+    InstallBrowser {
+        /// Don't ask first.
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Exit 0 when the running server answers its health check (for container HEALTHCHECK; no curl needed).
     Healthcheck,
     /// The install's certificate authority.
@@ -794,6 +802,41 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 eprintln!("unhealthy: no answer from {}", cfg.api.listen);
                 ExitCode::FAILURE
             });
+        }
+        Cmd::InstallBrowser { yes } => {
+            let Some(rel) = bosun::provision::platform().and_then(bosun::provision::release_for) else {
+                eprintln!("{}", bosun::provision::Error::Unsupported);
+                return Ok(ExitCode::FAILURE);
+            };
+            let dir = paths.data.join("browser");
+            println!(
+                "Chrome for Testing {} ({}, about {} MB)\nfrom {}\ninto {}",
+                rel.version,
+                rel.platform,
+                rel.size / 1_000_000,
+                rel.url,
+                dir.display()
+            );
+            if !yes {
+                use std::io::Write;
+                print!("Download it? [y/N] ");
+                std::io::stdout().flush()?;
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                if !matches!(line.trim(), "y" | "Y" | "yes") {
+                    eprintln!("Not downloaded.");
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
+            bosun::private_dir(&paths.data)?;
+            let rt = tokio::runtime::Runtime::new()?;
+            match rt.block_on(bosun::provision::install(&dir, rel)) {
+                Ok(v) => println!("Installed Chrome for Testing {v} in {}", dir.display()),
+                Err(e) => {
+                    eprintln!("install failed: {e}");
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
         }
         Cmd::Doctor => {
             let mut worst = doctor::Level::Ok;

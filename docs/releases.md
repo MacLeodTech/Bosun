@@ -38,6 +38,21 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   covers a vulnerable and a fixed version of each. Not ported because the check language cannot express them
   (no look-around or size matchers): password autocomplete, Sub Resource Integrity missing, big redirects (now WP-87).
 
+## Scan queue and Scans panel (branch `worktree-agent-afb5eb92bf237c394`, 2026-11-30)
+
+- **WP-54 (queue and live progress):** migration 13 adds `scan_queue`. Scans beyond the two running slots now wait
+  (state `queued`, up to 50 in all, a 429 past that) and start oldest first; before, the third was refused. Each accepted scan's
+  request (targets, options, login macro) is kept in the project file sealed with the data key until it ends. After a
+  restart, waiting scans start again (audit `scan.restore`) and one that was running is listed as failed; opening
+  another project stops the running scans and clears the list. Stopping a waiting scan ends it without a request.
+  `scan_started` now means "accepted"; `scan_progress` with zero units marks a queued scan starting. New Scans panel
+  (`scans`): queue URLs with strength, request cap, named checks and an optional sign-in with vault secrets; progress
+  bars driven by `scan_*` events (a 5 s poll as a fallback), pause, resume, stop or remove, findings and refused targets.
+  Tests: three API tests (`tests/scanqueue.rs`: a third scan waits and starts when a slot frees, a waiting scan stopped
+  never runs, waiting scans come back with their project), a store unit test, an e2e test for the panel.
+- **WP-56:** the API, the Access matrix panel, vault-backed login macros in scan and crawl requests, and matrix findings
+  saved as issues were already in (see the entries below); the roadmap now lists only what is really left.
+
 ## Scanner insertion points (branch `wp-54-insertion-points`, 2026-11-30)
 
 - **WP-54 (insertion points):** the scan engine reads four more places for values, all through the same request

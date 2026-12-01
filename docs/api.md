@@ -29,7 +29,7 @@ connect with `?since=<last seq>&epoch=<epoch>`: missed events are replayed, or `
 the data again.
 
 Active scans send `scan_started`, `scan_progress` (at most four a second) and `scan_done` (`done`, `stopped` or
-`failed`); fetch `/scan/scans/{id}` for the findings. `bosun scan` (see `docs/ci.md`) polls instead.
+`failed`); fetch `/scan/scans/{id}` for the findings. `scan_started` means the scan was accepted (state `queued` or `running`); a `scan_progress` with zero units marks a queued scan starting. At most two scans run at once; the rest are `queued`, kept in the project file and started again after a restart. The Scans panel follows these events. `bosun scan` (see `docs/ci.md`) polls instead.
 
 A new epoch starts when the engine does and whenever the open project changes. A `project_switched` event
 (`{name, temporary}`) means everything held from before is from another project: clients drop it and fetch it

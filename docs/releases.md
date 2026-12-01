@@ -9,6 +9,25 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## CI: live interactsh, browser seccomp, tracker settings (2026-12-01)
+
+- `interactsh-live` builds interactsh-server v1.4.1 and runs `interactsh_live.rs` against it.
+- `seccomp-browser` runs `deploy/seccomp/check-sandbox.sh` (Chromium with its own sandbox on, as a non-root user) under
+  Docker with `bosun-browser.json`, under rootless Podman with it, and under Docker with the stock profile, which must
+  fail. Locally the first and third were run (it passes with our profile, and Chromium reports "No usable sandbox"
+  with the stock one); the Podman step has not run anywhere yet.
+- Playwright: Jira refreshes its OAuth token with a JSON request, and Linear takes a personal API key (settings,
+  reload, push, the exact calls the tracker saw).
+
+## Browser download (WP-21, 2026-12-01)
+
+- `bosun install-browser` downloads Chrome for Testing 158.0.8127.88 into `<data>/browser` after asking (`--yes`
+  skips). Size and SHA-256 are pinned per platform in `bosun::provision` (the vendor's JSON has no hashes; I computed
+  them from the four files). The hash is checked as the file streams in, and a mismatch deletes it before anything
+  is unpacked. Unpacking uses the `zip` crate (inflate only) with entry and size caps. Tests cover a good archive,
+  a wrong hash (old browser kept), a wrong size and a path escape; the Linux download was run for real and the
+  unpacked browser reports its version.
+
 ## OAuth refresh: JSON token requests (WP-85, 2026-12-01)
 
 - `oauth.token_format` (`form`, the default, or `json`) sets how the refresh request is encoded. Atlassian's token

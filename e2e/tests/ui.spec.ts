@@ -1,7 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { BARE_PROXY_PORT, BARE_UI_PORT, LOOKOUT_API_PORT, PROXY_PORT, TARGET_PORT, TESTBED_PORT, TRACKER_PORT } from '../ports';
 import { startEngine } from '../engine';
-import { EXPIRED, FRESH, startTracker } from '../tracker';
+import { EXPIRED, FRESH, JIRA_FRESH, LINEAR_KEY, startTracker } from '../tracker';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1817,6 +1817,75 @@ test('issue trackers: a token and an OAuth refresh are saved from vault entries,
     await expect(table.getByRole('row', { name: /tracker access/ })).toContainText('••••ss');
     await expect(table.getByRole('row', { name: /tracker refresh/ })).toContainText('••••wo');
     await expect(page.locator('body')).not.toContainText(FRESH);
+  } finally {
+    await tracker.stop();
+  }
+});
+
+test('issue trackers: Jira refreshes its OAuth token with a JSON request, and Linear takes a personal API key', async () => {
+  const tracker = await startTracker(TRACKER_PORT);
+  try {
+    await layoutMenu('Reset layout');
+    const nav = page.getByRole('navigation');
+    await addVault('jira access', 'token', EXPIRED);
+    await addVault('jira refresh', 'token', 'jira-refresh-1');
+    await addVault('jira secret', 'api_key', 'jira "secret" & more');
+    await addVault('linear key', 'api_key', LINEAR_KEY);
+    const base = `http://127.0.0.1:${TRACKER_PORT}`;
+
+    await nav.getByRole('button', { name: 'Settings' }).click();
+    const sp = page.getByRole('tabpanel', { name: 'Settings', exact: true });
+    await sp.getByLabel('Jira', { exact: true }).check();
+    await sp.getByLabel('Jira site URL').fill(base);
+    await sp.getByLabel('Jira project key').fill('SEC');
+    await sp.getByLabel('Jira issue type').fill('Bug');
+    await sp.getByLabel('Jira API token (vault entry)').selectOption({ label: 'jira access (token)' });
+    await sp.getByLabel('Jira authentication').selectOption('bearer');
+    const jira = sp.getByRole('group', { name: 'Jira' });
+    await jira.getByLabel('Refresh the OAuth token when it is refused').check();
+    await sp.getByLabel('Jira OAuth token endpoint').fill(`${base}/oauth/json`);
+    await sp.getByLabel('Jira OAuth client id').fill('bosun-jira');
+    await sp.getByLabel('Jira OAuth token request format').selectOption('json');
+    await sp.getByLabel('Jira OAuth refresh token (vault entry)').selectOption({ label: 'jira refresh (token)' });
+    await sp.getByLabel('Jira OAuth client secret (vault entry)').selectOption({ label: 'jira secret (api_key)' });
+    await sp.getByLabel('Linear', { exact: true }).check();
+    await sp.getByLabel('Linear team id').fill('team-1');
+    await sp.getByLabel('Linear API URL').fill(`${base}/graphql`);
+    await sp.getByLabel('Linear API key (vault entry)').selectOption({ label: 'linear key (api_key)' });
+    await sp.getByRole('button', { name: 'Save tracker settings' }).click();
+    await expect(page.getByText('Tracker settings saved.')).toBeVisible();
+    // The format is kept: a reload shows JSON, not the default.
+    await page.reload();
+    await nav.getByRole('button', { name: 'Settings' }).click();
+    await expect(sp.getByLabel('Jira OAuth token request format')).toHaveValue('json');
+    await expect(sp.getByLabel('Jira OAuth client id')).toHaveValue('bosun-jira');
+    await expect(sp.getByLabel('Linear team id')).toHaveValue('team-1');
+
+    // Jira: the expired token is refused, the refresh is a JSON request, and the retry carries the new token.
+    await nav.getByRole('button', { name: 'Issues' }).click();
+    const ip = page.getByRole('tabpanel', { name: 'Issues', exact: true });
+    await ip.getByLabel('Status').selectOption('all');
+    await ip.getByRole('button', { name: /Show issue: Private key/ }).click();
+    const details = ip.getByRole('region', { name: 'Issue details' });
+    await details.getByRole('button', { name: 'Push to Jira' }).click();
+    await expect(details.getByRole('button', { name: 'In Jira' })).toBeDisabled();
+    const jiraLink = details.getByRole('link', { name: /^jira SEC-\d+$/ });
+    await expect(jiraLink).toHaveAttribute('href', new RegExp(`^${base}/browse/SEC-\\d+$`));
+    expect(tracker.calls.map((c) => [c.path, c.authorization])).toEqual([
+      ['/rest/api/3/issue', `Bearer ${EXPIRED}`],
+      ['/oauth/json', undefined],
+      ['/rest/api/3/issue', `Bearer ${JIRA_FRESH}`],
+    ]);
+    expect(tracker.calls[1]!.contentType).toContain('application/json');
+
+    // Linear: the key goes in the Authorization header as it is.
+    tracker.calls.length = 0;
+    await ip.getByRole('button', { name: /Show issue: Server software/ }).click();
+    await details.getByRole('button', { name: 'Push to Linear' }).click();
+    await expect(details.getByRole('button', { name: 'In Linear' })).toBeDisabled();
+    await expect(details.getByRole('link', { name: /^linear ENG-\d+$/ })).toBeVisible();
+    expect(tracker.calls.map((c) => [c.path, c.authorization])).toEqual([['/graphql', LINEAR_KEY]]);
+    await expect(page.locator('body')).not.toContainText(JIRA_FRESH);
   } finally {
     await tracker.stop();
   }

@@ -630,10 +630,13 @@ This document says what is protected, from whom, and how. Code comments refer ba
   `clone`, `unshare`, `setns`, `mount`, `pivot_root` and `chroot` because Chromium's namespace sandbox needs them
   (the stock profile blocks them without CAP_SYS_ADMIN; the kernel still confines them to the browser's own user
   namespace), which makes it weaker than a tailored allow list. It was run under rootful Docker with Chromium's
-  sandbox on as a non-root user; Podman and rootless Docker are not yet tested, and Bosun does not install a
-  seccomp filter into the process itself (that needs `unsafe` or a new dependency). Not yet: starting the browser
-  from WP-21's download (it needs a `zip` dependency and a hash source), so the browser must be installed or named
-  with `browser.path`. *Recording.* Each request the browser made and was allowed to make is stored as a `crawler`
+  sandbox on as a non-root user; a CI job (`seccomp-browser`) runs it against a real Chromium under Docker and rootless Podman, and checks that the stock profile fails, but its Podman step has not run yet; rootless Docker is not tested, and Bosun does not install a
+  seccomp filter into the process itself (that needs `unsafe` or a new dependency). *Provisioning.* `bosun install-browser` downloads Chrome for Testing (asks first
+  unless `--yes`). The URL, size and SHA-256 are pinned in the release; the download is HTTPS to Google's storage
+  bucket only, follows no redirect, is cut off at the pinned size, and is deleted without unpacking when the hash
+  differs. It is a request Bosun makes for itself, so it does not pass the scope gate. Unpacking is capped at 20,000
+  entries and 2 GiB, refuses names that leave the directory, and happens in a new directory that replaces the old
+  browser only on success. *Recording.* Each request the browser made and was allowed to make is stored as a `crawler`
   flow, built from the DevTools `Network` events (method, URL, headers as DevTools reports them, status, size, and
   the decoded body of text responses, up to 256 KiB each and 8 MiB per page load; binary bodies are never kept).
   What the target sends in those events is untrusted: every list and string is capped (2,000 exchanges per page,

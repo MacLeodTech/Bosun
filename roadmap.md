@@ -35,7 +35,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 - **Batch 2 (start here):** WP-59 (OAST client, payloads and checks; build against Lookout's polling API), WP-85
   (issue tracker export), WP-53 (the crawler; needs WP-21's browser download, so start with the `BrowserEngine`
   trait and the pooled-CDP parts that don't). Also the small WP-55 leftovers (JWT key confusion, GraphQL depth).
-- **Waiting on the owner (blocks work):** approve the `zip` dependency and a hash source (WP-21); approve
+- **Waiting on the owner (blocks work):** approve
   `@axe-core/playwright` (WP-73); approve a dependency or an in-house client for ACME (WP-58); create the repo
   secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick where the docs site is published (WP-70);
   say whether minisign-format feed signatures are wanted (needs a BLAKE2b dependency).
@@ -94,8 +94,7 @@ Work goes in batches of work packages that touch different files, run in paralle
   under `podman compose`.
 - **Next, in order** (see the phase plan below):
   1. **Carried over from v0.2** (the gate named them, the tag went without them): WP-19 (Tauri shell on the
-     child-process model), WP-70 (docs site: first pages done, publishing left), WP-21 (the browser download, waiting on the `zip` approval and a hash
-     source), the macOS test job (Housekeeping), and then WP-22 (packaging) and WP-18 if still wanted. Confirm that the
+     child-process model), WP-70 (docs site: first pages done, publishing left), WP-21 (the browser download is done as `bosun install-browser`; the settings row and updates are left), the macOS test job (Housekeeping), and then WP-22 (packaging) and WP-18 if still wanted. Confirm that the
      v0.2 security review (security review 3) was done and recorded; I found no record of it.
   2. **Owner tasks:** look up the pending BOSUN Class 9 filing (serial 98940487); an Apple Developer account; decide
      whether WP-18 (WinUI 3) is still wanted now that Tauri runs on Windows.
@@ -230,7 +229,7 @@ valid in the "Depends on" column.
 |---|---|---|---|---|---|
 | [x] | WP-41 | Repeater | 3 | L | WP-40, WP-12, WP-13, WP-35 |
 | [~] | WP-24 | Docker and Podman support (rest: run the Podman job and Quadlet unit on real runners and a VM, compose checked under `podman compose`) | 3 | M | WP-23 |
-| [~] | WP-21 | Browser provisioning (search order and snap/flatpak/per-user locations done; left: the download, which needs a zip dependency and a way to check the hash, see the WP) | 3 | M | WP-01 |
+| [~] | WP-21 | Browser provisioning (search order, locations and the CLI download done; left: the settings page row and updates) | 3 | M | WP-01 |
 | [ ] | WP-18 | Windows desktop app (WinUI 3) | 3 | L | WP-09, WP-13, WP-15 |
 | [ ] | WP-19 | Tauri shell on the child-process model | 3 | M | WP-15 |
 | [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
@@ -240,13 +239,13 @@ valid in the "Depends on" column.
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
 | [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
-| [~] | WP-53 | Browser crawler and the `BrowserEngine` trait (rest: starting the browser from WP-21's download, blocked on the `zip` dependency and a hash source; a Podman run of the seccomp profile; a real-browser run on the testbed once it has script-built pages) | 6 | L | WP-01, WP-21, WP-24 |
+| [~] | WP-53 | Browser crawler and the `BrowserEngine` trait (rest: a real-browser run on the testbed once it has script-built pages) | 6 | L | WP-01, WP-21, WP-24 |
 | [~] | WP-54 | Active scan engine and the testbed (rest: checks written in WP-50's language) | 6 | L | WP-40, WP-49, WP-50 |
 | [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59 including wider XXE coverage. Done: JWT key confusion and `jwk` injection, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP (rest: run it and publish the numbers; ground truth for four of the five targets; DVWA and WebGoat logins; crAPI; the harness is untested against live containers) | 6 | M | WP-55 |
 | [~] | WP-58 | Lookout, the OAST server (rest: ACME, release publishing of the image, a real-VM run; see the details) | 7 | L | WP-23, WP-24 |
-| [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; done also: JWT `jku`/`x5u`; done also: Repeater/Intruder payloads on one shared project session, interactsh client behind a trait; interactsh crypto done (`rsa`, `aes`, `rand_core` approved); done also: `bosun oast` CLI group and the DNS rebinding probe; interactsh run against a real server done (v1.4.1); rest: running it in CI) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
+| [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; done also: JWT `jku`/`x5u`; done also: Repeater/Intruder payloads on one shared project session, interactsh client behind a trait; interactsh crypto done (`rsa`, `aes`, `rand_core` approved); done also: `bosun oast` CLI group and the DNS rebinding probe; interactsh run against a real server done (v1.4.1) and in CI (`interactsh-live` job)) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
 | [x] | WP-85 | Issue tracker export (settings form, push button, `bosun issue push`, kept links, bearer and OAuth-refresh authentication, atomic push) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
@@ -317,6 +316,12 @@ Open packages only; finished ones are in `docs/releases.md`.
   - Search more locations: per-user Chrome on Windows (`%LOCALAPPDATA%`), snap and flatpak Chromium on Linux.
   - The settings page shows which browser will be used.
 - **Done when:** tests cover the hash check (refuses a wrong hash) and the search order.
+- **Done (2026-12-01):** `bosun install-browser` (asks first, `--yes` skips) downloads the pinned Chrome for Testing
+  158.0.8127.88 for linux64, mac-arm64, mac-x64 and win64 from Google's bucket, checks the size and SHA-256 pinned in
+  the release while streaming, unpacks it (capped, no path escapes) into `<data>/browser` and swaps it in; `doctor`
+  points to it. Tested against a local server (good archive, wrong hash keeps the old browser, wrong size, path
+  escape) and run for real on Linux. Left: the settings page row, updates when a new version is pinned, and a hash
+  check on the other three platforms' unpacked layout (only the Linux one was run).
 - **Progress (2026-11-28, `release-plumbing`):** `BrowserLauncher::candidates` lists the search order (configured only,
   else bundled, downloaded into `<data>/browser`, system, per-user, snap/flatpak, `PATH`), `find_with_source` says
   which one won, and `doctor` prints it; tested. **Open questions for the owner:** (1) the Chrome for Testing JSON
@@ -449,8 +454,7 @@ Open packages only; finished ones are in `docs/releases.md`.
     non-root user). `POST /crawl/browser` (tester, audited, shares the spider's job list; `engine` field), `bosun crawl
     browser`, and a "Use a real browser" option in the Spider panel. A real-browser test finds a script-built link and
     skips when no browser is available (`BOSUN_BROWSER`, `PATH`, or a Playwright download).
-  - Not done: starting the browser from WP-21's download (blocked: needs the `zip` dependency and a hash source, see
-    WP-21); the seccomp profile under Podman and rootless Docker; the run against the testbed (it has no script-built
+  - Not done: the seccomp profile under rootless Docker, and the first CI run of the Podman step (`seccomp-browser`, which also runs the profile under Docker with Chromium's sandbox on and shows the stock profile failing); the run against the testbed (it has no script-built
     pages yet).
 - **Done when:** the crawler finds script-generated links on the testbed; idle browsers are stopped.
 
@@ -578,7 +582,7 @@ Open packages only; finished ones are in `docs/releases.md`.
     reported `low`/`firm` only when all three are the same 2xx page of at least 64 bytes; the first name is also a
     probe, so a server that connects to its Host header is reported `certain`), testbed `/internal/console` and
     `-safe` (421 for an unknown Host). Design and limits in `docs/threat-model.md`.
-  - **Left:** a real interactsh server in CI (the live test needs `BOSUN_INTERACTSH_URL`; plain `cargo test` skips it).
+  - **Done (2026-12-01):** the `interactsh-live` CI job builds interactsh-server v1.4.1 and runs the live test against it.
 
 #### WP-60 Imports: what is left
 

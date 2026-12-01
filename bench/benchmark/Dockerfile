@@ -11,6 +11,10 @@ RUN git clone https://github.com/OWASP-Benchmark/BenchmarkJava /src \
 FROM docker.io/library/maven:3-eclipse-temurin-17
 COPY --from=build /src /src
 COPY --from=build /expectedresults.csv /expectedresults.csv
+# Not root: Maven keeps its repository under the user's home, so point it at the new user's.
+RUN useradd --create-home bench && chown -R bench /src
+USER bench
+ENV MAVEN_CONFIG=/home/bench/.m2
 WORKDIR /src
 EXPOSE 8443
 # The project's own launcher runs Jetty over TLS on 8443.

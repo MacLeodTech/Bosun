@@ -10,6 +10,7 @@
 #   - npm audit: a high or critical advisory in the UI's dependencies
 #   - gitleaks: any secret in the git history
 #   - rustdoc warnings (broken intra-doc links) and unused dependencies (cargo-machete)
+#   - the docs site build (scripts/build-docs.py: a missing page or a broken link)
 #   - on pull requests: a dependency change that adds a known vulnerability or a disallowed licence
 #   Not enforced, reported: line coverage (cargo-llvm-cov, on main and weekly), in the run summary.
 #   - Trivy (repo and image): a fixable HIGH or CRITICAL. Unfixed ones are reported, not enforced.
@@ -176,6 +177,28 @@ jobs:
           echo "$RUNNER_TEMP/$f" >> "$GITHUB_PATH"
       - name: cargo deny
         run: cargo deny --workspace check
+
+  docs:
+    name: Docs site (build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      # scripts/build-docs.py uses only the Python standard library. It fails on a missing page or a broken link.
+      - name: Build
+        run: python3 scripts/build-docs.py docs-site
+      - name: Check the output
+        run: |
+          set -euo pipefail
+          for f in index install proxy-and-ca desktop-and-cli containers api-reference; do test -s "docs-site/$f.html"; done
+          grep -q 'POST' docs-site/api-reference.html
+          ! grep -lE '<script|style=' docs-site/*.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: docs-site
+          path: docs-site
+          retention-days: 14
 
   desktop:
     name: Desktop shell builds (Linux)

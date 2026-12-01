@@ -21,16 +21,56 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ---
 
-## Where we are (updated 2026-11-28): resume here
+## Where we are (updated 2026-11-30): resume here
+
+### Starting point for the next session
+
+- **Branch:** `phase-6-scanning` (HEAD `9575bb3`), not yet pushed and no PR. It holds the Phase 6 work to date plus
+  batch 1 (below). The merged tree passes `cargo clippy --all-targets -- -D warnings`, `cargo test`, `npm run check`,
+  `npm run build` and the docs build. The e2e suite, the fuzzers and the changed CI workflows were not re-run on the
+  merged tree; do that before the PR. The owner confirms before anything is pushed.
+- **Batch 1 (done 2026-11-30), merged:** WP-54/56 (persistent scan queue, Scans panel), WP-82 (Technology panel,
+  back-port awareness, signed advisory feed in `release.yml`), WP-58 (Lookout crate and image recipe), WP-72 (ZAP
+  benchmark harness, never run live), WP-70 (first docs pages and the CI build). What each left is in its index row.
+- **Batch 2 (start here):** WP-59 (OAST client, payloads and checks; build against Lookout's polling API), WP-85
+  (issue tracker export), WP-53 (the crawler; needs WP-21's browser download, so start with the `BrowserEngine`
+  trait and the pooled-CDP parts that don't). Also the small WP-55 leftovers (JWT key confusion, GraphQL depth).
+- **Waiting on the owner (blocks work):** approve the `zip` dependency and a hash source (WP-21); approve
+  `@axe-core/playwright` (WP-73); approve a dependency or an in-house client for ACME (WP-58); create the repo
+  secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick where the docs site is published (WP-70);
+  say whether minisign-format feed signatures are wanted (needs a BLAKE2b dependency).
+- **Cleanup:** ten worktrees under `.claude/worktrees/` remain. Every agent branch in them is merged into
+  `phase-6-scanning`, so they can be removed (`git worktree remove`, then delete the branches).
+
+### How we work: batches
+
+Work goes in batches of work packages that touch different files, run in parallel, then merged together.
+
+1. **Pick the batch from the index.** Choose packages that don't share files. Packages that share the scan API or
+   UI (WP-54 and WP-56) go to one agent. New crates and docs make good parallel work.
+2. **One agent per package, each in its own worktree and branch.** The brief names the WP, points at this file and
+   `CLAUDE.md`, and says: follow the security rules, add tests, no new dependencies (report the need instead), do
+   not push or open a PR, commit on the worktree branch, update `roadmap.md` and `docs/releases.md` for what landed,
+   and report what is done and what is left.
+3. **Merge in order into the phase branch**, usually the one that changes shared code first. Expect conflicts in
+   `roadmap.md` (the branches start from an older base, so stale index rows reappear: keep the newer state), in
+   `web/src/lib/panelids.ts` and `panels.ts` (keep every panel), and in `fuzz/Cargo.toml` and the CI fuzz matrix
+   (keep every target).
+4. **Check the merged tree**, not just each branch: clippy, `cargo test`, `npm run check` and `npm run build`, the
+   docs build, then e2e and the fuzzers where a batch changed them.
+5. **One PR per phase** (as before), after the owner confirms. Agent reports are claims until checked: the code and
+   the tests are the evidence.
+
 
 - **Finished work** (the work packages, milestone items and what each phase delivered) is in `docs/releases.md`.
   This file lists only what is still to do.
-- **Code:** everything on `main`: Phases 0 to 2, Phase 3 track A (the manual tools: Repeater, Decoder, Comparer,
+- **Code:** on `main`: Phases 0 to 2, Phase 3 track A (the manual tools: Repeater, Decoder, Comparer,
   passive scanner, issues and reports), and early work from Phases 4 to 6 (Intruder, the history query language, the
   sequencer, active checks, content discovery, technology fingerprints). **v0.2.0 is released (2026-11-28)**, with
   signed binaries for six targets, a multi-arch image, an SBOM and checksums (`docs/releases-verify.md`). It shipped
   without the desktop shell, the docs site and the browser download (see "Next"). `bosun-desktop` still needs the
-  platform webview libraries to build, so CI builds it on Linux only.
+  platform webview libraries to build, so CI builds it on Linux only. Phase 6 work since v0.2 is on `phase-6-scanning`
+  (see above), not yet on `main`.
 - **Repo:** `MacLeodTech/Bosun` is **public**. `main` has branch protection with required status checks. CI runs on
   GitHub-hosted runners only (`ubuntu-latest`, plus `windows-latest` for the test job; the macOS test job is paused, see Housekeeping); never the homelab self-hosted
   pools for this repo, and no `RUNNER` variable. Every PR so far has gone in as one branch per phase. Open: PR #46

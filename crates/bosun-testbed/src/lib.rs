@@ -30,7 +30,7 @@
 //! `GET /api/jwt-kid` (the `kid` is read as a path; `/api/jwt-kid-safe`),
 //! `POST /graphql` (introspection, suggestions, batching, aliases, directives, GET and form requests, stack traces in errors, no depth or cost limit; `/graphql-safe`), `GET /session/start` (cookie
 //! without flags, adopts a client's session id; `/session/start-safe`), and [`start_tls`] servers (expired,
-//! self-signed, legacy protocols and ciphers; `Good` is the twin). With the `legacy-tls` feature, [`start_legacy_tls`]
+//! self-signed, legacy protocols and ciphers; `Good` is the twin). With the `legacy-tls` feature, `start_legacy_tls`
 //! completes real handshakes at TLS 1.0, TLS 1.1 and with the NULL cipher, and `Modern` is its safe twin; with
 //! `legacy-tls-vendored` it also serves SSLv3, RC4 and 3DES.
 //! - Other body formats (WP-54), each reflecting a decoded value unescaped, with a `-safe` twin that escapes:

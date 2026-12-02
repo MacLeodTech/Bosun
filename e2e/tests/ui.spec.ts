@@ -2066,7 +2066,7 @@ test('scans: a schedule runs a scan, finished scans are kept as runs, and two ru
   const sc = page.getByRole('tabpanel', { name: 'Scans', exact: true });
   const panel = sc.getByTestId('schedules-panel');
   await sc.getByLabel('URLs to scan').fill(`${TESTBED}/search?q=boat`);
-  await panel.locator('summary').click();
+  await panel.locator('summary').first().click();
   await panel.getByLabel('Schedule name').fill('nightly');
   await panel.getByRole('button', { name: 'Schedule this scan' }).click();
   const row = panel.getByTestId('schedules').getByRole('row', { name: /nightly/ });

@@ -21,12 +21,12 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ---
 
-## Where we are (updated 2026-12-01): resume here
+## Where we are (updated 2026-12-02): resume here
 
 ### Starting point for the next session
 
 - **Branch:** `main` holds everything through batch 5 (PR #58, merged 2026-12-01). Phase 6 and batches 1 to 4 are
-  merged. Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts (checked 2026-12-01) and are waiting for the owner to say they can go. Batch 5 (PR #58, merged) added WP-84 and the first WP-63 check. Batch 6 (`batch-6`, 7 commits, not pushed, no PR) adds most of WP-63: see its section.
+  merged. Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts (checked 2026-12-01) and are waiting for the owner to say they can go. Batch 5 (PR #58, merged) added WP-84 and the first WP-63 check. Batch 6 (`batch-6`, 7 commits plus uncommitted DOM XSS and client-side desync work, not pushed, no PR) completes WP-63: see its section. **Resume with: commit the DOM XSS and client-side desync work on `batch-6` (when the owner says), ask the owner to push and open the PR, then pick the next work package (WP-46, WP-64 ...).**
 - **Batches so far:** 1 (WP-54/56 queue, WP-82, WP-58 Lookout crate, WP-72 harness, WP-70 first pages), 2 (WP-59 OAST,
   WP-85 tracker export, WP-53 crawler, WP-55 leftovers), 3 (interactsh against a real server, e2e fixes), 4 (browser
   crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
@@ -247,7 +247,7 @@ valid in the "Depends on" column.
 | [x] | WP-85 | Issue tracker export (settings form, push button, `bosun issue push`, kept links, bearer and OAuth-refresh authentication, atomic push) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
-| [~] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri, OIDC document and a race check (h2 single-packet), H2.TE and H2.CL downgrade smuggling and the TLS+h2 testbed done on `batch-6`; left: DOM XSS, then client-side desync, both through the browser: plan in the WP-63 section) | 8 | L | WP-40, WP-53, WP-54 |
+| [x] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri, OIDC document, a race check (h2 single-packet), H2.TE and H2.CL downgrade smuggling, the TLS+h2 testbed, DOM XSS and client-side desync through the browser; all done on `batch-6`, leftovers listed in the WP-63 section) | 8 | L | WP-40, WP-53, WP-54 |
 | [ ] | WP-83 | SQL injection exploitation helper (opt-in) | 8 | L | WP-55 |
 | [~] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, CLI and Scans panel done; left: notifications to configured destinations, cron-style times) | 8 | M | WP-51, WP-57 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
@@ -614,41 +614,24 @@ Open packages only; finished ones are in `docs/releases.md`.
   cache poisoning and deception, DOM XSS through browser instrumentation (WP-53), race conditions (WP-41's
   single-packet sends), and OAuth/OIDC misconfiguration.
 - **Done when:** each check has a testbed case.
-- **Status (2026-12-01, on `batch-6`): five of seven kinds done.** All are in `bosun-active` (`cache.rs`, `smuggle.rs`,
+- **Status (2026-12-02, on `batch-6`): all seven kinds done.** All are in `bosun-active` (`cache.rs`, `smuggle.rs`,
   `oauth.rs`, `race.rs`), each with a vulnerable page and a safe twin in `bosun-testbed`. Details are in
   `docs/releases.md`, "Advanced checks".
   - Done: web cache poisoning and deception; request smuggling by timing (CL.TE, TE.CL at high strength, and over h2 H2.TE
     and H2.CL at high strength; opt in); OAuth `redirect_uri` and the OIDC provider document; race conditions (opt in,
     destructive, in one HTTP/2 write on h2 targets); the TLS + h2 testbed (`start_secure`, `start_secure_with`).
-  - **Left: DOM XSS and client-side desync. Both need the browser (WP-53) and a real-Chromium test.** Pick up with
-    DOM XSS, then desync, which reuses its plumbing.
-- **Next: DOM XSS through browser instrumentation.**
-  1. *Instrumentation.* `BrowserPage::navigate` (`bosun-browser/src/engine.rs`) only returns a DOM snapshot today. Add a
-     call that loads a URL with a canary and returns what the page did with it. The CDP driver (`driver.rs`) injects, with
-     `Page.addScriptToEvaluateOnNewDocument` (not subject to the page's CSP), a script that wraps the sinks
-     (`innerHTML`/`outerHTML` setters, `insertAdjacentHTML`, `document.write(ln)`, `eval`, `Function`, string
-     `setTimeout`/`setInterval`, `location` and `href` assignments, `script.src`) and records the sink, the source it
-     can name and the arguments that contain the canary, then reads the record back with `Runtime.evaluate`.
-  2. *Sources.* Put a fresh canary in each query parameter, in the fragment and in `window.name`, one at a time.
-  3. *Proof.* A canary reaching a sink is a Tentative finding. Certain needs the payload to run: a payload that sets a
-     marker global (`<img src=x onerror=...>`, `javascript:` or a script-breaking string by sink), read back after the
-     load. Never an `alert` that blocks.
-  4. *Scan wiring.* `bosun-active` does not know the browser. Add the phase in `bosun-api` beside the crawl wiring
-     (`bosun-api/src/browser.rs`), through the browser pool, with every request through `GatePolicy`
-     (source `scanner`), the pool limits, the kill switch and the audit entry; report with the active finding type so it
-     shows in the Scans panel and in diffs. Decide whether it is a check id in `CHECKS` (`active-dom-xss`, needs a
-     browser, off when none is configured, like the OAST checks without a session) or a separate option.
-  5. *Tests.* Testbed pages `/dom/hash` (hash into `innerHTML`), `/dom/query` (query into `document.write`),
-     `/dom/eval`, and safe twins (`textContent`, escaped). Unit tests over `ScriptedTransport` for the driver; a
-     `crates/bosun-browser/tests/real_browser.rs` case and an e2e case for the real thing (CI has the
-     `seccomp-browser` job). Add the fuzz target if a parser of page data is added. Update `docs/threat-model.md`
-     (the browser loads attacker-influenced pages: it already runs under the gate, a sandbox and a seccomp profile).
-- **Then: client-side desync.** A page (served by the scanner's own local page, never the target's) makes the browser
-  send a cross-origin `POST` (`fetch`, `no-cors`, `keepalive`) whose body is a second request, to a server that answers
-  without reading the body; the next request on the same connection (same `connectionId` in CDP
-  `Network.responseReceived`) then gets the answer to the smuggled one. Needs: the browser's connection ids from
-  `observe.rs`, a testbed server that ignores `Content-Length` on some paths (and a safe twin), and a check that the
-  second answer is the smuggled request's and not the page's own. Opt in like the other smuggling probes.
+  - DOM XSS through browser instrumentation (`bosun-browser/src/domxss.rs`, `active-dom-xss`, opt in; see
+    `docs/releases.md`).
+  - Client-side desync (`bosun-browser/src/desync.rs`, `active-client-side-desync`, opt in): a blank page in the
+    browser sends a `no-cors` `POST` whose body is a cut-off request, then asks again; the answer to the smuggled
+    request on the same connection is the finding. Testbed `start_desync`, real-Chromium test (it ran and passed here).
+- **DOM XSS leftovers (not blocking):** an e2e (Playwright) case through the UI; `location = ...` assignments as a
+  sink (the property cannot be wrapped: needs a different approach, e.g. watching navigations); findings have no flow
+  (`flow_id` 0) and the browser's loads do not count against `max_requests`; no full-scan-through-the-API test against
+  a real browser (the API stack has none).
+- **Client-side desync leftovers (not blocking):** one probe per origin, from the first URL of the origin; the
+  smuggled request is a `GET` only (no `POST` pause, no cookie or `Host` variants); HTTP/1.1 only (a browser on
+  HTTP/2 to the target cannot show it); the `POST` body is not varied (`Content-Type`, chunked); no e2e (Playwright) case.
 - **Smaller leftovers in WP-63 (not blocking):** the smuggling checks are timing only (no confirming request that is
   read as two); no `Transfer-Encoding` obfuscations (`xchunked`, tab or space before the colon, duplicated headers) for
   CL.TE and TE.CL; cache poisoning tries three headers only; cache deception tries `.css` only (not `;.css`, `%2f`,
@@ -915,7 +898,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [ ] A Rust guest SDK, example plugins, docs; later SDKs for other languages that compile to WASM → **WP-62**
 - [ ] Plugin hooks: passive and active checks, message editors and views, payload generators and processors,
   context menu actions, UI panels in a sandboxed iframe → **WP-62**
-- [ ] Advanced checks: request smuggling (CL.TE, TE.CL, H2 downgrade, client-side desync), web cache poisoning and
+- [x] Advanced checks: request smuggling (CL.TE, TE.CL, H2 downgrade, client-side desync), web cache poisoning and
   deception, DOM XSS through browser instrumentation, race conditions, OAuth/OIDC misconfiguration → **WP-63**
 - [ ] Opt-in SQL injection exploitation helper → **WP-83**
 

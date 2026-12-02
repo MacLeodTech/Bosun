@@ -21,6 +21,7 @@ futures-util.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+bosun-testbed = { path = "../bosun-testbed" }
 
 [lints]
 workspace = true

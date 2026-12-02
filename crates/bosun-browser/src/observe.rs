@@ -39,6 +39,15 @@ pub struct Observed {
     pub error: Option<String>,
     pub started_ms: i64,
     pub duration_ms: u64,
+    /// The browser's id of the connection the response came on, when it said (client-side desync compares them).
+    #[serde(default)]
+    pub connection_id: Option<u64>,
+    /// The response came on a connection an earlier request had used.
+    #[serde(default)]
+    pub connection_reused: bool,
+    /// The order the browser started the requests in, from 1 within one page load.
+    #[serde(default)]
+    pub seq: u64,
 }
 
 impl Observed {
@@ -104,6 +113,7 @@ pub struct Recorder {
     live: HashMap<String, Live>,
     done: Vec<Observed>,
     dropped: bool,
+    started: u64,
     /// Ids of finished exchanges, in the order of `done`, whose body should be fetched.
     bodies: Vec<(String, usize)>,
 }
@@ -136,6 +146,8 @@ impl Recorder {
                 if !(url.starts_with("http://") || url.starts_with("https://")) {
                     return;
                 }
+                self.started += 1;
+                let seq = self.started;
                 let wall = p.get("wallTime").and_then(Value::as_f64).unwrap_or(0.0);
                 self.live.insert(
                     id,
@@ -150,6 +162,7 @@ impl Recorder {
                                 .and_then(Value::as_str)
                                 .map(|s| s.chars().take(MAX_STR).collect()),
                             started_ms: (wall * 1000.0) as i64,
+                            seq,
                             ..Observed::default()
                         },
                         t0: p.get("timestamp").and_then(Value::as_f64).unwrap_or(0.0),
@@ -194,6 +207,15 @@ impl Recorder {
         l.o.status_text = cap(r.get("statusText"));
         l.o.mime = cap(r.get("mimeType"));
         l.o.response_headers = headers(r.get("headers"));
+        l.o.connection_id = r
+            .get("connectionId")
+            .and_then(Value::as_f64)
+            .filter(|n| *n >= 0.0 && n.fract() == 0.0)
+            .map(|n| n as u64);
+        l.o.connection_reused = r
+            .get("connectionReused")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     }
 
     fn finish(&mut self, id: &str, at: Option<f64>, bytes: Option<u64>) {
@@ -318,7 +340,8 @@ mod tests {
         r.event(
             "Network.responseReceived",
             &json!({"requestId": "1", "response": {"status": 201, "statusText": "Created", "mimeType": "application/json",
-                    "headers": {"Content-Type": "application/json", "Content-Length": 5}}}),
+                    "headers": {"Content-Type": "application/json", "Content-Length": 5},
+                    "connectionId": 77, "connectionReused": true}}),
         );
         r.event(
             "Network.loadingFinished",
@@ -329,6 +352,7 @@ mod tests {
         let o = r.take();
         assert_eq!(o.len(), 1);
         let o = &o[0];
+        assert_eq!((o.connection_id, o.connection_reused), (Some(77), true));
         assert_eq!(
             (o.method.as_str(), o.status, o.bytes, o.duration_ms, o.started_ms),
             ("POST", Some(201), 321, 250, 1_700_000_000_500)

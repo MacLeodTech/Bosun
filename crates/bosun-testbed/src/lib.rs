@@ -51,7 +51,7 @@ mod jwtkeys;
 mod oast;
 mod smuggle;
 pub use h2::{Downgrade, start_secure, start_secure_with};
-pub use smuggle::{Framing, framing_addr, start_framing};
+pub use smuggle::{Framing, framing_addr, start_desync, start_framing};
 
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
 pub use jwtkeys::{RS256_TOKEN, RSA_N, RSA_PUBLIC_PEM};
@@ -240,6 +240,31 @@ fn blind(st: &State, kind: oast::Kind, text: &str) -> Reply {
         }
     }
     html("queued")
+}
+
+/// Pages whose own script moves a source into a sink (DOM XSS), and twins that do it safely. The pages carry no
+/// server-side reflection: everything happens in the browser.
+fn dom_page(name: &str) -> Reply {
+    let script = match name {
+        // The fragment into `innerHTML`, decoded as a client-side router would.
+        "hash" => "document.getElementById('o').innerHTML = decodeURIComponent(location.hash.slice(1));",
+        "hash-safe" => {
+            "document.getElementById('o').textContent = decodeURIComponent(location.hash.slice(1));"
+        }
+        // A query parameter into `document.write`.
+        "query" => {
+            "var q = new URLSearchParams(location.search).get('q') || ''; document.write('<p>' + q + '</p>');"
+        }
+        "query-safe" => {
+            "var q = new URLSearchParams(location.search).get('q') || ''; \
+             document.getElementById('o').textContent = q;"
+        }
+        // `window.name` into `eval`.
+        "name" => "eval('var shown = \\'' + window.name + '\\';');",
+        "name-safe" => "document.getElementById('o').textContent = window.name;",
+        _ => return Reply::new(404, "text/plain", "no such page"),
+    };
+    html(&format!("<div id=\"o\"></div><script>{script}</script>"))
 }
 
 fn html(body: &str) -> Reply {
@@ -486,6 +511,7 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             }
         }
         ("GET", "/safe") => html(&format!("Item {}", escape(&param(query, "id")))),
+        ("GET", p) if p.starts_with("/dom/") => dom_page(&p[5..]),
         ("GET", "/prefs") => {
             let theme = cookie
                 .split(';')

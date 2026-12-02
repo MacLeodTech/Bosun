@@ -264,3 +264,54 @@ async fn an_engine_without_the_web_ui_still_serves_the_api() {
         StatusCode::OK
     );
 }
+
+#[tokio::test]
+async fn dom_xss_is_an_opt_in_check_that_needs_a_browser() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let listed = get(&s, &c, "/scan/checks").await;
+    let dom = listed["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["id"] == "active-dom-xss")
+        .expect("listed");
+    assert_eq!(dom["destructive"], false);
+    // This stack has no browser: naming the check is refused up front, not after waiting in the queue.
+    let (st, body) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({ "targets": [{ "url": s.url("/") }], "checks": ["active-dom-xss"] }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("browser"), "{body}");
+}
+
+#[tokio::test]
+async fn client_side_desync_is_an_opt_in_check_that_needs_a_browser() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let listed = get(&s, &c, "/scan/checks").await;
+    let csd = listed["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["id"] == "active-client-side-desync")
+        .expect("listed");
+    assert_eq!(csd["destructive"], false);
+    let (st, body) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({ "targets": [{ "url": s.url("/") }], "checks": ["active-client-side-desync"] }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("browser"), "{body}");
+}

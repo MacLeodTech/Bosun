@@ -40,11 +40,17 @@ pub trait RequestPolicy: Send + Sync + 'static {
 #[derive(Debug, Clone)]
 pub struct GatePolicy {
     gate: Gate,
+    source: FlowSource,
 }
 
 impl GatePolicy {
     pub fn new(gate: Gate) -> Self {
-        Self { gate }
+        Self::with_source(gate, FlowSource::Crawler)
+    }
+
+    /// As [`GatePolicy::new`], checked as `source` (the DOM XSS scan checks as `scanner`).
+    pub fn with_source(gate: Gate, source: FlowSource) -> Self {
+        Self { gate, source }
     }
 }
 
@@ -64,7 +70,7 @@ impl RequestPolicy for GatePolicy {
         let u = bosun_crawl::parse_url(&normal).ok_or_else(|| format!("not an http(s) URL: {url}"))?;
         let path = u.path.split('#').next().unwrap_or("/");
         self.gate
-            .check(FlowSource::Crawler, u.scheme, &u.host, u.port, path)
+            .check(self.source, u.scheme, &u.host, u.port, path)
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
@@ -179,6 +185,22 @@ pub trait Browser: Send + Sync + 'static {
 pub trait BrowserPage: Send + 'static {
     /// Load `url`, wait for it to settle, and report the DOM. Dropping the page discards its context.
     fn navigate(&mut self, url: &str) -> impl Future<Output = Result<PageSnapshot, BrowserError>> + Send;
+    /// Load `url` with the DOM XSS instrumentation injected first (and `window.name` set to `window_name`), and
+    /// report which sinks were handed `canary` and whether a payload set the marker global to it.
+    fn trace(
+        &mut self,
+        url: &str,
+        canary: &str,
+        window_name: Option<&str>,
+    ) -> impl Future<Output = Result<crate::domxss::Trace, BrowserError>> + Send;
+    /// From a blank page, run `script` (an async function body that makes `fetch` calls to the origin of `target`)
+    /// and report the exchanges the browser made, with the connection each came on. The policy is asked about
+    /// every request; the page never reads a response.
+    fn fetches(
+        &mut self,
+        target: &str,
+        script: &str,
+    ) -> impl Future<Output = Result<Vec<crate::observe::Observed>, BrowserError>> + Send;
 }
 
 #[cfg(test)]

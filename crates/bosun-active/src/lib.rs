@@ -176,6 +176,14 @@ pub const CHECKS: &[(&str, &str)] = &[
         "Race conditions: a POST, PUT, PATCH or DELETE sent several times at once succeeds more than once, and the same request afterwards is refused (a single-use action that is not atomic). Changes state, so it runs only when named",
     ),
     (
+        DOM_XSS,
+        "DOM-based cross-site scripting (needs a browser; opt in): each GET target is loaded in the browser with a canary in each query parameter, the fragment and `window.name`, and the page's sinks (`innerHTML`, `document.write`, `eval`, ...) are watched. A canary that reaches a sink is tentative; a payload that runs in the page is certain. Loads the target's own scripts in the sandboxed browser",
+    ),
+    (
+        CLIENT_SIDE_DESYNC,
+        "Client-side desync (needs a browser; opt in): from a blank page the browser sends the target a POST whose body is a cut-off second request, then asks for the target again. If the server answered the POST without reading its body, the second request gets the answer to the smuggled one, on the same connection. One probe per origin, five requests; nothing is read by a script",
+    ),
+    (
         checks::TLS,
         "TLS configuration: TLS 1.1 or older, RC4, 3DES, NULL or export suites accepted, an expired or self-signed certificate",
     ),
@@ -198,7 +206,26 @@ pub fn is_destructive(id: &str) -> bool {
 /// until the server restarts, and a bad merge can break other requests. Decision (WP-55): off by default.
 /// Request smuggling sends requests whose framing is broken on purpose; a shared back-end connection left waiting
 /// can eat the start of someone else's request, so it runs only when named.
-pub const OPT_IN: &[&str] = &[checks::PROTOTYPE_POLLUTION, smuggle::REQUEST_SMUGGLING];
+/// DOM XSS starts a browser and runs the target's scripts in it, so it too runs only when named.
+/// Client-side desync is request smuggling aimed at the visitor's own connection, so it too runs only when named.
+pub const OPT_IN: &[&str] = &[
+    checks::PROTOTYPE_POLLUTION,
+    smuggle::REQUEST_SMUGGLING,
+    DOM_XSS,
+    CLIENT_SIDE_DESYNC,
+];
+
+/// Client-side desync, found through the browser like [`DOM_XSS`].
+pub const CLIENT_SIDE_DESYNC: &str = "active-client-side-desync";
+
+/// DOM-based XSS. The engine here sends no request for it: the API's scan runs it through the browser after the
+/// other checks, and only when a browser is available.
+pub const DOM_XSS: &str = "active-dom-xss";
+
+/// Checks that need a browser, which this crate does not have.
+pub fn is_browser_check(id: &str) -> bool {
+    id == DOM_XSS || id == CLIENT_SIDE_DESYNC
+}
 
 pub fn is_opt_in(id: &str) -> bool {
     OPT_IN.contains(&id)

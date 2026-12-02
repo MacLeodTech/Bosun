@@ -304,6 +304,18 @@ This document says what is protected, from whom, and how. Code comments refer ba
   names under the listed domains only, all IP addresses excluded), which limits what a stolen key can
   impersonate on test devices to the scope's own domains; it relies on the client enforcing the constraint
   (current browsers and OSes do, some embedded TLS stacks do not).
+- *The DOM XSS scan.* `active-dom-xss` loads target pages, with payloads in the URL, in the crawler's browser, so
+  the page's scripts run there. That browser already holds nothing of value (own profile, clean environment, sandbox,
+  only gate-approved addresses resolvable, WebSockets blocked), every request it makes goes through the gate as source
+  `scanner`, and a payload only sets a global. The instrumentation record is written by the page, so it is capped and
+  parsed as untrusted (fuzzed), and a page cannot claim a payload ran without knowing the canary. The check is opt-in.
+- *The client-side desync scan.* `active-client-side-desync` makes the browser send a `POST` whose body is a
+  second, cut-off request, to a server that may read it as one. The page is blank (no origin of the target's), the
+  script reads no response, and every request goes through the gate as source `scanner`: five per origin. The
+  connection is the browser's own, in a profile used for nothing else, so no other user's request can be hit (that
+  is the difference from the server-side smuggling checks). The browser for this check runs with Chromium's Local
+  Network Access check off so internal targets can be probed; the gate and the pinned names still decide what can
+  be reached. Opt-in.
 - *Secrets in child processes.* The launched browser (and any later child: crawler browsers, plugins) starts from an
   empty environment plus an allowlist (`PATH`, `HOME`, display and `XDG_*` variables and similar), so
   `BOSUN_DATA_KEY` never reaches a process that loads hostile pages. Every spawn goes through

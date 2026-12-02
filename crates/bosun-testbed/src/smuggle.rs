@@ -135,3 +135,115 @@ fn complete(mode: Framing, te: bool, cl: Option<usize>, body: &[u8]) -> Result<b
 pub async fn framing_addr(mode: Framing) -> std::io::Result<SocketAddr> {
     Ok(start_framing(mode).await?.addr)
 }
+
+/// A keep-alive server for the client-side desync check. `/` and `/app` answer `200`, anything else `404`.
+/// `vulnerable` answers a `POST` without reading its body, so the body is read as the next request on the
+/// connection; the safe twin reads `Content-Length` bytes first.
+pub async fn start_desync(vulnerable: bool) -> std::io::Result<crate::Testbed> {
+    let l = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = l.local_addr()?;
+    let hits: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = hits.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((s, _)) = l.accept().await else { return };
+            tokio::spawn(serve_keep_alive(s, vulnerable, log.clone()));
+        }
+    });
+    Ok(crate::Testbed::from_parts(addr, hits))
+}
+
+async fn serve_keep_alive(mut s: TcpStream, vulnerable: bool, hits: Arc<Mutex<Vec<String>>>) {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut tmp = [0u8; 2048];
+    loop {
+        let head_end = loop {
+            if let Some(i) = find(&buf, b"\r\n\r\n") {
+                break i + 4;
+            }
+            match s.read(&mut tmp).await {
+                Ok(n) if n > 0 => buf.extend_from_slice(&tmp[..n]),
+                _ => return,
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+        buf.drain(..head_end);
+        let line = head.lines().next().unwrap_or("").replacen(" HTTP/1.1", "", 1);
+        hits.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(line.clone());
+        let mut parts = line.split(' ');
+        let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        if method == "POST" && !vulnerable {
+            let n: usize = header(&head, "content-length")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            while buf.len() < n {
+                match s.read(&mut tmp).await {
+                    Ok(k) if k > 0 => buf.extend_from_slice(&tmp[..k]),
+                    _ => return,
+                }
+            }
+            buf.drain(..n);
+        }
+        let route = path.split('?').next().unwrap_or("");
+        let (status, body) = if method == "POST" || route == "/" || route == "/app" {
+            ("200 OK", "home")
+        } else {
+            ("404 Not Found", "missing")
+        };
+        let out = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        if s.write_all(out.as_bytes()).await.is_err() {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod desync_tests {
+    use super::*;
+
+    /// What a browser would see: a `POST` whose body is a cut-off request, then a `GET /app` on the same
+    /// connection. The statuses of the two answers, in order.
+    async fn statuses(vulnerable: bool) -> Vec<String> {
+        let bed = start_desync(vulnerable).await.unwrap();
+        let mut s = TcpStream::connect(bed.addr).await.unwrap();
+        let body = "GET /nope HTTP/1.1\r\nX-Bosun: ";
+        let post = format!(
+            "POST /app HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(post.as_bytes()).await.unwrap();
+        s.write_all(b"GET /app HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .unwrap();
+        let mut got = Vec::new();
+        let mut tmp = [0u8; 4096];
+        while got.windows(4).filter(|w| *w == b"HTTP").count() < 2 {
+            let n = tokio::time::timeout(std::time::Duration::from_secs(3), s.read(&mut tmp))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(n > 0, "closed early: {}", String::from_utf8_lossy(&got));
+            got.extend_from_slice(&tmp[..n]);
+        }
+        String::from_utf8_lossy(&got)
+            .split("HTTP/1.1 ")
+            .skip(1)
+            .map(|r| r.chars().take(3).collect())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_vulnerable_server_answers_the_smuggled_request_to_the_next_one() {
+        assert_eq!(statuses(true).await, ["200", "404"]);
+    }
+
+    #[tokio::test]
+    async fn the_safe_twin_reads_the_body_first() {
+        assert_eq!(statuses(false).await, ["200", "200"]);
+    }
+}

@@ -9,6 +9,45 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Advanced checks, client-side desync (WP-63, 2026-12-02)
+
+- `active-client-side-desync` (CWE-444; opt in, so only when named, and only on a server with a browser): for each
+  origin in the scan (one URL per origin), the browser opens a blank page (never a page of the target's) and makes
+  four requests in turn: the URL, a path that does not exist (`/bosun-csd-<canary>`), a `no-cors` `POST` to the URL
+  whose body is `GET /bosun-csd-<canary> HTTP/1.1` and one header left open, and the URL again. If the server answered
+  the `POST` without reading its body, the body and the next request make one request, and the last answer is the
+  missing path's (`404` where the URL gave `200`). The finding is certain (high) when the last answer has the status of
+  the missing path, not the URL's, on the same connection the `POST` used and a reused one (from the DevTools
+  `Network` events: `connectionId` and `connectionReused`, now kept on every observed exchange together with a
+  start order). No script reads a response.
+- Every request goes through the gate as source `scanner`. Five requests per origin. A page that cannot be probed
+  (refused by the gate, a timeout) gives no finding. The pool for this check starts the browser with Chromium's Local
+  Network Access check off (`LaunchConfig::local_network`), because a blank page is "public" to it and would not be
+  allowed to reach an internal target at all.
+- Testbed: `start_desync(vulnerable)` is a keep-alive server that answers a `POST` without reading its body, and its
+  twin that does. A real-Chromium test finds the first and not the second (skipped where no browser can start).
+
+## Advanced checks, DOM XSS through the browser (WP-63, 2026-12-02)
+
+- `active-dom-xss` (CWE-79; opt in, so only when named, and only on a server with a browser): each GET target is
+  loaded in the crawler's browser (clean environment, own profile, sandbox, only the gate's approved addresses
+  resolvable) with a fresh canary in one source at a time: each query parameter, the fragment, and `window.name`. A
+  script injected with `Page.addScriptToEvaluateOnNewDocument` (the page's CSP does not apply to it) wraps the sinks
+  (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write(ln)`, `eval`, `Function`, string `setTimeout` and
+  `setInterval`, `script.src` and `.text`, `iframe.src` and `.srcdoc`, `a.href`, `window.open`) and records the ones
+  handed the canary. That is a tentative finding (medium). It is certain (high) when a payload for that sink kind
+  makes the page set `window.__bosun_ran` to the canary; never an `alert`.
+- Every request the browser makes goes through the gate as source `scanner`. Probes are capped at 40 page loads per
+  URL, 12 query parameters and 50 URLs per scan; stopping the scan stops the phase. The findings are ordinary scan
+  findings (Scans panel, diffs, issues). Naming the check on a server with no browser is a 409 at start.
+- `location = ...` cannot be wrapped (the property is unforgeable), so assignments to it are not seen. While the
+  script is injected `eval` is indirect. The finding has no flow (`flow_id` 0): the browser's own load is not stored
+  as a scan flow, and its loads do not count against `max_requests`.
+- Testbed: `/dom/hash` (fragment to `innerHTML`), `/dom/query?q=` (to `document.write`), `/dom/name` (`window.name`
+  to `eval`) and the safe twins `/dom/*-safe` (`textContent`). Tests: unit tests over the scripted CDP transport and a
+  mock engine, a real Chromium test in `crates/bosun-browser/tests/real_browser.rs`, the API refusal in
+  `crates/bosun-api/tests/scan.rs`. The trace parser is in the `cdp_messages` fuzz target.
+
 ## Advanced checks, second part: cache deception and request smuggling (WP-63, 2026-12-01)
 
 - `active-cache-deception` (CWE-524, high, certain): for a GET page the scan is signed in to (cookies, a credential

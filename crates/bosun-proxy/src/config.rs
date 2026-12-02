@@ -52,6 +52,10 @@ pub struct ProxyConfig {
     /// host (exact, case-insensitive). With `verify_upstream_tls` the certificate is checked against the
     /// override. The `Host` header is not changed.
     pub upstream_sni: std::collections::BTreeMap<String, String>,
+    /// Target hosts (exact, case-insensitive) that the raw engine (Repeater, Intruder, Sequencer, the scanner)
+    /// reaches with OpenSSL instead of rustls, for servers that only speak SSLv3, TLS 1.0/1.1 or weak ciphers.
+    /// Needs a build with the `legacy-tls` feature; the proxy's own upstream connections never use it.
+    pub legacy_tls_hosts: Vec<String>,
     /// Offer HTTP/2 to clients (browsers) over ALPN.
     pub http2: bool,
     /// Requests whose body is larger than this are refused with 413.
@@ -115,6 +119,7 @@ impl Default for ProxyConfig {
             upstream: None,
             verify_upstream_tls: false,
             upstream_sni: std::collections::BTreeMap::new(),
+            legacy_tls_hosts: Vec::new(),
             http2: true,
             max_request_body: 64 * 1024 * 1024,
             record_body_limit: 16 * 1024 * 1024,
@@ -189,6 +194,13 @@ impl ProxyConfig {
                     "proxy.upstream_sni: \"{host}\" -> \"{sni}\" is not a host name to send as the server name"
                 ));
             }
+        }
+        if self
+            .legacy_tls_hosts
+            .iter()
+            .any(|h| h.trim().is_empty() || h.contains(['/', ' ']))
+        {
+            return Err("proxy.legacy_tls_hosts: each entry is a bare host name or address".into());
         }
         Ok(())
     }
@@ -314,6 +326,7 @@ pub const RESTART_ONLY: &[&str] = &[
     "upstream",
     "verify_upstream_tls",
     "upstream_sni",
+    "legacy_tls_hosts",
     "memory_budget_mib",
     "max_intercept_items",
     "max_intercept_bytes",

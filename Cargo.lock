@@ -887,6 +887,7 @@ dependencies = [
  "bosun-proxy",
  "bosun-scope",
  "bosun-store",
+ "bosun-testbed",
  "bytes",
  "flate2",
  "fluke-hpack",
@@ -894,6 +895,7 @@ dependencies = [
  "httparse",
  "hyper",
  "hyper-util",
+ "openssl",
  "rand 0.10.4",
  "rcgen",
  "rustls",
@@ -1112,6 +1114,7 @@ version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "hmac 0.13.0",
+ "openssl",
  "rcgen",
  "rustls",
  "serde_json",

@@ -172,6 +172,8 @@ pub struct Connector {
     guard: LoopGuard,
     /// Lower-cased target host -> server name to send instead.
     sni: Arc<std::collections::BTreeMap<String, String>>,
+    /// Lower-cased hosts the raw engine reaches with the OpenSSL `legacy-tls` stack.
+    legacy: Arc<std::collections::BTreeSet<String>>,
 }
 
 impl std::fmt::Debug for Connector {
@@ -238,6 +240,7 @@ impl Connector {
             certs: crate::clientcert::ClientCerts::default(),
             guard,
             sni: Arc::default(),
+            legacy: Arc::default(),
         })
     }
 
@@ -262,6 +265,21 @@ impl Connector {
                 .collect(),
         );
         self
+    }
+
+    /// Hosts (exact, case-insensitive) the raw engine should reach with the `legacy-tls` OpenSSL stack instead of
+    /// rustls, because they only speak SSLv3, TLS 1.0/1.1 or weak ciphers. The proxy's own upstream client is not
+    /// affected.
+    #[must_use]
+    pub fn with_legacy_tls_hosts(mut self, hosts: &[String]) -> Self {
+        self.legacy = Arc::new(hosts.iter().map(|h| h.to_ascii_lowercase()).collect());
+        self
+    }
+
+    /// Whether the raw engine uses legacy TLS for `host`.
+    pub fn legacy_tls_for(&self, host: &str) -> bool {
+        let bare = host.trim_start_matches('[').trim_end_matches(']');
+        self.legacy.contains(&bare.to_ascii_lowercase())
     }
 
     /// The TLS server name to send for `host`: the override if one is set, else the host itself.

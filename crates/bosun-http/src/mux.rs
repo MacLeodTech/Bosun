@@ -675,7 +675,7 @@ impl Engine {
                 .await
                 .map_err(|e| SendError::Connect(target.host.clone(), e.to_string()))??;
         }
-        let key = pool::Key::new(target, opts.verify_tls);
+        let key = pool::Key::new(target, opts.verify_tls, false);
         let deadline = checked.started + opts.total_timeout;
         let mut results: Vec<Option<Exchange>> = (0..reqs.len()).map(|_| None).collect();
         let mut todo: Vec<usize> = (0..reqs.len()).collect();

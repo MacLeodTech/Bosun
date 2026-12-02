@@ -39,10 +39,12 @@ ignore = true
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
-# No OpenSSL in the default build: TLS is rustls only. (A future `legacy-tls` feature for very old targets will
-# be opt-in and listed here as an exception.)
+# No OpenSSL in the default build: TLS is rustls only. The one exception is the opt-in `legacy-tls` feature of
+# bosun-http (WP-46, for targets that only speak SSLv3/TLS 1.0): `openssl-sys` is allowed only as a dependency of
+# the `openssl` crate, and that is only in the graph when the feature is on. CI proves the default build has none
+# (`cargo tree -i openssl-sys` must find nothing) and runs `cargo deny --all-features` for the feature's own graph.
 deny = [
-  { name = "openssl-sys" },
+  { name = "openssl-sys", wrappers = ["openssl"] },
   { name = "native-tls" },
 ]
 

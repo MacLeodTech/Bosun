@@ -1341,3 +1341,22 @@ async fn transparent_https_is_intercepted_by_sni_and_recorded() {
         "{flows:?}"
     );
 }
+
+#[test]
+fn legacy_tls_hosts_are_validated_and_matched_by_name() {
+    let mut cfg = ProxyConfig::default();
+    assert!(cfg.legacy_tls_hosts.is_empty());
+    cfg.legacy_tls_hosts = vec!["Old.Example".into()];
+    assert!(cfg.validate().is_ok());
+    cfg.legacy_tls_hosts = vec!["https://old.example/".into()];
+    assert!(cfg.validate().is_err());
+    cfg.legacy_tls_hosts = vec![" ".into()];
+    assert!(cfg.validate().is_err());
+
+    let c = bosun_proxy::upstream::Connector::new(None, false, false, Default::default(), Vec::new())
+        .unwrap()
+        .with_legacy_tls_hosts(&["Old.Example".to_string()]);
+    assert!(c.legacy_tls_for("old.example"));
+    assert!(c.legacy_tls_for("OLD.EXAMPLE"));
+    assert!(!c.legacy_tls_for("new.example"));
+}

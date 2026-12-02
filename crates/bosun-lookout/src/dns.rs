@@ -6,6 +6,7 @@
 //! small record, so it is not an amplifier.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::sync::{Arc, Mutex};
 
 pub const HEADER_LEN: usize = 12;
 /// Largest message accepted over UDP or TCP. Real queries are far smaller.
@@ -25,8 +26,34 @@ const RCODE_FORMERR: u8 = 1;
 const RCODE_NOTIMP: u8 = 4;
 const RCODE_REFUSED: u8 = 5;
 
+/// The label ACME validation looks under, with its dot: the name is `_acme-challenge.<domain>`.
+pub const ACME_LABEL: &str = "_acme-challenge.";
+
 /// TTL of the answers. Short, so a resolver asks again and Lookout sees the repeat.
 const TTL: u32 = 1;
+
+/// The one TXT value the zone serves at `_acme-challenge.<domain>` while a certificate order is being validated
+/// (ACME DNS-01, see [`crate::acme`]). Empty the rest of the time. Clones share the value.
+#[derive(Debug, Clone, Default)]
+pub struct ChallengeSlot(Arc<Mutex<Option<String>>>);
+
+impl ChallengeSlot {
+    pub fn set(&self, value: &str) {
+        if let Ok(mut g) = self.0.lock() {
+            *g = Some(value.to_owned());
+        }
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut g) = self.0.lock() {
+            *g = None;
+        }
+    }
+
+    pub fn get(&self) -> Option<String> {
+        self.0.lock().ok().and_then(|g| g.clone())
+    }
+}
 
 /// What the zone answers with.
 #[derive(Debug, Clone)]
@@ -35,6 +62,8 @@ pub struct Zone {
     pub domain: String,
     pub ipv4: Option<Ipv4Addr>,
     pub ipv6: Option<Ipv6Addr>,
+    /// The pending ACME DNS-01 value, if any.
+    pub acme: ChallengeSlot,
 }
 
 impl Zone {
@@ -197,6 +226,16 @@ pub fn handle(buf: &[u8], zone: &Zone) -> Handled {
     let answer = match q.qtype {
         TYPE_A | TYPE_ANY => zone.ipv4.map(|ip| (TYPE_A, ip.octets().to_vec())),
         TYPE_AAAA => zone.ipv6.map(|ip| (TYPE_AAAA, ip.octets().to_vec())),
+        // The ACME validation value, at that one name and only while an order is pending. It is a single
+        // character-string of at most 255 bytes (43 for a SHA-256 digest), so the reply stays one small record.
+        TYPE_TXT if q.name.strip_prefix(ACME_LABEL).is_some_and(|d| d == zone.domain) => {
+            zone.acme.get().and_then(|v| {
+                let len = u8::try_from(v.len()).ok()?;
+                let mut rdata = vec![len];
+                rdata.extend_from_slice(v.as_bytes());
+                Some((TYPE_TXT, rdata))
+            })
+        }
         _ => None,
     };
     Handled {
@@ -233,6 +272,7 @@ mod tests {
             domain: "oast.test".into(),
             ipv4: Some(Ipv4Addr::new(192, 0, 2, 7)),
             ipv6: None,
+            acme: ChallengeSlot::default(),
         }
     }
 
@@ -330,6 +370,39 @@ mod tests {
         q[HEADER_LEN + 1] = 0xFF;
         let h = handle(&q, &zone());
         assert_eq!(h.observed.unwrap().0, "?.oast.test");
+    }
+
+    #[test]
+    fn serves_the_acme_value_only_at_its_name_and_only_while_set() {
+        let z = zone();
+        let q = build_query(3, "_acme-challenge.oast.test", TYPE_TXT);
+        assert_eq!(&handle(&q, &z).reply.unwrap()[6..8], &[0, 0], "nothing pending");
+        z.acme.set("abc");
+        let r = handle(&q, &z).reply.unwrap();
+        assert_eq!(&r[6..8], &[0, 1]);
+        assert_eq!(&r[r.len() - 4..], &[3, b'a', b'b', b'c']);
+        // Other names, other types and other zones get nothing.
+        for (n, t) in [
+            ("x._acme-challenge.oast.test", TYPE_TXT),
+            ("_acme-challenge.oast.test", TYPE_AAAA),
+            ("oast.test", TYPE_TXT),
+        ] {
+            assert_eq!(&handle(&build_query(3, n, t), &z).reply.unwrap()[6..8], &[0, 0], "{n}");
+        }
+        let h = handle(&build_query(3, "_acme-challenge.example.com", TYPE_TXT), &z);
+        assert_eq!(h.reply.unwrap()[3] & 0x0F, RCODE_REFUSED);
+        z.acme.clear();
+        assert_eq!(&handle(&q, &z).reply.unwrap()[6..8], &[0, 0], "cleared");
+    }
+
+    #[test]
+    fn the_acme_answer_stays_small() {
+        let z = zone();
+        z.acme.set(&"x".repeat(43));
+        let q = build_query(1, "_acme-challenge.oast.test", TYPE_TXT);
+        let r = handle(&q, &z).reply.unwrap();
+        // The query plus one record: 2 (pointer) + 10 (type, class, ttl, length) + 1 + 43.
+        assert_eq!(r.len(), q.len() + 56);
     }
 
     proptest! {

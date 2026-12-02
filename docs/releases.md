@@ -9,6 +9,32 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Lookout: ACME certificates (WP-58, 2026-12-02)
+
+- `[acme]` in Lookout's config (`directory`, `state_dir`, `terms_agreed`, optional `contact`, `ca_pem`,
+  `renew_before_secs`, `retry_base_secs`) replaces `tls_cert` and `tls_key`. Lookout orders the wildcard
+  `*.<domain>` with DNS-01, publishing the value itself at `_acme-challenge.<domain>` from its own DNS server,
+  installs the certificate in the HTTPS listener (which resolves it per handshake, so renewals need no restart), and
+  renews 30 days before expiry with back-off after failures. State directory (`0700`; `0600` files, atomic writes):
+  `account.key`, `cert.key`, `cert.pem`, `audit.log`. Account and certificate changes are audited; keys never reach a
+  log or an audit entry. A mock CA, `bosun_testbed::start_acme`, and nine tests in
+  `crates/bosun-testbed/tests/acme_lookout.rs`; unit tests for the JWS, the URL rules, the audit log, certificate
+  checks and config validation. The container recipe, compose file, Quadlet unit and `docs/containers.md` have the
+  state volume. Threat model: "TLS from ACME" in the Lookout section.
+- **Decision: an in-house client, not a crate.** The usual choices (`instant-acme`, `rustls-acme`, `acme-lib`)
+  are permissively licensed and maintained, but none is a clear win here. None is in `Cargo.lock`, so each would bring
+  its own HTTP stack and crypto-backend choices into a binary that deliberately has few dependencies; `rustls-acme`
+  is built around TLS-ALPN-01 and HTTP-01, which cannot validate the wildcard Lookout needs (callback names are
+  `<token>.<domain>`); and the others leave DNS-01 publication, persistence, renewal and the audit trail to us
+  anyway. What Lookout needs from RFC 8555 is small: one account, one order for one wildcard name, one challenge
+  type, one signing algorithm (ES256). The client is a few hundred lines over crates that are already in
+  `Cargo.lock` and in the workspace (`ring` for ES256, `rcgen` for the keys and CSR, `hyper` and `tokio-rustls` for
+  the transport, `webpki-roots`, `x509-parser`, `base64`), so `Cargo.lock` gains no package and the `cargo deny`
+  result is unchanged. The cost is that we maintain the protocol code; the strict mock CA and its tests keep it
+  honest. (I did not install or build the candidate crates to measure them: the choice rests on the points above.
+  Revisit it if more challenge types or CAs with quirks are needed.)
+- Left: a run against a real CA (staging) on a real delegated zone; a certificate that also covers the apex.
+
 ## Advanced checks, first part: web cache poisoning (WP-63, 2026-12-01)
 
 - `active-cache-poisoning` (CWE-349, high, certain): a GET page is requested with `X-Forwarded-Host`, `X-Host` or

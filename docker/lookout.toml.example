@@ -13,8 +13,8 @@ public_ipv4 = "203.0.113.10"      # what names in the zone resolve to: this serv
 dns_listen = "0.0.0.0:5353"
 http_listen = "0.0.0.0:8080"
 smtp_listen = "0.0.0.0:2525"
-# HTTPS needs a certificate for *.oast.example.com (for example from an ACME client run next to Lookout, DNS-01).
-# The files are read at start-up; restart to pick up a renewed one.
+# HTTPS needs a certificate for *.oast.example.com. Either let Lookout get one from an ACME CA (below), or give
+# it PEM files (read at start-up; restart to pick up a renewed one):
 # https_listen = "0.0.0.0:8443"
 # tls_cert = "/etc/lookout/tls/fullchain.pem"
 # tls_key = "/etc/lookout/tls/privkey.pem"
@@ -26,6 +26,18 @@ api_listen = "0.0.0.0:8090"
 [[client]]
 name = "me"
 key_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+# ACME: Lookout orders the wildcard certificate itself (DNS-01, answered by its own DNS server, so the zone must be
+# delegated to it) and renews it before it expires, without a restart. Needs `https_listen` and a writable
+# `state_dir` (a volume: the account key, the certificate and key, and an audit log of every change, all mode 0600).
+# Try the staging directory first: https://acme-staging-v02.api.letsencrypt.org/directory
+# [acme]
+# directory = "https://acme-v02.api.letsencrypt.org/directory"
+# state_dir = "/var/lib/lookout"
+# terms_agreed = true                      # you have read the CA's terms of service
+# contact = "mailto:you@example.com"       # optional
+# renew_before_secs = 2592000              # 30 days
+# retry_base_secs = 300                    # back-off after a failure, doubling up to six hours
 
 # Every limit has a default; see crates/bosun-lookout/src/config.rs. For example:
 # [limits]

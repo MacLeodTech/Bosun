@@ -7,7 +7,7 @@
 #   systemctl --user daemon-reload && systemctl --user start lookout
 #   loginctl enable-linger "$USER"                                          # keep it running after you log out
 #
-# See docs/containers.md. Lookout keeps nothing on disk, so there is no volume.
+# See docs/containers.md. Lookout keeps nothing on disk unless `[acme]` is on: then it needs the state volume below.
 [Unit]
 Description=Bosun Lookout, the out-of-band interaction server
 After=network-online.target
@@ -29,6 +29,8 @@ PublishPort=127.0.0.1:8090:8090
 # Read-only mount of the config (domain, public address, client key hashes), and optionally the certificate.
 Volume=%h/.config/lookout/lookout.toml:/etc/lookout/lookout.toml:ro,Z
 #Volume=%h/.config/lookout/tls:/etc/lookout/tls:ro,Z
+# ACME state (account key, certificate, audit log); with `[acme]` and `state_dir = "/var/lib/lookout"`.
+#Volume=lookout-state:/var/lib/lookout
 
 # Hardening (the same as compose.lookout.example.yaml).
 ReadOnly=true

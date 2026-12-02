@@ -78,6 +78,7 @@ impl Shared {
                 domain: cfg.domain.clone(),
                 ipv4: cfg.public_ipv4,
                 ipv6: cfg.public_ipv6,
+                acme: crate::dns::ChallengeSlot::default(),
             },
             store: Store::new(l.clone(), clock),
             clients: cfg
@@ -195,6 +196,16 @@ fn tls_config(cert: &std::path::Path, key: &std::path::Path) -> Result<Arc<rustl
     Ok(Arc::new(cfg))
 }
 
+fn tls_config_resolving(resolver: Arc<dyn rustls::server::ResolvesServerCert>) -> Result<Arc<rustls::ServerConfig>> {
+    let mut cfg =
+        rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_cert_resolver(resolver);
+    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Arc::new(cfg))
+}
+
 /// Bind everything the configuration asks for and start serving.
 pub async fn start(cfg: &Config) -> Result<Lookout> {
     let shared = Arc::new(Shared::new(cfg));
@@ -233,8 +244,19 @@ pub async fn start_with(cfg: &Config, shared: Arc<Shared>) -> Result<Lookout> {
             http_conn(s.clone(), None, c, p)
         })));
     }
-    if let (Some(a), Some(cert), Some(key)) = (cfg.https_listen, &cfg.tls_cert, &cfg.tls_key) {
-        let tls = tokio_rustls::TlsAcceptor::from(tls_config(cert, key)?);
+    let tls_acceptor = match (&cfg.acme, &cfg.tls_cert, &cfg.tls_key) {
+        (Some(_), ..) => {
+            // The certificate comes from the ACME CA; the listener serves it as soon as there is one and picks up
+            // every renewal without a restart. Until then a TLS handshake fails.
+            let manager = Arc::new(crate::acme::Manager::new(cfg, shared.zone.acme.clone())?);
+            let acceptor = tokio_rustls::TlsAcceptor::from(tls_config_resolving(manager.store())?);
+            tasks.push(tokio::spawn(manager.run()));
+            Some(acceptor)
+        }
+        (None, Some(cert), Some(key)) => Some(tokio_rustls::TlsAcceptor::from(tls_config(cert, key)?)),
+        _ => None,
+    };
+    if let (Some(a), Some(tls)) = (cfg.https_listen, tls_acceptor) {
         let l = TcpListener::bind(a)
             .await
             .with_context(|| format!("binding HTTPS on {a}"))?;

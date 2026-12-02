@@ -42,6 +42,7 @@
 //! `/user-safe`, `/report-safe`, `/notes`, `/render-safe`, `/ping-safe`, `/download-safe`, `/go-safe`, `/lang-safe`,
 //! `/api/profile-safe` (allow list), `/api/public` (`*` without credentials) and `/reset-safe`.
 
+mod acme;
 mod auth;
 mod bodies;
 mod extra;
@@ -49,6 +50,7 @@ mod found;
 mod jwtkeys;
 mod oast;
 
+pub use acme::{AcmeMock, AcmeOptions, AcmeStats, start_acme};
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
 pub use jwtkeys::{RS256_TOKEN, RSA_N, RSA_PUBLIC_PEM};
 

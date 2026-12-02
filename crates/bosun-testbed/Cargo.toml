@@ -16,6 +16,17 @@ serde_json.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 base64.workspace = true
+ring.workspace = true
+time.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# The ACME tests run a real Lookout against the mock CA. Lookout itself depends on no Bosun crate; the arrow points
+# the other way, and only in tests.
+bosun-lookout = { path = "../bosun-lookout" }
+reqwest = { workspace = true, features = ["json"] }
+tempfile.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

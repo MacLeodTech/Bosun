@@ -9,7 +9,8 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml clippy.toml LICENSE ./
 COPY crates/ crates/
 RUN cargo build --release --locked -p bosun-lookout \
- && install -D -m 0755 target/release/bosun-lookout /out/bosun-lookout
+ && install -D -m 0755 target/release/bosun-lookout /out/bosun-lookout \
+ && install -d -m 0700 /out/state
 
 FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 LABEL org.opencontainers.image.title="Bosun Lookout" \
@@ -17,6 +18,9 @@ LABEL org.opencontainers.image.title="Bosun Lookout" \
       org.opencontainers.image.source="https://github.com/MacLeodTech/Bosun" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out/bosun-lookout /usr/local/bin/bosun-lookout
+# Where ACME state goes (`acme.state_dir = "/var/lib/lookout"`): owned by the nonroot user, so a fresh named volume
+# mounted here inherits it. Unused (and empty) without `[acme]`.
+COPY --from=build --chown=65532:65532 /out/state /var/lib/lookout
 ENV LOOKOUT_CONFIG=/etc/lookout/lookout.toml
 USER 65532:65532
 # The listeners stay on unprivileged ports inside the container; publish them as 53, 80, 443 and 25 on the host.

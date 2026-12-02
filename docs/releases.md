@@ -205,10 +205,21 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   the report's `unconfirmed`), cannot be scheduled, and its start is audited with the confirmed targets. Every
   request goes through `Gate::check`, with a pause of its own before each probe on top of the scan's delay.
   `/scan/checks` gains `opt_in` and `intrusive`; the Scans panel warns and asks for the confirmation.
-- Testbed: `/sqli/error/{mysql,pg,mssql}`, `/sqli/blind/{mysql,pg,mssql,sqlite}`, `/sqli/time/{mysql,pg}` and a
+- Testbed: `/sqli/error/{mysql,pg,mssql}`, `/sqli/blind/{mysql,pg,mssql,sqlite,oracle}`, `/sqli/time/{mysql,pg}` and a
   `-safe` twin of each (no tables behind them). Tests: `bosun-active/tests/sqli_fingerprint.rs`, unit tests in
   `fingerprint.rs`, `bosun-api/tests/scan.rs`.
-- Left: tamper transforms for filters, Oracle, a UI e2e test.
+- Oracle (boolean blind only: there is no error-based form without a package this check does not call). It has no
+  version function, so the version comes from one read of the banner, `SELECT BANNER FROM V$VERSION WHERE ROWNUM=1`;
+  that is the single `FROM` besides the PostgreSQL sleep that the deny list allows. The name is
+  `SYS_CONTEXT('USERENV','DB_NAME')` and the user is `USER`.
+- Tamper transforms (spelling only, never meaning): when an always-true condition gets a different status or page from
+  the unchanged value (and the page does not just repeat it), the check retries with mixed-case keywords, a tab for
+  every space, and a doubled `AND` (for a filter that strips it once), in that order. Text inside quotes and numbers
+  such as `0x7e` are not changed. The deny list reads the plain meaning (case folded, tabs and newlines as spaces), so
+  a respelled payload is held to the same limits. The finding says the probes were respelled and how. A page that
+  shrugs the condition off is never respelled. Testbed: `-waf-case`, `-waf-space` and `-waf-strip` after any
+  `/sqli/blind/<db>` name.
+- Left: a stacked-free SQL Server time technique, a UI e2e test.
 
 ## Accessibility: axe-core scan (WP-73, 2026-12-02)
 

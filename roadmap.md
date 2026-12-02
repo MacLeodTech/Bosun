@@ -25,12 +25,13 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ### Starting point for the next session
 
-- **Branch:** `main` holds everything through batch 6 (PR #59, merged 2026-12-02). `batch-7` combines the finished work of WP-84, WP-83, WP-46, WP-58 and WP-73 (not pushed, no PR). Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts and are waiting for the owner to say they can go. The vendored `legacy-tls-vendored` feature (SSLv3, RC4, 3DES; branch `wp-46-vendored`, on top of `batch-7`) is done. **Resume with: the owner reviews `batch-7` and `wp-46-vendored`, then the WP-58 Let's Encrypt staging run, and the next work package.**
+- **Branch:** `main` holds everything through batch 6 (PR #59, merged 2026-12-02). `batch-7` combines the finished work of WP-84, WP-83, WP-46, WP-58 and WP-73 (not pushed, no PR). Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts and are waiting for the owner to say they can go. The vendored `legacy-tls-vendored` feature (SSLv3, RC4, 3DES; branch `wp-46-vendored`, on top of `batch-7`) is done. **Resume with: the owner reviews `batch-7` and `wp-46-vendored`, then the next work package (the WP-58 staging run is deferred, see above).**
 - **Batches so far:** 1 (WP-54/56 queue, WP-82, WP-58 Lookout crate, WP-72 harness, WP-70 first pages), 2 (WP-59 OAST,
   WP-85 tracker export, WP-53 crawler, WP-55 leftovers), 3 (interactsh against a real server, e2e fixes), 4 (browser
   crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
   `seccomp-browser` CI jobs). What each left is in its index row.
-- **Not built yet, in rough order of value:** WP-58 (the Let's Encrypt staging run), WP-83 (done as proof only; tamper transforms left), WP-29 (encrypted
+- **Deferred (owner, 2026-12-02):** the live Let's Encrypt staging run of WP-58 / Lookout. The code and tests stay; only the real-world run waits until the owner has a VPS (a home port-forward and a Cloudflare Tunnel were ruled out: delegation needs a public IP answering UDP and TCP port 53, which a tunnel cannot carry). Ordinary OAST use needs no Lookout: the interactsh client works against public servers. Plan when picked up: delegate `oast.haxlabs.xyz` (the records are prepared in the `CloudflareDNS-as-Code` repo, local branch `dns/add-oast-delegation-haxlabs`, not pushed: `NS oast -> ns-oast.haxlabs.xyz.` and a DNS-only `A ns-oast`, whose IP must become the VPS's), run Lookout on the VPS with the staging directory, add NS and SOA answers at the apex first, then switch to the production CA.
+- **Not built yet, in rough order of value:** WP-83 (done as proof only; an SQL Server time technique and a UI e2e test left), WP-29 (encrypted
   projects), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
   WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
 - **Waiting on the owner (blocks work):** create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
@@ -242,7 +243,7 @@ valid in the "Depends on" column.
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
 | [x] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri, OIDC document, a race check (h2 single-packet), H2.TE and H2.CL downgrade smuggling, the TLS+h2 testbed, DOM XSS and client-side desync through the browser; all done on `batch-6`, leftovers listed in the WP-63 section) | 8 | L | WP-40, WP-53, WP-54 |
-| [~] | WP-83 | SQL injection exploitation helper (opt-in; proof only: fingerprint by error, boolean and time techniques done; left: tamper transforms) | 8 | L | WP-55 |
+| [~] | WP-83 | SQL injection exploitation helper (opt-in; proof only: fingerprint by error, boolean and time techniques done; tamper transforms and Oracle done; left: an SQL Server time technique, a UI e2e test) | 8 | L | WP-55 |
 | [x] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, cron-style times, notifications to configured destinations, CLI and Scans panel) | 8 | M | WP-51, WP-57 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
 | [ ] | WP-64 | Teams: OIDC, per-project permissions, collaboration | 9 | L | WP-30, WP-16, WP-17 |
@@ -515,6 +516,7 @@ Open packages only; finished ones are in `docs/releases.md`.
     renews it (30 days before expiry by default) without a restart, with back-off after failures. State directory
     with the account key, certificate key and an audit log, all mode 0600. A mock CA (`bosun_testbed::start_acme`,
     strict about JWS, nonces and the CSR) and tests in `crates/bosun-testbed/tests/acme_lookout.rs`.
+  - **Deferred (owner, 2026-12-02): the live runs below wait for a VPS; the code stays.**
   - **Left:** a run against a real CA (Let's Encrypt staging) on a real delegated zone; a certificate for the zone
     apex (HTTP-01 and TLS-ALPN-01 are not needed: the certificate is a wildcard); publishing
     the image from `release.yml`; running the container and the Quadlet unit on a real host with a delegated zone;
@@ -765,8 +767,11 @@ fuzz target; ones that send traffic go through the gate.
   Testbed: `/sqli/error/{mysql,pg,mssql}`, `/sqli/blind/{mysql,pg,mssql,sqlite}`, `/sqli/time/{mysql,pg}`, each with
   a `-safe` twin (`crates/bosun-testbed/src/sqlsim.rs`; no tables). Tests: `bosun-active/tests/sqli_fingerprint.rs`,
   the unit tests in `fingerprint.rs`, `bosun-api/tests/scan.rs`.
-- **Left:** tamper transforms for filters (WAF bypass encodings of the probes; they change the probe's spelling only,
-  so they fit the same proof-only limit), Oracle, a stacked-free SQL Server time technique, and a UI e2e test.
+- **Done (follow-up):** Oracle (boolean blind; the version is one read of `V$VERSION`, the single extra `FROM` that
+  `safe` allows) and tamper transforms: mixed-case keywords, tabs for spaces and a doubled `AND`, tried in that order
+  only when an always-true condition gets a different page from the unchanged value. They change spelling only; `safe`
+  checks the plain meaning. Testbed `-waf-case`, `-waf-space`, `-waf-strip`.
+- **Left:** a stacked-free SQL Server time technique, and a UI e2e test.
 - **Done when:** tests against the testbed's vulnerable endpoints; an unconfirmed target is refused. Both covered.
 
 #### WP-84 Scheduled scans and scan diff · Phase 8 · M
@@ -914,7 +919,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
   context menu actions, UI panels in a sandboxed iframe → **WP-62**
 - [x] Advanced checks: request smuggling (CL.TE, TE.CL, H2 downgrade, client-side desync), web cache poisoning and
   deception, DOM XSS through browser instrumentation, race conditions, OAuth/OIDC misconfiguration → **WP-63**
-- [x] Opt-in SQL injection fingerprint, proof only (DBMS, version, database, user) → **WP-83**; [ ] tamper transforms for filters → **WP-83**
+- [x] Opt-in SQL injection fingerprint, proof only (DBMS, version, database, user) → **WP-83**; [x] tamper transforms for filters → **WP-83**
 
 ### M8 Teams, containers, engines and the TUI
 

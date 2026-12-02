@@ -131,9 +131,10 @@ async fn boolean_blind_reads_the_same_three_values_one_character_at_a_time() {
         "/sqli/blind/pg?id=1",
         "/sqli/blind/mssql?id=1",
         "/sqli/blind/sqlite?id=1",
+        "/sqli/blind/oracle?id=1",
     ])
     .await;
-    assert_eq!(r.report.findings.len(), 4, "{:?}", r.report.findings);
+    assert_eq!(r.report.findings.len(), 5, "{:?}", r.report.findings);
     assert_values(
         by(&r, "/mysql"),
         "MySQL",
@@ -158,8 +159,16 @@ async fn boolean_blind_reads_the_same_three_values_one_character_at_a_time() {
     );
     assert_values(by(&r, "/sqlite"), "SQLite", "3.45.1", None, None);
     assert!(by(&r, "/sqlite").detail.contains("boolean-blind"));
+    // Oracle has no version function: its one allowed read is the banner (a name and a user come from two functions).
+    assert_values(
+        by(&r, "/oracle"),
+        "Oracle Database",
+        "Oracle Database 19c Ente",
+        Some("ORCLPDB1"),
+        Some("SHOP_APP"),
+    );
     // Bounded: a few hundred requests per target at most.
-    assert!(r.report.requests < 4 * 700, "{}", r.report.requests);
+    assert!(r.report.requests < 5 * 700, "{}", r.report.requests);
 }
 
 #[tokio::test]
@@ -188,6 +197,10 @@ async fn the_safe_twins_stay_quiet() {
         "/sqli/blind/pg-safe?id=1",
         "/sqli/blind/mssql-safe?id=1",
         "/sqli/blind/sqlite-safe?id=1",
+        "/sqli/blind/oracle-safe?id=1",
+        "/sqli/blind/mysql-waf-case-safe?id=1",
+        "/sqli/blind/mysql-waf-space-safe?id=1",
+        "/sqli/blind/mysql-waf-strip-safe?id=1",
         "/sqli/time/mysql-safe?id=1",
         "/sqli/time/pg-safe?id=1",
         "/safe?id=1",
@@ -292,5 +305,53 @@ async fn it_sends_nothing_beyond_the_fingerprint() {
             assert!(!low.contains(never), "{never} in {h}");
         }
         assert!(low.starts_with("get /sqli/"), "{h}");
+    }
+}
+
+#[tokio::test]
+async fn a_filter_that_blocks_the_plain_probes_is_got_past_by_respelling_them() {
+    let r = confirmed(&[
+        "/sqli/blind/mysql-waf-case?id=1",
+        "/sqli/blind/pg-waf-space?id=1",
+        "/sqli/blind/mssql-waf-strip?id=1",
+    ])
+    .await;
+    assert_eq!(r.report.findings.len(), 3, "{:?}", r.report.findings);
+    for (path, how, dbms) in [
+        ("/mysql-waf-case", "mixed-case keywords", "MySQL"),
+        ("/pg-waf-space", "tabs for spaces", "PostgreSQL"),
+        ("/mssql-waf-strip", "doubled AND", "Microsoft SQL Server"),
+    ] {
+        let f = by(&r, path);
+        assert!(f.detail.contains(dbms), "{}", f.detail);
+        assert!(f.detail.contains("boolean-blind"), "{}", f.detail);
+        assert!(f.detail.contains(&format!("({how})")), "{}", f.detail);
+        assert!(f.detail.contains("Version: "), "{}", f.detail);
+        assert!(f.detail.contains("Exploitation stops here"), "{}", f.detail);
+    }
+    // The values read through a respelled probe are the real ones.
+    assert!(
+        by(&r, "/mysql-waf-case")
+            .detail
+            .contains("Version: 8.0.36-0ubuntu0.22.04.1.")
+    );
+}
+
+#[tokio::test]
+async fn the_plain_probes_are_tried_first_and_a_page_without_a_filter_is_never_respelled() {
+    let r = confirmed(&[
+        "/sqli/blind/mysql?id=1",
+        "/sqli/blind/mysql-safe?id=1",
+        "/safe?id=1",
+    ])
+    .await;
+    assert_eq!(r.report.findings.len(), 1, "{:?}", r.report.findings);
+    assert!(!r.report.findings[0].detail.contains("respelled"));
+    // No tab, no doubled word and no mixed-case keyword was sent to anything.
+    for h in &r.hits {
+        assert!(
+            !h.contains("%09") && !h.contains("ANANDD") && !h.contains("AnD"),
+            "{h}"
+        );
     }
 }

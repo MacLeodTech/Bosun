@@ -291,6 +291,45 @@ This document says what is protected, from whom, and how. Code comments refer ba
   request that creates or replaces it (use TLS off loopback), and anything running as the same OS user can still read
   the data key. The PKCS#12 password of a client certificate is not stored (it is used once to unpack the file), so
   there is nothing of WP-33 to move into the vault.
+- *Encrypted projects (WP-29).* A project can be encrypted with a passphrase (`/encryption/enable`, admin, audited).
+  A random 64-byte project key (32 bytes to seal, 32 to key the body hashes) is generated and stored only wrapped:
+  XChaCha20-Poly1305 under a key from Argon2id (64 MiB, 3 passes, 16-byte random salt; the cost is stored with the
+  wrapped key and bound into its associated data, and a cost outside 8 KiB to 512 MiB, 1 to 12 passes and 1 to 8 lanes
+  is refused before it is run, so a hostile file cannot hang the engine). The data key and the OS keychain are not
+  involved: the project is self-contained, so a copied, exported or backed-up file opens with the passphrase and not
+  without it, on any install. *What is sealed:* every body (compressed, then sealed as one record), every header block
+  (which hold `Cookie`, `Authorization` and `Set-Cookie`) and every WebSocket payload. Each record's associated data
+  names what and where it is (the body's keyed hash, or the flow and slot, or the message's flow, time, opcode and
+  direction), so a record moved to another place fails to open, as does any changed byte; both are errors, never
+  garbled content. Bodies are named by an HMAC-SHA-256 of their content under the project key, not a bare hash, so a
+  known file's hash cannot be used to find it in a project (identical bodies are still stored once). The search index
+  is dropped and not kept (it was the text of every body and header block), so body search finds nothing in an
+  encrypted project; the URL search on host and path still works. Turning it on converts everything in one
+  transaction, then checkpoints the log and runs `VACUUM`, so the old pages are not left in the file (`secure_delete`
+  also zeroes freed pages; a flash drive may still keep old copies of blocks, which only disk encryption covers).
+  *What is not sealed, and is still readable in a copy:* the flow table's columns (host, port, method, path with its
+  query string, status, sizes, times, MIME type, tags, notes, errors), the sizes of bodies, and the other tables:
+  issues and their evidence snippets, Repeater tabs and other settings, intruder and scan results, OAST callbacks.
+  A path or query string that carries a token is therefore visible; sealing those columns is future work. The
+  credential vault is sealed with the install's data key as before (not with the project key), so a copy of the file
+  carries those secrets as ciphertext that is only useful with that install's data key. *Locked and unlocked:* a
+  project that is opened from disk, imported or copied starts locked. Locked, every API route that reads or writes
+  content answers 423 (a gate in front of the router; sign-in, project management and the encryption routes stay
+  open), reading a body, header or payload and recording new traffic fail with a "locked" error, and the key is not
+  in memory. The proxy keeps forwarding but cannot record, so unlock before capturing; the recorder reports what it
+  loses as for any failed write. Unlocking and the other changes are admin-only, take the passphrase in a request
+  body (use TLS off loopback), and a wrong passphrase waits one second before it is answered and is audited as
+  `project.unlock_failed`; nothing audited, logged or returned holds a passphrase or a key. *Changing the passphrase*
+  wraps the same key again under a new salt (no body is touched); it needs the old passphrase and works while locked.
+  *Rotating the key* (for a key that may have leaked) generates a new project key and re-seals every record under it,
+  renaming the bodies, in one transaction; an old copy of the file still opens with the old key and passphrase, so a
+  leaked copy stays readable. Limits: the key is in the engine's memory while unlocked (anything running as the same
+  OS user, or a memory dump, can read it; it is zeroed on drop but swap and core files are not controlled); a
+  passphrase is only as strong as it is chosen (12 characters minimum, and Argon2id makes guessing a stolen file slow,
+  not impossible); a file whose `encryption` row is deleted looks like a plain project and would record new traffic in
+  the clear, though it cannot open the old sealed records; and there is no "decrypt this project"
+  operation yet. Fields other features seal themselves (the vault, queued and scheduled scan requests) stay sealed
+  with the data key, not the project key.
 - *The CA key at rest.* Sealed with ChaCha20-Poly1305 under a 32-byte data key that lives apart from it:
   `BOSUN_DATA_KEY`, a mounted secret file, or `data.key` (0600). Files and directories are created 0600/0700, and
   the key file's permissions are checked on load.

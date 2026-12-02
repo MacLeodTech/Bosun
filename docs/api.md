@@ -60,6 +60,20 @@ secret. `POST /vault`, `PATCH /vault/{id}` (rename, re-kind, replace the secret)
 role and are audited by name (`vault.create`, `vault.update`, `vault.delete`). Other features refer to an entry by its
 id. 400 (bad name, kind or secret), 404, 409 (name taken, or 500 entries).
 
+## Encrypted projects
+
+`POST /encryption/enable` (admin; body `{"passphrase"}`, 12 to 1024 characters) encrypts the open project: bodies,
+header blocks and WebSocket payloads are sealed under a new project key, which is wrapped by an Argon2id key made from
+the passphrase (64 MiB, 3 passes). The search text is dropped, so search inside bodies finds nothing. `GET /encryption`
+(viewer) says whether the project is encrypted and locked, never a key. A project opened from disk, or a copy, starts
+locked: every route that reads or writes content answers **423** until `POST /encryption/unlock` (admin) is given the
+passphrase (a wrong one is a 403, delayed one second). Sign-in, `/status`, `/projects`, `/users`, `/tokens`, `/audit`
+and `/encryption` stay open. `POST /encryption/lock` forgets the key. `POST /encryption/passphrase`
+(`old_passphrase`, `new_passphrase`) re-wraps the same key and works while locked. `POST /encryption/rotate`
+(`passphrase`) replaces the project key and re-seals everything. All are audited (`project.encrypt`, `project.unlock`,
+`project.unlock_failed`, `project.lock`, `project.passphrase`, `project.rotate_key`, and the `_failed` forms), never with
+a passphrase. A project export or backup is a copy of the file and so holds ciphertext only.
+
 ## Scheduled scans and run comparison
 
 `POST /scan/schedules` (tester) takes `name`, `every_secs` (300 to 2592000) and `scan` (the body of `POST /scan/scans`) and

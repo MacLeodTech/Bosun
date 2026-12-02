@@ -59,6 +59,17 @@ export type ProxyEvent =
 
 export interface CurrentProject { name?: string | null; temporary: boolean; external: boolean }
 export interface ProjectInfo { name: string; size_bytes: number; modified_ms: number; current: boolean }
+/** The open project's encryption state; never a key. */
+export interface EncryptionInfo {
+  encrypted: boolean;
+  /** Encrypted and the key is not in memory: no content is served until it is unlocked. */
+  locked: boolean;
+  created_ms?: number | null;
+  changed_ms?: number | null;
+  kdf_m_kib?: number | null;
+  kdf_t?: number | null;
+  kdf_p?: number | null;
+}
 export interface ProjectList { current: CurrentProject; projects: ProjectInfo[]; recent: string[] }
 
 // The shapes above are written by hand for the UI; these checks fail the build if the generated description of
@@ -75,6 +86,7 @@ agree<Same<keyof AuditEntry, keyof Schemas['AuditEntry']>>();
 agree<Same<CurrentProject, Schemas['CurrentProject']>>();
 agree<Same<keyof ProjectInfo, keyof Schemas['ProjectInfo']>>();
 agree<Same<keyof ProjectList, keyof Schemas['ProjectList']>>();
+agree<Same<keyof EncryptionInfo, keyof Schemas['EncryptionInfo']>>();
 
 export type RepeaterSendResult = components['schemas']['SendResult'];
 export type RepeaterSendBody = components['schemas']['SendBody'];

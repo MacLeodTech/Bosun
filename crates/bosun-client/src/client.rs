@@ -1356,6 +1356,54 @@ impl Client {
         self.unit(self.req(Method::DELETE, &format!("/vault/{id}"))).await
     }
 
+    // --- encrypted projects ------------------------------------------------------------------------------------
+
+    /// Whether the open project is encrypted and locked. Never a key.
+    pub async fn encryption(&self) -> Result<EncryptionInfo> {
+        self.json(self.req(Method::GET, "/encryption")).await
+    }
+
+    /// Encrypt the open project (admin). The passphrase is at least 12 characters.
+    pub async fn enable_encryption(&self, passphrase: &str) -> Result<EncryptionInfo> {
+        self.json(
+            self.req(Method::POST, "/encryption/enable")
+                .json(&json!({ "passphrase": passphrase })),
+        )
+        .await
+    }
+
+    /// Unlock the open, encrypted project (admin). A wrong passphrase is a 403.
+    pub async fn unlock_project(&self, passphrase: &str) -> Result<EncryptionInfo> {
+        self.json(
+            self.req(Method::POST, "/encryption/unlock")
+                .json(&json!({ "passphrase": passphrase })),
+        )
+        .await
+    }
+
+    /// Lock the open, encrypted project (admin).
+    pub async fn lock_project(&self) -> Result<EncryptionInfo> {
+        self.json(self.req(Method::POST, "/encryption/lock")).await
+    }
+
+    /// Change the project's passphrase (admin). The data is not touched.
+    pub async fn change_project_passphrase(&self, old: &str, new: &str) -> Result<EncryptionInfo> {
+        self.json(
+            self.req(Method::POST, "/encryption/passphrase")
+                .json(&json!({ "old_passphrase": old, "new_passphrase": new })),
+        )
+        .await
+    }
+
+    /// Replace the project key and re-seal everything under it (admin).
+    pub async fn rotate_project_key(&self, passphrase: &str) -> Result<EncryptionInfo> {
+        self.json(
+            self.req(Method::POST, "/encryption/rotate")
+                .json(&json!({ "passphrase": passphrase })),
+        )
+        .await
+    }
+
     // --- custom checks ---------------------------------------------------------------------------------------
 
     pub async fn checks(&self) -> Result<Vec<CustomCheck>> {

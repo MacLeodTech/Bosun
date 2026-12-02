@@ -52,6 +52,19 @@ pub(crate) struct VaultList {
     pub entries: Vec<VaultEntry>,
 }
 
+/// The encryption state of the open project: never a key.
+#[derive(Debug, Clone, Deserialize)]
+pub struct EncryptionInfo {
+    pub encrypted: bool,
+    /// Encrypted and the key is not in memory.
+    pub locked: bool,
+    pub created_ms: Option<i64>,
+    pub changed_ms: Option<i64>,
+    pub kdf_m_kib: Option<u32>,
+    pub kdf_t: Option<u32>,
+    pub kdf_p: Option<u32>,
+}
+
 /// The outcome of `Client::validate_check`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CheckValidation {

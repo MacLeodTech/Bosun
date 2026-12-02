@@ -4,6 +4,7 @@
   import { session } from '../lib/session.svelte';
   import { fmtSize, fmtTime } from '../lib/bytes';
   import type { ProjectList } from '../lib/types';
+  import EncryptionPanel from '../components/EncryptionPanel.svelte';
 
   let list = $state<ProjectList | null>(null);
   let msg = $state('');
@@ -121,6 +122,7 @@
         {/each}
       </tbody>
     </table>
+    <EncryptionPanel />
     {#if admin}
       <h2>New project</h2>
       <div class="row">

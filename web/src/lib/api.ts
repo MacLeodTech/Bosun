@@ -40,9 +40,16 @@ async function call<T>(method: Method, path: string, body?: unknown): Promise<T>
     const err = data && typeof data === 'object' && 'error' in data ? String((data as { error: unknown }).error) : '';
     const msg = err || r.statusText || `HTTP ${r.status}`;
     if (r.status === 401) onUnauthorized();
+    if (r.status === 423) lockedHandler();
     throw new ApiError(r.status, msg);
   }
   return data as T;
+}
+
+/** Called when a request is refused because the open project is encrypted and locked. */
+let lockedHandler: () => void = () => {};
+export function onLockedDo(f: () => void) {
+  lockedHandler = f;
 }
 
 let unauthorizedHandler: () => void = () => {};

@@ -642,6 +642,83 @@ impl Shared {
         self.send_core(req, raw, self.opts.verify_tls, Some(wait)).await
     }
 
+    /// What a check reads from an exchange: the response parsed, chunking undone, and the flow recorded.
+    fn answer_of(&self, ex: &bosun_http::Exchange, sent_at: Instant) -> Option<Answer> {
+        let flow_id = self.sink.exchange(ex);
+        let r = RawResponse::parse(&ex.response).ok()?;
+        let chunked = r
+            .header("transfer-encoding")
+            .is_some_and(|v| v.to_ascii_lowercase().windows(7).any(|w| w == b"chunked"));
+        let bytes = if chunked {
+            bosun_crawl::dechunk(&r.body).unwrap_or_default()
+        } else {
+            r.body.clone()
+        };
+        Some(Answer {
+            status: ex.status.unwrap_or(0),
+            headers: r
+                .headers
+                .iter()
+                .map(|(k, v)| (k.to_ascii_lowercase(), String::from_utf8_lossy(v).into_owned()))
+                .collect(),
+            elapsed: sent_at.elapsed(),
+            content_type: r
+                .header("content-type")
+                .map_or(String::new(), |v| String::from_utf8_lossy(v).to_ascii_lowercase()),
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+            flow_id,
+            tls: ex.tls.clone(),
+        })
+    }
+
+    /// `n` copies of `raw` sent together on one HTTP/2 connection (all written in one go, so they reach the server
+    /// as close to the same moment as the network allows: the single-packet form of a race test). `None` when the
+    /// target is not https, does not negotiate h2, the request cannot be written in HTTP/2, or the scan must stop
+    /// or has no requests left for all `n`. Counts as `n` requests and goes through the gate.
+    pub(crate) async fn send_h2_burst(&self, req: &Req, raw: Vec<u8>, n: usize) -> Option<Vec<Answer>> {
+        if req.scheme != bosun_model::Scheme::Https || self.ctl.is_stopped() {
+            return None;
+        }
+        let one = bosun_http::h2::H2Request::from_http1(&raw, "https").ok()?;
+        let n64 = n as u64;
+        if self.requests.fetch_add(n64, Ordering::SeqCst) + n64 > self.opts.max_requests {
+            self.requests.fetch_sub(n64, Ordering::SeqCst);
+            self.capped.store(true, Ordering::SeqCst);
+            return None;
+        }
+        let send = SendOptions {
+            source: FlowSource::Scanner,
+            update_content_length: false,
+            verify_tls: self.opts.verify_tls,
+            connect_timeout: Duration::from_secs(self.opts.timeout_secs.min(15)),
+            idle_timeout: Duration::from_secs(self.opts.timeout_secs),
+            total_timeout: Duration::from_secs(self.opts.timeout_secs),
+            max_response: self.opts.max_body,
+            reuse: false,
+        };
+        let target = Origin::new(req.scheme, &req.host, req.port);
+        let sent_at = Instant::now();
+        let reqs = vec![one; n];
+        match self.engine.send_h2_batch(&target, &reqs, &send).await {
+            Ok(exs) => exs.iter().map(|ex| self.answer_of(ex, sent_at)).collect(),
+            Err(e) => {
+                // Nothing (or not all) was sent: give the requests back.
+                self.requests.fetch_sub(n64, Ordering::SeqCst);
+                if let SendError::Refused(ScopeError::Stopped) = e {
+                    self.ctl.stop();
+                } else if let SendError::Refused(ScopeError::RateLimited(..)) = e {
+                    // Waiting is the caller's business: it falls back to single requests, which wait.
+                } else if let SendError::Refused(_) = e {
+                    self.refused
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(req.base_url());
+                }
+                None
+            }
+        }
+    }
+
     async fn send_core(
         &self,
         req: &Req,
@@ -680,31 +757,7 @@ impl Shared {
             let sent_at = Instant::now();
             match self.engine.send(&target, &raw, &send).await {
                 Ok(ex) => {
-                    let flow_id = self.sink.exchange(&ex);
-                    let r = RawResponse::parse(&ex.response).ok()?;
-                    let chunked = r
-                        .header("transfer-encoding")
-                        .is_some_and(|v| v.to_ascii_lowercase().windows(7).any(|w| w == b"chunked"));
-                    let bytes = if chunked {
-                        bosun_crawl::dechunk(&r.body).unwrap_or_default()
-                    } else {
-                        r.body.clone()
-                    };
-                    return Some(Answer {
-                        status: ex.status.unwrap_or(0),
-                        headers: r
-                            .headers
-                            .iter()
-                            .map(|(k, v)| (k.to_ascii_lowercase(), String::from_utf8_lossy(v).into_owned()))
-                            .collect(),
-                        elapsed: sent_at.elapsed(),
-                        content_type: r
-                            .header("content-type")
-                            .map_or(String::new(), |v| String::from_utf8_lossy(v).to_ascii_lowercase()),
-                        body: String::from_utf8_lossy(&bytes).into_owned(),
-                        flow_id,
-                        tls: ex.tls.clone(),
-                    });
+                    return self.answer_of(&ex, sent_at);
                 }
                 Err(SendError::Refused(ScopeError::RateLimited(..))) => {
                     self.requests.fetch_sub(1, Ordering::SeqCst);

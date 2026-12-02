@@ -2,9 +2,9 @@
 //! than one of them succeeds and a request afterwards is refused, the action was meant to work once and worked
 //! several times: the check and the update were not one step.
 //!
-//! The copies go out together on separate connections, so they overlap by as much as the server's own scheduling
-//! allows. (Sending them in a single packet over one HTTP/2 connection narrows the window further; that needs a
-//! target that negotiates h2 and is not wired into scans yet.) The check changes state, so it runs only when named.
+//! On an https target that negotiates h2 the copies go out in one write on one connection (the single-packet
+//! attack), so they reach the server together. Otherwise they go out on separate connections at the same moment and
+//! overlap by as much as the server's own scheduling allows. The check changes state, so it runs only when named.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -52,14 +52,23 @@ pub(crate) async fn race(sh: &Shared, req: &Req) {
         return;
     }
     let copies = if sh.opts.strength == Strength::Low { 6 } else { 12 };
-    let burst = all((0..copies)
-        .map(|_| {
-            Box::pin(sh.send(req, req.bytes(None)))
-                as Pin<Box<dyn Future<Output = Option<Answer>> + Send + '_>>
-        })
-        .collect())
-    .await;
-    let burst: Vec<Answer> = burst.into_iter().flatten().collect();
+    // One connection, one write, when the target speaks h2; otherwise separate connections at the same moment.
+    let (burst, how) = match sh.send_h2_burst(req, req.bytes(None), copies).await {
+        Some(b) => (b, "in a single HTTP/2 write"),
+        None => {
+            let b = all((0..copies)
+                .map(|_| {
+                    Box::pin(sh.send(req, req.bytes(None)))
+                        as Pin<Box<dyn Future<Output = Option<Answer>> + Send + '_>>
+                })
+                .collect())
+            .await;
+            (
+                b.into_iter().flatten().collect::<Vec<Answer>>(),
+                "on separate connections",
+            )
+        }
+    };
     let wins = burst.iter().filter(|a| ok(a)).count();
     if wins < 2 {
         return;
@@ -81,9 +90,9 @@ pub(crate) async fn race(sh: &Shared, req: &Req) {
             title: "Race condition: a single-use action succeeded more than once",
             severity: Severity::High,
             confidence: Confidence::Firm,
-            payload: format!("{copies} copies of the request sent at once"),
+            payload: format!("{copies} copies of the request sent {how}"),
             detail: format!(
-                "{wins} of {} identical requests sent at the same time succeeded ({}), and the same request sent \
+                "{wins} of {} identical requests sent at the same time ({how}) succeeded ({}), and the same request sent \
                  afterwards was refused ({}): the action can be used once, but several requests that overlap each \
                  get through. The same request repeated by hand, one after another, would not show it.",
                 burst.len(),

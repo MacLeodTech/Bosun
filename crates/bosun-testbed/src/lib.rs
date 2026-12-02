@@ -46,9 +46,11 @@ mod auth;
 mod bodies;
 mod extra;
 mod found;
+mod h2;
 mod jwtkeys;
 mod oast;
 mod smuggle;
+pub use h2::start_secure;
 pub use smuggle::{Framing, framing_addr, start_framing};
 
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
@@ -594,8 +596,8 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
     }
 }
 
-async fn conn(
-    mut s: tokio::net::TcpStream,
+async fn conn<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    mut s: S,
     log: Arc<Mutex<Vec<String>>>,
     external: Option<String>,
     st: Arc<State>,

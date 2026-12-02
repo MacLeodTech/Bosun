@@ -39,11 +39,16 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   same request sent afterwards is refused with a 4xx (not 429 or 408): a single-use action that is not atomic. A
   request that simply repeats (every copy and the later one succeed) is never reported. Testbed: `/redeem` (a window
   between check and claim) and `/redeem-safe` (atomic).
-- Not done in this check: the single-packet form over one HTTP/2 connection (`Engine::send_h2_batch` exists from
-  WP-41). It needs a target that negotiates h2, and the testbed does not speak TLS; the plain concurrent form is what
-  is tested.
-- Left in WP-63: H2 downgrade and client-side desync smuggling, DOM XSS through the browser, and the h2 single-packet
-  form of the race check.
+- The same check sends its copies in one write on one HTTP/2 connection (`Engine::send_h2_batch`, WP-41) when the
+  target is https and negotiates h2, which narrows the window to what the network allows; otherwise on separate
+  connections. The finding says which. The burst counts as that many requests against the cap and goes through the
+  gate; any failure to use h2 falls back to the separate connections.
+- Testbed: `start_secure()` is the whole testbed over TLS (self-signed, `127.0.0.1`) that speaks h2 to a client that
+  asks for it and HTTP/1.1 otherwise. Its h2 side is a small hand-written server (settings and ping acknowledged,
+  each stream answered as its own task, so one slow answer does not hold up the rest) that reads only the literal
+  header encoding the scanner's client writes. Tests in `bosun-active/tests/secure_testbed.rs`.
+- Left in WP-63: H2 downgrade and client-side desync smuggling (the secure testbed is there for them; they need the
+  scan engine to send HTTP/2 requests and a front end that downgrades) and DOM XSS through the browser.
 
 ## Advanced checks, first part: web cache poisoning (WP-63, 2026-12-01)
 

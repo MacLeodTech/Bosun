@@ -634,7 +634,7 @@ pub async fn start_tls(kind: TlsKind) -> std::io::Result<SocketAddr> {
     Ok(addr)
 }
 
-fn server_config(kind: TlsKind) -> std::io::Result<rustls::ServerConfig> {
+pub(crate) fn server_config(kind: TlsKind) -> std::io::Result<rustls::ServerConfig> {
     use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair};
     let bad = |e: &dyn std::fmt::Display| std::io::Error::other(e.to_string());
     let name = |cn: &str| {

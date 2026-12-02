@@ -127,12 +127,15 @@ impl Env {
         for r in roots {
             store.add(r).unwrap();
         }
-        let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(store)
-            .with_no_client_auth();
-        let tcp = TcpStream::connect(self.https()).await.map_err(|e| e.to_string())?;
+        let cfg =
+            rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(store)
+                .with_no_client_auth();
+        let tcp = TcpStream::connect(self.https())
+            .await
+            .map_err(|e| e.to_string())?;
         let name = ServerName::try_from(format!("some-token.{DOMAIN}")).unwrap();
         let tls = tokio_rustls::TlsConnector::from(Arc::new(cfg))
             .connect(name, tcp)
@@ -176,7 +179,11 @@ impl Env {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        panic!("timed out waiting for {what}; stats {:?}, audit {:?}", self.mock.stats(), self.audit());
+        panic!(
+            "timed out waiting for {what}; stats {:?}, audit {:?}",
+            self.mock.stats(),
+            self.audit()
+        );
     }
 }
 
@@ -196,7 +203,11 @@ async fn issues_a_wildcard_certificate_with_dns_01_and_serves_a_callback_over_it
     let s = e.mock.stats();
     assert_eq!((s.accounts, s.orders, s.challenges_valid, s.issued), (1, 1, 1, 1));
     // The validation value is gone from the zone again.
-    assert_eq!(e.txt_answers().await, 0, "the challenge record is removed after validation");
+    assert_eq!(
+        e.txt_answers().await,
+        0,
+        "the challenge record is removed after validation"
+    );
 
     // A real callback over HTTPS, verified against the CA: the wildcard covers `<token>.oast.test`.
     let api = format!("http://{}", e.lookout.addrs.api.unwrap());
@@ -229,10 +240,18 @@ async fn issues_a_wildcard_certificate_with_dns_01_and_serves_a_callback_over_it
     assert_eq!(polled["interactions"][0]["tls"], true);
 
     // Every change is in the audit trail, in order.
-    let actions: Vec<String> = e.audit().iter().map(|a| a["action"].as_str().unwrap().to_owned()).collect();
+    let actions: Vec<String> = e
+        .audit()
+        .iter()
+        .map(|a| a["action"].as_str().unwrap().to_owned())
+        .collect();
     assert_eq!(
         actions,
-        ["acme.account.key_created", "acme.account.registered", "acme.certificate.issued"]
+        [
+            "acme.account.key_created",
+            "acme.account.registered",
+            "acme.certificate.issued"
+        ]
     );
     let issued = &e.audit()[2]["detail"];
     assert_eq!(issued["names"][0], format!("*.{DOMAIN}"));
@@ -299,16 +318,33 @@ async fn a_bad_nonce_is_retried_with_the_fresh_one() {
     .await;
     e.wait_leaf().await;
     assert_eq!(e.mock.stats().bad_nonces_sent, 2);
-    assert_eq!(e.audit_count("acme.certificate.failed"), 0, "retried inside the one attempt");
+    assert_eq!(
+        e.audit_count("acme.certificate.failed"),
+        0,
+        "retried inside the one attempt"
+    );
 }
 
 #[tokio::test]
 async fn a_refused_order_is_audited_and_retried_while_the_other_listeners_keep_working() {
     let e = env_with(AcmeOptions::default(), |m, _| m.reject_orders(true)).await;
-    e.until("two failures", |e| e.audit_count("acme.certificate.failed") >= 2).await;
-    let failed = e.audit().into_iter().find(|a| a["action"] == "acme.certificate.failed").unwrap();
-    assert!(failed["detail"]["error"].as_str().unwrap().contains("rateLimited"));
-    assert!(e.leaf().await.is_err(), "no certificate, so HTTPS handshakes fail");
+    e.until("two failures", |e| e.audit_count("acme.certificate.failed") >= 2)
+        .await;
+    let failed = e
+        .audit()
+        .into_iter()
+        .find(|a| a["action"] == "acme.certificate.failed")
+        .unwrap();
+    assert!(
+        failed["detail"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("rateLimited")
+    );
+    assert!(
+        e.leaf().await.is_err(),
+        "no certificate, so HTTPS handshakes fail"
+    );
     assert_eq!(e.txt_answers().await, 0);
     // DNS and the API still answer.
     let api = format!("http://{}/healthz", e.lookout.addrs.api.unwrap());
@@ -326,9 +362,17 @@ async fn a_failed_challenge_is_reported_and_leaves_no_value_in_the_zone() {
         m.set_dns(format!("127.0.0.1:{}", free_udp_port()).parse().unwrap());
     })
     .await;
-    e.until("a failed validation", |e| e.mock.stats().challenges_invalid >= 1).await;
-    e.until("the failure to be audited", |e| e.audit_count("acme.certificate.failed") >= 1).await;
-    let failed = e.audit().into_iter().find(|a| a["action"] == "acme.certificate.failed").unwrap();
+    e.until("a failed validation", |e| e.mock.stats().challenges_invalid >= 1)
+        .await;
+    e.until("the failure to be audited", |e| {
+        e.audit_count("acme.certificate.failed") >= 1
+    })
+    .await;
+    let failed = e
+        .audit()
+        .into_iter()
+        .find(|a| a["action"] == "acme.certificate.failed")
+        .unwrap();
     assert!(failed["detail"]["error"].as_str().unwrap().contains("invalid"));
     assert_eq!(e.txt_answers().await, 0);
     assert!(e.leaf().await.is_err());
@@ -353,7 +397,13 @@ async fn keys_are_owner_only_and_appear_in_no_audit_entry() {
         for f in ["account.key", "cert.key", "cert.pem", "audit.log"] {
             assert_eq!(mode(&dir.join(f)), 0o600, "{f}");
         }
-        assert!(std::fs::read_dir(&dir).unwrap().all(|f| !f.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+        assert!(
+            std::fs::read_dir(&dir).unwrap().all(|f| !f
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp"))
+        );
     }
     let audit = std::fs::read_to_string(dir.join("audit.log")).unwrap();
     assert!(!audit.contains("PRIVATE KEY"));
@@ -418,15 +468,26 @@ async fn if_the_audit_log_cannot_be_written_no_certificate_is_served() {
     let cfg = config(&mock, &state.path().join("acme"), &key, dns);
     let lookout = start(&cfg).await.unwrap();
     tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(mock.stats().issued, 0, "nothing is ordered when the change cannot be recorded");
+    assert_eq!(
+        mock.stats().issued,
+        0,
+        "nothing is ordered when the change cannot be recorded"
+    );
     let tcp = TcpStream::connect(lookout.addrs.https.unwrap()).await.unwrap();
     let mut store = rustls::RootCertStore::empty();
-    store.add(CertificateDer::from_pem_slice(mock.ca_pem().as_bytes()).unwrap()).unwrap();
+    store
+        .add(CertificateDer::from_pem_slice(mock.ca_pem().as_bytes()).unwrap())
+        .unwrap();
     let c = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(store)
         .with_no_client_auth();
     let name = ServerName::try_from(format!("t.{DOMAIN}")).unwrap();
-    assert!(tokio_rustls::TlsConnector::from(Arc::new(c)).connect(name, tcp).await.is_err());
+    assert!(
+        tokio_rustls::TlsConnector::from(Arc::new(c))
+            .connect(name, tcp)
+            .await
+            .is_err()
+    );
 }

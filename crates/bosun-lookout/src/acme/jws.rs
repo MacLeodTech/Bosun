@@ -72,7 +72,9 @@ impl AccountKey {
 
     /// The DNS-01 TXT value for a challenge token (RFC 8555 section 8.4).
     pub fn dns01_value(&self, token: &str) -> String {
-        b64(&Sha256::digest(format!("{token}.{}", self.thumbprint()).as_bytes()))
+        b64(&Sha256::digest(
+            format!("{token}.{}", self.thumbprint()).as_bytes(),
+        ))
     }
 
     fn sign(&self, msg: &[u8]) -> Result<Vec<u8>> {

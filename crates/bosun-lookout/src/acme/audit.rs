@@ -20,7 +20,9 @@ impl Audit {
 
     /// Appends one entry. The caller treats a failure as a failure of the change being recorded.
     pub fn record(&self, action: &str, detail: Value) -> Result<()> {
-        let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
         let line = json!({"time": at, "action": action, "detail": detail}).to_string();
         let mut opts = std::fs::OpenOptions::new();
         opts.create(true).append(true);

@@ -87,9 +87,12 @@ impl HttpClient {
         accept: Option<&str>,
         body: Option<Vec<u8>>,
     ) -> Result<Response> {
-        tokio::time::timeout(DEADLINE, self.request_inner(method, url, content_type, accept, body))
-            .await
-            .map_err(|_| anyhow::anyhow!("the request timed out"))?
+        tokio::time::timeout(
+            DEADLINE,
+            self.request_inner(method, url, content_type, accept, body),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("the request timed out"))?
     }
 
     async fn request_inner(
@@ -121,7 +124,8 @@ impl HttpClient {
         }
         let req = req.body(Full::new(Bytes::from(body.unwrap_or_default())))?;
         if https {
-            let name = ServerName::try_from(bare(&host).to_owned()).context("the host is not a valid TLS name")?;
+            let name =
+                ServerName::try_from(bare(&host).to_owned()).context("the host is not a valid TLS name")?;
             let stream = self.tls.connect(name, tcp).await.context("TLS handshake")?;
             send(TokioIo::new(stream), req).await
         } else {

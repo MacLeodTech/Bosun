@@ -225,13 +225,16 @@ impl<'a> Client<'a> {
         if authzs.len() != 1 {
             bail!("expected one authorization, the CA listed {}", authzs.len());
         }
-        let authz_url = authzs[0].as_str().ok_or_else(|| anyhow!("bad authorization URL"))?;
+        let authz_url = authzs[0]
+            .as_str()
+            .ok_or_else(|| anyhow!("bad authorization URL"))?;
         let result = self.authorize(authz_url, domain, slot).await;
         slot.clear();
         result?;
 
         // A fresh key for every certificate; the account key is never a certificate key.
-        let cert_key = rcgen::KeyPair::generate().map_err(|e| anyhow!("generating the certificate key: {e}"))?;
+        let cert_key =
+            rcgen::KeyPair::generate().map_err(|e| anyhow!("generating the certificate key: {e}"))?;
         let params = rcgen::CertificateParams::new(vec![wildcard.clone()])
             .map_err(|e| anyhow!("building the request: {e}"))?;
         let csr = params

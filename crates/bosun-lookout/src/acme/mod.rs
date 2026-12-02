@@ -102,16 +102,12 @@ fn check_chain(chain_pem: &str, key_pem: &str, domain: &str) -> Result<Checked> 
     let leaf = chain.first().ok_or_else(|| anyhow!("the chain is empty"))?;
     let (_, cert) = X509Certificate::from_der(leaf).map_err(|e| anyhow!("parsing the certificate: {e}"))?;
     let wildcard = format!("*.{domain}");
-    let covers = cert
-        .subject_alternative_name()
-        .ok()
-        .flatten()
-        .is_some_and(|san| {
-            san.value
-                .general_names
-                .iter()
-                .any(|n| matches!(n, GeneralName::DNSName(d) if d.eq_ignore_ascii_case(&wildcard)))
-        });
+    let covers = cert.subject_alternative_name().ok().flatten().is_some_and(|san| {
+        san.value
+            .general_names
+            .iter()
+            .any(|n| matches!(n, GeneralName::DNSName(d) if d.eq_ignore_ascii_case(&wildcard)))
+    });
     if !covers {
         bail!("the certificate does not name {wildcard}");
     }
@@ -120,7 +116,8 @@ fn check_chain(chain_pem: &str, key_pem: &str, domain: &str) -> Result<Checked> 
         bail!("the certificate has already expired");
     }
     let serial = cert.raw_serial_as_string();
-    let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).map_err(|_| anyhow!("parsing the certificate key"))?;
+    let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes())
+        .map_err(|_| anyhow!("parsing the certificate key"))?;
     let signing = rustls::crypto::ring::sign::any_supported_type(&key)
         .map_err(|_| anyhow!("the certificate key is not usable"))?;
     let certified = CertifiedKey::new(chain.clone(), signing);
@@ -145,7 +142,9 @@ fn write_private(path: &Path, data: &[u8]) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    let mut f = opts.open(&tmp).with_context(|| format!("writing {}", tmp.display()))?;
+    let mut f = opts
+        .open(&tmp)
+        .with_context(|| format!("writing {}", tmp.display()))?;
     f.write_all(data)?;
     f.sync_all()?;
     drop(f);
@@ -290,7 +289,11 @@ impl Manager {
             }),
         )?;
         self.store.set(checked.key, checked.not_after);
-        tracing::info!(not_after = checked.not_after, renewal, "installed a new certificate");
+        tracing::info!(
+            not_after = checked.not_after,
+            renewal,
+            "installed a new certificate"
+        );
         Ok(())
     }
 
@@ -299,7 +302,10 @@ impl Manager {
         let na = self.store.not_after()?;
         let renew_at = na.saturating_sub(i64::try_from(self.cfg.renew_before_secs).unwrap_or(i64::MAX));
         let left = renew_at - now_secs();
-        u64::try_from(left).ok().filter(|s| *s > 0).map(Duration::from_secs)
+        u64::try_from(left)
+            .ok()
+            .filter(|s| *s > 0)
+            .map(Duration::from_secs)
     }
 
     fn backoff(&self, failures: u32) -> Duration {
@@ -325,7 +331,10 @@ impl Manager {
             last_attempt = Some(Instant::now());
             let outcome = match tokio::time::timeout(ISSUE_DEADLINE, self.issue_now()).await {
                 Ok(r) => r,
-                Err(_) => Err(anyhow!("issuance took longer than {} seconds", ISSUE_DEADLINE.as_secs())),
+                Err(_) => Err(anyhow!(
+                    "issuance took longer than {} seconds",
+                    ISSUE_DEADLINE.as_secs()
+                )),
             };
             self.slot.clear();
             match outcome {
@@ -334,9 +343,10 @@ impl Manager {
                     failures += 1;
                     let reason = clean(&format!("{e:#}"));
                     tracing::warn!(error = %reason, failures, "certificate issuance failed");
-                    let _ = self
-                        .audit
-                        .record("acme.certificate.failed", json!({"error": reason, "failures": failures}));
+                    let _ = self.audit.record(
+                        "acme.certificate.failed",
+                        json!({"error": reason, "failures": failures}),
+                    );
                     tokio::time::sleep(self.backoff(failures)).await;
                 }
             }
@@ -378,7 +388,10 @@ mod tests {
         let (old, k3) = cert_for(&["*.oast.test"], -1);
         assert!(check_chain(&old, &k3, "oast.test").is_err(), "expired");
         let (_, other_key) = cert_for(&["*.oast.test"], 24);
-        assert!(check_chain(&chain, &other_key, "oast.test").is_err(), "key mismatch");
+        assert!(
+            check_chain(&chain, &other_key, "oast.test").is_err(),
+            "key mismatch"
+        );
         assert!(check_chain("", &key, "oast.test").is_err(), "empty chain");
         assert!(check_chain(&chain, "junk", "oast.test").is_err(), "junk key");
     }
@@ -397,7 +410,10 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
-            assert_eq!(std::fs::metadata(&state).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(
+                std::fs::metadata(&state).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
         }
     }
 

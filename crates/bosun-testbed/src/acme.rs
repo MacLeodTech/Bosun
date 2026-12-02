@@ -14,8 +14,8 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use rcgen::{
-    BasicConstraints, CertificateParams, CertificateSigningRequestParams, DistinguishedName, DnType, IsCa, Issuer,
-    KeyPair, KeyUsagePurpose, SanType,
+    BasicConstraints, CertificateParams, CertificateSigningRequestParams, DistinguishedName, DnType, IsCa,
+    Issuer, KeyPair, KeyUsagePurpose, SanType,
 };
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use serde_json::{Value, json};
@@ -257,7 +257,9 @@ impl Reply {
 }
 
 async fn serve(mut c: TcpStream, s: Arc<Shared>) {
-    let Some(req) = read_request(&mut c).await else { return };
+    let Some(req) = read_request(&mut c).await else {
+        return;
+    };
     let head_only = req.method == "HEAD";
     let mut reply = route(&s, &req).await;
     // Every reply carries a fresh nonce.
@@ -283,7 +285,11 @@ async fn serve(mut c: TcpStream, s: Arc<Shared>) {
 fn new_nonce(s: &Shared) -> String {
     let mut g = s.inner.lock().unwrap_or_else(PoisonError::into_inner);
     g.counter += 1;
-    let n = B64.encode(Sha256::digest(format!("nonce-{}-{:?}", g.counter, std::time::SystemTime::now())));
+    let n = B64.encode(Sha256::digest(format!(
+        "nonce-{}-{:?}",
+        g.counter,
+        std::time::SystemTime::now()
+    )));
     g.nonces.insert(n.clone());
     n
 }
@@ -336,7 +342,9 @@ fn verify(s: &Arc<Shared>, url: &str, body: &[u8]) -> Result<((Option<usize>, Ve
             .and_then(|t| B64.decode(t).ok())
             .ok_or_else(|| bad(&format!("bad {k}")))
     };
-    let protected_raw = v["protected"].as_str().ok_or_else(|| bad("no protected header"))?;
+    let protected_raw = v["protected"]
+        .as_str()
+        .ok_or_else(|| bad("no protected header"))?;
     let protected: Value = serde_json::from_slice(&part("protected")?).map_err(|_| bad("bad header"))?;
     let payload = part("payload")?;
     let sig = part("signature")?;
@@ -383,7 +391,10 @@ fn verify(s: &Arc<Shared>, url: &str, body: &[u8]) -> Result<((Option<usize>, Ve
     };
     drop(g);
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &point)
-        .verify(format!("{protected_raw}.{}", v["payload"].as_str().unwrap_or("")).as_bytes(), &sig)
+        .verify(
+            format!("{protected_raw}.{}", v["payload"].as_str().unwrap_or("")).as_bytes(),
+            &sig,
+        )
         .map_err(|_| Reply::problem(400, "malformed", "the signature does not verify"))?;
     Ok(((account, point), payload))
 }
@@ -407,7 +418,8 @@ fn new_account(s: &Arc<Shared>, point: Vec<u8>, payload: &[u8]) -> Reply {
                 B64.encode(&point[1..33]),
                 B64.encode(&point[33..65])
             );
-            g.accounts.push((point.clone(), B64.encode(Sha256::digest(jwk.as_bytes()))));
+            g.accounts
+                .push((point.clone(), B64.encode(Sha256::digest(jwk.as_bytes()))));
             g.stats.accounts += 1;
             (g.accounts.len() - 1, true)
         }
@@ -498,11 +510,15 @@ async fn answer_challenge(s: &Arc<Shared>, n: &str) -> Reply {
         };
         let a = &g.authzs[id];
         let acct = g.orders[a.order].account;
-        (id, a.domain.clone(), a.token.clone(), g.dns, g.accounts[acct].1.clone())
+        (
+            id,
+            a.domain.clone(),
+            a.token.clone(),
+            g.dns,
+            g.accounts[acct].1.clone(),
+        )
     };
-    let want = B64.encode(Sha256::digest(
-        format!("{token}.{thumb}").as_bytes(),
-    ));
+    let want = B64.encode(Sha256::digest(format!("{token}.{thumb}").as_bytes()));
     let seen = match dns {
         Some(d) => txt_lookup(d, &format!("_acme-challenge.{domain}")).await,
         None => None,
@@ -555,7 +571,8 @@ fn finalize(s: &Arc<Shared>, account: usize, n: &str, payload: &[u8]) -> Reply {
     }
     let now = time::OffsetDateTime::now_utc();
     csr.params.not_before = now - time::Duration::seconds(5);
-    csr.params.not_after = now + time::Duration::seconds(i64::try_from(s.opts.cert_lifetime_secs).unwrap_or(i64::MAX / 4));
+    csr.params.not_after =
+        now + time::Duration::seconds(i64::try_from(s.opts.cert_lifetime_secs).unwrap_or(i64::MAX / 4));
     let issuer = Issuer::new(s.ca_params.clone(), &s.ca_key);
     let Ok(cert) = csr.signed_by(&issuer) else {
         return Reply::problem(500, "serverInternal", "signing failed");

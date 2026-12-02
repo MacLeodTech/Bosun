@@ -252,7 +252,9 @@ impl Config {
                     return Err("`[acme]` needs `https_listen`: the certificate is for that listener".into());
                 }
                 if self.dns_listen.is_none() {
-                    return Err("`[acme]` needs `dns_listen`: DNS-01 is answered by Lookout's own DNS server".into());
+                    return Err(
+                        "`[acme]` needs `dns_listen`: DNS-01 is answered by Lookout's own DNS server".into(),
+                    );
                 }
             }
             None => {
@@ -354,7 +356,10 @@ mod tests {
         // A loopback CA may use plain http (a CA next to Lookout).
         assert!(Config::parse(&ok.replace("https://ca.example/dir", "http://127.0.0.1:14000/dir")).is_ok());
         // Not both a certificate file and ACME; and not ACME without the DNS server that answers DNS-01.
-        let both = ok.replace("https_listen", "tls_cert = \"/c\"\ntls_key = \"/k\"\nhttps_listen");
+        let both = ok.replace(
+            "https_listen",
+            "tls_cert = \"/c\"\ntls_key = \"/k\"\nhttps_listen",
+        );
         assert!(Config::parse(&both).is_err());
         let mut no_dns = Config::parse(&ok).unwrap();
         no_dns.dns_listen = None;

@@ -387,7 +387,11 @@ mod tests {
             ("_acme-challenge.oast.test", TYPE_AAAA),
             ("oast.test", TYPE_TXT),
         ] {
-            assert_eq!(&handle(&build_query(3, n, t), &z).reply.unwrap()[6..8], &[0, 0], "{n}");
+            assert_eq!(
+                &handle(&build_query(3, n, t), &z).reply.unwrap()[6..8],
+                &[0, 0],
+                "{n}"
+            );
         }
         let h = handle(&build_query(3, "_acme-challenge.example.com", TYPE_TXT), &z);
         assert_eq!(h.reply.unwrap()[3] & 0x0F, RCODE_REFUSED);

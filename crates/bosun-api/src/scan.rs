@@ -635,18 +635,22 @@ async fn run(
     }
     remove_row(&job).await;
     // Before the scan counts as ended, so whoever sees it done finds its run.
-    record_run(&job).await;
+    let run_id = record_run(&job).await;
     let ev = {
         let mut g = lock(&job.inner);
         g.done = true;
         done_event(job.id, &g)
     };
     st.inner.events.send(ev);
+    // A run a schedule started tells the configured destinations; not part of the scan, so a slow one holds nothing up.
+    if let (Some(run), Some(_)) = (run_id, job.schedule) {
+        tokio::spawn(crate::notify::after_run(st.clone(), run));
+    }
     pump(&st);
 }
 
 /// Keeps the findings of a scan that ran, so it can be compared with another run after a restart.
-async fn record_run(job: &Arc<Job>) {
+async fn record_run(job: &Arc<Job>) -> Option<i64> {
     let (state, findings) = {
         let g = lock(&job.inner);
         let state = if g.error.is_some() {
@@ -659,7 +663,10 @@ async fn record_run(job: &Arc<Job>) {
         (state, crate::schedule::findings_json(&g.findings))
     };
     let (p, id, sched) = (job.project.clone(), job.id as i64, job.schedule);
-    let _ = tokio::task::spawn_blocking(move || p.scan_run_add(id, sched, now_ms(), state, &findings)).await;
+    tokio::task::spawn_blocking(move || p.scan_run_add(id, sched, now_ms(), state, &findings))
+        .await
+        .ok()
+        .and_then(Result::ok)
 }
 
 fn evict(jobs: &mut Vec<Arc<Job>>) {

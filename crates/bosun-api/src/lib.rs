@@ -25,6 +25,7 @@ pub mod intruder;
 pub mod issues;
 pub mod listeners;
 pub mod maprules;
+pub mod notify;
 pub mod oast;
 pub mod openapi;
 pub mod projects;
@@ -603,6 +604,8 @@ pub fn router(st: AppState) -> Router {
         .route("/issues/{id}/push", post(trackers::push))
         .route("/issues/{id}/links", get(trackers::links))
         .route("/trackers", get(trackers::get).put(trackers::put))
+        .route("/notifications", get(notify::get).put(notify::put))
+        .route("/notifications/test", post(notify::test))
         .route("/issues/{id}", get(issues::get).patch(issues::change))
         .route("/audit", get(h::audit_log))
         .route("/events", get(events::events));

@@ -206,6 +206,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "cron_expr"
+path = "fuzz_targets/cron_expr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "oast_interactsh"
 path = "fuzz_targets/oast_interactsh.rs"
 test = false

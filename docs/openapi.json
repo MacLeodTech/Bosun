@@ -5690,6 +5690,177 @@
         }
       }
     },
+    "/notifications": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "description": "The notification destinations: webhook URLs that are told when a scheduled scan ends. Admin only, because a webhook URL can carry a secret in its path.",
+        "operationId": "get_notifications",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationConfig"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "scan"
+        ],
+        "description": "Replace the notification destinations (at most 10). Each is a webhook URL (http or https, no credentials, query or fragment) whose host becomes the whole allow list for notifications; `when` is `new_findings` (a run that ended normally with findings the previous finished run lacked; the first run counts all as new) or `every_run`; `format` is `json` or `slack`; `vault_id` names a secret sent as a bearer token; `allow_private` lets it be on loopback or a private network. Needs the admin role; audited.",
+        "operationId": "put_notifications",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationConfig"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notifications/test": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "description": "Send a test message to one destination through the same gated path as a real notification. Needs the admin role; audited.",
+        "operationId": "notifications_test",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Delivered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sent"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such destination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Not delivered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/oast": {
       "get": {
         "tags": [
@@ -12823,6 +12994,41 @@
           }
         }
       },
+      "Destination": {
+        "type": "object",
+        "required": [
+          "name",
+          "url"
+        ],
+        "properties": {
+          "allow_private": {
+            "type": "boolean",
+            "description": "Let a host name that resolves to loopback or a private network be this destination (a receiver on your own\nLAN). Off by default. A literal IP address in the URL is the admin's explicit choice and needs no flag, as in\na scope rule."
+          },
+          "format": {
+            "$ref": "#/components/schemas/NotifyFormat"
+          },
+          "name": {
+            "type": "string",
+            "description": "A label (1 to 40 characters, unique)."
+          },
+          "url": {
+            "type": "string",
+            "description": "The webhook URL: http or https, no credentials, query or fragment. Admins only see it."
+          },
+          "vault_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A vault entry whose secret is sent as `Authorization: Bearer <secret>`."
+          },
+          "when": {
+            "$ref": "#/components/schemas/NotifyWhen"
+          }
+        }
+      },
       "Diff": {
         "type": "object",
         "required": [
@@ -14927,6 +15133,34 @@
             "type": "string"
           }
         }
+      },
+      "NotificationConfig": {
+        "type": "object",
+        "description": "The notification settings of the open project.",
+        "properties": {
+          "destinations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Destination"
+            }
+          }
+        }
+      },
+      "NotifyFormat": {
+        "type": "string",
+        "description": "What the message looks like.",
+        "enum": [
+          "json",
+          "slack"
+        ]
+      },
+      "NotifyWhen": {
+        "type": "string",
+        "description": "NotifyWhen a destination is told.",
+        "enum": [
+          "new_findings",
+          "every_run"
+        ]
       },
       "NumberBase": {
         "type": "string",
@@ -17761,14 +17995,23 @@
         "type": "object",
         "required": [
           "name",
-          "every_secs",
           "scan"
         ],
         "properties": {
+          "cron": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Or a cron expression in UTC: `minute hour day-of-month month day-of-week` (lists, ranges, steps, month and\nweekday names, and `@hourly`, `@daily`, `@weekly`, `@monthly`). Runs may not be closer than 5 minutes."
+          },
           "every_secs": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "Seconds between runs: 300 to 2592000 (30 days). The first run is one interval from now (or use `run`).",
+            "description": "Seconds between runs: 300 to 2592000 (30 days). The first run is one interval from now (or use `run`).\nGive this or `cron`.",
             "minimum": 0
           },
           "name": {
@@ -17793,12 +18036,20 @@
           "running"
         ],
         "properties": {
+          "cron": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cron expression (UTC), when the schedule runs at clock times."
+          },
           "enabled": {
             "type": "boolean"
           },
           "every_secs": {
             "type": "integer",
             "format": "int64",
+            "description": "Seconds between runs; 0 when the schedule uses `cron`.",
             "minimum": 0
           },
           "id": {
@@ -18116,6 +18367,20 @@
           },
           "truncated": {
             "type": "boolean"
+          }
+        }
+      },
+      "Sent": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The destination's HTTP status.",
+            "minimum": 0
           }
         }
       },
@@ -18564,6 +18829,18 @@
             "type": "integer",
             "description": "Byte offsets into the query.",
             "minimum": 0
+          }
+        }
+      },
+      "TestBody": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The destination's name."
           }
         }
       },

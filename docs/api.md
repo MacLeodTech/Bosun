@@ -76,6 +76,15 @@ failed, because a run that saw less makes findings look fixed. `GET /scan/schedu
 two runs. From the command line: `bosun schedule add NAME --every 6h --scan scan.json`, `list`, `on`, `off`, `remove`,
 `run`, `runs` and `diff` (exit code 1 when something is new, so a pipeline can fail on a regression).
 
+Instead of `every_secs` a schedule may give `cron`: five fields in UTC (`0 3 * * *`, `*/15 * * * mon-fri`, `@daily`),
+runs at least 5 minutes apart (`bosun schedule add NAME --cron "0 3 * * *" --scan scan.json`).
+
+`GET/PUT /notifications` (admin) hold up to 10 webhook destinations (`name`, `url`, `format` `json`|`slack`, `when`
+`new_findings`|`every_run`, `vault_id` for a bearer credential, `allow_private`); `POST /notifications/test` sends a test
+message. When a scheduled scan ends, each destination that wants to hear gets one POST with the counts and up to 20 new
+findings. Only the configured hosts are contacted, through the scope gate; every send and failure is audited
+(`notify.send`, `notify.fail`). `bosun schedule notify [--set FILE | --test NAME]`.
+
 ## Signed-in scans and crawls
 
 `POST /scan/scans` and `POST /crawl/crawls` take an optional `session`: `login` (`url`, `method` default `POST`, `headers`,

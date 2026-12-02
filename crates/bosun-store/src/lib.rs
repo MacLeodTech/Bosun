@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod codec;
+pub mod cron;
 pub mod migrate;
 pub(crate) mod pool;
 pub mod project;

@@ -30,6 +30,8 @@ or reading files. If not, use normal search and do not run `codegraph init`.
 
 ## Workflow
 
+- Before a push, run `scripts/preflight.sh` (`--full` for tests and e2e): it runs what CI would fail on, for the files
+  the diff touches. Fix UI selectors and docs links locally; do not use CI to find them.
 - Branch for work. Commit only when asked. Never push or open a PR until the owner confirms.
 - Every bug fix gets a regression test that fails without the fix.
 - Ask before adding a dependency.

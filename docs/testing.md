@@ -1,6 +1,10 @@
 # Testing
 
-Everything below runs in CI (`.github/workflows/ci.yml`). Run the same things locally before pushing.
+Everything below runs in CI (`.github/workflows/ci.yml`). Run the same things locally before pushing:
+`scripts/preflight.sh` runs the cheap checks CI fails on (fmt, clippy, `cargo doc` with warnings as errors, `cargo deny`,
+`cargo machete`, the web checks, `actionlint`) for what your diff touches, and `scripts/preflight.sh --full` adds
+`cargo test` and, when `web/` or `e2e/` changed, the Playwright suite. It builds with two jobs by default
+(`CARGO_BUILD_JOBS`).
 
 | Kind | Where | Run it |
 |---|---|---|

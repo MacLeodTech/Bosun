@@ -58,6 +58,7 @@ ipnet.workspace = true
 
 [features]
 legacy-tls = ["bosun-http/legacy-tls"]
+legacy-tls-vendored = ["bosun-http/legacy-tls-vendored"]
 
 [dev-dependencies]
 bosun-client.workspace = true

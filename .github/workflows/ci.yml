@@ -115,6 +115,27 @@ jobs:
       - name: Test
         run: cargo test --locked -p bosun-http -p bosun-proxy --features bosun-http/legacy-tls
 
+  # The opt-in `legacy-tls-vendored` feature (WP-46): the same, with a private OpenSSL built from source (perl and a C
+  # toolchain, no libssl-dev) that also speaks SSLv3, RC4 and 3DES. The OpenSSL build is slow, so it has its own job.
+  legacy-tls-vendored:
+    name: legacy-tls-vendored feature (OpenSSL built from source)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - name: Perl and a C toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends perl build-essential
+      - name: Toolchain
+        run: *toolchain
+      - *cargo-cache
+      - name: Clippy
+        run: cargo clippy --locked -p bosun-http -p bosun-testbed -p bosun --all-targets --features bosun-http/legacy-tls-vendored,bosun/legacy-tls-vendored -- -D warnings
+      - name: Test
+        run: cargo test --locked -p bosun-http --features bosun-http/legacy-tls-vendored
+
   # The engine must run on every desktop OS it ships for: this catches path handling, permission and signal code
   # that only Linux exercises. Tests only; fmt and clippy are platform-independent and run above.
   portable:

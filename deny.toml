@@ -43,8 +43,11 @@ allow-wildcard-paths = true
 # bosun-http (WP-46, for targets that only speak SSLv3/TLS 1.0): `openssl-sys` is allowed only as a dependency of
 # the `openssl` crate, and that is only in the graph when the feature is on. CI proves the default build has none
 # (`cargo tree -i openssl-sys` must find nothing) and runs `cargo deny --all-features` for the feature's own graph.
+# `openssl-src` (the OpenSSL source, built by `openssl-sys` for the `legacy-tls-vendored` feature, MIT or Apache-2.0)
+# may only be named by `openssl-sys` and by the two crates that switch its SSLv3 and weak-cipher options on.
 deny = [
   { name = "openssl-sys", wrappers = ["openssl"] },
+  { name = "openssl-src", wrappers = ["openssl-sys", "bosun-http", "bosun-testbed"] },
   { name = "native-tls" },
 ]
 

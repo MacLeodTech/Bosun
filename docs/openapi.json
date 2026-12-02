@@ -18219,6 +18219,10 @@
           "host": {
             "type": "string"
           },
+          "legacy_tls": {
+            "type": "boolean",
+            "description": "Use the OpenSSL stack for this send (SSLv3, TLS 1.0 and 1.1, weak ciphers), for very old servers. HTTP/1.1\nonly. It needs a build with the `legacy-tls` feature; without it the send fails with a TLS error that says so."
+          },
           "mode": {
             "$ref": "#/components/schemas/Mode"
           },

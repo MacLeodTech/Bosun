@@ -65,6 +65,10 @@ use the manual steps (or WSL or Git Bash, which are untested).
 - The engine needs no system libraries: TLS is not OpenSSL (OpenSSL is banned in `deny.toml`). The one exception is
   the opt-in `legacy-tls` feature (`cargo build -p bosun --features legacy-tls`), which links the system OpenSSL
   (`libssl-dev` and `pkg-config` on Debian and Ubuntu); the default build and the published images never contain it.
+  Debian and Ubuntu build OpenSSL without SSLv3, RC4 and 3DES, so for servers from roughly 2011 to 2016 that still
+  offer only those, `--features legacy-tls-vendored` builds a private OpenSSL from source instead (it needs `perl`
+  and a C toolchain, not `libssl-dev`, and the first build takes several minutes). That copy is yours to rebuild when
+  OpenSSL publishes a fix: `cargo update -p openssl-src`.
 
 ### The web UI and how it gets into the binary
 

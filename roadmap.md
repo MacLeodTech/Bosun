@@ -25,12 +25,12 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ### Starting point for the next session
 
-- **Branch:** `main` holds everything through batch 6 (PR #59, merged 2026-12-02). `batch-7` combines the finished work of WP-84, WP-83, WP-46, WP-58 and WP-73 (not pushed, no PR). Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts and are waiting for the owner to say they can go. **Resume with: the owner reviews `batch-7`, then the vendored `legacy-tls-vendored` feature (SSLv3, RC4, 3DES), the WP-58 Let's Encrypt staging run, and the next work package.**
+- **Branch:** `main` holds everything through batch 6 (PR #59, merged 2026-12-02). `batch-7` combines the finished work of WP-84, WP-83, WP-46, WP-58 and WP-73 (not pushed, no PR). Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts and are waiting for the owner to say they can go. The vendored `legacy-tls-vendored` feature (SSLv3, RC4, 3DES; branch `wp-46-vendored`, on top of `batch-7`) is done. **Resume with: the owner reviews `batch-7` and `wp-46-vendored`, then the WP-58 Let's Encrypt staging run, and the next work package.**
 - **Batches so far:** 1 (WP-54/56 queue, WP-82, WP-58 Lookout crate, WP-72 harness, WP-70 first pages), 2 (WP-59 OAST,
   WP-85 tracker export, WP-53 crawler, WP-55 leftovers), 3 (interactsh against a real server, e2e fixes), 4 (browser
   crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
   `seccomp-browser` CI jobs). What each left is in its index row.
-- **Not built yet, in rough order of value:** WP-46 and WP-58 (vendored `legacy-tls` and the Let's Encrypt staging run), WP-83 (done as proof only; tamper transforms left), WP-29 (encrypted
+- **Not built yet, in rough order of value:** WP-58 (the Let's Encrypt staging run), WP-83 (done as proof only; tamper transforms left), WP-29 (encrypted
   projects), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
   WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
 - **Waiting on the owner (blocks work):** create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick

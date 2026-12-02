@@ -23,6 +23,13 @@ time.workspace = true
 [features]
 # Servers that speak TLS 1.0 and weak ciphers through the system OpenSSL (for the raw engine's `legacy-tls`).
 legacy-tls = ["dep:openssl"]
+# Adds the SSLv3, RC4 and 3DES servers; needs the vendored OpenSSL (built with `enable-ssl3` and weak ciphers).
+legacy-tls-vendored = ["legacy-tls", "openssl/vendored", "dep:openssl-src"]
+
+# Not used by our code: openssl-sys builds OpenSSL in its build script, and Cargo gives that script's copy of this
+# crate the features of the *build* dependencies only, so SSLv3, the weak suites and the legacy provider (RC4 lives there in OpenSSL 3) are switched on here.
+[build-dependencies]
+openssl-src = { workspace = true, optional = true, features = ["ssl3", "weak-crypto", "legacy"] }
 
 [lints]
 workspace = true

@@ -26,6 +26,8 @@ openssl = { workspace = true, optional = true }
 # Upstream TLS through the system OpenSSL, for targets that only speak SSLv3/TLS 1.0/1.1 or weak ciphers.
 # Off by default; the default build and the published images contain no OpenSSL.
 legacy-tls = ["dep:openssl", "bosun-testbed/legacy-tls"]
+# `legacy-tls` against a private OpenSSL built from source with SSLv3, RC4 and 3DES (needs perl and a C toolchain).
+legacy-tls-vendored = ["legacy-tls", "openssl/vendored", "dep:openssl-src", "bosun-testbed/legacy-tls-vendored"]
 
 [dev-dependencies]
 hyper.workspace = true
@@ -36,6 +38,11 @@ rcgen.workspace = true
 flate2.workspace = true
 tempfile.workspace = true
 bosun-testbed = { path = "../bosun-testbed" }
+
+# Not used by our code: openssl-sys builds OpenSSL in its build script, and Cargo gives that script's copy of this
+# crate the features of the *build* dependencies only, so SSLv3, the weak suites and the legacy provider (RC4 lives there in OpenSSL 3) are switched on here.
+[build-dependencies]
+openssl-src = { workspace = true, optional = true, features = ["ssl3", "weak-crypto", "legacy"] }
 
 [lints]
 workspace = true

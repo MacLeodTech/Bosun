@@ -146,7 +146,7 @@ Sizes: **S** is about a session, **M** a few sessions, **L** should be split int
 - Gate: v0.2 for Windows, macOS and Linux; Docker and Podman images; the CLI; security review 3.
 
 **Phase 4: Intruder, Sequencer and performance. Release v0.3.**
-- WP-47, WP-48, WP-49, WP-27, WP-28, WP-32, WP-33. WP-46 is optional.
+- WP-47, WP-48, WP-49, WP-27, WP-28, WP-32, WP-33. WP-46 (optional) is done.
 - From the gap analysis: WP-75 (history query language), WP-76 (Map Local, Map Remote, throttling), WP-79 (gRPC,
   Protobuf, GraphQL).
 - Gate: footprint budgets green on storage v2; the WP-27 and WP-28 benchmarks recorded here.
@@ -217,7 +217,7 @@ These rules apply to every package:
 
 ### Index (in phase order)
 
-Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-47, WP-48, WP-50, WP-57, WP-75, WP-77, WP-81, WP-87) are in `docs/releases.md`; their numbers stay
+Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-46, WP-47, WP-48, WP-50, WP-57, WP-75, WP-77, WP-81, WP-87) are in `docs/releases.md`; their numbers stay
 valid in the "Depends on" column.
 
 | Status | WP | Title | Phase | Size | Depends on |
@@ -230,7 +230,6 @@ valid in the "Depends on" column.
 | [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [~] | WP-70 | Docs site (first pages and the CI build done; rest: publishing with each release, hosting, later pages) | 3 | M | WP-13 |
-| [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
 | [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
@@ -416,14 +415,6 @@ Open packages only; finished ones are in `docs/releases.md`.
   table; responses are not saved). WebSocket sends are in the API (`/repeater/ws`: raw handshake, frames with any opcode, flags and mask, a listen window; recorded as a flow with messages). The Repeater page has a WebSocket mode (a frame list per tab, the frames shown as they were sent and
   received), and `bosun repeater send` sends a raw request file (with `bosun login` and `bosun status` from WP-26 as
   its base). WP-41 is complete.
-
-#### WP-46 Optional `legacy-tls` backend · Phase 4 · M
-
-- **Do:**
-  - An opt-in Cargo feature (OpenSSL) for very old targets (SSLv3, TLS 1.0, weak ciphers), upstream only, used by
-    WP-40 when a per-target setting asks for it.
-  - A `cargo-deny` exception scoped to the feature; it is not in default builds or the published images.
-- **Done when:** a feature-gated test reaches a TLS 1.0 test server; default builds still contain no OpenSSL.
 
 ### WP-49 to WP-51: M4 passive scanning and reports
 
@@ -827,7 +818,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 
 ### M2 Manual tools
 
-- [ ] Optional `legacy-tls` backend (OpenSSL, opt-in feature) for very old targets, upstream only → **WP-46**
+- [x] Optional `legacy-tls` backend (OpenSSL, opt-in feature) for very old targets, upstream only → **WP-46**
 - [ ] **Repeater**: tabs, per-tab history (back/forward), h1/h2/WebSocket, raw bytes, "update Content-Length",
   follow redirects (optional), response diff with the previous send, send groups (in order or in parallel,
   single-packet attack for race conditions) → **WP-41**

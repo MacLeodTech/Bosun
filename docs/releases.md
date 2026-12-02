@@ -9,6 +9,42 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Optional `legacy-tls` backend (WP-46, 2026-12-02)
+
+- **Brief.** An opt-in Cargo feature (OpenSSL) for very old targets (SSLv3, TLS 1.0, weak ciphers), upstream only,
+  used by WP-40 when a per-target setting asks for it; a `cargo-deny` exception scoped to the feature; not in default
+  builds or the published images. Done when a feature-gated test reaches a TLS 1.0 test server and default builds
+  still contain no OpenSSL.
+- **Dependency choice (approved by the owner).** The `openssl` crate (MIT or Apache-2.0; `openssl-sys` MIT, plus
+  `openssl-macros`, `openssl-probe`, `foreign-types`, all permitted by `deny.toml`), **linked from the system**
+  (`libssl-dev`), not `vendored`: vendoring builds OpenSSL with `no-ssl3` and without the weak suites, needs perl and a
+  C toolchain, and would put a private OpenSSL copy to patch in every build, while the system library is patched by
+  the distribution. The price is that what can be reached depends on the system OpenSSL (see the limits below). No
+  `tokio-openssl`: the async wrapper is about 150 lines of safe code over memory buffers (`bosun-http/src/legacy.rs`).
+- **Feature chain.** `bosun-http/legacy-tls` (the OpenSSL code), `bosun-api/legacy-tls` and `bosun/legacy-tls` forward
+  to it; `bosun-testbed/legacy-tls` builds the test servers. All are off by default.
+- **How it is used.** `SendOptions::legacy_tls` asks for it on one send, and `proxy.legacy_tls_hosts` (restart-only,
+  a config-file list of hosts, like `upstream_sni`) turns it on for chosen hosts in the Repeater, Intruder, Sequencer
+  and scanner (`Connector::with_legacy_tls_hosts`). HTTP/1.1 only (ALPN is not offered; an HTTP/2 send to such a host is
+  an error). The OpenSSL context has no protocol floor, cipher string `ALL:COMPLEMENTOFALL:@SECLEVEL=0`, unsafe legacy
+  renegotiation allowed, and verifies the certificate only when `verify_tls` is on. The negotiated protocol and cipher
+  are kept in `TlsInfo` like any other send (for example `TLSv1`, `AES128-SHA`). Pooled connections are keyed by the
+  stack too. Without the feature the same options fail with a TLS error that names the feature. The proxy's own
+  upstream client (browser traffic) is not affected.
+- **Limits.** What the library will speak decides the reach: Debian and Ubuntu builds of OpenSSL 3 leave out SSLv3,
+  RC4, DES and 3DES (`no-ssl3`, no `enable-weak-ssl-ciphers`), so those need an OpenSSL built with them. TLS 1.0 and
+  1.1, CBC suites with SHA-1, anonymous suites and the NULL suites work at security level 0.
+- **Testbed.** `bosun_testbed::start_legacy_tls(LegacyKind::{Tls10, Tls11, NullCipher, Modern})` completes real
+  handshakes through the system OpenSSL; `Modern` (TLS 1.2 and 1.3, strong suites only) is the safe twin.
+- **Tests.** `crates/bosun-http/tests/legacy_tls.rs`: rustls fails against TLS 1.0 while the legacy stack reaches it
+  (version, cipher, certificate and timings recorded); TLS 1.1; the NULL cipher; the twin works with both stacks; a
+  per-host setting turns it on for that host only; the gate refuses an out-of-scope target before any connection;
+  pooled connections do not cross stacks; certificate checking when asked; a 40 kB request crosses the adapter; a
+  build without the feature says how to get it. `proxy.rs` tests the config list and its validation.
+- **CI.** The `legacy-tls` job installs `libssl-dev` and runs clippy and the tests with the feature. The `deny` job runs
+  `cargo deny --all-features` as well, `deny.toml` allows `openssl-sys` only as a dependency of `openssl`, and a step
+  fails if `cargo tree -i openssl-sys` finds anything in the default build.
+
 ## Advanced checks, client-side desync (WP-63, 2026-12-02)
 
 - `active-client-side-desync` (CWE-444; opt in, so only when named, and only on a server with a browser): for each

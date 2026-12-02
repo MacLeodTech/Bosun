@@ -815,6 +815,7 @@ impl Shared {
             total_timeout: wait,
             max_response: self.opts.max_body,
             reuse: false,
+            legacy_tls: false,
         };
         let target = Origin::new(req.scheme, &req.host, req.port);
         let started = Instant::now();

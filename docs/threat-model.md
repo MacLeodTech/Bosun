@@ -112,6 +112,17 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - *Upstream SNI override.* `proxy.upstream_sni` (restart-only, a config-file setting) sends a chosen server name to a
   target instead of its own. It changes only the TLS name; the request still goes through `Gate::check` for the
   original host, and with `verify_upstream_tls` the certificate is checked against the name sent.
+- *Legacy TLS (opt-in OpenSSL).* The `legacy-tls` build feature adds the system OpenSSL for targets that only speak
+  SSLv3, TLS 1.0/1.1 or weak ciphers (`SendOptions::legacy_tls`, `proxy.legacy_tls_hosts`, restart-only). It is off in
+  default builds and in the published images (CI fails if `openssl-sys` is in the default dependency tree), so the
+  default attack surface is unchanged. When it is on it is used only by the raw engine's upstream connections, after
+  `Gate::check` and to the pinned address: the module wraps a socket the engine already opened, so scope, the
+  address checks and the memory budget apply as for rustls, and a pooled connection is never shared between stacks.
+  What it weakens is the connection to the chosen target: the protocol and cipher are as bad as the server's, so
+  anyone on the path can read or alter that traffic (this is the point of testing such a target, and the operator
+  picks the host); certificate checking still follows `verify_tls`. It never serves the UI or the proxy listeners,
+  and does not touch the proxy's browser-facing upstream client. OpenSSL is a C library: patches come from the
+  operating system, so a `legacy-tls` build should be kept on a patched system.
 - *Hostile HTML in the UI.* The UI's CSP forbids inline script and inline style and allows nothing but its own
   origin. Responses are shown as text; the "render" view is an iframe with an empty `sandbox` attribute (no
   scripts, opaque origin) whose `srcdoc` also inherits the UI's CSP. Syntax colour is drawn from a tokeniser's

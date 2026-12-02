@@ -62,7 +62,9 @@ use the manual steps (or WSL or Git Bash, which are untested).
 - **Node and npm** for the web UI in `web/`. CI uses Node 26; `scripts/bosun.sh` says Node 20 or newer, which is
   not tested here. Without Node you can still build the engine, but the binary then serves a placeholder page
   (the API still works).
-- The engine needs no system libraries: TLS is not OpenSSL (OpenSSL is banned in `deny.toml`).
+- The engine needs no system libraries: TLS is not OpenSSL (OpenSSL is banned in `deny.toml`). The one exception is
+  the opt-in `legacy-tls` feature (`cargo build -p bosun --features legacy-tls`), which links the system OpenSSL
+  (`libssl-dev` and `pkg-config` on Debian and Ubuntu); the default build and the published images never contain it.
 
 ### The web UI and how it gets into the binary
 

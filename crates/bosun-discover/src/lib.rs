@@ -371,6 +371,7 @@ async fn fetch_raw(
         total_timeout: Duration::from_secs(o.timeout_secs),
         max_response: o.max_body,
         reuse: false,
+        legacy_tls: false,
     };
     let target = Target::new(u.scheme, &u.host, u.port);
     let started = Instant::now();

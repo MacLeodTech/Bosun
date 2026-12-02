@@ -33,15 +33,18 @@ pub(crate) struct Key {
     /// Certificate checking is part of the identity: a connection made without it must not serve a send
     /// that asked for it.
     verify: bool,
+    /// So is the TLS stack: a legacy (OpenSSL) connection is never handed to a send that did not ask for it.
+    legacy: bool,
 }
 
 impl Key {
-    pub fn new(t: &Target, verify: bool) -> Self {
+    pub fn new(t: &Target, verify: bool, legacy: bool) -> Self {
         Self {
             scheme: t.scheme,
             host: t.host.to_ascii_lowercase(),
             port: t.port,
             verify,
+            legacy,
         }
     }
 }

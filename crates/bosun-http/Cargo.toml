@@ -20,6 +20,12 @@ thiserror.workspace = true
 httparse.workspace = true
 fluke-hpack.workspace = true
 rand.workspace = true
+openssl = { workspace = true, optional = true }
+
+[features]
+# Upstream TLS through the system OpenSSL, for targets that only speak SSLv3/TLS 1.0/1.1 or weak ciphers.
+# Off by default; the default build and the published images contain no OpenSSL.
+legacy-tls = ["dep:openssl", "bosun-testbed/legacy-tls"]
 
 [dev-dependencies]
 hyper.workspace = true
@@ -29,6 +35,7 @@ bytes.workspace = true
 rcgen.workspace = true
 flate2.workspace = true
 tempfile.workspace = true
+bosun-testbed = { path = "../bosun-testbed" }
 
 [lints]
 workspace = true

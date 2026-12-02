@@ -30,7 +30,8 @@
 //! `GET /api/jwt-kid` (the `kid` is read as a path; `/api/jwt-kid-safe`),
 //! `POST /graphql` (introspection, suggestions, batching, aliases, directives, GET and form requests, stack traces in errors, no depth or cost limit; `/graphql-safe`), `GET /session/start` (cookie
 //! without flags, adopts a client's session id; `/session/start-safe`), and [`start_tls`] servers (expired,
-//! self-signed, legacy protocols and ciphers; `Good` is the twin).
+//! self-signed, legacy protocols and ciphers; `Good` is the twin). With the `legacy-tls` feature, [`start_legacy_tls`]
+//! completes real handshakes at TLS 1.0, TLS 1.1 and with the NULL cipher, and `Modern` is its safe twin.
 //! - Other body formats (WP-54), each reflecting a decoded value unescaped, with a `-safe` twin that escapes:
 //!   `POST /xml/echo` (the `id` attribute and the `<name>` text), `POST /multipart/echo` (text part `name`),
 //!   `GET /nested/b64?token=` (Base64 text), `GET /nested/json?filter=` (JSON, `/user/name`), `GET /nested/b64json?data=`
@@ -50,6 +51,8 @@ mod extra;
 mod found;
 mod h2;
 mod jwtkeys;
+#[cfg(feature = "legacy-tls")]
+mod legacytls;
 mod oast;
 mod smuggle;
 pub use h2::{Downgrade, start_secure, start_secure_with};
@@ -58,6 +61,8 @@ mod sqlsim;
 
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
 pub use jwtkeys::{RS256_TOKEN, RSA_N, RSA_PUBLIC_PEM};
+#[cfg(feature = "legacy-tls")]
+pub use legacytls::{LegacyKind, start_legacy_tls};
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

@@ -905,8 +905,12 @@ internet sent to that server.
   certainty. Nothing is resolved from the scanner's side, and no rebinding domain is used.
 - **SQL injection exploitation stops at proof (WP-83, owner's decision).** `active-sqli-fingerprint` confirms an
   injection and reads three values: the DBMS version, the current database name and the current user. It does not
-  read tables, rows, credentials or files, and sends no stacked statement (`;`), `UNION`, comment, write, file or
-  command. This is a property of the code and not a setting: every payload is built from a fixed list of
+  read tables, rows, credentials or files, and sends no `;`, `UNION`, comment, write, file or command. The one
+  statement it ever sends after the original query is SQL Server's `WAITFOR DELAY '0:0:N'` (time technique, names
+  the DBMS only): SQL Server has no delay inside an expression, and T-SQL takes a second statement without a `;`.
+  `fingerprint::safe` lets through exactly that form, once, with N at most the 2-second probe delay and nothing
+  after it, and refuses `WAITFOR TIME`, a longer delay or a delay combined with anything else; a test records what
+  the testbed received and checks it. This is a property of the code and not a setting: every payload is built from a fixed list of
   expressions and checked against a deny list (`fingerprint::safe`) before it is sent, and a payload that fails
   the check is not sent. A test records every request the check makes against the testbed and looks for the
   forbidden words. Data extraction beyond this, a data dump or an OS shell, is out of scope for Bosun; adding any of

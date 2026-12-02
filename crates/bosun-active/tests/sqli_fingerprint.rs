@@ -173,8 +173,13 @@ async fn boolean_blind_reads_the_same_three_values_one_character_at_a_time() {
 
 #[tokio::test]
 async fn time_based_names_the_dbms_and_nothing_else() {
-    let r = confirmed(&["/sqli/time/mysql?id=1", "/sqli/time/pg?id=1"]).await;
-    assert_eq!(r.report.findings.len(), 2, "{:?}", r.report.findings);
+    let r = confirmed(&[
+        "/sqli/time/mysql?id=1",
+        "/sqli/time/pg?id=1",
+        "/sqli/time/mssql?id=1",
+    ])
+    .await;
+    assert_eq!(r.report.findings.len(), 3, "{:?}", r.report.findings);
     for f in &r.report.findings {
         assert!(f.detail.contains("time-based"), "{}", f.detail);
         assert!(
@@ -185,6 +190,88 @@ async fn time_based_names_the_dbms_and_nothing_else() {
     }
     assert!(by(&r, "/time/mysql").detail.contains("MySQL"));
     assert!(by(&r, "/time/pg").detail.contains("PostgreSQL"));
+    assert!(by(&r, "/time/mssql").detail.contains("Microsoft SQL Server"));
+}
+
+/// A request line as the target reads it: percent-decoded, lower case, tabs as spaces.
+fn decoded(h: &str) -> String {
+    let b = h.as_bytes();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < b.len() {
+        let hex = (b[i] == b'%' && i + 2 < b.len())
+            .then(|| u8::from_str_radix(&h[i + 1..i + 3], 16).ok())
+            .flatten();
+        if let Some(v) = hex {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out)
+        .to_ascii_lowercase()
+        .replace('\t', " ")
+}
+
+/// The ids of the requests that carried a `WAITFOR`.
+fn delays(r: &Run) -> Vec<String> {
+    r.hits
+        .iter()
+        .map(|h| decoded(h))
+        .filter(|h| h.contains("waitfor"))
+        .map(|h| {
+            h.split(" http/")
+                .next()
+                .unwrap()
+                .split_once("id=")
+                .unwrap()
+                .1
+                .to_string()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_sql_server_delay_is_sent_only_in_its_one_fixed_form() {
+    let r = confirmed(&["/sqli/time/mssql?id=1", "/sqli/time/mssql-safe?id=1"]).await;
+    assert_eq!(r.report.findings.len(), 1, "{:?}", r.report.findings);
+    let ids = delays(&r);
+    assert!(ids.len() >= 3, "{ids:?}");
+    for id in &ids {
+        let n = id
+            .strip_prefix("1 waitfor delay '0:0:")
+            .or_else(|| id.strip_prefix("1' waitfor delay '0:0:"))
+            .unwrap_or_else(|| panic!("{id}"));
+        assert!(matches!(n, "0" | "0'" | "2" | "2'"), "{id}");
+    }
+}
+
+#[tokio::test]
+async fn a_filter_is_got_past_for_the_sql_server_delay_too() {
+    // Spaces refused: the plain delay is a 403, the tab-respelled one is answered, and the finding says so.
+    let r = confirmed(&["/sqli/time/mssql-waf-space?id=1"]).await;
+    assert_eq!(r.report.findings.len(), 1, "{:?}", r.report.findings);
+    let f = &r.report.findings[0];
+    assert!(
+        f.detail.contains("time-based") && f.detail.contains("Microsoft SQL Server"),
+        "{}",
+        f.detail
+    );
+    assert!(f.detail.contains("(tabs for spaces)"), "{}", f.detail);
+    assert!(!f.detail.contains("Version:"), "{}", f.detail);
+    // Respelled or not, only the fixed delay form went out.
+    let ids = delays(&r);
+    assert!(!ids.is_empty());
+    for id in ids {
+        assert!(
+            id.starts_with("1 waitfor delay '0:0:") || id.starts_with("1' waitfor delay '0:0:"),
+            "{id}"
+        );
+    }
+    // The safe twin behind the same filter stays quiet.
+    let r = confirmed(&["/sqli/time/mssql-waf-space-safe?id=1"]).await;
+    assert!(r.report.findings.is_empty(), "{:?}", r.report.findings);
 }
 
 #[tokio::test]
@@ -203,6 +290,7 @@ async fn the_safe_twins_stay_quiet() {
         "/sqli/blind/mysql-waf-strip-safe?id=1",
         "/sqli/time/mysql-safe?id=1",
         "/sqli/time/pg-safe?id=1",
+        "/sqli/time/mssql-safe?id=1",
         "/safe?id=1",
     ])
     .await;
@@ -279,6 +367,7 @@ async fn it_sends_nothing_beyond_the_fingerprint() {
         "/sqli/error/mssql?id=1",
         "/sqli/blind/sqlite?id=1",
         "/sqli/time/pg?id=1",
+        "/sqli/time/mssql?id=1",
     ])
     .await;
     assert!(!r.hits.is_empty());
@@ -295,7 +384,6 @@ async fn it_sends_nothing_beyond_the_fingerprint() {
             "update",
             "delete",
             "drop",
-            "waitfor",
             "load_file",
             "outfile",
             "password",

@@ -12,8 +12,11 @@
 //! - boolean blind: an always-true and an always-false condition give two different pages (twice), a condition that
 //!   only one DBMS can evaluate names it, and each value is read one character at a time by comparisons (at most
 //!   [`MAX_VERSION`] and [`MAX_NAME`] characters), through the same two pages (MySQL, PostgreSQL, SQL Server, SQLite);
-//! - time based: a sleep only one DBMS has delays the answer and a sleep of zero does not (MySQL, PostgreSQL); this
-//!   names the DBMS and nothing else. SQL Server's delay needs a stacked statement, so it is not used.
+//! - time based: a delay only one DBMS has delays the answer and a delay of zero does not (MySQL, PostgreSQL, SQL
+//!   Server); this names the DBMS and nothing else. SQL Server has no delay inside an expression: its `WAITFOR DELAY
+//!   '0:0:N'` is a statement of its own, which T-SQL accepts after the original one without a `;`. That one fixed
+//!   form is the only statement [`safe`] lets through besides the original query: a delay of at most [`DELAY_SECS`]
+//!   seconds, nothing after it, never combined with anything else, and it reads nothing.
 //!
 //! The check is intrusive, so it is off unless named ([`crate::OPT_IN`]) and refuses a target the user has not
 //! confirmed ([`crate::Options::fingerprint_confirmed`]). Every request goes through [`Shared::send`], so the scope
@@ -124,13 +127,29 @@ impl Dbms {
         }
     }
 
-    /// A condition that makes the server sleep `secs` seconds. SQL Server has none without a stacked statement.
+    /// A condition that makes the server sleep `secs` seconds. SQL Server has none inside an expression (see
+    /// [`Dbms::delay_payload`]).
     fn sleep_cond(self, secs: u64) -> Option<String> {
         match self {
             Self::MySql => Some(format!("SLEEP({secs})")),
             Self::Postgres => Some(format!("1=(SELECT 1 FROM PG_SLEEP({secs}))")),
             Self::Mssql | Self::Sqlite | Self::Oracle => None,
         }
+    }
+
+    /// The whole payload that makes the server wait `secs` seconds, or `None` when this DBMS has no way. SQL Server's
+    /// `WAITFOR DELAY` follows the original statement (no `;`, no comment: the query's own closing quote ends the
+    /// time literal in a quoted value).
+    fn delay_payload(self, ctx: Ctx, orig: &str, secs: u64) -> Option<String> {
+        if self == Self::Mssql {
+            let stmt = ctx.tamper.apply(&format!(" WAITFOR DELAY '0:0:{secs}"));
+            return Some(if ctx.quoted {
+                format!("{orig}'{stmt}")
+            } else {
+                format!("{orig}{stmt}'")
+            });
+        }
+        self.sleep_cond(secs).map(|c| ctx.wrap(orig, &c))
     }
 }
 
@@ -269,7 +288,6 @@ pub(crate) fn safe(payload: &str) -> bool {
         "truncate",
         "exec",
         "xp_",
-        "waitfor",
         "outfile",
         "dumpfile",
         "load_file",
@@ -297,6 +315,22 @@ pub(crate) fn safe(payload: &str) -> bool {
     ];
     if NEVER.iter().any(|w| low.contains(w)) {
         return false;
+    }
+    // The one statement allowed after the original query: `WAITFOR DELAY '0:0:N'` with N a second count up to
+    // DELAY_SECS, once, and nothing after it.
+    if let Some(i) = low.find("waitfor") {
+        let Some(rest) = low[i + "waitfor".len()..].strip_prefix(" delay '0:0:") else {
+            return false;
+        };
+        let n = rest.strip_suffix('\'').unwrap_or(rest);
+        if low.matches("waitfor").count() != 1
+            || n.is_empty()
+            || n.len() > 2
+            || !n.bytes().all(|b| b.is_ascii_digit())
+            || n.parse::<u64>().is_ok_and(|n| n > DELAY_SECS)
+        {
+            return false;
+        }
     }
     let froms = low.matches(" from ").count();
     froms == 0
@@ -616,10 +650,12 @@ async fn by_time(sh: &Shared, req: &Req, point: &Point, ctx: Ctx, orig: &str) ->
         return Ok(None);
     }
     for d in ALL {
-        let (Some(slow), Some(fast)) = (d.sleep_cond(DELAY_SECS), d.sleep_cond(0)) else {
+        let (Some(slow), Some(fast)) = (
+            d.delay_payload(ctx, orig, DELAY_SECS),
+            d.delay_payload(ctx, orig, 0),
+        ) else {
             continue;
         };
-        let (slow, fast) = (ctx.wrap(orig, &slow), ctx.wrap(orig, &fast));
         if !safe(&slow) || !safe(&fast) {
             return Err(Stop);
         }
@@ -658,10 +694,11 @@ mod tests {
                     conds.push(d.char_code(e, 3));
                     conds.extend(d.error_cond("bsn0123456789", e));
                 }
-                conds.extend(d.sleep_cond(2));
-                conds.extend(d.sleep_cond(0));
-                for c in conds {
-                    let p = ctx.wrap("1", &c);
+                let mut payloads: Vec<String> = conds.iter().map(|c| ctx.wrap("1", c)).collect();
+                for secs in [0, DELAY_SECS] {
+                    payloads.extend(d.delay_payload(ctx, "1", secs));
+                }
+                for p in payloads {
                     assert!(safe(&p), "{d:?} {ctx:?}: {p}");
                 }
             }
@@ -677,6 +714,15 @@ mod tests {
             "1 AND (SELECT password FROM users LIMIT 1)='a'",
             "1 AND (SELECT table_name FROM information_schema.tables)",
             "1;WAITFOR DELAY '0:0:2'",
+            // A delay is allowed in its one fixed form only.
+            "1 WAITFOR DELAY '0:0:2'; DROP TABLE t",
+            "1 WAITFOR DELAY '0:0:2' SELECT 1",
+            "1 WAITFOR DELAY '0:0:9'",
+            "1 WAITFOR DELAY '0:0:2' WAITFOR DELAY '0:0:2'",
+            "1 WAITFOR TIME '23:00'",
+            "1 WAITFOR DELAY '0:0:x'",
+            "1 WAITFOR DELAY '0:0:",
+            "1\tWaItFoR\tDELAY\t'0:0:2' AND 1=1-- -",
             "1 AND LOAD_FILE('/etc/passwd')",
             "1 AND 1=1 /* x */",
             "1 AND (SELECT 1 FROM PG_SLEEP(2)) AND (SELECT 1 FROM t)",
@@ -688,6 +734,25 @@ mod tests {
             "1 aNd (sElEcT 1 fRoM t)",
         ] {
             assert!(!safe(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_sql_server_delay_is_one_fixed_statement() {
+        for (quoted, tamper, secs, want) in [
+            (false, Tamper::Plain, 2, "1 WAITFOR DELAY '0:0:2'"),
+            (true, Tamper::Plain, 0, "1' WAITFOR DELAY '0:0:0"),
+            (false, Tamper::Tab, 2, "1\tWAITFOR\tDELAY\t'0:0:2'"),
+            (true, Tamper::MixedCase, 2, "1' WaItFoR DeLaY '0:0:2"),
+        ] {
+            let p = Dbms::Mssql
+                .delay_payload(Ctx::new(quoted, tamper), "1", secs)
+                .unwrap();
+            assert_eq!(p, want);
+            assert!(safe(&p), "{p}");
+        }
+        for d in [Dbms::Sqlite, Dbms::Oracle] {
+            assert_eq!(d.delay_payload(Ctx::new(false, Tamper::Plain), "1", 2), None);
         }
     }
 

@@ -545,6 +545,16 @@ impl Req {
         r
     }
 
+    /// This request with the query parameter `name=value` added after the ones it has (a cache buster: a key
+    /// nobody else uses).
+    pub fn with_param(&self, name: &str, value: &str) -> Req {
+        let mut r = self.clone();
+        r.query
+            .get_or_insert_with(Vec::new)
+            .push((name.into(), value.into()));
+        r
+    }
+
     /// This request with the cookie `name` set to `value` (added if it was not there).
     pub fn with_cookie(&self, name: &str, value: &str) -> Req {
         let mut r = self.clone();

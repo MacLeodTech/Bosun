@@ -417,9 +417,34 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// A page behind a shared cache. It builds a link from `X-Forwarded-Host`; the cache keys on the URL only, so the
+/// first request for a URL decides what everyone gets. The safe twin puts the header in the key.
+fn cached(rq: &Rq<'_>, st: &State, keyed: bool) -> Reply {
+    let fwd = rq.header("x-forwarded-host");
+    let mut key = rq.target.to_string();
+    if keyed {
+        key.push('|');
+        key.push_str(fwd);
+    }
+    let mut cache = st.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(page) = cache.get(&key) {
+        return html(page)
+            .header("X-Cache: HIT")
+            .header("Cache-Control: public, max-age=60");
+    }
+    let host = if fwd.is_empty() { "testbed.example" } else { fwd };
+    let page = format!("<a href=\"//{}/app.js\">script</a>", super::escape(host));
+    cache.insert(key, page.clone());
+    html(&page)
+        .header("X-Cache: MISS")
+        .header("Cache-Control: public, max-age=60")
+}
+
 pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
     let (path, query) = rq.target.split_once('?').unwrap_or((rq.target, ""));
     Some(match (rq.method, path) {
+        ("GET", "/cached") => cached(rq, st, false),
+        ("GET", "/cached-safe") => cached(rq, st, true),
         ("POST", "/xml/import") => xml_import(rq.body, true),
         ("POST", "/xml/import-safe") => xml_import(rq.body, false),
         // Resolves entities like /xml/import but never shows what they held: only a missing file shows.

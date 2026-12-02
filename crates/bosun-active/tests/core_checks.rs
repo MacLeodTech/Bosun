@@ -315,3 +315,14 @@ async fn the_new_checks_respect_the_request_cap_and_the_scope() {
     assert_eq!(r.refused.len(), 1);
     assert!(r.truncated && r.requests == 7 && tb.hits().len() == 7);
 }
+
+#[tokio::test]
+async fn cache_poisoning_is_found_and_not_in_the_keyed_twin() {
+    let (got, ..) = found(
+        &["active-cache-poisoning"],
+        Strength::Medium,
+        &["/cached", "/cached-safe", "/reset", "/search?q=boat"],
+    )
+    .await;
+    assert_eq!(got, want("active-cache-poisoning", "/cached", "request"));
+}

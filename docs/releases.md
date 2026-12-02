@@ -9,6 +9,17 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Advanced checks, first part: web cache poisoning (WP-63, 2026-12-01)
+
+- `active-cache-poisoning` (CWE-349, high, certain): a GET page is requested with `X-Forwarded-Host`, `X-Host` or
+  `X-Forwarded-Server` set to a fresh name; when the name comes back in the page or `Location`, the same URL is asked
+  for again without the header, and the finding is raised only if the name is still there (a cache kept it). Both
+  requests carry a cache-busting parameter that only the probe uses, so no real visitor is served the planted value.
+- Testbed: `/cached` (cache keyed by URL only) and `/cached-safe` (the header is in the key). Test in
+  `bosun-active/tests/core_checks.rs`.
+- Left in WP-63: web cache deception, request smuggling (CL.TE, TE.CL, H2 downgrade, client-side desync), DOM XSS
+  through the browser, race conditions (single-packet sends) and OAuth/OIDC misconfiguration.
+
 ## Scheduled scans and scan diff (WP-84, 2026-12-01)
 
 - Migration 16 adds `scan_schedules` (the scan request sealed with the data key, interval, next and last run) and

@@ -718,10 +718,8 @@ pub async fn serve(st: AppState, listener: TcpListener, shutdown: impl std::futu
     }
 }
 
-#[cfg(unix)]
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
 
-#[cfg(unix)]
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();

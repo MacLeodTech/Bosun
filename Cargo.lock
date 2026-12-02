@@ -888,6 +888,7 @@ dependencies = [
  "bosun-proxy",
  "bosun-scope",
  "bosun-store",
+ "bosun-testbed",
  "bytes",
  "flate2",
  "fluke-hpack",
@@ -895,6 +896,8 @@ dependencies = [
  "httparse",
  "hyper",
  "hyper-util",
+ "openssl",
+ "openssl-src",
  "rand 0.10.4",
  "rcgen",
  "rustls",
@@ -943,6 +946,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "bytes",
  "clap",
  "http-body-util",
@@ -952,17 +956,22 @@ dependencies = [
  "rand 0.10.4",
  "rcgen",
  "reqwest 0.12.28",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "subtle",
+ "tempfile",
+ "time",
  "tokio",
  "tokio-rustls",
  "toml 1.2.3+spec-1.1.0",
  "tower",
  "tracing",
  "tracing-subscriber",
+ "webpki-roots 1.0.12",
+ "x509-parser",
 ]
 
 [[package]]
@@ -1112,13 +1121,22 @@ name = "bosun-testbed"
 version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
+ "bosun-lookout",
  "hmac 0.13.0",
+ "openssl",
+ "openssl-src",
  "rcgen",
+ "reqwest 0.12.28",
+ "ring",
  "rustls",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
+ "time",
  "tokio",
  "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -4869,9 +4887,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"

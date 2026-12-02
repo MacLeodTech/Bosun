@@ -205,7 +205,7 @@
 
       <h4>Character level</h4>
       <table class="grid" aria-label="Positions">
-        <thead><tr><th>Pos</th><th>Distinct</th><th>Top</th><th>Entropy</th><th></th></tr></thead>
+        <thead><tr><th>Pos</th><th>Distinct</th><th>Top</th><th>Entropy</th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody>
           {#each r.positions as p (p.position)}
             <tr>

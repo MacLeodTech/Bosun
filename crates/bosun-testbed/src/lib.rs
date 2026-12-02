@@ -30,7 +30,9 @@
 //! `GET /api/jwt-kid` (the `kid` is read as a path; `/api/jwt-kid-safe`),
 //! `POST /graphql` (introspection, suggestions, batching, aliases, directives, GET and form requests, stack traces in errors, no depth or cost limit; `/graphql-safe`), `GET /session/start` (cookie
 //! without flags, adopts a client's session id; `/session/start-safe`), and [`start_tls`] servers (expired,
-//! self-signed, legacy protocols and ciphers; `Good` is the twin).
+//! self-signed, legacy protocols and ciphers; `Good` is the twin). With the `legacy-tls` feature, `start_legacy_tls`
+//! completes real handshakes at TLS 1.0, TLS 1.1 and with the NULL cipher, and `Modern` is its safe twin; with
+//! `legacy-tls-vendored` it also serves SSLv3, RC4 and 3DES.
 //! - Other body formats (WP-54), each reflecting a decoded value unescaped, with a `-safe` twin that escapes:
 //!   `POST /xml/echo` (the `id` attribute and the `<name>` text), `POST /multipart/echo` (text part `name`),
 //!   `GET /nested/b64?token=` (Base64 text), `GET /nested/json?filter=` (JSON, `/user/name`), `GET /nested/b64json?data=`
@@ -38,23 +40,32 @@
 //! - The logged-in area (see `auth.rs`): `POST /login`, `/app`, `/app/orders/{id}` (IDOR; `/app/orders-safe/{id}`),
 //!   `/app/admin/users` (no role check; `/app/admin-safe/users`), `/api/token` and `/api/me` (bearer).
 //!
+//! SQL injection fingerprint targets (WP-83, see `sqlsim.rs`): `/sqli/error/{mysql,pg,mssql}`, `/sqli/blind/{mysql,pg,mssql,sqlite}` and `/sqli/time/{mysql,pg}`, each with a `-safe` twin. They hold no tables.
+//!
 //! Safe twins (the scanner must stay quiet): `GET /greet?name=` escapes, `GET /safe?id=` never errors, and
 //! `/user-safe`, `/report-safe`, `/notes`, `/render-safe`, `/ping-safe`, `/download-safe`, `/go-safe`, `/lang-safe`,
 //! `/api/profile-safe` (allow list), `/api/public` (`*` without credentials) and `/reset-safe`.
 
+mod acme;
 mod auth;
 mod bodies;
 mod extra;
 mod found;
 mod h2;
 mod jwtkeys;
+#[cfg(feature = "legacy-tls")]
+mod legacytls;
 mod oast;
 mod smuggle;
 pub use h2::{Downgrade, start_secure, start_secure_with};
 pub use smuggle::{Framing, framing_addr, start_desync, start_framing};
+mod sqlsim;
 
+pub use acme::{AcmeMock, AcmeOptions, AcmeStats, start_acme};
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
 pub use jwtkeys::{RS256_TOKEN, RSA_N, RSA_PUBLIC_PEM};
+#[cfg(feature = "legacy-tls")]
+pub use legacytls::{LegacyKind, start_legacy_tls};
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -616,6 +627,7 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
         }
         _ => auth::route(rq, st)
             .or_else(|| extra::route(rq, st))
+            .or_else(|| sqlsim::route(rq))
             .or_else(|| bodies::route(rq))
             .or_else(|| found::route(rq))
             .unwrap_or_else(|| Reply::new(404, "text/html", "not found")),

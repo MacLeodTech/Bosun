@@ -145,7 +145,7 @@
 {:else}
   <div class="app">
     <header>
-      <span class="brand"><img src="/apple-touch-icon.png" alt="" width="24" height="24" />Bosun</span>
+      <h1 class="brand"><img src="/apple-touch-icon.png" alt="" width="24" height="24" />Bosun</h1>
       {#if !POPOUT_ID}
         <nav aria-label="Open a panel">
           {#each panels as p (p.id)}
@@ -177,20 +177,21 @@
     {/if}
     <main>
       <Dock />
+      <!-- Inside <main> so the menu is in a landmark; it is position: fixed, so it still opens at the pointer. -->
+      <ContextMenu />
     </main>
     <StatusBar />
   </div>
   <LayoutDialog />
   <CommandPalette />
   <ShortcutsHelp />
-  <ContextMenu />
   <Toasts />
 {/if}
 
 <style>
   .app { display: flex; flex-direction: column; height: 100vh; }
   header { display: flex; align-items: center; gap: .6rem; padding: .2rem .6rem; background: var(--surface-1); border-bottom: 1px solid var(--border-subtle); }
-  .brand { display: inline-flex; align-items: center; gap: .45rem; font-weight: 700; color: var(--accent); letter-spacing: .02em; }
+  .brand { margin: 0; font-size: inherit; display: inline-flex; align-items: center; gap: .45rem; font-weight: 700; color: var(--accent); letter-spacing: .02em; }
   .brand img { border-radius: 5px; }
   nav { display: flex; gap: .15rem; flex-wrap: wrap; }
   nav button { background: none; padding: .3rem .65rem; }

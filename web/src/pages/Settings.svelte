@@ -175,7 +175,7 @@
     </tbody></table>
     <form class="row" onsubmit={(e) => { e.preventDefault(); createToken(); }}>
       <input placeholder="token name" aria-label="Token name" bind:value={newToken} required maxlength="64" />
-      <select bind:value={tokenScope}><option value="full">full access</option><option value="read">read only</option></select>
+      <select bind:value={tokenScope} aria-label="Token access"><option value="full">full access</option><option value="read">read only</option></select>
       <input type="number" min="1" max="3650" placeholder="expires in days (optional)" aria-label="Token expires in days (optional)" bind:value={tokenDays} />
       <button>Create token</button>
     </form>
@@ -211,20 +211,21 @@
       <h2>Users</h2>
       <table class="grid"><tbody>
         {#each users as u (u.id)}
-          <tr><td>{u.username}</td><td><select value={u.role} onchange={(e) => setRole(u.id, e.currentTarget.value as Role)}><option value="viewer">viewer</option><option value="tester">tester</option><option value="admin">admin</option></select></td><td><button onclick={() => resetTotp(u.id)} title="Remove this user's second factor (a lost device) and sign them out">Reset second factor</button></td><td>{#if u.id !== session.me?.user.id}<button onclick={() => delUser(u.id)}>Delete</button>{/if}</td></tr>
+          <tr><td>{u.username}</td><td><select value={u.role} aria-label="Role of {u.username}" onchange={(e) => setRole(u.id, e.currentTarget.value as Role)}><option value="viewer">viewer</option><option value="tester">tester</option><option value="admin">admin</option></select></td><td><button onclick={() => resetTotp(u.id)} title="Remove this user's second factor (a lost device) and sign them out">Reset second factor</button></td><td>{#if u.id !== session.me?.user.id}<button onclick={() => delUser(u.id)}>Delete</button>{/if}</td></tr>
         {/each}
       </tbody></table>
       <label class="small"><input type="checkbox" checked={totpRequired} onchange={(e) => setTotpRequired(e.currentTarget.checked)} /> Require a second factor of every password account</label>
       <form class="row" onsubmit={(e) => { e.preventDefault(); addUser(); }}>
         <input placeholder="username" aria-label="New user name" bind:value={nu.username} required />
         <input type="password" placeholder="password (12+)" aria-label="New user password (12 or more characters)" bind:value={nu.password} minlength="12" autocomplete="new-password" required />
-        <select bind:value={nu.role}><option value="viewer">viewer</option><option value="tester">tester</option><option value="admin">admin</option></select>
+        <select bind:value={nu.role} aria-label="New user role"><option value="viewer">viewer</option><option value="tester">tester</option><option value="admin">admin</option></select>
         <button>Add user</button>
       </form>
     </section>
     <section>
       <h2>Audit log</h2>
-      <div class="audit">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrollable region must be reachable by keyboard, WCAG 2.1.1) -->
+      <div class="audit" tabindex="0" role="region" aria-label="Audit log entries">
         <table class="grid small"><tbody>
           {#each audit as a (a.id)}
             <tr><td>{new Date(a.time_ms).toLocaleDateString()} {fmtTime(a.time_ms)}</td><td>{a.username ?? '-'}</td><td>{a.action}</td><td>{a.detail}</td><td class="muted">{a.remote ?? ''}</td></tr>

@@ -112,6 +112,22 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - *Upstream SNI override.* `proxy.upstream_sni` (restart-only, a config-file setting) sends a chosen server name to a
   target instead of its own. It changes only the TLS name; the request still goes through `Gate::check` for the
   original host, and with `verify_upstream_tls` the certificate is checked against the name sent.
+- *Legacy TLS (opt-in OpenSSL).* The `legacy-tls` build feature adds the system OpenSSL for targets that only speak
+  SSLv3, TLS 1.0/1.1 or weak ciphers (`SendOptions::legacy_tls`, `proxy.legacy_tls_hosts`, restart-only). It is off in
+  default builds and in the published images (CI fails if `openssl-sys` is in the default dependency tree), so the
+  default attack surface is unchanged. When it is on it is used only by the raw engine's upstream connections, after
+  `Gate::check` and to the pinned address: the module wraps a socket the engine already opened, so scope, the
+  address checks and the memory budget apply as for rustls, and a pooled connection is never shared between stacks.
+  What it weakens is the connection to the chosen target: the protocol and cipher are as bad as the server's, so
+  anyone on the path can read or alter that traffic (this is the point of testing such a target, and the operator
+  picks the host); certificate checking still follows `verify_tls`. It never serves the UI or the proxy listeners,
+  and does not touch the proxy's browser-facing upstream client. OpenSSL is a C library: patches come from the
+  operating system, so a `legacy-tls` build should be kept on a patched system. The `legacy-tls-vendored` variant
+  links a private OpenSSL built from source with SSLv3, RC4, 3DES and the legacy provider: it reaches older servers,
+  and the library is not patched by the operating system but only when `openssl-src` is updated and Bosun rebuilt,
+  so it is never part of the published binaries or images, and a build that uses it needs that update routine.
+  `deny.toml` allows `openssl-src` only as a dependency of `openssl-sys`, `bosun-http` and `bosun-testbed`. The
+  Repeater's "Legacy TLS" checkbox (`legacy_tls` on the send) is per send, behind the same gate and scope checks.
 - *Hostile HTML in the UI.* The UI's CSP forbids inline script and inline style and allows nothing but its own
   origin. Responses are shown as text; the "render" view is an iframe with an empty `sandbox` attribute (no
   scripts, opaque origin) whose `srcdoc` also inherits the UI's CSP. Syntax colour is drawn from a tokeniser's
@@ -683,7 +699,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   prompted; the target is listed in `refused` and not contacted again). The per-host rate limit is waited out
   (up to 60 seconds a request) and never bypassed; the kill switch ends the scan. The scan is bounded: at most 2,000
   targets, 40 insertion points per target, a concurrency of 1 to 32, a request cap (default 5,000, at most 200,000)
-  and a response cap; the API runs at most 2 scans at once, queues up to 50 in all (a 429 beyond that) and keeps the last 8 finished ones in memory. A waiting or running scan is kept in the project file (`scan_queue`) with its whole request sealed with the data key, because a login macro in it may hold a literal password and not only `{{vault:ID}}` placeholders; the row is removed when the scan ends. After a restart a waiting scan starts again without anyone asking (audited as `scan.restore`; it was accepted by a tester and its targets still pass the scope gate, which is checked per request), and one that was running is listed as failed. A scan can also be started on a schedule (`scan_schedules`, WP-84): the request is sealed with the data key exactly as a queued scan's is, a tester made it (`scan.schedule.add`, audited) and every run is audited as `scan.schedule.run`, so what runs unattended is what a tester approved, under the scope as it is at run time (the gate checks every request; a target removed from the scope is refused, not sent). A timer in the server starts due schedules through the same queue, so the two-at-once limit, the kill switch, the per-host rate limit and the request cap apply unchanged, and a schedule never has two scans in flight. The interval is 5 minutes to 30 days, at most 50 schedules, and a server that was off runs a due schedule once, not once per missed interval. A schedule whose stored request can no longer be read or no longer passes the checks is switched off and audited (`scan.schedule.disable`) instead of failing every 15 seconds. An OAST server named when a schedule is made is set for the project then (audited as for a scan); a run uses the project's OAST settings, so the schedule holds no copy of its address. Every finished scan leaves a run in the project file (`scan_runs`: check, title, severity, URL and insertion point of each finding, the last 200 runs; no payloads or response text), and `GET /scan/diff` compares two. Nothing is sent when a run ends: there are no notification destinations yet, so a schedule cannot send findings anywhere. Opening another project stops the running scans and drops the waiting ones from the list, so a scan never runs under another project's scope; their rows stay in their own project. A stopped waiting scan never sends a request. Pause holds every
+  and a response cap; the API runs at most 2 scans at once, queues up to 50 in all (a 429 beyond that) and keeps the last 8 finished ones in memory. A waiting or running scan is kept in the project file (`scan_queue`) with its whole request sealed with the data key, because a login macro in it may hold a literal password and not only `{{vault:ID}}` placeholders; the row is removed when the scan ends. After a restart a waiting scan starts again without anyone asking (audited as `scan.restore`; it was accepted by a tester and its targets still pass the scope gate, which is checked per request), and one that was running is listed as failed. A scan can also be started on a schedule (`scan_schedules`, WP-84): the request is sealed with the data key exactly as a queued scan's is, a tester made it (`scan.schedule.add`, audited) and every run is audited as `scan.schedule.run`, so what runs unattended is what a tester approved, under the scope as it is at run time (the gate checks every request; a target removed from the scope is refused, not sent). A timer in the server starts due schedules through the same queue, so the two-at-once limit, the kill switch, the per-host rate limit and the request cap apply unchanged, and a schedule never has two scans in flight. The interval is 5 minutes to 30 days, at most 50 schedules, and a server that was off runs a due schedule once, not once per missed interval. A schedule whose stored request can no longer be read or no longer passes the checks is switched off and audited (`scan.schedule.disable`) instead of failing every 15 seconds. An OAST server named when a schedule is made is set for the project then (audited as for a scan); a run uses the project's OAST settings, so the schedule holds no copy of its address. Every finished scan leaves a run in the project file (`scan_runs`: check, title, severity, URL and insertion point of each finding, the last 200 runs; no payloads or response text), and `GET /scan/diff` compares two. A schedule may instead use a cron expression (UTC, parsed by a hand-written, fuzzed parser; runs at least 5 minutes apart) and the same limits apply. When a scheduled scan ends, notifications go only to destinations an admin configured (`PUT /notifications`, audited as `notifications.update`; a tester cannot add one, so a target or a lower role cannot make Bosun send findings somewhere new). The decision for this path: it is not `Gate::check` against the target scope but an explicit, audited allow list, as for issue trackers. The list is exactly the configured destinations' hosts, applied with `Gate::restricted_to`, so the kill switch, the per-host rate limit and the refusal of private addresses still apply: a host name that resolves to loopback or a private network is refused unless that destination says `allow_private`, while a literal IP address in the URL is the admin's explicit choice (as in a scope rule). A URL has no credentials, query or fragment; a credential is a vault entry sent as a bearer token and opened for the one request. Each send and each failure is audited (`notify.send`, `notify.fail`, `notifications.test`) with the destination's name and host only, never the URL path (which may hold a secret) or a credential, and `GET /notifications` is admin-only for the same reason. A message holds the schedule name, counts, and for up to 20 new findings the check, title, severity and URL, each cut to 200 characters with control characters removed; that text comes from the target and goes only to the configured destination (never rendered in the UI), and the Slack format escapes `&`, `<` and `>` so it cannot trigger a mention. No payload or response text is sent. A notification is sent after the run is stored, in its own task, so a slow or dead destination delays nothing and cannot fail a scan. Opening another project stops the running scans and drops the waiting ones from the list, so a scan never runs under another project's scope; their rows stay in their own project. A stopped waiting scan never sends a request. Pause holds every
   request that has not started. Targets, cookie values and headers are checked for line breaks, so a target cannot
   smuggle a header; probe values are percent-encoded in the query, form and path. The built-in checks prove a finding from the answer (a database error that a doubled quote does not repeat; the
   marker returned unescaped in an HTML page; a computed number, a delay that a sleep of zero does not cause, a
@@ -750,7 +766,7 @@ parties it could be used against.
 **Trust boundaries.** Every callback listener (DNS on UDP and TCP, HTTP, HTTPS, SMTP) is open to the whole internet
 and trusts nothing it receives. The polling API is open to anyone who can reach it but answers only to a valid
 client key. Lookout shares no code, files or credentials with the engine, and it has no access to project data:
-the crate depends on no other Bosun crate, it has no data directory, and the engine pushes nothing to it. The
+the crate depends on no other Bosun crate, it has no data directory (only the optional ACME state directory, see "TLS from ACME"), and the engine pushes nothing to it. The
 only thing a client learns from Lookout is its own interactions, and the only thing Lookout learns from a client is
 a request for a token.
 
@@ -788,7 +804,7 @@ a request for a token.
   Per-source limiting applies to UDP as well.
 - *Use as a mail relay.* SMTP recipients must be under the zone, everything else gets 550. A message is never
   delivered, forwarded or bounced: it is recorded or dropped. There is no STARTTLS and no authentication, no
-  outbound connection of any kind.
+  outbound connection of any kind (but for the ACME client, when `[acme]` is on).
 - *Hostile content in recorded fields.* Headers, bodies, DNS names and mail are attacker-chosen. They are stored as
   lossy UTF-8 text with caps, returned as JSON strings and never interpreted. DNS names show non-printable bytes as
   `?`. The client (WP-59) must treat them as it treats target content: show them as text, never as markup, and never
@@ -799,10 +815,56 @@ a request for a token.
   `bosun_lookout::smtp::Session::feed` (bytes in arbitrary pieces) have property tests and the `lookout_dns` and
   `lookout_smtp` fuzz targets, which also assert the no-amplification and size bounds. The HTTP side is hyper's
   parser with a 32 KiB buffer limit; Lookout reads no more than the body cap.
-- *TLS.* HTTPS uses a certificate and key from files the operator provides (for example from an ACME client run next
-  to Lookout). It is read at start-up, so a renewed certificate needs a restart. ACME inside Lookout is not built
-  yet. The key file must be readable only by Lookout; the container runs as nonroot with a read-only root and no
-  capabilities, and the image holds no secrets.
+- *TLS from files.* HTTPS can use a certificate and key from files the operator provides. They are read at
+  start-up, so a renewed certificate needs a restart. The key file must be readable only by Lookout; the container
+  runs as nonroot with a read-only root and no capabilities, and the image holds no secrets.
+- *TLS from ACME* (`[acme]`, `crates/bosun-lookout/src/acme/`). Lookout gets the wildcard certificate for its zone
+  from a CA the operator names, with an in-house RFC 8555 client. This adds the only outbound connections Lookout
+  makes, a state directory, and a few seconds of one extra DNS answer. What follows is what it protects and how.
+  - *Secrets.* The account key and the certificate key live in the state directory only: created `0700`, files
+    `0600`, written to a temporary name and renamed, so a crash leaves the old file or the new one. They are never
+    logged, never in an audit entry, and `Debug` of the key types prints nothing. The certificate key is generated
+    fresh for every certificate (P-256), and is never the account key. The config holds no key and no secret. A
+    stolen state directory lets the thief impersonate `*.<domain>` until the certificate expires and act as the
+    account at the CA (deactivate the account at the CA to cut that off): treat the volume as a private key, and
+    mount it nowhere else. Lookout has no vault by design (it shares nothing with the engine), so owner-only files
+    in a volume it alone mounts are its secret store, as the client keys' hashes are for the API.
+  - *Audit.* Every account and certificate change appends a JSON line to `<state_dir>/audit.log` (mode 0600; also
+    logged under the `audit` target): `acme.account.key_created`, `acme.account.registered`,
+    `acme.certificate.loaded`, `acme.certificate.issued` (names, serial, expiry, whether a renewal) and
+    `acme.certificate.failed` (a cleaned, shortened reason). Lookout does not change its configuration while it runs,
+    so a config change is a restart, and the log shows what was loaded. A certificate is persisted, then recorded,
+    and only then served: if the audit log cannot be written the certificate is not used (and nothing is ordered
+    when the account-key entry cannot be written).
+  - *A hostile or compromised CA, or a network attacker between Lookout and the CA.* The CA's directory is
+    operator-chosen and fetched over HTTPS against the Mozilla roots (plus a PEM the operator may add for a private
+    CA); plain `http` is accepted only to a loopback address. Every URL the directory or an order names must pass
+    the same rule, with no user information; redirects are never followed; responses are capped at 256 KiB;
+    every request has a 30 second deadline and an issuance 5 minutes. The CA learns Lookout's public name and
+    address, which it must anyway. A CA can issue a wrong certificate for the name (that is what a CA is): the
+    client checks that the chain parses, names `*.<domain>`, has not expired and matches the key it generated,
+    nothing more. Trust is chosen by choosing the directory.
+  - *Mis-issuance by the zone's own answers.* The validation value is published at `_acme-challenge.<domain>` only
+    while an order's challenge is pending, then removed (also on every failure and timeout). It is the SHA-256 of
+    the token and the account key thumbprint, so it reveals nothing. The challenge token is checked to be
+    base64url before use. Lookout orders only the one wildcard identifier, and refuses an authorization that is not
+    for that wildcard.
+  - *DNS amplification.* While a challenge is pending, a TXT query for exactly `_acme-challenge.<domain>` gets one
+    extra 56-byte record (the TXT value). The factor stays under 3 for that single name, over UDP, for a few
+    seconds, and the per-source limit and the TCP path apply as before. The `lookout_dns` fuzz target asserts the
+    bound with a value set.
+  - *Hammering the CA or failing open.* One task issues; after a failure it waits 5 minutes (configurable),
+    doubling up to 6 hours; two attempts are never closer than the base wait, even when a certificate is due
+    again at once. Until a certificate exists, TLS handshakes fail (HTTP, DNS, SMTP and the API are unaffected).
+    A renewal that fails leaves the old certificate in use until it expires. The listener switches to a new
+    certificate for new connections with no restart.
+  - *A bad or stale state directory.* A stored certificate is used only if it passes the same checks as a new one;
+    otherwise it is ignored and a new one ordered. The directory must be writable by Lookout alone; a looser
+    existing directory is set back to `0700`.
+  - *Tests.* A mock CA (`bosun_testbed::start_acme`) checks every request's JWS signature, nonce, `url` and
+    `kid`/`jwk`, and the CSR's names, and validates DNS-01 by querying Lookout's DNS; tests cover issuance, reuse
+    after a restart, renewal, nonce retry, a refused order, a failed validation, file modes, secrets absent from
+    audit and trace-level logs, and the audit-failure case. The client was not run against a real CA yet.
 - *A hostile DNS zone setup.* Lookout trusts its configuration. Delegating a zone to it (NS records and glue at the
   registrar) is the operator's job; pointing the zone at the wrong machine only loses interactions.
 - *Not covered.* Lookout does not hide itself: a target that scans the internet can find the server and learn what a
@@ -841,6 +903,25 @@ internet sent to that server.
   probe: if the server connects to or looks up that name (it routes by the Host header), the callback is reported
   as `active-dns-rebinding-oast` too (`certain` on HTTP), and that is the only case where the OAST server adds
   certainty. Nothing is resolved from the scanner's side, and no rebinding domain is used.
+- **SQL injection exploitation stops at proof (WP-83, owner's decision).** `active-sqli-fingerprint` confirms an
+  injection and reads three values: the DBMS version, the current database name and the current user. It does not
+  read tables, rows, credentials or files, and sends no stacked statement (`;`), `UNION`, comment, write, file or
+  command. This is a property of the code and not a setting: every payload is built from a fixed list of
+  expressions and checked against a deny list (`fingerprint::safe`) before it is sent, and a payload that fails
+  the check is not sent. A test records every request the check makes against the testbed and looks for the
+  forbidden words. Data extraction beyond this, a data dump or an OS shell, is out of scope for Bosun; adding any of
+  it is a change to this model and needs the owner's decision again. The check is intrusive, which is a class of its
+  own next to destructive: it saves nothing, but it sends up to a few hundred requests per insertion point (boolean
+  blind reads a value one character at a time), makes the server sleep (time based) and makes the database raise
+  errors (error based), which can fill its logs or trip an intrusion alarm. So it is off unless named
+  (`bosun_active::OPT_IN` and `INTRUSIVE`); it needs each target confirmed in the scan request
+  (`confirm_fingerprint`, `host:port`) and refuses any other, naming it with none confirmed is a 400; a schedule
+  cannot carry it, so a person confirms every run; the start of the scan is audited (`scan.start`) with the
+  confirmed targets. Every request goes through `Gate::check` as source `scanner`, so the scope, the kill switch and
+  the per-host rate limit apply, and the check adds a pause of its own before each probe and counts against the
+  request cap. The fingerprint (database and user names, version) is a finding's text: it is stored in the project
+  like any finding. A page that merely echoes the payload is not taken for an
+  answer (the value must not contain the expression's own text).
 - **Blind XSS stores data.** `active-xss-blind` saves markup that loads a script from the OAST host in whatever the
   application stores, and a reviewer's browser may load it later; it is on the destructive list, so it runs only
   when named. A callback proves something loaded the script source, not that it ran, so it is a `firm` finding.

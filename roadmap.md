@@ -25,18 +25,15 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ### Starting point for the next session
 
-- **Branch:** `main` holds everything through batch 5 (PR #58, merged 2026-12-01). Phase 6 and batches 1 to 4 are
-  merged. Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts (checked 2026-12-01) and are waiting for the owner to say they can go. Batch 5 (PR #58, merged) added WP-84 and the first WP-63 check. Batch 6 (`batch-6`, 7 commits plus uncommitted DOM XSS and client-side desync work, not pushed, no PR) completes WP-63: see its section. **Resume with: commit the DOM XSS and client-side desync work on `batch-6` (when the owner says), ask the owner to push and open the PR, then pick the next work package (WP-46, WP-64 ...).**
+- **Branch:** `main` holds everything through batch 6 (PR #59, merged 2026-12-02). `batch-7` combines the finished work of WP-84, WP-83, WP-46, WP-58 and WP-73 (not pushed, no PR). Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts and are waiting for the owner to say they can go. The vendored `legacy-tls-vendored` feature (SSLv3, RC4, 3DES; branch `wp-46-vendored`, on top of `batch-7`) is done. **Resume with: the owner reviews `batch-7` and `wp-46-vendored`, then the WP-58 Let's Encrypt staging run, and the next work package.**
 - **Batches so far:** 1 (WP-54/56 queue, WP-82, WP-58 Lookout crate, WP-72 harness, WP-70 first pages), 2 (WP-59 OAST,
   WP-85 tracker export, WP-53 crawler, WP-55 leftovers), 3 (interactsh against a real server, e2e fixes), 4 (browser
   crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
   `seccomp-browser` CI jobs). What each left is in its index row.
-- **Not built yet, in rough order of value:** WP-84 notifications, WP-63 (advanced checks), WP-46 (`legacy-tls`; needs
-  an OpenSSL dependency approved), WP-83 (needs the owner's call on how far exploitation goes), WP-29 (encrypted
+- **Not built yet, in rough order of value:** WP-58 (the Let's Encrypt staging run), WP-83 (done as proof only; tamper transforms left), WP-29 (encrypted
   projects), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
   WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
-- **Waiting on the owner (blocks work):** approve `@axe-core/playwright` (WP-73); approve a dependency or an
-  in-house client for ACME (WP-58); create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
+- **Waiting on the owner (blocks work):** create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
   where the docs site is published (WP-70); say whether minisign-format feed signatures are wanted (needs a BLAKE2b
   dependency); the decisions listed under "Decisions waiting for the owner" below.
 
@@ -102,13 +99,11 @@ Work goes in batches of work packages that touch different files, run in paralle
 - **UI follow-ups (from PR #25; owner: the Linux session unless noted):**
   1. **Scanner and Intruder panels** when WP-47 and WP-49 land: reuse the shared viewer (`MessageView`, `CodeView`,
      `DiffView`). The Decoder and Comparer panels are on `main` (PR #26).
-  2. **axe-core scan (WP-73)** with `@axe-core/playwright`: needs the owner's approval for the new dependency
-     (pinned, `npm audit` in CI). Until then the e2e suite has an in-page audit.
+  2. **axe-core scan (WP-73):** done (2026-12-02), see WP-73.
   3. **Screen-reader pass** (NVDA, VoiceOver or Orca) on the dock, tabs, menus and table: needs a person.
   4. **Desktop pop-out and shortcuts.** Pop-out windows work in the browser only; the page cannot tell it is in the
      desktop shell. `Alt+1..9` and `Ctrl+Alt+I` replace `Ctrl+1..9` and `Ctrl+Shift+I`, which browsers reserve.
-- **Decisions waiting for the owner:** WP-78 (WireGuard or per-OS local capture), WP-83 (how far SQL injection
-  exploitation goes) and WP-86 (AI assistance: scope and cost). Also whether to keep a separate WinUI 3 app (WP-18)
+- **Decisions waiting for the owner:** WP-78 (WireGuard or per-OS local capture) and WP-86 (AI assistance: scope and cost). Also whether to keep a separate WinUI 3 app (WP-18)
   now that the Tauri build works on Windows.
 - **Decided (2026-11-23):** the product keeps the name Bosun. Published artefacts use distinct names: the crates.io
   crate is `bosun-dast` (the installed binary stays `bosun`), and any npm package goes under the `@macleodtech` scope.
@@ -149,7 +144,7 @@ Sizes: **S** is about a session, **M** a few sessions, **L** should be split int
 - Gate: v0.2 for Windows, macOS and Linux; Docker and Podman images; the CLI; security review 3.
 
 **Phase 4: Intruder, Sequencer and performance. Release v0.3.**
-- WP-47, WP-48, WP-49, WP-27, WP-28, WP-32, WP-33. WP-46 is optional.
+- WP-47, WP-48, WP-49, WP-27, WP-28, WP-32, WP-33. WP-46 (optional) is done.
 - From the gap analysis: WP-75 (history query language), WP-76 (Map Local, Map Remote, throttling), WP-79 (gRPC,
   Protobuf, GraphQL).
 - Gate: footprint budgets green on storage v2; the WP-27 and WP-28 benchmarks recorded here.
@@ -220,7 +215,7 @@ These rules apply to every package:
 
 ### Index (in phase order)
 
-Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-47, WP-48, WP-50, WP-57, WP-75, WP-77, WP-81, WP-87) are in `docs/releases.md`; their numbers stay
+Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-46, WP-47, WP-48, WP-50, WP-57, WP-75, WP-77, WP-81, WP-87) are in `docs/releases.md`; their numbers stay
 valid in the "Depends on" column.
 
 | Status | WP | Title | Phase | Size | Depends on |
@@ -233,23 +228,22 @@ valid in the "Depends on" column.
 | [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [~] | WP-70 | Docs site (first pages and the CI build done; rest: publishing with each release, hosting, later pages) | 3 | M | WP-13 |
-| [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
-| [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
+| [~] | WP-73 | Accessibility and keyboard shortcuts (rest: a screen-reader pass) | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
 | [~] | WP-53 | Browser crawler and the `BrowserEngine` trait (rest: a real-browser run on the testbed once it has script-built pages) | 6 | L | WP-01, WP-21, WP-24 |
 | [~] | WP-54 | Active scan engine and the testbed (rest: checks written in WP-50's language) | 6 | L | WP-40, WP-49, WP-50 |
 | [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59 including wider XXE coverage. Done: JWT key confusion and `jwk` injection, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP (rest: run it and publish the numbers; ground truth for four of the five targets; DVWA and WebGoat logins; crAPI; the harness is untested against live containers) | 6 | M | WP-55 |
-| [~] | WP-58 | Lookout, the OAST server (rest: ACME, release publishing of the image, a real-VM run; see the details) | 7 | L | WP-23, WP-24 |
+| [~] | WP-58 | Lookout, the OAST server (ACME done with an in-house client; rest: release publishing of the image, a real-VM run, NS/SOA answers; see the details) | 7 | L | WP-23, WP-24 |
 | [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; done also: JWT `jku`/`x5u`; done also: Repeater/Intruder payloads on one shared project session, interactsh client behind a trait; interactsh crypto done (`rsa`, `aes`, `rand_core` approved); done also: `bosun oast` CLI group and the DNS rebinding probe; interactsh run against a real server done (v1.4.1) and in CI (`interactsh-live` job)) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
 | [x] | WP-85 | Issue tracker export (settings form, push button, `bosun issue push`, kept links, bearer and OAuth-refresh authentication, atomic push) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
 | [x] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri, OIDC document, a race check (h2 single-packet), H2.TE and H2.CL downgrade smuggling, the TLS+h2 testbed, DOM XSS and client-side desync through the browser; all done on `batch-6`, leftovers listed in the WP-63 section) | 8 | L | WP-40, WP-53, WP-54 |
-| [ ] | WP-83 | SQL injection exploitation helper (opt-in) | 8 | L | WP-55 |
-| [~] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, CLI and Scans panel done; left: notifications to configured destinations, cron-style times) | 8 | M | WP-51, WP-57 |
+| [~] | WP-83 | SQL injection exploitation helper (opt-in; proof only: fingerprint by error, boolean and time techniques done; left: tamper transforms) | 8 | L | WP-55 |
+| [x] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, cron-style times, notifications to configured destinations, CLI and Scans panel) | 8 | M | WP-51, WP-57 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
 | [ ] | WP-64 | Teams: OIDC, per-project permissions, collaboration | 9 | L | WP-30, WP-16, WP-17 |
 | [ ] | WP-65 | In-container browser over CDP screencast | 9 | L | WP-53, WP-24 |
@@ -420,14 +414,6 @@ Open packages only; finished ones are in `docs/releases.md`.
   received), and `bosun repeater send` sends a raw request file (with `bosun login` and `bosun status` from WP-26 as
   its base). WP-41 is complete.
 
-#### WP-46 Optional `legacy-tls` backend · Phase 4 · M
-
-- **Do:**
-  - An opt-in Cargo feature (OpenSSL) for very old targets (SSLv3, TLS 1.0, weak ciphers), upstream only, used by
-    WP-40 when a per-target setting asks for it.
-  - A `cargo-deny` exception scoped to the feature; it is not in default builds or the published images.
-- **Done when:** a feature-gated test reaches a TLS 1.0 test server; default builds still contain no OpenSSL.
-
 ### WP-49 to WP-51: M4 passive scanning and reports
 
 ### WP-52 to WP-56, WP-68 and WP-72: M5 active scanning
@@ -523,8 +509,14 @@ Open packages only; finished ones are in `docs/releases.md`.
     property tests, `docker/lookout.Dockerfile`, `docker/lookout.toml.example`, `compose.lookout.example.yaml`,
     `deploy/podman/lookout.container`, a CI image job with a smoke test, `docs/containers.md`, and a Lookout section
     in `docs/threat-model.md`.
-  - **Left:** ACME (HTTPS certificates are provided as files and read at start-up; ACME needs a client crate that is
-    not in `Cargo.lock`, so it needs the owner's approval to add one, or an in-house DNS-01/HTTP-01 client); publishing
+  - **Done (ACME, 2026-12-02, branch `wp-58-acme`):** an in-house RFC 8555 client in `crates/bosun-lookout/src/acme/`
+    (no new crate in `Cargo.lock`; why in `docs/releases.md`). `[acme]` in the config orders the wildcard
+    `*.<domain>` with DNS-01 answered by Lookout's own DNS server, serves it from the first moment it exists, and
+    renews it (30 days before expiry by default) without a restart, with back-off after failures. State directory
+    with the account key, certificate key and an audit log, all mode 0600. A mock CA (`bosun_testbed::start_acme`,
+    strict about JWS, nonces and the CSR) and tests in `crates/bosun-testbed/tests/acme_lookout.rs`.
+  - **Left:** a run against a real CA (Let's Encrypt staging) on a real delegated zone; a certificate for the zone
+    apex (HTTP-01 and TLS-ALPN-01 are not needed: the certificate is a wildcard); publishing
     the image from `release.yml`; running the container and the Quadlet unit on a real host with a delegated zone;
     NS, SOA and glue answers for the apex (only A, AAAA and empty answers today, so delegation depends on resolvers
     tolerating that; add before relying on it publicly); a `bosun-client` or interactsh-compatible surface is WP-59;
@@ -706,7 +698,11 @@ Open packages only; finished ones are in `docs/releases.md`.
 - **Done when:** axe checks in the Playwright suite (WP-36) pass on every main view.
 - **Progress (2026-11-25, PR #25):** shortcut map and help overlay, visible focus, ARIA roles, a CI contrast check of
   every text token in both themes, an in-page accessibility audit and a keyboard-only test in the e2e suite. Still
-  open: the axe-core scan (needs approval for the dependency) and a screen-reader pass.
+  open: the axe-core scan and a screen-reader pass.
+- **Progress (2026-12-02):** the axe-core scan is in (`@axe-core/playwright` 4.14.1, pinned in `e2e/package.json`, owner
+  approved): WCAG 2.0 to 2.2 A and AA plus axe's best practices, in both themes, on the main view, context menu, Layout
+  menu, palette, shortcut help, layouts dialog and every panel the header offers; zero violations, no exceptions.
+  Only the screen-reader pass is open (needs a person).
 
 #### WP-74 HTTP/3 · Phase 9 · L
 
@@ -750,18 +746,36 @@ fuzz target; ones that send traffic go through the gate.
 
 #### WP-83 SQL injection exploitation helper (opt-in) · Phase 8 · L
 
-- **Do:**
-  - Beyond detection (WP-55): confirm the injection type, identify the database, and apply tamper transforms for
-    filters. Data extraction is limited to what the user confirms for each target.
-  - Marked destructive-class: off by default, a confirmation per target, an audit entry, the gate and rate limit.
-  - Ask the owner how far extraction should go before starting.
-- **Done when:** tests against the testbed's vulnerable endpoints; an unconfirmed target is refused.
+- **Decided (owner): exploitation stops at proof.** The helper confirms an injection and fingerprints the database
+  harmlessly: DBMS type and version, the current database name and the current user. It does not dump tables, rows,
+  credentials or files, and it never sends stacked or destructive statements. This is a limit of the design, not a
+  setting: payloads come from a fixed list and each is checked against a deny list before it is sent
+  (`bosun-active/src/fingerprint.rs`, `safe`).
+- **Done:** check `active-sqli-fingerprint` (CWE-89, high; certain for error-based, firm for the others):
+  error-based (MySQL, PostgreSQL, SQL Server: all three values come back in the error), boolean blind (MySQL,
+  PostgreSQL, SQL Server, SQLite: an always-true and an always-false condition, twice, then a DBMS probe, then each
+  value one character at a time by comparison, at most 24 characters of the version and 32 of a name) and time based
+  (MySQL, PostgreSQL: names the DBMS only; SQL Server's delay needs a stacked statement, so it is not used).
+  Intrusive and opt-in: off unless named (`bosun_active::OPT_IN`, `INTRUSIVE`), it needs each target confirmed
+  (`Options::fingerprint_confirmed`, the API's `confirm_fingerprint`, `host:port`), an unconfirmed target gets no
+  request and is listed in `Report::unconfirmed`, naming the check with no confirmed target is a 400, and it cannot be
+  scheduled. The start of such a scan is audited with the confirmed targets. Every request goes through
+  `Gate::check` (`Shared::send`) with the scan's delay and request cap, and the check adds a 15 ms pause before each
+  probe. `/scan/checks` reports `opt_in` and `intrusive`; the Scans panel warns and asks for the confirmation.
+  Testbed: `/sqli/error/{mysql,pg,mssql}`, `/sqli/blind/{mysql,pg,mssql,sqlite}`, `/sqli/time/{mysql,pg}`, each with
+  a `-safe` twin (`crates/bosun-testbed/src/sqlsim.rs`; no tables). Tests: `bosun-active/tests/sqli_fingerprint.rs`,
+  the unit tests in `fingerprint.rs`, `bosun-api/tests/scan.rs`.
+- **Left:** tamper transforms for filters (WAF bypass encodings of the probes; they change the probe's spelling only,
+  so they fit the same proof-only limit), Oracle, a stacked-free SQL Server time technique, and a UI e2e test.
+- **Done when:** tests against the testbed's vulnerable endpoints; an unconfirmed target is refused. Both covered.
 
 #### WP-84 Scheduled scans and scan diff · Phase 8 · M
 
 - **Do:** recurring scans from a project or saved scan config (server mode), a comparison of two runs (new, fixed and
   unchanged findings), and notifications only to destinations the user configured.
 - **Done when:** a scheduled run produces a diff in a test; the schedule survives a restart.
+- **Status:** done. Schedules run every N seconds or at UTC cron times; `PUT /notifications` (admin) sets webhook
+  destinations that are told, through a gate restricted to exactly those hosts, when a scheduled scan ends.
 
 #### WP-85 Issue tracker export · Phase 7 · S
 
@@ -812,7 +826,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 
 ### M2 Manual tools
 
-- [ ] Optional `legacy-tls` backend (OpenSSL, opt-in feature) for very old targets, upstream only → **WP-46**
+- [x] Optional `legacy-tls` backend (OpenSSL, opt-in feature) for very old targets, upstream only → **WP-46**
 - [ ] **Repeater**: tabs, per-tab history (back/forward), h1/h2/WebSocket, raw bytes, "update Content-Length",
   follow redirects (optional), response diff with the previous send, send groups (in order or in parallel,
   single-packet attack for race conditions) → **WP-41**
@@ -876,11 +890,11 @@ the phase plan above sets the order. Tick an item here when its package lands.
   threshold, SARIF output → **WP-57**
 - [ ] An in-repo `testbed` crate with known vulnerabilities, so scanner tests in CI are deterministic → **WP-54**
 - [x] Content and parameter discovery (forced browsing) → **WP-81**
-- [ ] Scheduled scans and a diff between two runs → **WP-84**
+- [x] Scheduled scans and a diff between two runs → **WP-84**
 
 ### M6 OAST server and API imports
 
-- [~] **Lookout** (built; ACME and image publishing left, see WP-58): a separate, self-hostable OAST server binary and image with DNS, HTTP/HTTPS (ACME) and SMTP
+- [~] **Lookout** (built, ACME done; image publishing and a real-host run left, see WP-58): a separate, self-hostable OAST server binary and image with DNS, HTTP/HTTPS (ACME) and SMTP
   listeners, per-payload correlation IDs, a polling API with per-client keys, automatic expiry of interactions,
   and no access to project data → **WP-58**
 - [ ] Client side: Lookout or interactsh-compatible servers, and an OAST payload generator in Repeater and Intruder →
@@ -900,7 +914,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
   context menu actions, UI panels in a sandboxed iframe → **WP-62**
 - [x] Advanced checks: request smuggling (CL.TE, TE.CL, H2 downgrade, client-side desync), web cache poisoning and
   deception, DOM XSS through browser instrumentation, race conditions, OAuth/OIDC misconfiguration → **WP-63**
-- [ ] Opt-in SQL injection exploitation helper → **WP-83**
+- [x] Opt-in SQL injection fingerprint, proof only (DBMS, version, database, user) → **WP-83**; [ ] tamper transforms for filters → **WP-83**
 
 ### M8 Teams, containers, engines and the TUI
 

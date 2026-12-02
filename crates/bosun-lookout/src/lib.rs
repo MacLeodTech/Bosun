@@ -8,6 +8,7 @@
 //! code, files or credentials with the engine and has no access to project data: this crate depends on no other
 //! Bosun crate, and holds everything in memory with expiry. See the "Lookout" section of `docs/threat-model.md`.
 
+pub mod acme;
 pub mod api;
 pub mod config;
 pub mod dns;

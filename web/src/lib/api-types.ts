@@ -1159,6 +1159,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The notification destinations: webhook URLs that are told when a scheduled scan ends. Admin only, because a webhook URL can carry a secret in its path. */
+        get: operations["get_notifications"];
+        /** @description Replace the notification destinations (at most 10). Each is a webhook URL (http or https, no credentials, query or fragment) whose host becomes the whole allow list for notifications; `when` is `new_findings` (a run that ended normally with findings the previous finished run lacked; the first run counts all as new) or `every_run`; `format` is `json` or `slack`; `vault_id` names a secret sent as a bearer token; `allow_private` lets it be on loopback or a private network. Needs the admin role; audited. */
+        put: operations["put_notifications"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Send a test message to one destination through the same gated path as a real notification. Needs the admin role; audited. */
+        post: operations["notifications_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/oast": {
         parameters: {
             query?: never;
@@ -2754,6 +2789,25 @@ export interface components {
             /** Format: int64 */
             deleted: number;
         };
+        Destination: {
+            /**
+             * @description Let a host name that resolves to loopback or a private network be this destination (a receiver on your own
+             *     LAN). Off by default. A literal IP address in the URL is the admin's explicit choice and needs no flag, as in
+             *     a scope rule.
+             */
+            allow_private?: boolean;
+            format?: components["schemas"]["NotifyFormat"];
+            /** @description A label (1 to 40 characters, unique). */
+            name: string;
+            /** @description The webhook URL: http or https, no credentials, query or fragment. Admins only see it. */
+            url: string;
+            /**
+             * Format: int64
+             * @description A vault entry whose secret is sent as `Authorization: Bearer <secret>`.
+             */
+            vault_id?: number | null;
+            when?: components["schemas"]["NotifyWhen"];
+        };
         Diff: {
             /** @description Both runs ended normally. A stopped or failed run saw less, so what looks fixed may only be unvisited. */
             complete: boolean;
@@ -3446,6 +3500,20 @@ export interface components {
             role: components["schemas"]["Role"];
             username: string;
         };
+        /** @description The notification settings of the open project. */
+        NotificationConfig: {
+            destinations?: components["schemas"]["Destination"][];
+        };
+        /**
+         * @description What the message looks like.
+         * @enum {string}
+         */
+        NotifyFormat: "json" | "slack";
+        /**
+         * @description NotifyWhen a destination is told.
+         * @enum {string}
+         */
+        NotifyWhen: "new_findings" | "every_run";
         /** @enum {string} */
         NumberBase: "decimal" | "hex";
         /**
@@ -4229,6 +4297,10 @@ export interface components {
             /** @description Saves data in the target application: off unless named in `checks`. */
             destructive: boolean;
             id: string;
+            /** @description Intrusive: needs each target confirmed in `confirm_fingerprint` (the SQL injection fingerprint). */
+            intrusive: boolean;
+            /** @description Off unless named in `checks` (destructive checks, prototype pollution and the intrusive checks). */
+            opt_in: boolean;
         };
         ScanChecks: {
             checks: components["schemas"]["ScanCheck"][];
@@ -4280,13 +4352,19 @@ export interface components {
             scans: components["schemas"]["ScanInfo"][];
         };
         ScanStartBody: {
-            /** @description Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target) and the opt-in prototype pollution run only when named. */
+            /** @description Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target), the opt-in prototype pollution and the intrusive SQL injection fingerprint run only when named. */
             checks?: string[];
             /**
              * Format: int32
              * @description Units of work in flight at once (1 to 32, default 4).
              */
             concurrency?: number | null;
+            /**
+             * @description The targets (`host:port`) the user confirms for `active-sqli-fingerprint`, the intrusive SQL injection
+             *     fingerprint (WP-83). The check is off unless named in `checks`, needs at least one, and never probes a target
+             *     that is not listed. It only proves the injection and reads the DBMS, version, database name and user.
+             */
+            confirm_fingerprint?: string[];
             /**
              * Format: int64
              * @description The least time between two request starts in one unit, milliseconds (at most 60000).
@@ -4325,10 +4403,16 @@ export interface components {
         };
         ScheduleBody: {
             /**
+             * @description Or a cron expression in UTC: `minute hour day-of-month month day-of-week` (lists, ranges, steps, month and
+             *     weekday names, and `@hourly`, `@daily`, `@weekly`, `@monthly`). Runs may not be closer than 5 minutes.
+             */
+            cron?: string | null;
+            /**
              * Format: int64
              * @description Seconds between runs: 300 to 2592000 (30 days). The first run is one interval from now (or use `run`).
+             *     Give this or `cron`.
              */
-            every_secs: number;
+            every_secs?: number | null;
             /** @description A label (1 to 80 characters). */
             name: string;
             /**
@@ -4338,8 +4422,13 @@ export interface components {
             scan: components["schemas"]["ScanStartBody"];
         };
         ScheduleInfo: {
+            /** @description The cron expression (UTC), when the schedule runs at clock times. */
+            cron?: string | null;
             enabled: boolean;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Seconds between runs; 0 when the schedule uses `cron`.
+             */
             every_secs: number;
             /** Format: int64 */
             id: number;
@@ -4400,6 +4489,11 @@ export interface components {
             /** @description Follow redirects (HTTP/1.1 only), recording each hop. */
             follow_redirects?: boolean;
             host: string;
+            /**
+             * @description Use the OpenSSL stack for this send (SSLv3, TLS 1.0 and 1.1, weak ciphers), for very old servers. HTTP/1.1
+             *     only. It needs a build with the `legacy-tls` feature; without it the send fails with a TLS error that says so.
+             */
+            legacy_tls?: boolean;
             mode?: components["schemas"]["Mode"];
             /** Format: int32 */
             port: number;
@@ -4458,6 +4552,13 @@ export interface components {
             timings?: components["schemas"]["TimingsOut"] | null;
             tls?: components["schemas"]["TlsSummary"] | null;
             truncated: boolean;
+        };
+        Sent: {
+            /**
+             * Format: int32
+             * @description The destination's HTTP status.
+             */
+            status: number;
         };
         /**
          * @description A signed-in browser session, as shown to its owner and to admins. The id is a prefix of the stored hash; it
@@ -4607,6 +4708,10 @@ export interface components {
             label: string;
             /** @description Byte offsets into the query. */
             start: number;
+        };
+        TestBody: {
+            /** @description The destination's name. */
+            name: string;
         };
         TicketBody: {
             /** @description The single-use ticket an embedded engine printed for its parent. */
@@ -9388,6 +9493,155 @@ export interface operations {
             };
             /** @description Not allowed */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get_notifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationConfig"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    put_notifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationConfig"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationConfig"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    notifications_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestBody"];
+            };
+        };
+        responses: {
+            /** @description Delivered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sent"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such destination */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not delivered */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

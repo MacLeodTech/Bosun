@@ -9,6 +9,104 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Lookout: ACME certificates (WP-58, 2026-12-02)
+
+- `[acme]` in Lookout's config (`directory`, `state_dir`, `terms_agreed`, optional `contact`, `ca_pem`,
+  `renew_before_secs`, `retry_base_secs`) replaces `tls_cert` and `tls_key`. Lookout orders the wildcard
+  `*.<domain>` with DNS-01, publishing the value itself at `_acme-challenge.<domain>` from its own DNS server,
+  installs the certificate in the HTTPS listener (which resolves it per handshake, so renewals need no restart), and
+  renews 30 days before expiry with back-off after failures. State directory (`0700`; `0600` files, atomic writes):
+  `account.key`, `cert.key`, `cert.pem`, `audit.log`. Account and certificate changes are audited; keys never reach a
+  log or an audit entry. A mock CA, `bosun_testbed::start_acme`, and nine tests in
+  `crates/bosun-testbed/tests/acme_lookout.rs`; unit tests for the JWS, the URL rules, the audit log, certificate
+  checks and config validation. The container recipe, compose file, Quadlet unit and `docs/containers.md` have the
+  state volume. Threat model: "TLS from ACME" in the Lookout section.
+- **Decision: an in-house client, not a crate.** The usual choices (`instant-acme`, `rustls-acme`, `acme-lib`)
+  are permissively licensed and maintained, but none is a clear win here. None is in `Cargo.lock`, so each would bring
+  its own HTTP stack and crypto-backend choices into a binary that deliberately has few dependencies; `rustls-acme`
+  is built around TLS-ALPN-01 and HTTP-01, which cannot validate the wildcard Lookout needs (callback names are
+  `<token>.<domain>`); and the others leave DNS-01 publication, persistence, renewal and the audit trail to us
+  anyway. What Lookout needs from RFC 8555 is small: one account, one order for one wildcard name, one challenge
+  type, one signing algorithm (ES256). The client is a few hundred lines over crates that are already in
+  `Cargo.lock` and in the workspace (`ring` for ES256, `rcgen` for the keys and CSR, `hyper` and `tokio-rustls` for
+  the transport, `webpki-roots`, `x509-parser`, `base64`), so `Cargo.lock` gains no package and the `cargo deny`
+  result is unchanged. The cost is that we maintain the protocol code; the strict mock CA and its tests keep it
+  honest. (I did not install or build the candidate crates to measure them: the choice rests on the points above.
+  Revisit it if more challenge types or CAs with quirks are needed.)
+- Left: a run against a real CA (staging) on a real delegated zone; a certificate that also covers the apex.
+
+## Optional `legacy-tls` backend (WP-46, 2026-12-02)
+
+- **Brief.** An opt-in Cargo feature (OpenSSL) for very old targets (SSLv3, TLS 1.0, weak ciphers), upstream only,
+  used by WP-40 when a per-target setting asks for it; a `cargo-deny` exception scoped to the feature; not in default
+  builds or the published images. Done when a feature-gated test reaches a TLS 1.0 test server and default builds
+  still contain no OpenSSL.
+- **Dependency choice (approved by the owner).** The `openssl` crate (MIT or Apache-2.0; `openssl-sys` MIT, plus
+  `openssl-macros`, `openssl-probe`, `foreign-types`, all permitted by `deny.toml`), **linked from the system**
+  (`libssl-dev`), not `vendored`: vendoring builds OpenSSL with `no-ssl3` and without the weak suites, needs perl and a
+  C toolchain, and would put a private OpenSSL copy to patch in every build, while the system library is patched by
+  the distribution. The price is that what can be reached depends on the system OpenSSL (see the limits below). No
+  `tokio-openssl`: the async wrapper is about 150 lines of safe code over memory buffers (`bosun-http/src/legacy.rs`).
+- **Feature chain.** `bosun-http/legacy-tls` (the OpenSSL code), `bosun-api/legacy-tls` and `bosun/legacy-tls` forward
+  to it; `bosun-testbed/legacy-tls` builds the test servers. All are off by default.
+- **How it is used.** `SendOptions::legacy_tls` asks for it on one send, and `proxy.legacy_tls_hosts` (restart-only,
+  a config-file list of hosts, like `upstream_sni`) turns it on for chosen hosts in the Repeater, Intruder, Sequencer
+  and scanner (`Connector::with_legacy_tls_hosts`). HTTP/1.1 only (ALPN is not offered; an HTTP/2 send to such a host is
+  an error). The OpenSSL context has no protocol floor, cipher string `ALL:COMPLEMENTOFALL:@SECLEVEL=0`, unsafe legacy
+  renegotiation allowed, and verifies the certificate only when `verify_tls` is on. The negotiated protocol and cipher
+  are kept in `TlsInfo` like any other send (for example `TLSv1`, `AES128-SHA`). Pooled connections are keyed by the
+  stack too. Without the feature the same options fail with a TLS error that names the feature. The proxy's own
+  upstream client (browser traffic) is not affected.
+- **Limits.** What the library will speak decides the reach: Debian and Ubuntu builds of OpenSSL 3 leave out SSLv3,
+  RC4, DES and 3DES (`no-ssl3`, no `enable-weak-ssl-ciphers`), so those need an OpenSSL built with them. TLS 1.0 and
+  1.1, CBC suites with SHA-1, anonymous suites and the NULL suites work at security level 0.
+- **Testbed.** `bosun_testbed::start_legacy_tls(LegacyKind::{Tls10, Tls11, NullCipher, Modern})` completes real
+  handshakes through the system OpenSSL; `Modern` (TLS 1.2 and 1.3, strong suites only) is the safe twin.
+- **Tests.** `crates/bosun-http/tests/legacy_tls.rs`: rustls fails against TLS 1.0 while the legacy stack reaches it
+  (version, cipher, certificate and timings recorded); TLS 1.1; the NULL cipher; the twin works with both stacks; a
+  per-host setting turns it on for that host only; the gate refuses an out-of-scope target before any connection;
+  pooled connections do not cross stacks; certificate checking when asked; a 40 kB request crosses the adapter; a
+  build without the feature says how to get it. `proxy.rs` tests the config list and its validation.
+- **CI.** The `legacy-tls` job installs `libssl-dev` and runs clippy and the tests with the feature. The `deny` job runs
+  `cargo deny --all-features` as well, `deny.toml` allows `openssl-sys` only as a dependency of `openssl`, and a step
+  fails if `cargo tree -i openssl-sys` finds anything in the default build.
+
+### Vendored `legacy-tls-vendored` (WP-46, second part, 2026-12-02)
+
+- **What it is.** `legacy-tls-vendored` (`bosun-http`, forwarded by `bosun-api` and `bosun`; `bosun-testbed` has the
+  same name) implies `legacy-tls` and links a private OpenSSL 3.6 built from source by `openssl-sys` (`openssl/vendored`),
+  so SSLv3, RC4 and 3DES can be reached, which the Debian and Ubuntu system build lacks. Needs `perl` and a C
+  toolchain; not `libssl-dev`. The default build and the system-linked `legacy-tls` are unchanged
+  (`cargo tree -p bosun -i openssl-sys` still finds nothing by default).
+- **How the build options are set.** `openssl-src` 300.6.1 has no way to pass Configure flags from outside; it has Cargo
+  features, and its `ssl3` (`enable-ssl3 enable-ssl3-method`), `weak-crypto` (`enable-weak-ssl-ciphers`, `enable-md2`,
+  `enable-rc5`) and `legacy` (builds the legacy provider) are what is needed. `openssl-sys` uses `openssl-src` as a
+  *build* dependency, and with resolver 2 a normal dependency does not share features with it, so `bosun-http` and
+  `bosun-testbed` list `openssl-src` under `[build-dependencies]` (optional, behind the feature, with those three
+  features) although no build script uses it. `Cargo.lock` gains only two edges, no package: `openssl-src` was
+  already locked as an optional dependency of `openssl-sys`. `deny.toml` bans `openssl-src` except as a dependency of
+  `openssl-sys`, `bosun-http` and `bosun-testbed`; its licence (MIT or Apache-2.0) was already allowed.
+- **Two things OpenSSL 3 needed beyond the flags.** RC4 is in the legacy provider, not the default one (`RC4-SHA`
+  gave "no cipher match"): the legacy provider is built in statically (it is, with `no-module`), and both `default`
+  and `legacy` are loaded once per process (loading a provider by name turns the implicit default off). SSLv3 is off
+  unless asked for: the client sets the minimum protocol to SSLv3 and clears `SSL_OP_NO_SSLV3`, as does the test
+  server. 3DES (`DES-CBC3-SHA`) worked with `weak-crypto` at `SECLEVEL=0` in the default provider.
+- **Testbed.** `LegacyKind::{Ssl3, Rc4, Des3}` (each only with `legacy-tls-vendored`): SSLv3 with `AES128-SHA`,
+  TLS 1.0 with `RC4-SHA`, TLS 1.0 with `DES-CBC3-SHA`. `Modern` is the safe twin for all of them.
+- **Tests** (`crates/bosun-http/tests/legacy_tls.rs`, module `vendored`): each of the three is refused by rustls and
+  reached by the legacy stack with the version and cipher recorded (`SSLv3`/`AES128-SHA`, `TLSv1`/`RC4-SHA`,
+  `TLSv1`/`DES-CBC3-SHA`); the twin gives a legacy client TLS 1.3 and no weak suite. All 13 tests of the file pass
+  with the feature.
+- **CI.** A separate job `legacy-tls-vendored` installs perl and build-essential, runs clippy and the tests with
+  the feature (the OpenSSL compile makes it slow, so it is a job of its own); the `deny --all-features` step covers
+  the graph.
+- **Repeater.** `SendBody` gained `legacy_tls` (default false; refused with HTTP/2) and the Repeater has a "Legacy TLS"
+  checkbox for HTTP tabs, which sets `SendOptions::legacy_tls`. `docs/openapi.json` and `web/src/lib/api-types.ts`
+  were regenerated.
+- **Maintenance cost.** The OpenSSL in the binary is a private copy: a fix reaches it with `cargo update -p openssl-src`
+  and a rebuild, not through the operating system. Do not use this feature in a build you hand to others without a
+  plan for that.
+
 ## Advanced checks, client-side desync (WP-63, 2026-12-02)
 
 - `active-client-side-desync` (CWE-444; opt in, so only when named, and only on a server with a browser): for each
@@ -92,7 +190,39 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   as the back end is left waiting for bytes it takes from the next request. The scan engine sends these with
   `Shared::send_h2_framed`, which writes the h2 request exactly as built. Testbed: `start_secure_with(Downgrade::{None,
   Te, Cl})`, an HTTP/2 side that behaves like a front end passing that header to a back end that reads it.
-- Left in WP-63: client-side desync (needs the browser) and DOM XSS through the browser.
+- WP-63 is complete.
+
+## SQL injection fingerprint, proof only (WP-83, 2026-12-02)
+
+- Owner's decision: exploitation stops at proof. `active-sqli-fingerprint` confirms a SQL injection and names the
+  DBMS, its version, the current database and the current user, and nothing more: no table, row, credential or file
+  is read, and no stacked, `UNION`, comment, write or file statement is sent. Payloads come from a fixed list, and each
+  is checked against a deny list before it is sent (a failing payload ends the check for that insertion point).
+- Techniques: error-based (MySQL, PostgreSQL, SQL Server), boolean blind (those and SQLite; at most 24 characters of
+  the version and 32 of each name, read by comparison) and time based (MySQL, PostgreSQL; names the DBMS only).
+- Intrusive and opt-in: it runs only when named, needs each target confirmed (`host:port`, `confirm_fingerprint` in the
+  scan request, `Options::fingerprint_confirmed` in the engine; an unconfirmed target is not contacted and is listed in
+  the report's `unconfirmed`), cannot be scheduled, and its start is audited with the confirmed targets. Every
+  request goes through `Gate::check`, with a pause of its own before each probe on top of the scan's delay.
+  `/scan/checks` gains `opt_in` and `intrusive`; the Scans panel warns and asks for the confirmation.
+- Testbed: `/sqli/error/{mysql,pg,mssql}`, `/sqli/blind/{mysql,pg,mssql,sqlite}`, `/sqli/time/{mysql,pg}` and a
+  `-safe` twin of each (no tables behind them). Tests: `bosun-active/tests/sqli_fingerprint.rs`, unit tests in
+  `fingerprint.rs`, `bosun-api/tests/scan.rs`.
+- Left: tamper transforms for filters, Oracle, a UI e2e test.
+
+## Accessibility: axe-core scan (WP-73, 2026-12-02)
+
+- `@axe-core/playwright` 4.14.1 (with `axe-core`, locked in `e2e/package-lock.json`; `npm audit` already runs in the `e2e`
+  CI job) scans the UI in the Playwright suite, in both themes, with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`,
+  `wcag22aa` and `best-practice`: the main view, context menu, Layout menu, command palette, shortcut help, layouts
+  dialog and every panel in the header. A run lists every violation with its view; there are no exceptions.
+- Real problems it found and the fixes: the tab strip held non-tab buttons (the tablist now holds only tabs; the
+  mouse-only close buttons are hidden from it); the History header had rows outside a table; empty column headers got
+  hidden text; menu items and Intercept buttons had names that dropped their visible shortcut text; unnamed selects in
+  Settings; the audit log's scroll area was not keyboard reachable; no page heading (`Bosun` is the `h1`); heading levels
+  skipped in Findings, Target and Projects; targets under 24 px (filter chips, filter box, disclosure headings); the
+  context menu outside any landmark (now inside `<main>`); black text on the light accent in Projects (now `--on-accent`).
+- Still open in WP-73: a screen-reader pass (needs a person).
 
 ## Advanced checks, first part: web cache poisoning (WP-63, 2026-12-01)
 
@@ -117,7 +247,27 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
 - Tests: store (due times, no catch-up, reopen the file, run cap), `crates/bosun-api/tests/schedule.rs` (a schedule
   and its timer, new/fixed/unchanged between runs, audit entries, an unusable request), the interval parser, and an
   e2e test of the panel.
-- Left: notifications (to destinations the user configures; none exist yet), and a schedule's cron-style times.
+- Left: nothing in WP-84 (the notifications and cron times landed in the next entry).
+
+## Notifications and cron schedules (WP-84, 2026-12-02)
+
+- **Cron times.** Migration 17 adds `scan_schedules.cron`. `POST /scan/schedules` takes `every_secs` or `cron` (exactly
+  one): five fields in UTC (lists, ranges, steps, month and weekday names, `@hourly`/`@daily`/`@weekly`/`@monthly`),
+  runs at least 5 minutes apart, an expression that never matches (31 February) refused. The parser is in
+  `bosun_store::cron` (no dependency; fuzz target `cron_expr`, added to the CI matrix). The next run is the next clock
+  time after the tick (no catch-up), also when a schedule is switched on again. `bosun schedule add --cron`.
+- **Notifications.** `GET/PUT /notifications` (admin, audited as `notifications.update`) and `POST /notifications/test`
+  (admin, audited). Up to 10 webhook destinations (`json` or `slack` body, `new_findings` or `every_run`, optional
+  vault bearer credential, `allow_private`). When a scan a schedule started ends, each wanting destination gets one
+  POST through the raw engine with a gate restricted to the configured hosts; every send and failure is audited
+  (`notify.send`, `notify.fail`) with host and name, never the URL path or credential. `bosun schedule notify`
+  (list, `--set FILE`, `--test NAME`), client methods `notifications`, `put_notifications`, `notifications_test`, and a
+  Notifications section (admin) in the Schedules panel of the Scans page.
+- Tests: `bosun_store::cron` unit and property tests, `crates/bosun-api/tests/notify.rs` (admin-only, validation, gate
+  refusal of a name that resolves to loopback, bearer from the vault, baseline/new/every-run delivery, a dead
+  destination audited, manual scans silent, cron schedules), message rendering unit tests.
+- Notes: a webhook URL may not carry a query (put a secret in the path or the vault bearer credential); the first run
+  of a schedule counts all findings as new.
 
 ## CI: live interactsh, browser seccomp, tracker settings (2026-12-01)
 

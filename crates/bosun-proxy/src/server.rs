@@ -459,6 +459,7 @@ impl Proxy {
             )
             .map_err(ProxyError::Config)?
             .with_sni_overrides(&cfg.upstream_sni)
+            .with_legacy_tls_hosts(&cfg.legacy_tls_hosts)
             .with_client_certs(certs.clone());
             let mut b = Client::builder(TokioExecutor::new());
             b.pool_idle_timeout(Duration::from_secs(60))
@@ -476,6 +477,7 @@ impl Proxy {
         )
         .map_err(ProxyError::Config)?
         .with_sni_overrides(&cfg.upstream_sni)
+        .with_legacy_tls_hosts(&cfg.legacy_tls_hosts)
         .with_client_certs(certs.clone());
         let limit = ConnLimit::new("proxy", cfg.max_connections);
         let client = mk(true)?;

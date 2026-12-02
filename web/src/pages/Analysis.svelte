@@ -85,7 +85,7 @@
     {#if report.truncated}<p class="muted pad">There were more endpoints or parameters than are listed.</p>{/if}
     <h3 class="pad">Endpoints ({report.endpoints.length})</h3>
     <table class="grid" aria-label="Endpoints">
-      <thead><tr><th>Method</th><th>Path</th><th>Requests</th><th>Responses</th><th>Parameters</th><th></th></tr></thead>
+      <thead><tr><th>Method</th><th>Path</th><th>Requests</th><th>Responses</th><th>Parameters</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>
         {#each endpoints as e (e.method + ' ' + e.path)}
           <tr>

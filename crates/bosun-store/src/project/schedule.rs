@@ -21,6 +21,8 @@ pub struct Schedule {
     pub next_ms: i64,
     pub last_ms: Option<i64>,
     pub sealed: Vec<u8>,
+    /// A cron expression (UTC) when the schedule runs at clock times; then `every_secs` is 0.
+    pub cron: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -43,10 +45,11 @@ fn schedule_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
         next_ms: r.get(4)?,
         last_ms: r.get(5)?,
         sealed: r.get(6)?,
+        cron: r.get(7)?,
     })
 }
 
-const SCHEDULE_COLS: &str = "id, name, every_secs, enabled, next_ms, last_ms, sealed";
+const SCHEDULE_COLS: &str = "id, name, every_secs, enabled, next_ms, last_ms, sealed, cron";
 
 impl Project {
     /// Add a schedule. `seal` gets the new row's id (so the ciphertext is bound to it) and returns the sealed request.
@@ -54,6 +57,7 @@ impl Project {
         &self,
         name: &str,
         every_secs: i64,
+        cron: Option<&str>,
         first_ms: i64,
         seal: impl FnOnce(i64) -> Result<Vec<u8>, StoreError>,
     ) -> Result<i64, StoreError> {
@@ -66,8 +70,8 @@ impl Project {
             )));
         }
         tx.execute(
-            "INSERT INTO scan_schedules (name, every_secs, next_ms, sealed) VALUES (?1, ?2, ?3, x'')",
-            params![name, every_secs, first_ms],
+            "INSERT INTO scan_schedules (name, every_secs, next_ms, sealed, cron) VALUES (?1, ?2, ?3, x'', ?4)",
+            params![name, every_secs, first_ms, cron],
         )?;
         let id = tx.last_insert_rowid();
         let sealed = seal(id)?;
@@ -107,20 +111,21 @@ impl Project {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// A run began: remember when, and set the next time from now (so a server that was off does not catch up with a
-    /// burst of runs: one run, then the usual spacing).
-    pub fn schedule_ran(&self, id: i64, now_ms: i64) -> Result<(), StoreError> {
+    /// A run began: remember when, and set the next time (the caller works it out from now: an interval after it, or
+    /// the next cron time after it, so a server that was off does not catch up with a burst of runs).
+    pub fn schedule_ran(&self, id: i64, now_ms: i64, next_ms: i64) -> Result<(), StoreError> {
         self.db.write().execute(
-            "UPDATE scan_schedules SET last_ms = ?2, next_ms = ?2 + every_secs * 1000 WHERE id = ?1",
-            params![id, now_ms],
+            "UPDATE scan_schedules SET last_ms = ?2, next_ms = ?3 WHERE id = ?1",
+            params![id, now_ms, next_ms],
         )?;
         Ok(())
     }
 
-    pub fn schedule_set_enabled(&self, id: i64, enabled: bool, now_ms: i64) -> Result<bool, StoreError> {
+    /// Switch a schedule on or off. Switching on sets the next run to `next_ms` (the caller works it out).
+    pub fn schedule_set_enabled(&self, id: i64, enabled: bool, next_ms: i64) -> Result<bool, StoreError> {
         let n = self.db.write().execute(
-            "UPDATE scan_schedules SET enabled = ?2, next_ms = CASE WHEN ?2 = 1 THEN ?3 + every_secs * 1000 ELSE next_ms END WHERE id = ?1",
-            params![id, i64::from(enabled), now_ms],
+            "UPDATE scan_schedules SET enabled = ?2, next_ms = CASE WHEN ?2 = 1 THEN ?3 ELSE next_ms END WHERE id = ?1",
+            params![id, i64::from(enabled), next_ms],
         )?;
         Ok(n > 0)
     }
@@ -199,12 +204,12 @@ mod tests {
     fn schedules_are_bound_to_their_id_due_by_time_and_do_not_catch_up() {
         let p = Project::open_in_memory().unwrap();
         let a = p
-            .schedule_add("nightly", 3600, 1_000, |id| {
+            .schedule_add("nightly", 3600, None, 1_000, |id| {
                 Ok(format!("sealed-{id}").into_bytes())
             })
             .unwrap();
         let b = p
-            .schedule_add("weekly", 7200, 9_000_000, |_| Ok(vec![1]))
+            .schedule_add("weekly", 7200, None, 9_000_000, |_| Ok(vec![1]))
             .unwrap();
         assert_eq!(
             p.schedule_get(a).unwrap().unwrap().sealed,
@@ -221,7 +226,7 @@ mod tests {
         // The server was off for a day: one run is due, and the next is an interval after now.
         let now = 86_400_000;
         assert_eq!(p.schedule_due(now).unwrap().len(), 2);
-        p.schedule_ran(a, now).unwrap();
+        p.schedule_ran(a, now, now + 3_600_000).unwrap();
         let s = p.schedule_get(a).unwrap().unwrap();
         assert_eq!((s.last_ms, s.next_ms), (Some(now), now + 3_600_000));
         assert_eq!(
@@ -233,21 +238,21 @@ mod tests {
             [b]
         );
         // Off means never due; on again waits a full interval.
-        assert!(p.schedule_set_enabled(b, false, now).unwrap());
+        assert!(p.schedule_set_enabled(b, false, 0).unwrap());
         assert!(p.schedule_due(i64::MAX / 2).unwrap().iter().all(|s| s.id != b));
-        assert!(p.schedule_set_enabled(b, true, now).unwrap());
+        assert!(p.schedule_set_enabled(b, true, now + 7_200_000).unwrap());
         assert_eq!(p.schedule_get(b).unwrap().unwrap().next_ms, now + 7_200_000);
         assert!(p.schedule_remove(b).unwrap() && !p.schedule_remove(b).unwrap());
         // A failed seal leaves no row; the count is capped.
         assert!(
-            p.schedule_add("x", 60, 0, |_| Err(StoreError::Locked("x".into())))
+            p.schedule_add("x", 60, None, 0, |_| Err(StoreError::Locked("x".into())))
                 .is_err()
         );
         for _ in 0..MAX_SCHEDULES - 1 {
-            p.schedule_add("x", 60, 0, |_| Ok(vec![1])).unwrap();
+            p.schedule_add("x", 60, None, 0, |_| Ok(vec![1])).unwrap();
         }
         assert!(matches!(
-            p.schedule_add("x", 60, 0, |_| Ok(vec![1])),
+            p.schedule_add("x", 60, None, 0, |_| Ok(vec![1])),
             Err(StoreError::Conflict(_))
         ));
     }
@@ -258,13 +263,16 @@ mod tests {
         let path = dir.path().join("p.bosun");
         {
             let p = Project::open(&path).unwrap();
-            p.schedule_add("nightly", 3600, 5_000, |_| Ok(b"sealed".to_vec()))
-                .unwrap();
+            p.schedule_add("nightly", 3600, Some("0 3 * * *"), 5_000, |_| {
+                Ok(b"sealed".to_vec())
+            })
+            .unwrap();
             p.scan_run_add(4, Some(1), 10, "done", "[]").unwrap();
         }
         let p = Project::open(&path).unwrap();
         let s = p.schedule_list().unwrap();
         assert_eq!((s.len(), s[0].name.as_str(), s[0].next_ms), (1, "nightly", 5_000));
+        assert_eq!(s[0].cron.as_deref(), Some("0 3 * * *"));
         assert_eq!(p.schedule_due(5_000).unwrap().len(), 1);
         assert_eq!(p.scan_run_list(Some(1), 5).unwrap().len(), 1);
     }

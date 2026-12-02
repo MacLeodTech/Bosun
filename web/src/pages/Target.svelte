@@ -102,9 +102,9 @@
       {#if error}<p class="error">{error}</p>{/if}
       {#if msg}<p class="ok">{msg}</p>{/if}
       {#each [['include', 'Include'], ['exclude', 'Exclude']] as const as [kind, label] (kind)}
-        <h3>{label}</h3>
+        <h2>{label}</h2>
         <table class="grid">
-          <thead><tr><th>Scheme</th><th>Host</th><th>Port</th><th>Path regex</th><th title="Let this rule reach this machine's own addresses (loopback, link-local, the server's networks)">Allow local</th><th></th></tr></thead>
+          <thead><tr><th>Scheme</th><th>Host</th><th>Port</th><th>Path regex</th><th title="Let this rule reach this machine's own addresses (loopback, link-local, the server's networks)">Allow local</th><th><span class="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {#each scope[kind] as r, i (i)}
               <tr>

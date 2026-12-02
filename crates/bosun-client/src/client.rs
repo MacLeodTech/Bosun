@@ -1034,6 +1034,20 @@ impl Client {
         .await
     }
 
+    /// Run a scan at cron times (UTC; `minute hour day-of-month month day-of-week`, at least 5 minutes apart).
+    pub async fn schedule_add_cron(
+        &self,
+        name: &str,
+        cron: &str,
+        scan: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::POST, "/scan/schedules")
+                .json(&json!({ "name": name, "cron": cron, "scan": scan })),
+        )
+        .await
+    }
+
     /// Switch a schedule on or off.
     pub async fn schedule_enable(&self, id: i64, enabled: bool) -> Result<serde_json::Value> {
         self.json(
@@ -1438,6 +1452,26 @@ impl Client {
     /// Replace the issue tracker settings (admin; audited).
     pub async fn put_trackers(&self, cfg: &TrackerConfig) -> Result<TrackerConfig> {
         self.json(self.req(Method::PUT, "/trackers").json(cfg)).await
+    }
+
+    /// The notification destinations (admin only: a webhook URL can carry a secret). `{"destinations": [...]}`.
+    pub async fn notifications(&self) -> Result<serde_json::Value> {
+        self.json(self.req(Method::GET, "/notifications")).await
+    }
+
+    /// Replace the notification destinations (admin; audited). Each has `name`, `url`, and optionally `format`
+    /// (`json` or `slack`), `when` (`new_findings` or `every_run`), `vault_id` and `allow_private`.
+    pub async fn put_notifications(&self, cfg: &serde_json::Value) -> Result<serde_json::Value> {
+        self.json(self.req(Method::PUT, "/notifications").json(cfg)).await
+    }
+
+    /// Send a test message to one destination (admin; audited). Returns `status`.
+    pub async fn notifications_test(&self, name: &str) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::POST, "/notifications/test")
+                .json(&json!({ "name": name })),
+        )
+        .await
     }
 
     /// Create the issue in `tracker` (`github`, `jira` or `linear`) using the saved settings and the vault

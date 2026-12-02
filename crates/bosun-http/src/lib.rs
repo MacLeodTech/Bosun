@@ -17,6 +17,7 @@
 //! HTTP/2 connection between many requests.
 
 pub mod h2;
+mod legacy;
 pub mod mux;
 pub(crate) mod pool;
 pub mod redirect;
@@ -76,6 +77,10 @@ pub struct SendOptions {
     /// Take the connection from the pool and put it back when the exchange leaves it clean. Off by default, so a
     /// send is on a connection of its own unless the caller asks.
     pub reuse: bool,
+    /// Do the TLS handshake with OpenSSL instead of rustls, accepting SSLv3, TLS 1.0/1.1 and weak ciphers, for
+    /// a target too old for the default stack. HTTP/1.1 only. Needs the `legacy-tls` feature; a build without it
+    /// fails the send with a TLS error. The connector's `legacy_tls_hosts` turns it on for chosen hosts.
+    pub legacy_tls: bool,
 }
 
 impl Default for SendOptions {
@@ -89,6 +94,7 @@ impl Default for SendOptions {
             total_timeout: Duration::from_secs(120),
             max_response: 16 * 1024 * 1024,
             reuse: false,
+            legacy_tls: false,
         }
     }
 }
@@ -313,7 +319,15 @@ impl Engine {
         h2: bool,
         reuse: bool,
     ) -> Result<Opened, SendError> {
-        let key = pool::Key::new(target, opts.verify_tls);
+        let legacy = target.scheme == Scheme::Https
+            && (opts.legacy_tls || self.connector.legacy_tls_for(&target.host));
+        if legacy && h2 {
+            return Err(SendError::Tls(
+                target.host.clone(),
+                "legacy TLS speaks HTTP/1.1 only".into(),
+            ));
+        }
+        let key = pool::Key::new(target, opts.verify_tls, legacy);
         if reuse
             && !h2
             && let Some(idle) = self.pool.take_idle(&key, &c.pinned.addrs).await
@@ -338,6 +352,19 @@ impl Engine {
         ex.timings.connect_ms = t0.elapsed().as_millis() as u64;
         let io: Box<dyn Io> = match target.scheme {
             Scheme::Http => Box::new(tcp),
+            Scheme::Https if legacy => {
+                let host = &c.pinned.host;
+                let sni = self.connector.sni_for(host);
+                let t1 = Instant::now();
+                let (io, info) =
+                    tokio::time::timeout(opts.connect_timeout, legacy::connect(tcp, &sni, opts.verify_tls))
+                        .await
+                        .map_err(|_| SendError::Tls(host.clone(), "timed out".into()))?
+                        .map_err(|e| SendError::Tls(host.clone(), e))?;
+                ex.timings.tls_ms = Some(t1.elapsed().as_millis() as u64);
+                ex.tls = Some(info);
+                io
+            }
             Scheme::Https => {
                 let cfg = self.tls.get(opts.verify_tls, h2);
                 let cfg = self.connector.client_certs().apply(&c.pinned.host, cfg);

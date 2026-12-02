@@ -27,6 +27,17 @@
   let maxRequests = $state(5000);
   let checks = $state<Check[]>([]);
   let named = $state<string[]>([]);
+  // The intrusive checks (the SQL injection fingerprint) need the person to confirm the targets of this scan.
+  let confirmIntrusive = $state(false);
+  const intrusiveNamed = $derived(checks.some((c) => c.intrusive && named.includes(c.id)));
+  function hostPort(url: string): string | null {
+    try {
+      const u = new URL(url);
+      return `${u.hostname}:${u.port || (u.protocol === 'https:' ? '443' : '80')}`;
+    } catch {
+      return null;
+    }
+  }
   let signIn = $state(false);
   let loginUrl = $state('http://');
   let loginBody = $state('user=&pass=');
@@ -47,6 +58,12 @@
   let runs = $state<Run[]>([]);
   let schedName = $state('');
   let everyMins = $state(1440);
+  let repeat = $state<'every' | 'cron'>('every');
+  let cronText = $state('0 3 * * *');
+  // Notification destinations (admin only: a webhook URL can carry a secret). Edited as JSON, so every field is there.
+  let notifyText = $state('');
+  let notifyNote = $state('');
+  let notifyNames = $state<string[]>([]);
   let diffFrom = $state('');
   let diffTo = $state('');
   let diff = $state<Diff | null>(null);
@@ -99,6 +116,7 @@
       strength,
       max_requests: maxRequests,
       checks: named,
+      confirm_fingerprint: intrusiveNamed && confirmIntrusive ? [...new Set(targets.map((t) => hostPort(t.url)).filter((h): h is string => !!h))] : [],
       // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
       session: signIn ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
       // Out-of-band checks: the Lookout server's API address and the vault entry holding its key.
@@ -125,9 +143,34 @@
   async function addSchedule() {
     error = '';
     try {
-      await api.post('/scan/schedules', { name: schedName.trim(), every_secs: Math.round(everyMins) * 60, scan: scanBody() });
+      const when = repeat === 'cron' ? { cron: cronText.trim() } : { every_secs: Math.round(everyMins) * 60 };
+      await api.post('/scan/schedules', { name: schedName.trim(), ...when, scan: scanBody() });
       schedName = '';
       await refreshSchedules();
+    } catch (e) { fail(e); }
+  }
+  async function loadNotify() {
+    if (!session.can('admin')) return;
+    try {
+      const c = await api.get<{ destinations: { name: string }[] }>('/notifications');
+      notifyText = JSON.stringify(c, null, 2);
+      notifyNames = c.destinations.map((d) => d.name);
+    } catch (e) { fail(e); }
+  }
+  async function saveNotify() {
+    error = ''; notifyNote = '';
+    try {
+      const c = await api.put<{ destinations: { name: string }[] }>('/notifications', JSON.parse(notifyText));
+      notifyText = JSON.stringify(c, null, 2);
+      notifyNames = c.destinations.map((d) => d.name);
+      notifyNote = 'Saved.';
+    } catch (e) { fail(e); }
+  }
+  async function testNotify(name: string) {
+    error = ''; notifyNote = '';
+    try {
+      const r = await api.post<{ status: number }>('/notifications/test', { name });
+      notifyNote = `${name}: delivered (HTTP ${r.status}).`;
     } catch (e) { fail(e); }
   }
   async function scheduleDo(s: Schedule, what: 'on' | 'off' | 'run' | 'remove') {
@@ -199,7 +242,7 @@
     </select>
   </label>
   <label class="small">Requests <input class="num" type="number" min="1" max="200000" aria-label="Request limit" bind:value={maxRequests} /></label>
-  <button class="primary" data-testid="scans-start" disabled={!canSend || urls.trim().length < 8} onclick={start}>Queue scan</button>
+  <button class="primary" data-testid="scans-start" disabled={!canSend || urls.trim().length < 8 || (intrusiveNamed && !confirmIntrusive)} onclick={start}>Queue scan</button>
 </div>
 <div class="toolbar">
   <textarea class="mono grow" rows="3" aria-label="URLs to scan" placeholder="One URL per line; its query values are tested" bind:value={urls}></textarea>
@@ -256,8 +299,11 @@
   <details class="small pad">
     <summary>Checks ({named.length ? `${named.length} named` : 'all that are not destructive'})</summary>
     {#each checks as c (c.id)}
-      <label class="check"><input type="checkbox" value={c.id} bind:group={named} /> <span class="mono">{c.id}</span> {c.description}{#if c.destructive} <span class="bad">(saves data in the target: runs only when ticked)</span>{/if}</label>
+      <label class="check"><input type="checkbox" value={c.id} bind:group={named} /> <span class="mono">{c.id}</span> {c.description}{#if c.destructive} <span class="bad">(saves data in the target: runs only when ticked)</span>{/if}{#if c.intrusive} <span class="bad">(intrusive: sends many requests, makes the server sleep, and reads the database type, version, name and user. Runs only when ticked and the targets are confirmed below)</span>{:else if c.opt_in && !c.destructive} <span class="bad">(runs only when ticked)</span>{/if}</label>
     {/each}
+    {#if intrusiveNamed}
+      <label class="check" data-testid="confirm-intrusive"><input type="checkbox" aria-label="Confirm the SQL injection fingerprint targets" bind:checked={confirmIntrusive} /> I am allowed to probe every target above for SQL injection. Confirmed for this scan only. It proves the injection and names the DBMS, its version, the current database and user; it never reads tables, rows, credentials or files.</label>
+    {/if}
   </details>
 {/if}
 <details class="small pad" data-testid="schedules-panel" bind:open={schedOpen}>
@@ -265,17 +311,27 @@
   <p class="muted">Run the scan in the form above every so often. A schedule never starts a scan while its last one is still running. Every finished scan, scheduled or not, is kept as a run that can be compared with another.</p>
   <div class="toolbar">
     <input aria-label="Schedule name" placeholder="Name" bind:value={schedName} />
-    <label class="small">Every (minutes) <input class="num" type="number" min="5" max="43200" aria-label="Minutes between runs" bind:value={everyMins} /></label>
+    <label class="small">Repeat
+      <select aria-label="How the schedule repeats" bind:value={repeat}>
+        <option value="every">every so many minutes</option>
+        <option value="cron">at cron times (UTC)</option>
+      </select>
+    </label>
+    {#if repeat === 'cron'}
+      <input class="mono" aria-label="Cron expression" placeholder="0 3 * * *" bind:value={cronText} />
+    {:else}
+      <label class="small">Every (minutes) <input class="num" type="number" min="5" max="43200" aria-label="Minutes between runs" bind:value={everyMins} /></label>
+    {/if}
     <button disabled={!canSend || !schedName.trim() || urls.trim().length < 8} onclick={addSchedule}>Schedule this scan</button>
   </div>
   {#if schedules.length}
     <table class="grid" aria-label="Schedules" data-testid="schedules">
-      <thead><tr><th>Name</th><th>Every</th><th>Targets</th><th>Next run</th><th>Last run</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>When</th><th>Targets</th><th>Next run</th><th>Last run</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>
         {#each schedules as s (s.id)}
           <tr data-testid={`schedule-${s.id}`}>
             <td>{s.name}{#if !s.enabled} <span class="muted">(off)</span>{/if}{#if s.running} <span class="muted">(running)</span>{/if}</td>
-            <td class="tnum">{s.every_secs / 60} min</td>
+            <td class="tnum">{s.cron ? `cron ${s.cron} (UTC)` : `${s.every_secs / 60} min`}</td>
             <td class="tnum">{s.targets}</td>
             <td class="tnum">{s.enabled ? when(s.next_ms) : '-'}</td>
             <td class="tnum">{when(s.last_ms)}</td>
@@ -288,6 +344,18 @@
         {/each}
       </tbody>
     </table>
+  {/if}
+  {#if session.can('admin')}
+    <details class="small" data-testid="notify-panel" ontoggle={loadNotify}>
+      <summary>Notifications ({notifyNames.length || 'admin'})</summary>
+      <p class="muted">Webhooks told when a scheduled scan ends. <code>when</code> is <code>new_findings</code> (findings the previous finished run lacked) or <code>every_run</code>; <code>format</code> is <code>json</code> or <code>slack</code>; <code>vault_id</code> is a secret sent as a bearer token. Only these hosts are ever contacted, through the scope gate, and each message and failure is audited.</p>
+      <textarea class="mono" rows="8" aria-label="Notification destinations (JSON)" bind:value={notifyText}></textarea>
+      <div class="toolbar">
+        <button onclick={saveNotify}>Save destinations</button>
+        {#each notifyNames as n (n)}<button onclick={() => testNotify(n)}>Test {n}</button>{/each}
+      </div>
+      {#if notifyNote}<p class="small" role="status">{notifyNote}</p>{/if}
+    </details>
   {/if}
   {#if runs.length > 1}
     <div class="toolbar">
@@ -328,7 +396,7 @@
     <p class="small muted pad">Two scans run at once and the rest wait here, oldest first. Every request goes through the scope gate, so nothing outside the scope is requested, and is recorded in the history. Findings become issues.</p>
   {:else}
     <table class="grid" aria-label="Scans" data-testid="scans-list">
-      <thead><tr><th>#</th><th>State</th><th>Progress</th><th>Requests</th><th>Findings</th><th></th></tr></thead>
+      <thead><tr><th>#</th><th>State</th><th>Progress</th><th>Requests</th><th>Findings</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>
         {#each scans as s (s.id)}
           <tr class:sel={s.id === selected} data-testid={`scan-${s.id}`}>

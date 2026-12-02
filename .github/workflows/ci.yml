@@ -3,6 +3,8 @@
 #
 # What fails the build:
 #   - rustfmt / clippy -D warnings / cargo test failures (tests also on Windows; macOS is paused, see the `portable` job)
+#   (The cheap checks run first: `gate` holds back the expensive jobs, and the fuzz targets run on a pull request only
+#   when it touches them or a crate they use. `scripts/preflight.sh` runs the cheap ones locally.)
 #   - the web UI type check (svelte-check, warnings are errors) or build
 #   - the Playwright end-to-end suite (a real `bosun serve`, a real browser) and the fuzz targets (30 s each on
 #     pull requests, 10 min each in the weekly run)
@@ -86,6 +88,8 @@ jobs:
             target
           key: cargo-${{ github.job }}-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: cargo-${{ github.job }}-${{ runner.os }}-
+      # (Also checked by the `fmt` job, ahead of the gated jobs; kept here because this job is a required check, and
+      # a skipped required check counts as passing.)
       - name: Format
         run: cargo fmt --all --check
       # Default members: everything except the desktop shell (built in its own job, it needs the webview).
@@ -94,9 +98,112 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+  # The cheap checks that most often fail a pull request run first and together (about a minute). The expensive jobs
+  # below (all but `rust`, a required check that fails fast on its own) wait for `gate`, so a formatting slip, a broken doc link, a yanked crate or a UI type error does not start
+  # a dozen runners (and a 20 minute Windows build) before it is found. `scripts/preflight.sh` runs the same checks locally.
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - name: Toolchain
+        run: *toolchain
+      - name: Format
+        run: cargo fmt --all --check
+
+  gate:
+    name: Cheap checks passed
+    needs: [fmt, web, deny, docs, hygiene]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "fmt, web UI, cargo-deny, docs site, rustdoc and unused dependencies passed"
+
+  # What the pull request touches, so the fuzz targets run only when it can matter. Pushes to main and the weekly
+  # run always fuzz.
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      fuzz: ${{ steps.f.outputs.fuzz }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Do the fuzz targets need to run?
+        id: f
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ]; then
+            echo "fuzz=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "origin/$BASE...HEAD")
+          # The fuzz workspace itself, the lockfile and toolchain, this workflow, and every crate the fuzz
+          # workspace depends on directly (read from fuzz/Cargo.toml, so a new target's crate is picked up).
+          hit=false
+          if grep -qE '^(fuzz/|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)' <<<"$changed"; then hit=true; fi
+          for c in $(sed -n 's|.*path = "\.\./\(crates/[^"]*\)".*|\1|p' fuzz/Cargo.toml); do
+            if grep -q "^$c/" <<<"$changed"; then hit=true; fi
+          done
+          echo "fuzz=$hit" >> "$GITHUB_OUTPUT"
+          echo "fuzz targets needed: $hit"
+
+  # The opt-in `legacy-tls` feature (OpenSSL, linked from the system; WP-46): the raw engine against testbed servers
+  # that speak TLS 1.0, TLS 1.1 and the NULL cipher. Not part of the default build, so it is built and tested here.
+  legacy-tls:
+    needs: gate
+    name: legacy-tls feature (OpenSSL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - name: OpenSSL development files
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev pkg-config
+      - name: Toolchain
+        run: *toolchain
+      - *cargo-cache
+      - name: Clippy
+        run: cargo clippy --locked -p bosun-http -p bosun-testbed -p bosun --all-targets --features bosun-http/legacy-tls,bosun/legacy-tls -- -D warnings
+      - name: Test
+        run: cargo test --locked -p bosun-http -p bosun-proxy --features bosun-http/legacy-tls
+
+  # The opt-in `legacy-tls-vendored` feature (WP-46): the same, with a private OpenSSL built from source (perl and a C
+  # toolchain, no libssl-dev) that also speaks SSLv3, RC4 and 3DES. The OpenSSL build is slow, so it has its own job.
+  legacy-tls-vendored:
+    needs: gate
+    name: legacy-tls-vendored feature (OpenSSL built from source)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - name: Perl and a C toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends perl build-essential
+      - name: Toolchain
+        run: *toolchain
+      - *cargo-cache
+      - name: Clippy
+        run: cargo clippy --locked -p bosun-http -p bosun-testbed -p bosun --all-targets --features bosun-http/legacy-tls-vendored,bosun/legacy-tls-vendored -- -D warnings
+      - name: Test
+        run: cargo test --locked -p bosun-http --features bosun-http/legacy-tls-vendored
+
   # The engine must run on every desktop OS it ships for: this catches path handling, permission and signal code
   # that only Linux exercises. Tests only; fmt and clippy are platform-independent and run above.
   portable:
+    needs: gate
     name: Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -177,11 +284,23 @@ jobs:
           echo "$RUNNER_TEMP/$f" >> "$GITHUB_PATH"
       - name: cargo deny
         run: cargo deny --workspace check
+      # The graph with every optional feature on (adds the `legacy-tls` OpenSSL crates): licences and advisories
+      # must still pass, and openssl-sys may only come in through the `openssl` crate.
+      - name: cargo deny (all features)
+        run: cargo deny --workspace --all-features check
+      # The default build, and so the published binaries and images, must hold no OpenSSL at all.
+      - name: No OpenSSL in the default build
+        run: |
+          if cargo tree --locked -p bosun -e normal,build -i openssl-sys 2>/dev/null | grep -q openssl-sys; then
+            echo "openssl-sys is in the default build; it belongs behind the legacy-tls feature only" >&2
+            exit 1
+          fi
 
   # The interactsh client against a real interactsh-server (built from a pinned release; the Go module proxy and
   # checksum database verify the source), on loopback with its own ports, so the cryptography and the polling
   # protocol are checked against the real thing and not only against our stand-in.
   interactsh-live:
+    needs: gate
     name: Interactsh (live server)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -244,6 +363,7 @@ jobs:
           retention-days: 14
 
   desktop:
+    needs: gate
     name: Desktop shell builds (Linux)
     # Needs apt for the webview libraries, so always a GitHub-hosted runner.
     runs-on: ubuntu-latest
@@ -305,6 +425,7 @@ jobs:
   # The numbers go to the run summary. The throughput and latency benchmarks of WP-27 and WP-28 report here too
   # (`scripts/footprint.py check name=value`, with an entry in footprint-budgets.json).
   footprint:
+    needs: gate
     name: Footprint (idle memory)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -330,6 +451,7 @@ jobs:
           xargs python3 scripts/footprint.py check < store-bench.txt
 
   image:
+    needs: gate
     name: Container image (build + Trivy)
     # Needs Docker.
     runs-on: ubuntu-latest
@@ -411,6 +533,7 @@ jobs:
   # Lookout, the OAST server, has its own image (docker/lookout.Dockerfile). Smoke test: it starts from a config, a
   # client registers, an HTTP callback arrives and is polled back.
   image-lookout:
+    needs: gate
     name: Container image (Lookout)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -471,6 +594,7 @@ jobs:
   # The same image under rootless Podman (the runner user is not root): built in Docker format so the HEALTHCHECK is
   # kept, then started read-only with every capability dropped and a volume chowned with `:U`.
   image-podman:
+    needs: gate
     name: Container image (rootless Podman)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -510,6 +634,7 @@ jobs:
   # Docker and under rootless Podman. The stock profile is run too and must fail, so the check proves it can tell
   # the two apart (a profile that blocks `clone`/`unshare` stops Chromium's namespace sandbox from starting).
   seccomp-browser:
+    needs: gate
     name: Browser seccomp profile (Docker, rootless Podman)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -535,6 +660,7 @@ jobs:
   # Drives the real UI in Chromium against a real `bosun serve` (a throw-away data directory and a stand-in
   # hostile target). Includes the check that the render view cannot run a hostile page's script.
   e2e:
+    needs: gate
     name: End-to-end (Playwright)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -689,13 +815,15 @@ jobs:
   # Coverage-guided fuzzing of everything that parses hostile input. Short on pull requests (a smoke test: the
   # targets still build and nothing shallow breaks); longer in the weekly run. A crash prints the input.
   fuzz:
+    needs: [gate, changes]
+    if: ${{ needs.changes.outputs.fuzz == 'true' }}
     name: Fuzz (${{ matrix.target }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        target: [http_messages, ws_frames, decode_body, scope_rules, rewrite_rules, import_project, raw_framing, codec, history_query, engage, sequencer, intruder_plan, crawl_html, active_targets, active_bodies, check_language, import_formats, client_cert, advisory_feed, grpc_graphql, components, lookout_dns, lookout_smtp, cdp_messages, tracker_answer, oast_interactsh]
+        target: [http_messages, ws_frames, decode_body, scope_rules, rewrite_rules, import_project, raw_framing, codec, history_query, engage, sequencer, intruder_plan, crawl_html, active_targets, active_bodies, check_language, import_formats, client_cert, advisory_feed, grpc_graphql, components, lookout_dns, lookout_smtp, cdp_messages, tracker_answer, oast_interactsh, cron_expr]
     env:
       FUZZ_SECONDS: ${{ github.event_name == 'schedule' && 600 || 30 }}
       NIGHTLY: nightly-2026-11-22

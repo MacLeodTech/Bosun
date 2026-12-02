@@ -151,7 +151,7 @@ pub struct ScanTarget {
 pub struct ScanStartBody {
     /// The requests to test (1 to 2000).
     pub targets: Vec<ScanTarget>,
-    /// Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target) and the opt-in prototype pollution run only when named.
+    /// Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target), the opt-in prototype pollution and the intrusive SQL injection fingerprint run only when named.
     #[serde(default)]
     pub checks: Vec<String>,
     /// `low`, `medium` (default) or `high`: more insertion points and probes.
@@ -177,6 +177,11 @@ pub struct ScanStartBody {
     /// An out-of-band (OAST) server: turns on the blind SSRF check.
     #[serde(default)]
     pub oast: Option<OastSpec>,
+    /// The targets (`host:port`) the user confirms for `active-sqli-fingerprint`, the intrusive SQL injection
+    /// fingerprint (WP-83). The check is off unless named in `checks`, needs at least one, and never probes a target
+    /// that is not listed. It only proves the injection and reads the DBMS, version, database name and user.
+    #[serde(default)]
+    pub confirm_fingerprint: Vec<String>,
 }
 
 /// Out-of-band checks use the project's one OAST session (see `/oast`), shared with Repeater and Intruder. Giving
@@ -226,6 +231,11 @@ pub(crate) fn build(b: &ScanStartBody) -> Result<(Options, Vec<Target>), Respons
             .map(|h| header_pair(h))
             .collect::<Result<_, _>>()?,
         verify_tls: b.verify_tls,
+        fingerprint_confirmed: b
+            .confirm_fingerprint
+            .iter()
+            .map(|t| t.trim().to_ascii_lowercase())
+            .collect(),
         ..d
     };
     if o.max_requests > MAX_REQUESTS {
@@ -320,6 +330,10 @@ pub struct ScanCheck {
     pub description: String,
     /// Saves data in the target application: off unless named in `checks`.
     pub destructive: bool,
+    /// Off unless named in `checks` (destructive checks, prototype pollution and the intrusive checks).
+    pub opt_in: bool,
+    /// Intrusive: needs each target confirmed in `confirm_fingerprint` (the SQL injection fingerprint).
+    pub intrusive: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -660,18 +674,22 @@ async fn run(
     }
     remove_row(&job).await;
     // Before the scan counts as ended, so whoever sees it done finds its run.
-    record_run(&job).await;
+    let run_id = record_run(&job).await;
     let ev = {
         let mut g = lock(&job.inner);
         g.done = true;
         done_event(job.id, &g)
     };
     st.inner.events.send(ev);
+    // A run a schedule started tells the configured destinations; not part of the scan, so a slow one holds nothing up.
+    if let (Some(run), Some(_)) = (run_id, job.schedule) {
+        tokio::spawn(crate::notify::after_run(st.clone(), run));
+    }
     pump(&st);
 }
 
 /// Keeps the findings of a scan that ran, so it can be compared with another run after a restart.
-async fn record_run(job: &Arc<Job>) {
+async fn record_run(job: &Arc<Job>) -> Option<i64> {
     let (state, findings) = {
         let g = lock(&job.inner);
         let state = if g.error.is_some() {
@@ -684,7 +702,10 @@ async fn record_run(job: &Arc<Job>) {
         (state, crate::schedule::findings_json(&g.findings))
     };
     let (p, id, sched) = (job.project.clone(), job.id as i64, job.schedule);
-    let _ = tokio::task::spawn_blocking(move || p.scan_run_add(id, sched, now_ms(), state, &findings)).await;
+    tokio::task::spawn_blocking(move || p.scan_run_add(id, sched, now_ms(), state, &findings))
+        .await
+        .ok()
+        .and_then(Result::ok)
 }
 
 fn evict(jobs: &mut Vec<Arc<Job>>) {
@@ -706,6 +727,14 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
         crate::sessionspec::build(&st, s).await?;
     }
     let with_session = b.session.is_some();
+    let fingerprint = if opts.checks.iter().any(|c| bosun_active::is_intrusive(c)) {
+        format!(
+            ", intrusive SQL injection fingerprint (proof only) confirmed for {}",
+            opts.fingerprint_confirmed.join(", ")
+        )
+    } else {
+        String::new()
+    };
     let b_oast = apply_oast(&st, &caller, &b).await?;
     if b.checks.iter().any(|c| bosun_active::is_browser_check(c)) {
         let found = st
@@ -728,7 +757,7 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
             &st,
             "scan.start",
             &format!(
-                "scan {}: {} targets, strength {:?}, up to {} requests{}{}",
+                "scan {}: {} targets, strength {:?}, up to {} requests{}{}{}",
                 id,
                 n_targets,
                 opts.strength,
@@ -739,6 +768,7 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
                     ""
                 },
                 b_oast,
+                fingerprint,
             ),
         )
         .await;
@@ -928,6 +958,8 @@ pub async fn checks(caller: Caller) -> R {
                 id: (*id).into(),
                 description: (*d).into(),
                 destructive: bosun_active::is_destructive(id),
+                opt_in: bosun_active::is_destructive(id) || bosun_active::is_opt_in(id),
+                intrusive: bosun_active::is_intrusive(id),
             })
             .collect(),
     })

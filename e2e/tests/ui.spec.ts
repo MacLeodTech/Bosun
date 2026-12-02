@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { type Page, expect, test } from '@playwright/test';
 import { BARE_PROXY_PORT, BARE_UI_PORT, LOOKOUT_API_PORT, PROXY_PORT, TARGET_PORT, TESTBED_PORT, TRACKER_PORT } from '../ports';
 import { startEngine } from '../engine';
@@ -1261,6 +1262,68 @@ for (const theme of ['dark', 'light'] as const) {
   });
 }
 
+/** The axe-core scan: WCAG 2.0 to 2.2 A and AA plus axe's best practices, on whatever is on screen now. */
+async function axeViolations(): Promise<string[]> {
+  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
+  return r.violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.slice(0, 4).map((n) => n.target.join(' ')).join(' | ')}`);
+}
+
+/** Scans the screen as it is and adds what axe finds, labelled, so one run lists every problem. */
+async function scan(found: string[], label: string) {
+  for (const v of await axeViolations()) found.push(`${label}: ${v}`);
+}
+
+for (const theme of ['dark', 'light'] as const) {
+  test(`axe-core (${theme}): no violations on the main views, menus and dialogs`, async () => {
+    test.setTimeout(180_000); // about twenty full-page scans
+    const found: string[] = [];
+    await page.evaluate((t) => localStorage.setItem('bosun.theme', t), theme);
+    await page.reload();
+    await signedIn();
+    await layoutMenu('Reset layout');
+    await page.getByRole('navigation').getByRole('button', { name: 'HTTP history' }).click();
+    await applyFilter('host:127.0.0.1');
+    await page.locator('.row', { hasText: '/hello-history' }).first().click();
+    await expect(page.locator('.msg').nth(1).locator('.code')).toContainText('hello from');
+    await scan(found, 'main view');
+
+    await page.locator('.row', { hasText: '/hello-history' }).first().click({ button: 'right' });
+    await expect(page.getByRole('menu', { name: 'Request actions' })).toBeVisible();
+    await scan(found, 'context menu');
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'Layout' }).click();
+    await expect(page.getByRole('menu', { name: 'Layout' })).toBeVisible();
+    await scan(found, 'layout menu');
+    await page.keyboard.press('Escape');
+
+    for (const [open, dialog] of [['Control+k', 'Command palette'], ['?', 'Keyboard shortcuts']] as const) {
+      await page.locator('body').click({ position: { x: 3, y: 3 } });
+      await page.keyboard.press(open);
+      await expect(page.getByRole('dialog', { name: dialog })).toBeVisible();
+      await scan(found, dialog);
+      await page.keyboard.press('Escape');
+    }
+
+    await layoutMenu('Save or manage layouts…');
+    await expect(page.getByRole('dialog', { name: 'Layouts' })).toBeVisible();
+    await scan(found, 'layouts dialog');
+    await page.keyboard.press('Escape');
+
+    // Every panel the header offers, so a new panel is scanned without touching this test.
+    const nav = page.getByRole('navigation', { name: 'Open a panel' }).getByRole('button');
+    const count = await nav.count();
+    expect(count).toBeGreaterThan(8);
+    for (let i = 0; i < count; i++) {
+      const name = ((await nav.nth(i).textContent()) ?? '').trim();
+      await nav.nth(i).click();
+      await scan(found, name);
+    }
+    await page.evaluate(() => localStorage.removeItem('bosun.theme'));
+    expect(found).toEqual([]);
+  });
+}
+
 test('keyboard only: panes, tabs, the palette and the history list can be driven without a mouse', async () => {
   await layoutMenu('Reset layout');
   await page.locator('body').click({ position: { x: 3, y: 3 } });
@@ -2003,7 +2066,7 @@ test('scans: a schedule runs a scan, finished scans are kept as runs, and two ru
   const sc = page.getByRole('tabpanel', { name: 'Scans', exact: true });
   const panel = sc.getByTestId('schedules-panel');
   await sc.getByLabel('URLs to scan').fill(`${TESTBED}/search?q=boat`);
-  await panel.locator('summary').click();
+  await panel.locator('summary').first().click();
   await panel.getByLabel('Schedule name').fill('nightly');
   await panel.getByRole('button', { name: 'Schedule this scan' }).click();
   const row = panel.getByTestId('schedules').getByRole('row', { name: /nightly/ });

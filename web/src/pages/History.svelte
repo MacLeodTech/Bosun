@@ -383,7 +383,7 @@
     </form>
   {/if}
   <div class="table" use:css={{ '--row-h': `${ROW_H}px`, '--cols': gridCols }}>
-    <div class="head-wrap">
+    <div class="head-wrap" role="table" aria-label="Columns">
       <div class="row head" role="row">
         {#each cols as k (k)}
           {@const c = colOf(k)}
@@ -392,10 +392,10 @@
               <button type="button" class="sorter" title="Sort by {c.title}" onclick={() => sortBy(k)}>{c.title}{#if sortLabel(k) !== 'none'}<span aria-hidden="true">{v.sort.asc ? ' ▲' : ' ▼'}</span>{/if}</button>
             </span>
           {:else}
-            <span class="c-{k}" role="columnheader" title={k === 'marks' ? 'Marks: edited, WebSocket, note, tags' : undefined}>{k === 'marks' ? '' : c.title}</span>
+            <span class="c-{k}" role="columnheader" title={k === 'marks' ? 'Marks: edited, WebSocket, note, tags' : undefined}>{#if k === 'marks'}<span class="sr-only">Marks</span>{:else}{c.title}{/if}</span>
           {/if}
         {/each}
-        <span class="c-pick"><Menu label="Columns" title="Choose the columns" items={colItems} /></span>
+        <span class="c-pick" role="cell"><Menu label="Columns" title="Choose the columns" items={colItems} /></span>
       </div>
     </div>
     <div class="body" role="presentation" onpointerenter={() => (hovering = true)} onpointerleave={() => { hovering = false; follow(); }} oncontextmenu={onContext}>

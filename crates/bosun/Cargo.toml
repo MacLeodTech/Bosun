@@ -49,6 +49,12 @@ clap_complete.workspace = true
 clap_mangen.workspace = true
 keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 
+[features]
+# Upstream TLS 1.0/SSLv3/weak ciphers for old targets, through the system OpenSSL. Off by default.
+legacy-tls = ["bosun-api/legacy-tls"]
+# The same, with a private OpenSSL built from source that also speaks SSLv3, RC4 and 3DES.
+legacy-tls-vendored = ["bosun-api/legacy-tls-vendored"]
+
 [dev-dependencies]
 bosun-testbed = { path = "../bosun-testbed" }
 reqwest = { workspace = true, features = ["json"] }

@@ -84,7 +84,9 @@
 </script>
 
 <div class="group" class:focused class:max={maximized} data-group={group.id}>
-  <div class="strip" bind:this={strip} role="tablist" aria-label="Panels" tabindex="-1" ondblclick={() => workspace.toggleMaximize(group.id)}>
+  <div class="strip" bind:this={strip} role="presentation" ondblclick={() => workspace.toggleMaximize(group.id)}>
+   <!-- Only tabs may sit in the tablist; the close buttons are mouse-only (Delete closes a focused tab), so they are hidden from it. -->
+   <div class="tabs" role="tablist" aria-label="Panels" tabindex="-1">
     {#each group.tabs as t, i (t.id)}
       {@const def = panelById(t.panel)}
       {@const n = def?.badge?.() ?? 0}
@@ -104,10 +106,11 @@
           oncontextmenu={(e) => onTabContext(e, t.id)}
           onauxclick={(e) => { if (e.button === 1) { e.preventDefault(); workspace.close(t.id); } }}
         >{title(t.panel)}{#if n}<span class="count">{n}</span>{/if}</button>
-        <button class="x" tabindex="-1" aria-label="Close {title(t.panel)}" onclick={() => workspace.close(t.id)}>×</button>
+        <button class="x" tabindex="-1" aria-hidden="true" aria-label="Close {title(t.panel)}" onclick={() => workspace.close(t.id)}>×</button>
       </div>
     {/each}
-    <span class="fill"></span>
+    <span class="fill" role="presentation"></span>
+   </div>
     <button class="x max" tabindex="-1" aria-label={maximized ? 'Restore panel size' : 'Maximise this pane'} title={maximized ? 'Restore (double-click the tab bar)' : 'Maximise (double-click the tab bar)'} onclick={() => workspace.toggleMaximize(group.id)}>{maximized ? '❐' : '□'}</button>
   </div>
   <!-- The group is the drop target; focus follows the pointer so the next opened panel lands where the user is working. -->
@@ -124,6 +127,7 @@
   .group { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--surface-0); }
   .group.max { position: absolute; inset: 0; z-index: 20; }
   .strip { display: flex; align-items: stretch; height: 26px; flex: none; background: var(--surface-1); border-bottom: 1px solid var(--border-subtle); overflow: hidden; }
+  .tabs { display: flex; align-items: stretch; flex: 1; min-width: 0; overflow: hidden; }
   .tab { display: flex; align-items: stretch; border-right: 1px solid var(--border-subtle); color: var(--text-2); position: relative; }
   .tab.active { background: var(--surface-0); color: var(--text-1); box-shadow: inset 0 -1px 0 var(--surface-0); }
   .group.focused .tab.active::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--accent); }

@@ -4,7 +4,8 @@
 //! timer in the server starts a due schedule's scan through the same queue as a scan started by hand, so the running
 //! limit, the gate, the kill switch and the request cap apply unchanged. Every finished scan, scheduled or not, leaves
 //! a run (its findings) in the project file, so `diff` can tell new, fixed and unchanged findings apart after a
-//! restart. Nothing is sent anywhere when a run ends: there are no notification destinations yet.
+//! restart. A schedule runs every so many seconds or at cron times (UTC). When a scheduled run ends, the destinations
+//! the user configured are told (see `notify`).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -14,6 +15,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use bosun_model::now_ms;
+use bosun_store::cron::Cron;
 use bosun_store::{Role, ScanRun, Schedule};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -30,6 +32,22 @@ pub const MIN_EVERY_SECS: u64 = 300;
 pub const MAX_EVERY_SECS: u64 = 30 * 24 * 3600;
 /// How often the timer looks for due schedules.
 const TICK: Duration = Duration::from_secs(15);
+
+/// How many upcoming cron runs are checked for being too close together.
+const CRON_GAP_SAMPLE: usize = 64;
+
+/// When a schedule is next due after `now`: an interval after it, or the next cron time. `None`: never.
+fn next_run(every_secs: i64, cron: Option<&str>, now: i64) -> Option<i64> {
+    match cron {
+        Some(c) => Cron::parse(c).ok()?.next_after(now),
+        None => Some(now.saturating_add(every_secs.saturating_mul(1000))),
+    }
+}
+
+/// The next run of a stored schedule, or a time so far off it never comes (a cron time that cannot occur).
+fn next_of(s: &Schedule, now: i64) -> i64 {
+    next_run(s.every_secs, s.cron.as_deref(), now).unwrap_or(i64::MAX / 4)
+}
 
 fn purpose(id: i64) -> String {
     format!("scan-schedule:{id}")
@@ -73,7 +91,10 @@ pub(crate) fn findings_json(f: &[ScanFinding]) -> String {
 pub struct ScheduleInfo {
     pub id: i64,
     pub name: String,
+    /// Seconds between runs; 0 when the schedule uses `cron`.
     pub every_secs: u64,
+    /// The cron expression (UTC), when the schedule runs at clock times.
+    pub cron: Option<String>,
     pub enabled: bool,
     /// When the next run is due (milliseconds since the epoch).
     pub next_ms: i64,
@@ -93,7 +114,13 @@ pub struct ScheduleBody {
     /// A label (1 to 80 characters).
     pub name: String,
     /// Seconds between runs: 300 to 2592000 (30 days). The first run is one interval from now (or use `run`).
-    pub every_secs: u64,
+    /// Give this or `cron`.
+    #[serde(default)]
+    pub every_secs: Option<u64>,
+    /// Or a cron expression in UTC: `minute hour day-of-month month day-of-week` (lists, ranges, steps, month and
+    /// weekday names, and `@hourly`, `@daily`, `@weekly`, `@monthly`). Runs may not be closer than 5 minutes.
+    #[serde(default)]
+    pub cron: Option<String>,
     /// The scan to run, as for `POST /scan/scans`. An OAST server named here is set for the project now; a run uses
     /// the project's OAST settings.
     pub scan: ScanStartBody,
@@ -218,6 +245,7 @@ fn info(st: &AppState, s: &Schedule) -> ScheduleInfo {
         id: s.id,
         name: s.name.clone(),
         every_secs: s.every_secs.max(0) as u64,
+        cron: s.cron.clone(),
         enabled: s.enabled,
         next_ms: s.next_ms,
         last_ms: s.last_ms,
@@ -245,13 +273,52 @@ pub async fn add(State(st): State<AppState>, caller: Caller, Json(b): Json<Sched
             "the name must be 1 to 80 characters",
         ));
     }
-    if !(MIN_EVERY_SECS..=MAX_EVERY_SECS).contains(&b.every_secs) {
+    let now = now_ms();
+    let (every, cron, first) = match (b.every_secs, b.cron.as_deref().map(str::trim)) {
+        (Some(e), None) => {
+            if !(MIN_EVERY_SECS..=MAX_EVERY_SECS).contains(&e) {
+                return Err(reject(
+                    StatusCode::BAD_REQUEST,
+                    &format!("every_secs must be {MIN_EVERY_SECS} to {MAX_EVERY_SECS}"),
+                ));
+            }
+            (e as i64, None, now + e as i64 * 1000)
+        }
+        (None, Some(c)) => {
+            let parsed =
+                Cron::parse(c).map_err(|e| reject(StatusCode::BAD_REQUEST, &format!("cron: {e}")))?;
+            let Some(first) = parsed.next_after(now) else {
+                return Err(reject(
+                    StatusCode::BAD_REQUEST,
+                    "cron: that expression never matches a date",
+                ));
+            };
+            if parsed
+                .min_gap_secs(now, CRON_GAP_SAMPLE)
+                .is_some_and(|g| g < MIN_EVERY_SECS as i64)
+            {
+                return Err(reject(
+                    StatusCode::BAD_REQUEST,
+                    &format!("cron: runs must be at least {MIN_EVERY_SECS} seconds apart"),
+                ));
+            }
+            (0, Some(c.to_string()), first)
+        }
+        _ => {
+            return Err(reject(
+                StatusCode::BAD_REQUEST,
+                "give either every_secs or cron, not both and not neither",
+            ));
+        }
+    };
+    let mut scan = b.scan;
+    // An intrusive check needs a person to confirm the targets for this run; a schedule would repeat it unattended.
+    if scan.checks.iter().any(|c| bosun_active::is_intrusive(c)) {
         return Err(reject(
             StatusCode::BAD_REQUEST,
-            &format!("every_secs must be {MIN_EVERY_SECS} to {MAX_EVERY_SECS}"),
+            "an intrusive check (the SQL injection fingerprint) cannot be scheduled: start it as a scan and confirm the targets",
         ));
     }
-    let mut scan = b.scan;
     // Checked now, so a mistake is a 400 and not a failed run in the night.
     build(&scan)?;
     if let Some(s) = &scan.session {
@@ -266,11 +333,10 @@ pub async fn add(State(st): State<AppState>, caller: Caller, Json(b): Json<Sched
     let body = serde_json::to_vec(&scan)
         .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not keep the schedule"))?;
     let (p, key) = (st.project(), st.inner.data_key.clone());
-    let every = b.every_secs as i64;
-    let first = now_ms() + every * 1000;
     let n = name.clone();
+    let c2 = cron.clone();
     let id = match tokio::task::spawn_blocking(move || {
-        p.schedule_add(&n, every, first, |id| {
+        p.schedule_add(&n, every, c2.as_deref(), first, |id| {
             key.seal(&purpose(id), &body)
                 .map_err(|e| bosun_store::StoreError::Locked(e.to_string()))
         })
@@ -294,9 +360,12 @@ pub async fn add(State(st): State<AppState>, caller: Caller, Json(b): Json<Sched
             &st,
             "scan.schedule.add",
             &format!(
-                "schedule {id} {name:?}: {} targets every {} s",
+                "schedule {id} {name:?}: {} targets {}",
                 scan.targets.len(),
-                b.every_secs
+                match &cron {
+                    Some(c) => format!("at cron {c:?} (UTC)"),
+                    None => format!("every {every} s"),
+                }
             ),
         )
         .await;
@@ -314,7 +383,14 @@ pub async fn set_enabled(
 ) -> R {
     caller.require(Role::Tester)?;
     let p = st.project();
-    let found = blocking(move || p.schedule_set_enabled(id, b.enabled, now_ms())).await?;
+    let row = blocking({
+        let p = p.clone();
+        move || p.schedule_get(id)
+    })
+    .await?
+    .ok_or_else(|| reject(StatusCode::NOT_FOUND, "no such schedule"))?;
+    let next = next_of(&row, now_ms());
+    let found = blocking(move || p.schedule_set_enabled(id, b.enabled, next)).await?;
     if !found {
         return Err(reject(StatusCode::NOT_FOUND, "no such schedule"));
     }
@@ -362,6 +438,11 @@ async fn fire(st: &AppState, s: &Schedule, now: i64) -> Result<u64, Skip> {
     let Some(body) = open(st, s) else {
         return Err(Skip::Unusable("the schedule's request could not be read".into()));
     };
+    if body.checks.iter().any(|c| bosun_active::is_intrusive(c)) {
+        return Err(Skip::Unusable(
+            "an intrusive check cannot run from a schedule".into(),
+        ));
+    }
     if build(&body).is_err() {
         return Err(Skip::Unusable(
             "the schedule's request no longer passes the checks".into(),
@@ -374,7 +455,8 @@ async fn fire(st: &AppState, s: &Schedule, now: i64) -> Result<u64, Skip> {
         Err(_) => return Err(Skip::Unusable("the scan could not be queued".into())),
     };
     let (p, id) = (st.project(), s.id);
-    let _ = tokio::task::spawn_blocking(move || p.schedule_ran(id, now)).await;
+    let next = next_of(s, now);
+    let _ = tokio::task::spawn_blocking(move || p.schedule_ran(id, now, next)).await;
     st.audit(
         None,
         "scan.schedule.run",
@@ -400,7 +482,7 @@ pub async fn tick(st: &AppState, now_ms: i64) -> Vec<(i64, u64)> {
             Err(Skip::Running | Skip::Full) => {}
             Err(Skip::Unusable(why)) => {
                 let (p, id) = (st.project(), s.id);
-                let _ = tokio::task::spawn_blocking(move || p.schedule_set_enabled(id, false, now_ms)).await;
+                let _ = tokio::task::spawn_blocking(move || p.schedule_set_enabled(id, false, 0)).await;
                 st.audit(
                     None,
                     "scan.schedule.disable",

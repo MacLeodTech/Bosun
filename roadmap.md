@@ -247,7 +247,7 @@ valid in the "Depends on" column.
 | [x] | WP-85 | Issue tracker export (settings form, push button, `bosun issue push`, kept links, bearer and OAuth-refresh authentication, atomic push) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
-| [~] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing done; left: H2 downgrade and client-side desync, DOM XSS, races, OAuth/OIDC) | 8 | L | WP-40, WP-53, WP-54 |
+| [~] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri and OIDC document done; left: H2 downgrade and client-side desync, DOM XSS, races) | 8 | L | WP-40, WP-53, WP-54 |
 | [ ] | WP-83 | SQL injection exploitation helper (opt-in) | 8 | L | WP-55 |
 | [~] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, CLI and Scans panel done; left: notifications to configured destinations, cron-style times) | 8 | M | WP-51, WP-57 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |

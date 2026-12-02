@@ -128,7 +128,10 @@ async fn stored_xss_is_destructive_off_by_default_and_found_when_named() {
     assert!(got.is_empty(), "{got:?}");
     assert!(r.requests > 0);
     assert!(
-        !tb.hits().iter().any(|h| h.starts_with("GET")),
+        // The one GET is the provider document, read once per host; nothing is read back from the pages.
+        !tb.hits()
+            .iter()
+            .any(|h| h.starts_with("GET") && !h.starts_with("GET /.well-known/")),
         "the defaults read the page back: {:?}",
         tb.hits()
     );
@@ -402,4 +405,66 @@ async fn request_smuggling_is_found_when_front_and_back_end_disagree() {
 #[tokio::test]
 async fn request_smuggling_runs_only_when_named() {
     assert!(bosun_active::is_opt_in("active-request-smuggling"));
+}
+
+#[tokio::test]
+async fn oauth_redirect_uri_is_found_when_unchecked_or_checked_by_prefix_and_not_when_exact() {
+    let q = "?client_id=web&response_type=code&state=s&redirect_uri=https%3A%2F%2Fapp.example%2Fcb";
+    let anywhere = format!("/oauth/authorize{q}");
+    let prefix = format!("/oauth-prefix/authorize{q}");
+    let exact = format!("/oauth-safe/authorize{q}");
+    let (got, r, _) = found(
+        &["active-oauth-redirect-uri"],
+        Strength::Medium,
+        &[&anywhere, &prefix, &exact, "/search?q=boat"],
+    )
+    .await;
+    let mut want = vec![
+        (
+            "active-oauth-redirect-uri".to_string(),
+            "/oauth/authorize".to_string(),
+            "query:redirect_uri".to_string(),
+        ),
+        (
+            "active-oauth-redirect-uri".to_string(),
+            "/oauth-prefix/authorize".to_string(),
+            "query:redirect_uri".to_string(),
+        ),
+    ];
+    want.sort();
+    assert_eq!(got, want, "{:?}", r.findings);
+    // At low strength only the unregistered host is tried, so the prefix check is not caught.
+    let (low, ..) = found(
+        &["active-oauth-redirect-uri"],
+        Strength::Low,
+        &[&anywhere, &prefix, &exact],
+    )
+    .await;
+    assert_eq!(low.len(), 1, "{low:?}");
+}
+
+#[tokio::test]
+async fn the_openid_provider_document_is_read_once_and_its_weak_options_reported() {
+    let tb = bosun_testbed::start_with_oidc("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let t = vec![get(format!("{base}/search?q=boat")), get(format!("{base}/about"))];
+    let opts = Options {
+        checks: vec!["active-oidc-config".into()],
+        ..Options::default()
+    };
+    let r = scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let mut points: Vec<_> = r.findings.iter().map(|f| f.point.as_str()).collect();
+    points.sort_unstable();
+    assert_eq!(
+        points,
+        [
+            "code_challenge_methods_supported",
+            "id_token_signing_alg_values_supported",
+            "response_types_supported"
+        ],
+        "{:?}",
+        r.findings
+    );
 }

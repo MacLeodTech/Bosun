@@ -88,11 +88,25 @@ pub async fn start(bind: &str, external: Option<String>) -> std::io::Result<Test
     start_with_fetch(bind, external, None).await
 }
 
+/// [`start`], and `/.well-known/openid-configuration` answers with a provider document that has weak options.
+pub async fn start_with_oidc(bind: &str) -> std::io::Result<Testbed> {
+    spawn(bind, None, None, true).await
+}
+
 /// [`start`], with `/fetch?url=` (a blind SSRF) connecting to `fetch_to` for any `http://` URL it is given.
 pub async fn start_with_fetch(
     bind: &str,
     external: Option<String>,
     fetch_to: Option<SocketAddr>,
+) -> std::io::Result<Testbed> {
+    spawn(bind, external, fetch_to, false).await
+}
+
+async fn spawn(
+    bind: &str,
+    external: Option<String>,
+    fetch_to: Option<SocketAddr>,
+    oidc: bool,
 ) -> std::io::Result<Testbed> {
     let l = TcpListener::bind(bind).await?;
     let addr = l.local_addr()?;
@@ -100,6 +114,7 @@ pub async fn start_with_fetch(
     let log = hits.clone();
     let state = Arc::new(State {
         fetch_to,
+        oidc,
         ..State::default()
     });
     tokio::spawn(async move {
@@ -180,6 +195,9 @@ struct State {
     sessions: Mutex<Vec<(String, String)>>,
     /// Pages a shared cache holds, by key (`/cached`, see `extra.rs`).
     cache: Mutex<std::collections::HashMap<String, String>>,
+    /// Whether `/.well-known/openid-configuration` is served (a weak provider document). Off by default so a
+    /// default scan of the testbed does not find it everywhere.
+    oidc: bool,
     /// Where `/fetch` connects, whatever the name (see `oast.rs`); `None`: it fetches nothing.
     fetch_to: Option<SocketAddr>,
 }

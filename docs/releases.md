@@ -26,8 +26,16 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
 - Two flaky tests fixed: the rebinding test in `oast.rs` scanned the planted page and its twin at concurrency 4, and
   the check measures a host once, so the twin could use up the measurement (the scan now runs one at a time); the
   `discover.rs` test waited a fixed 300 ms for the history and now polls.
-- Left in WP-63: H2 downgrade and client-side desync smuggling, DOM XSS through the browser, race conditions
-  (single-packet sends) and OAuth/OIDC misconfiguration.
+- `active-oauth-redirect-uri` (CWE-601, high, certain): a GET with a `redirect_uri` parameter is sent again with a
+  made-up host and (medium strength and up) the registered host followed by a name of ours; a redirect to that host
+  means the endpoint does not compare the value with the registered one, or compares only its start.
+- `active-oidc-config` (CWE-757): reads `/.well-known/openid-configuration` once per host and reports `none` among the
+  ID token algorithms (high), the implicit flow, and PKCE offered without S256 (low). Only a document that names an
+  issuer counts. The parser of the document is unit tested with a strong and a weak provider.
+- Testbed: `/oauth/authorize` (any value), `/oauth-prefix/authorize` (start only), `/oauth-safe/authorize` (exact) and
+  `start_with_oidc` (the weak provider document; off otherwise so default scans stay exact).
+- Left in WP-63: H2 downgrade and client-side desync smuggling, DOM XSS through the browser and race conditions
+  (single-packet sends).
 
 ## Advanced checks, first part: web cache poisoning (WP-63, 2026-12-01)
 

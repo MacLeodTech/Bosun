@@ -565,6 +565,11 @@ impl Req {
         r
     }
 
+    /// The index of the query parameter `name` (the first one), as a [`Point::Query`] takes it.
+    pub fn query_index(&self, name: &str) -> Option<usize> {
+        self.query.as_ref()?.iter().position(|(k, _)| k == name)
+    }
+
     /// Whether the request carries a login of its own: a cookie, or a header that looks like a credential.
     pub fn has_credentials(&self) -> bool {
         !self.cookies.is_empty() || self.headers.iter().any(|(k, _)| is_credential(k))

@@ -59,6 +59,12 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(crate::smuggle::REQUEST_SMUGGLING) {
         crate::smuggle::smuggling(sh, req).await;
     }
+    if o.enabled(crate::oauth::OAUTH_REDIRECT_URI) {
+        crate::oauth::redirect_uri(sh, req).await;
+    }
+    if o.enabled(crate::oauth::OIDC_CONFIG) {
+        crate::oauth::config(sh, req).await;
+    }
     if o.enabled(TLS) {
         tls(sh, req).await;
     }

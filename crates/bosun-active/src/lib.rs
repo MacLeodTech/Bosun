@@ -21,6 +21,7 @@ mod cache;
 mod checks;
 mod extra;
 mod oast;
+mod oauth;
 mod points;
 mod smuggle;
 mod tokens;
@@ -160,6 +161,14 @@ pub const CHECKS: &[(&str, &str)] = &[
     (
         smuggle::REQUEST_SMUGGLING,
         "HTTP request smuggling (CL.TE, and TE.CL at high strength): a request whose Content-Length and Transfer-Encoding disagree makes the server wait for body bytes that never come, twice, while a plain request is answered at once. Timing only, nothing is smuggled; off unless named",
+    ),
+    (
+        oauth::OAUTH_REDIRECT_URI,
+        "OAuth redirect_uri: a request with a `redirect_uri` parameter is redirected to a host the scanner made up (and, at medium strength, to the registered host followed by a name of the scanner's), so authorization codes can be sent to anyone",
+    ),
+    (
+        oauth::OIDC_CONFIG,
+        "OpenID Connect provider document (`/.well-known/openid-configuration`, read once per host): unsigned ID tokens (`none`), the implicit flow, and PKCE without S256",
     ),
     (
         checks::TLS,
@@ -474,10 +483,24 @@ impl Shared {
 
     /// Whether this scan has not yet probed request smuggling on `host:port`; remembers that it now has.
     pub(crate) fn first_smuggle(&self, req: &Req) -> bool {
+        self.first_once("smuggle", req)
+    }
+
+    /// Whether the gate has refused this request's URL: a check that goes on to ask for another page on the same
+    /// host leaves it alone, so the refused list names the targets and not pages the scanner made up.
+    pub(crate) fn is_refused(&self, req: &Req) -> bool {
+        self.refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&req.base_url())
+    }
+
+    /// Whether the check `what` has not yet run for `host:port` in this scan; remembers that it now has.
+    pub(crate) fn first_once(&self, what: &str, req: &Req) -> bool {
         self.smuggle_done
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(format!("{}:{}", req.host, req.port))
+            .insert(format!("{what}|{}:{}", req.host, req.port))
     }
 
     /// Send raw bytes (a TLS hello) to the target's address and read one record of the answer (at most `max`

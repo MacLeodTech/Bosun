@@ -474,11 +474,43 @@ fn account(rq: &Rq<'_>, st: &State, private: bool) -> Reply {
     reply.header("X-Cache: MISS")
 }
 
+/// An authorization endpoint. `how`: 0 sends the code wherever `redirect_uri` says, 1 compares only the start of it
+/// with the registered one, 2 compares all of it.
+fn authorize(rq: &Rq<'_>, how: u8) -> Reply {
+    const REGISTERED: &str = "https://app.example/cb";
+    let q = rq.target.split_once('?').map_or("", |x| x.1);
+    let uri = super::param(q, "redirect_uri");
+    let ok = match how {
+        0 => !uri.is_empty(),
+        1 => uri.starts_with("https://app.example"),
+        _ => uri == REGISTERED,
+    };
+    if !ok {
+        return Reply::new(400, "text/html", "invalid redirect_uri");
+    }
+    let state = super::param(q, "state");
+    let sep = if uri.contains('?') { '&' } else { '?' };
+    Reply::new(302, "text/html", "").header(format!("Location: {uri}{sep}code=abc123&state={state}"))
+}
+
+/// A provider document with three weak options.
+fn openid_configuration() -> Reply {
+    Reply::new(
+        200,
+        "application/json",
+        r#"{"issuer":"https://id.testbed.example","authorization_endpoint":"/oauth/authorize","id_token_signing_alg_values_supported":["RS256","none"],"response_types_supported":["code","token"],"code_challenge_methods_supported":["plain"]}"#,
+    )
+}
+
 pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
     let (path, query) = rq.target.split_once('?').unwrap_or((rq.target, ""));
     Some(match (rq.method, path) {
         ("GET", p) if p == "/account" || p.starts_with("/account/") => account(rq, st, false),
         ("GET", p) if p == "/account-safe" || p.starts_with("/account-safe/") => account(rq, st, true),
+        ("GET", "/oauth/authorize") => authorize(rq, 0),
+        ("GET", "/oauth-prefix/authorize") => authorize(rq, 1),
+        ("GET", "/oauth-safe/authorize") => authorize(rq, 2),
+        ("GET", "/.well-known/openid-configuration") if st.oidc => openid_configuration(),
         ("GET", "/cached") => cached(rq, st, false),
         ("GET", "/cached-safe") => cached(rq, st, true),
         ("POST", "/xml/import") => xml_import(rq.body, true),

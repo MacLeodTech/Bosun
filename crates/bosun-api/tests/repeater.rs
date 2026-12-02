@@ -184,7 +184,11 @@ async fn bad_requests_are_rejected_and_viewers_cannot_send() {
     assert_eq!(send(h2).await, StatusCode::BAD_REQUEST);
     let mut h2 = with("protocol", json!("h2"));
     h2["legacy_tls"] = json!(true);
-    assert_eq!(send(h2).await, StatusCode::BAD_REQUEST, "legacy TLS is HTTP/1.1 only");
+    assert_eq!(
+        send(h2).await,
+        StatusCode::BAD_REQUEST,
+        "legacy TLS is HTTP/1.1 only"
+    );
 
     // A viewer may read the setting and not send.
     c.post(s.url("/users"))

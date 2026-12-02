@@ -1,8 +1,9 @@
 # Integration tests hold throw-away passwords and keys on purpose ("wrong password!!"), which the
 # hard-coded-cryptographic-value query reports as critical. They never ship, so they are not analysed.
+# (Unit tests inside shipped source files cannot be excluded by path; those alerts are dismissed as "used in tests".)
 name: bosun
 paths-ignore:
   - "**/tests/**"
   - "e2e/**"
   - "fuzz/**"
-  - "crates/bosun-testbed/src/jwtkeys.rs"   # signs with a published, throw-away key on purpose
+  - "crates/bosun-testbed/**"   # the planted-vulnerability test server: weak and fixed secrets are the point, and it never ships

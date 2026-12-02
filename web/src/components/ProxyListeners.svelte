@@ -11,6 +11,7 @@
     tls_passthrough: string[];
     allow_clients: string[];
     max_connections?: number | null;
+    reverse?: { upstream: string; rewrite_host?: boolean } | null;
     auth_required: boolean;
     auth?: { username: string } | null;
     accepted: number;
@@ -56,12 +57,13 @@
     }
   }
 
-  const spec = (l: Pick<Listener, 'addr' | 'invisible' | 'tls_passthrough' | 'allow_clients' | 'max_connections'>, user = '', password = '') => ({
+  const spec = (l: Pick<Listener, 'addr' | 'invisible' | 'tls_passthrough' | 'allow_clients' | 'max_connections' | 'reverse'>, user = '', password = '') => ({
     addr: l.addr,
     invisible: l.invisible,
     tls_passthrough: l.tls_passthrough,
     allow_clients: l.allow_clients,
     max_connections: l.max_connections ?? null,
+    reverse: l.reverse ?? null,
     auth: user ? { username: user, password } : null,
   });
 
@@ -86,11 +88,11 @@
     {#each listeners as l (l.id)}
       <tr data-testid="listener-row">
         <td><code>{l.addr}</code>{l.primary ? ' (configured)' : ''}</td>
-        <td class="small muted">{l.auth_required ? 'auth' : 'no auth'}{l.invisible ? ', invisible' : ''}{l.tls_passthrough.length ? `, ${l.tls_passthrough.length} pass-through` : ''}{l.allow_clients.length ? `, only ${l.allow_clients.join(' ')}` : ''}{l.max_connections ? `, max ${l.max_connections} connections` : ''}</td>
+        <td class="small muted">{l.auth_required ? 'auth' : 'no auth'}{l.invisible ? ', invisible' : ''}{l.reverse ? `, reverse proxy to ${l.reverse.upstream}` : ''}{l.tls_passthrough.length ? `, ${l.tls_passthrough.length} pass-through` : ''}{l.allow_clients.length ? `, only ${l.allow_clients.join(' ')}` : ''}{l.max_connections ? `, max ${l.max_connections} connections` : ''}</td>
         <td class="small muted">{l.accepted} connections</td>
         <td>
           {#if admin}
-            <button onclick={() => toggleInvisible(l)}>{l.invisible ? 'Turn invisible off' : 'Turn invisible on'}</button>
+            {#if !l.reverse}<button onclick={() => toggleInvisible(l)}>{l.invisible ? 'Turn invisible off' : 'Turn invisible on'}</button>{/if}
             {#if !l.primary}<button onclick={() => remove(l)}>Stop</button>{/if}
           {/if}
         </td>

@@ -14684,6 +14684,17 @@
             "description": "At most this many connections open on this listener at once; more are closed at accept (existing ones keep\nrunning). Unset: only the proxy-wide connection limit applies.",
             "minimum": 0
           },
+          "reverse": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReverseSpec",
+                "description": "Reverse-proxy mode: this listener sits in front of one upstream and rewrites `Host` (see [`ReverseSpec`]).\nClients talk to it as to the upstream itself, not as to a proxy. Cannot be combined with `invisible` or `auth`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tls_passthrough": {
             "type": "array",
             "items": {
@@ -17414,6 +17425,24 @@
             }
           }
         }
+      },
+      "ReverseSpec": {
+        "type": "object",
+        "description": "Reverse-proxy mode: the listener sits in front of one upstream server. Every request it receives goes to that\nupstream, whatever the request line or `Host` header says, and (by default) the `Host` header is rewritten to the\nupstream's own. The scope gate must allow the upstream, exactly as for a Map Remote target.",
+        "required": [
+          "upstream"
+        ],
+        "properties": {
+          "rewrite_host": {
+            "type": "boolean",
+            "description": "Send the upstream's own host (and port, when not the default) as `Host`. Turn it off to pass the client's\n`Host` header through unchanged."
+          },
+          "upstream": {
+            "type": "string",
+            "description": "The one upstream, as `http://host[:port]` or `https://host[:port]` (no path, query or credentials)."
+          }
+        },
+        "additionalProperties": false
       },
       "Revoked": {
         "type": "object",

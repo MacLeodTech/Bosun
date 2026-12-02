@@ -406,3 +406,74 @@ fn serve_no_ui_records_without_the_ui() {
         "the two modes conflict"
     );
 }
+
+#[test]
+fn serve_reverse_upstream_and_tls_key_log_flags() {
+    use std::io::{Read, Write as _};
+    let d = tempfile::tempdir().unwrap();
+    let b = Bosun(d.path());
+    let key_log = d.path().join("keys.log");
+    // A bad upstream is refused before anything starts.
+    let o = b.run(&["serve", "--no-ui", "--reverse-upstream", "ftp://x.example"]);
+    assert_ne!(code(&o), 0, "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("reverse.upstream"),
+        "{}",
+        text(&o.stderr)
+    );
+    // --reverse-keep-host needs --reverse-upstream.
+    assert_eq!(code(&b.run(&["serve", "--no-ui", "--reverse-keep-host"])), 2);
+
+    let upstream = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let up_addr = upstream.local_addr().unwrap();
+    let mut engine = b
+        .cmd(&[
+            "serve",
+            "--no-ui",
+            "--proxy",
+            "127.0.0.1:0",
+            "--reverse-upstream",
+            &format!("http://{up_addr}"),
+            "--tls-key-log",
+            key_log.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut err = BufReader::new(engine.stderr.take().unwrap());
+    let mut seen = String::new();
+    let mut proxy = None;
+    loop {
+        let mut line = String::new();
+        if err.read_line(&mut line).unwrap() == 0 {
+            break;
+        }
+        seen.push_str(&line);
+        if let Some(a) = line.trim().strip_prefix("proxy     http://") {
+            proxy = Some(a.to_string());
+            break;
+        }
+    }
+    // The warning about the secrets file is printed before anything is served.
+    assert!(seen.contains("WARNING: TLS key logging is on"), "{seen}");
+    // Nothing is in scope in a fresh project, so the gate refuses the reverse upstream (and nothing reaches it).
+    let mut s = std::net::TcpStream::connect(proxy.unwrap()).unwrap();
+    s.write_all(b"GET / HTTP/1.1\r\nHost: app.example\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut resp = String::new();
+    s.read_to_string(&mut resp).unwrap();
+    assert!(resp.starts_with("HTTP/1.1 403"), "{resp}");
+    assert!(resp.contains("reverse proxy refused"), "{resp}");
+    upstream.set_nonblocking(true).unwrap();
+    assert!(upstream.accept().is_err(), "nothing was sent to the upstream");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&key_log).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "the key log is private");
+    }
+    engine.kill().unwrap();
+    engine.wait().unwrap();
+}

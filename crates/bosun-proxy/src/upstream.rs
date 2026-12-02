@@ -244,6 +244,15 @@ impl Connector {
         })
     }
 
+    /// Log the TLS secrets of every connection this connector opens (the TLS handshakes with targets) to `log`.
+    #[must_use]
+    pub fn with_key_log(mut self, log: Arc<dyn rustls::KeyLog>) -> Self {
+        let mut cfg = (*self.cfg).clone();
+        cfg.key_log = log;
+        self.cfg = Arc::new(cfg);
+        self
+    }
+
     /// Present client certificates from this shared registry to the hosts they are configured for.
     #[must_use]
     pub fn with_client_certs(mut self, certs: crate::clientcert::ClientCerts) -> Self {

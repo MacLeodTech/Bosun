@@ -11,6 +11,7 @@ pub mod clientcert;
 pub mod config;
 pub mod events;
 pub mod intercept;
+pub mod keylog;
 mod limits;
 pub mod mapping;
 pub mod recorder;
@@ -20,12 +21,14 @@ pub mod upstream;
 pub mod ws;
 
 pub use config::{
-    ListenerSpec, LiveSettings, ProxyAuth, ProxyConfig, RESTART_ONLY, UpstreamProxy, read_secret_file,
+    ListenerSpec, LiveSettings, ProxyAuth, ProxyConfig, RESTART_ONLY, ReverseSpec, ReverseTarget,
+    UpstreamProxy, read_secret_file,
 };
 pub use events::{EventBus, EventReceiver, EventSender, ProxyEvent, Resume, Sequenced};
 pub use intercept::{
     Decision, InterceptController, InterceptItem, InterceptSettings, InterceptSummary, Phase, ResponseFilter,
 };
+pub use keylog::FileKeyLog;
 pub use limits::ConnLimit;
 pub use mapping::{MapKind, MapRule, MapRules};
 pub use rules::{RuleSet, RuleSpec, RuleTarget};

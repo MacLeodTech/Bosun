@@ -5,10 +5,13 @@
 //! It holds no tables, so there is nothing to dump, and a statement it does not know is an error or a plain `false`.
 //!
 //! - `GET /sqli/error/{mysql,pg,mssql}?id=`: the error message of the DBMS, with the extracted text in it;
-//! - `GET /sqli/blind/{mysql,pg,mssql,sqlite}?id=`: `User: alice` when the condition is true, `No such user` otherwise
+//! - `GET /sqli/blind/{mysql,pg,mssql,sqlite,oracle}?id=`: `User: alice` when the condition is true, `No such user` otherwise
 //!   (errors are hidden, as in a blind injection);
 //! - `GET /sqli/time/{mysql,pg}?id=`: the same page, after the sleep the condition asks for;
-//! - each with a `-safe` twin that treats the id as a number and ignores anything after it.
+//! - each with a `-safe` twin that treats the id as a number and ignores anything after it;
+//! - `-waf-case`, `-waf-space` and `-waf-strip` after the name (`/sqli/blind/mysql-waf-case`): the same endpoint behind
+//!   a filter that answers 403 to the exact words `AND` or `and`, to any space, or that removes `AND` once, so only a
+//!   respelled probe (mixed case, tabs, a doubled `AND`) gets through.
 
 use std::time::Duration;
 
@@ -20,6 +23,7 @@ enum Db {
     Pg,
     Mssql,
     Sqlite,
+    Oracle,
 }
 
 impl Db {
@@ -29,6 +33,7 @@ impl Db {
             "pg" => Self::Pg,
             "mssql" => Self::Mssql,
             "sqlite" => Self::Sqlite,
+            "oracle" => Self::Oracle,
             _ => return None,
         })
     }
@@ -47,6 +52,11 @@ impl Db {
             (Self::Mssql, "DB_NAME()") => Some("ShopDB"),
             (Self::Mssql, "SYSTEM_USER") => Some("shop_app"),
             (Self::Sqlite, "SQLITE_VERSION()") => Some("3.45.1"),
+            (Self::Oracle, "SELECT BANNER FROM V$VERSION WHERE ROWNUM=1") => {
+                Some("Oracle Database 19c Enterprise Edition Release 19.0.0.0.0")
+            }
+            (Self::Oracle, "SYS_CONTEXT('USERENV','DB_NAME')") => Some("ORCLPDB1"),
+            (Self::Oracle, "USER") => Some("SHOP_APP"),
             _ => None,
         }
     }
@@ -58,6 +68,7 @@ impl Db {
             Self::Pg => "ERROR: unterminated quoted string at or near \"'\"",
             Self::Mssql => "Unclosed quotation mark after the character string ''.",
             Self::Sqlite => "SQLITE_ERROR: unrecognized token",
+            Self::Oracle => "ORA-01756: quoted string not properly terminated",
         }
     }
 }
@@ -111,6 +122,7 @@ fn eval(db: Db, c: &str) -> Result<bool, String> {
         Db::Pg => "PG_BACKEND_PID()>0",
         Db::Mssql => "@@SPID>0",
         Db::Sqlite => "LENGTH(SQLITE_VERSION())>0",
+        Db::Oracle => "ROWNUM>0",
     };
     if c.eq_ignore_ascii_case(probe) {
         return Ok(true);
@@ -118,7 +130,7 @@ fn eval(db: Db, c: &str) -> Result<bool, String> {
     // A character code compared with a number.
     let func = match db {
         Db::MySql | Db::Mssql => "ASCII(SUBSTRING",
-        Db::Pg => "ASCII(SUBSTR",
+        Db::Pg | Db::Oracle => "ASCII(SUBSTR",
         Db::Sqlite => "UNICODE(SUBSTR",
     };
     let up = c.to_ascii_uppercase();
@@ -202,8 +214,66 @@ fn extraction(db: Db, c: &str) -> Option<Reply> {
                 "Conversion failed when converting the varchar value '{marker}{v}' to data type int."
             )))
         }
-        Db::Sqlite => None,
+        Db::Sqlite | Db::Oracle => None,
     }
+}
+
+/// What the filter in front of a `-waf-*` endpoint does to an id: turn it away (`Err`) or pass it on, changed or not.
+#[derive(Clone, Copy)]
+enum Waf {
+    None,
+    Case,
+    Space,
+    Strip,
+}
+
+impl Waf {
+    fn filter(self, id: &str) -> Result<String, ()> {
+        match self {
+            Self::None => Ok(id.to_string()),
+            Self::Case if id.contains("AND") || id.contains("and") => Err(()),
+            Self::Space if id.contains(' ') => Err(()),
+            Self::Case | Self::Space => Ok(id.to_string()),
+            // Removes the word once, wherever the case: `ANANDD` is left with `AND`.
+            Self::Strip => {
+                let up = id.to_ascii_uppercase();
+                Ok(up
+                    .find("AND")
+                    .map_or_else(|| id.to_string(), |i| format!("{}{}", &id[..i], &id[i + 3..])))
+            }
+        }
+    }
+}
+
+/// What a database reads of the id: whitespace is a space and words are case-blind, except inside quotes and numbers
+/// (`0x7e` stays hex).
+fn normalise(id: &str) -> String {
+    let (mut out, mut word, mut quoted) = (String::new(), String::new(), false);
+    let flush = |w: &mut String, out: &mut String| {
+        if w.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            out.push_str(w);
+        } else {
+            out.push_str(&w.to_ascii_uppercase());
+        }
+        w.clear();
+    };
+    for c in id.chars() {
+        if quoted {
+            out.push(c);
+            quoted = c != '\'';
+        } else if c == '\'' {
+            flush(&mut word, &mut out);
+            out.push(c);
+            quoted = true;
+        } else if c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '@') {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(if matches!(c, '\t' | '\n' | '\r') { ' ' } else { c });
+        }
+    }
+    flush(&mut word, &mut out);
+    out
 }
 
 pub fn route(rq: &Rq<'_>) -> Option<Reply> {
@@ -217,8 +287,22 @@ pub fn route(rq: &Rq<'_>) -> Option<Reply> {
         Some(n) => (n, true),
         None => (name, false),
     };
+    let (name, waf) = match name.split_once("-waf-") {
+        Some((n, "case")) => (n, Waf::Case),
+        Some((n, "space")) => (n, Waf::Space),
+        Some((n, "strip")) => (n, Waf::Strip),
+        Some(_) => return None,
+        None => (name, Waf::None),
+    };
     let db = Db::from(name)?;
-    let id = param(query, "id");
+    let Ok(id) = waf.filter(&param(query, "id")) else {
+        return Some(Reply::new(
+            403,
+            "text/html",
+            "<html><body>Request blocked by the web application firewall.</body></html>".to_string(),
+        ));
+    };
+    let id = normalise(&id);
     if safe {
         // A number is read from the front; the rest is never part of a statement.
         let n: String = id.chars().take_while(char::is_ascii_digit).collect();

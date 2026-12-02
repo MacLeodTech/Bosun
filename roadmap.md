@@ -35,8 +35,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   projects), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
   WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
 - **Waiting on the owner (blocks work):** create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
-  where the docs site is published (WP-70); say whether minisign-format feed signatures are wanted (needs a BLAKE2b
-  dependency); the decisions listed under "Decisions waiting for the owner" below.
+  where the docs site is published (WP-70: decided, GitHub Pages; the repo is public, so the free plan allows it; the publish workflow is still to write); the decisions listed under "Decisions waiting for the owner" below (all five are now decided).
 
 ### How we work: batches
 
@@ -104,8 +103,12 @@ Work goes in batches of work packages that touch different files, run in paralle
   3. **Screen-reader pass** (NVDA, VoiceOver or Orca) on the dock, tabs, menus and table: needs a person.
   4. **Desktop pop-out and shortcuts.** Pop-out windows work in the browser only; the page cannot tell it is in the
      desktop shell. `Alt+1..9` and `Ctrl+Alt+I` replace `Ctrl+1..9` and `Ctrl+Shift+I`, which browsers reserve.
-- **Decisions waiting for the owner:** WP-78 (WireGuard or per-OS local capture) and WP-86 (AI assistance: scope and cost). Also whether to keep a separate WinUI 3 app (WP-18)
-  now that the Tauri build works on Windows.
+- **Decided (owner, 2026-12-02):**
+  - Feed and release signing stays as it is (cosign for releases, the existing key for the advisory feed); no minisign-format signatures, so no BLAKE2b dependency.
+  - The docs site is published on GitHub Pages (WP-70). The repo is public, so Pages is available on the free plan; the publish workflow is still to write.
+  - WP-78: per-OS local capture first, not WireGuard. Reverse mode and the TLS key log can still go first.
+  - WP-86: scope it now. A proposal doc (what it does, what data leaves the machine, cost) comes before any code: `docs/proposals/ai-assistance.md`.
+  - WP-18 (WinUI 3) is dropped: the Tauri shell covers Windows.
 - **Decided (2026-11-23):** the product keeps the name Bosun. Published artefacts use distinct names: the crates.io
   crate is `bosun-dast` (the installed binary stays `bosun`), and any npm package goes under the `@macleodtech` scope.
   Windows code signing is deferred; unsigned builds ship until then. The name check found a medium risk: a pending
@@ -224,7 +227,7 @@ valid in the "Depends on" column.
 | [x] | WP-41 | Repeater | 3 | L | WP-40, WP-12, WP-13, WP-35 |
 | [~] | WP-24 | Docker and Podman support (rest: run the Podman job and Quadlet unit on real runners and a VM, compose checked under `podman compose`) | 3 | M | WP-23 |
 | [~] | WP-21 | Browser provisioning (search order, locations and the CLI download done; left: the settings page row and updates) | 3 | M | WP-01 |
-| [ ] | WP-18 | Windows desktop app (WinUI 3) | 3 | L | WP-09, WP-13, WP-15 |
+| [-] | WP-18 | Windows desktop app (WinUI 3): dropped 2026-12-02, Tauri covers Windows | 3 | L | WP-09, WP-13, WP-15 |
 | [ ] | WP-19 | Tauri shell on the child-process model | 3 | M | WP-15 |
 | [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
@@ -264,6 +267,8 @@ Open packages only; finished ones are in `docs/releases.md`.
 ### WP-18 to WP-26: the front ends
 
 #### WP-18 Windows desktop app (WinUI 3) · Phase 3 · L
+
+- **Status:** dropped by the owner on 2026-12-02; the Tauri shell (WP-19) runs on Windows. Kept below for the record.
 
 - **Why:** the owner wants a native Windows app built on WinUI 3. WinUI 3 is written in C# or C++; Rust can't host
   WinUI 3 XAML, and calling the engine as a library would need `unsafe`. So the app is a C# shell around the engine
@@ -728,7 +733,7 @@ fuzz target; ones that send traffic go through the gate.
   - A TLS key log file option (`SSLKEYLOGFILE` format) so Wireshark can decrypt captures; off by default, with a
     warning because the file exposes traffic secrets.
   - WireGuard or local capture mode and guided setup for phones and emulators, on top of the transparent proxying already in (WP-31).
-  - Decision first: ask the owner whether WireGuard (a user-space implementation) or per-OS local capture is wanted.
+  - Decided (2026-12-02): per-OS local capture first; WireGuard is not planned.
   - The first pull request may be reverse mode and the key log alone; they can be pulled into an earlier phase.
 - **Done when:** a test client through each mode is recorded and the scope gate still applies; the key log decrypts a
   captured session in a test; the threat model covers the new listener and the key file.
@@ -808,7 +813,7 @@ fuzz target; ones that send traffic go through the gate.
     or remote model endpoint; nothing is sent anywhere until they configure one, and what is sent is shown first.
   - Model output is untrusted input: it is never executed or rendered as HTML, and any request it proposes goes
     through the gate and needs the user's approval. No agent mode without a separate decision.
-  - Ask the owner about scope and cost before starting.
+  - Scope and cost: decided to write the proposal first (`docs/proposals/ai-assistance.md`); no code until the owner accepts it.
 - **Done when:** the threat model covers it; tests show that nothing leaves without configuration and that proposed
   requests are gated.
 

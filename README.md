@@ -48,6 +48,11 @@ is in [docs/releases.md](docs/releases.md).
 
 ## Build and run
 
+To skip the build, each release carries `install.sh` and `install.ps1`, which download the archive for your machine,
+check its SHA-256 (and the cosign signature if `cosign` is installed) and copy `bosun` to a folder on your PATH; see
+[Install and quick start](docs/site/install.md). To build, `scripts/setup.sh` (`scripts/setup.ps1` on Windows) reports
+what is missing and installs it only if you agree.
+
 `scripts/bosun.sh` wraps the steps below: `deps` (Linux packages for the desktop app, uses sudo), `build
 [engine|desktop|all]`, `run [engine|desktop] [-- ARGS]`, `install [PREFIX]`, `container [TAG]`, `up`/`down`
 (compose) and `check` (clippy, tests, web check). Run `scripts/bosun.sh help`. It is a bash script, so on Windows

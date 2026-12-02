@@ -20,7 +20,7 @@
 //! - `GET /api/profile` reflects `Origin` and allows credentials (CORS);
 //! - `GET /reset` builds a link from `X-Forwarded-Host` or `Host` (Host header attack).
 //!
-//! More planted issues, each with a safe twin (see `extra.rs`): `POST /xml/import` (XXE; `/xml/import-blind` shows only errors; `/xml/import-safe`),
+//! More planted issues, each with a safe twin (see `extra.rs`): `GET /cached` (a cache in front of a page that builds a link from `X-Forwarded-Host`, keyed by URL only: cache poisoning; `/cached-safe` keys on the header too), `POST /xml/import` (XXE; `/xml/import-blind` shows only errors; `/xml/import-safe`),
 //! `POST /upload` (any file type; `/upload-safe`), `GET /api/jwt` (accepts `alg: none`, signed with a weak secret),
 //! `/api/jwt-unsigned` (never checks the signature; `/api/jwt-safe`), `/api/jwt-rs` (RS256 key confusion, key at
 //! `/.well-known/jwks.json`; `/api/jwt-rs-safe`), `/api/jwt-jwk` (trusts a `jwk` header; `/api/jwt-jwk-safe`), `/internal/console` (answers for any `Host`, so it is open to DNS rebinding; `/internal/console-safe` answers 421 to a `Host` that is not its own), `/api/jwt-jku` (fetches the key set named by a `jku` or `x5u` header, blind; `/api/jwt-jku-safe`), `GET /session/restore?data=` (deserialization
@@ -172,6 +172,8 @@ struct State {
     seq: std::sync::atomic::AtomicU64,
     /// Signed-in sessions: (token, user), see `auth.rs`.
     sessions: Mutex<Vec<(String, String)>>,
+    /// Pages a shared cache holds, by key (`/cached`, see `extra.rs`).
+    cache: Mutex<std::collections::HashMap<String, String>>,
     /// Where `/fetch` connects, whatever the name (see `oast.rs`); `None`: it fetches nothing.
     fetch_to: Option<SocketAddr>,
 }

@@ -165,6 +165,7 @@ pub mod issues;
 pub mod maprules;
 pub mod oast;
 pub mod scanq;
+pub mod schedule;
 pub mod vault;
 
 /// The most items the Organizer lists, and the longest note.
@@ -551,6 +552,31 @@ const MIGRATIONS: &[migrate::Migration] = &[
                 issue_id INTEGER
             );
             CREATE INDEX oast_callbacks_tag ON oast_callbacks(tag);
+        "#,
+    },
+    migrate::Migration {
+        version: 16,
+        rebuild: false,
+        what: "scheduled scans (the request sealed with the data key) and the findings of each finished scan, for diffs",
+        sql: r#"
+            CREATE TABLE scan_schedules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                every_secs INTEGER NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                next_ms INTEGER NOT NULL,
+                last_ms INTEGER,
+                sealed BLOB NOT NULL
+            );
+            CREATE TABLE scan_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                scan_id INTEGER NOT NULL,
+                schedule_id INTEGER,
+                created_ms INTEGER NOT NULL,
+                state TEXT NOT NULL,
+                findings TEXT NOT NULL
+            );
+            CREATE INDEX scan_runs_schedule ON scan_runs(schedule_id);
         "#,
     },
 ];

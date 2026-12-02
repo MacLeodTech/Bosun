@@ -719,6 +719,157 @@ pub async fn issue_push(
     Ok(ExitCode::SUCCESS)
 }
 
+/// What `bosun schedule` asks of the engine.
+pub enum ScheduleOp {
+    List,
+    Add(String, u64, Value),
+    Enable(i64, bool),
+    Remove(i64),
+    Run(i64),
+    Runs(Option<i64>, Option<u32>),
+    Diff(DiffBy),
+}
+
+pub enum DiffBy {
+    Runs(i64, i64),
+    Schedule(i64),
+}
+
+/// `30m`, `6h`, `1d` or a bare number of seconds.
+pub fn parse_interval(s: &str) -> Result<u64> {
+    let s = s.trim();
+    let (num, mult) = match s.char_indices().last() {
+        Some((i, 's')) => (&s[..i], 1),
+        Some((i, 'm')) => (&s[..i], 60),
+        Some((i, 'h')) => (&s[..i], 3600),
+        Some((i, 'd')) => (&s[..i], 86_400),
+        _ => (s, 1),
+    };
+    let n: u64 = num
+        .parse()
+        .map_err(|_| anyhow::anyhow!("an interval looks like 30m, 6h or 1d, not {s:?}"))?;
+    n.checked_mul(mult)
+        .ok_or_else(|| anyhow::anyhow!("that interval is too long"))
+}
+
+fn finding_line(f: &Value) -> String {
+    format!(
+        "  [{}] {}: {} ({} at {})",
+        f["severity"].as_str().unwrap_or(""),
+        f["check"].as_str().unwrap_or(""),
+        f["url"].as_str().unwrap_or(""),
+        f["title"].as_str().unwrap_or(""),
+        f["point"].as_str().unwrap_or("")
+    )
+}
+
+/// `bosun schedule`: scans on a schedule and run comparisons. `--json` prints the engine's reply as is. A diff exits
+/// with 1 when it has new findings.
+pub async fn schedule(
+    server: Option<&str>,
+    profile: Option<&str>,
+    op: ScheduleOp,
+    json_out: bool,
+) -> Result<ExitCode> {
+    let (url, token) = resolve(server, profile)?;
+    let c = client(&url, token)?;
+    let (v, kind) = match op {
+        ScheduleOp::List => (c.schedule_list().await?, "list"),
+        ScheduleOp::Add(n, e, scan) => (c.schedule_add(&n, e, &scan).await?, "one"),
+        ScheduleOp::Enable(id, on) => (c.schedule_enable(id, on).await?, "one"),
+        ScheduleOp::Remove(id) => {
+            c.schedule_remove(id).await?;
+            println!("removed schedule {id}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        ScheduleOp::Run(id) => (c.schedule_run(id).await?, "run"),
+        ScheduleOp::Runs(s, l) => (c.scan_runs(s, l).await?, "runs"),
+        ScheduleOp::Diff(DiffBy::Runs(f, t)) => (c.scan_diff(f, t).await?, "diff"),
+        ScheduleOp::Diff(DiffBy::Schedule(s)) => (c.schedule_diff(s).await?, "diff"),
+    };
+    let fresh = v["new"].as_array().is_some_and(|a| !a.is_empty());
+    if json_out {
+        println!("{v}");
+    } else {
+        match kind {
+            "list" => {
+                let list = v["schedules"].as_array().map_or(&[][..], Vec::as_slice);
+                if list.is_empty() {
+                    println!("no schedules");
+                }
+                for s in list {
+                    println!("{}", schedule_line(s));
+                }
+            }
+            "one" => println!("{}", schedule_line(&v)),
+            "run" => println!("started scan {}", v["scan_id"].as_u64().unwrap_or(0)),
+            "runs" => {
+                let list = v["runs"].as_array().map_or(&[][..], Vec::as_slice);
+                if list.is_empty() {
+                    println!("no runs");
+                }
+                for r in list {
+                    let by = r["schedule_id"]
+                        .as_i64()
+                        .map_or("by hand".to_string(), |s| format!("schedule {s}"));
+                    println!(
+                        "run {} scan {} {} {} findings ({by})",
+                        r["id"].as_i64().unwrap_or(0),
+                        r["scan_id"].as_i64().unwrap_or(0),
+                        r["state"].as_str().unwrap_or(""),
+                        r["findings"].as_u64().unwrap_or(0)
+                    );
+                }
+            }
+            _ => {
+                println!(
+                    "run {} to run {}",
+                    v["from"]["id"].as_i64().unwrap_or(0),
+                    v["to"]["id"].as_i64().unwrap_or(0)
+                );
+                for (key, label) in [("new", "new"), ("fixed", "fixed"), ("unchanged", "unchanged")] {
+                    let list = v[key].as_array().map_or(&[][..], Vec::as_slice);
+                    println!("{label}: {}", list.len());
+                    for f in list {
+                        println!("{}", finding_line(f));
+                    }
+                }
+                if v["complete"] == false {
+                    println!(
+                        "note: a run was stopped or failed, so some findings may be unvisited rather than fixed"
+                    );
+                }
+            }
+        }
+    }
+    Ok(if kind == "diff" && fresh {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+fn schedule_line(s: &Value) -> String {
+    format!(
+        "{} {:?} every {} s, {}{}, {} targets, next {} ms",
+        s["id"].as_i64().unwrap_or(0),
+        s["name"].as_str().unwrap_or(""),
+        s["every_secs"].as_u64().unwrap_or(0),
+        if s["enabled"].as_bool().unwrap_or(false) {
+            "on"
+        } else {
+            "off"
+        },
+        if s["running"].as_bool().unwrap_or(false) {
+            ", running"
+        } else {
+            ""
+        },
+        s["targets"].as_u64().unwrap_or(0),
+        s["next_ms"].as_i64().unwrap_or(0),
+    )
+}
+
 /// What `bosun oast` asks of the engine.
 pub enum OastOp {
     Status,
@@ -885,6 +1036,23 @@ fn write_report(out: &[u8], output: Option<&std::path::Path>) -> Result<ExitCode
         None => std::io::stdout().write_all(out)?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod interval_tests {
+    use super::parse_interval;
+
+    #[test]
+    fn intervals_take_units_and_refuse_nonsense() {
+        assert_eq!(parse_interval("30m").unwrap(), 1800);
+        assert_eq!(parse_interval("6h").unwrap(), 21_600);
+        assert_eq!(parse_interval("1d").unwrap(), 86_400);
+        assert_eq!(parse_interval("90").unwrap(), 90);
+        assert_eq!(parse_interval(" 2h ").unwrap(), 7200);
+        for bad in ["", "h", "-5m", "1w", "1.5h", "99999999999999999999d"] {
+            assert!(parse_interval(bad).is_err(), "{bad}");
+        }
+    }
 }
 
 #[cfg(test)]

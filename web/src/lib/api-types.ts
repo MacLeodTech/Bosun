@@ -1614,6 +1614,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scan/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Two runs compared by check, URL and insertion point: new (only in `to`), fixed (only in `from`) and unchanged. `complete` is false when either run was stopped or failed, because a run that saw less makes things look fixed. Needs the viewer role or above. */
+        get: operations["scan_diff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Finished scans (by hand or scheduled), newest first, kept in the project file (the last 200). Needs the viewer role or above. */
+        get: operations["scan_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan/scans": {
         parameters: {
             query?: never;
@@ -1694,6 +1728,76 @@ export interface paths {
         put?: never;
         /** @description The stop switch: no further request is sent. `changed` is false when the scan had ended. Needs the tester role or above; audited. */
         post: operations["scan_stop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The scan schedules of the project: interval, next run, and whether a scan it started is still running. Needs the viewer role or above. */
+        get: operations["schedule_list"];
+        put?: never;
+        /** @description Run a scan every so often (300 seconds to 30 days). The scan request is checked as for `POST /scan/scans`, sealed with the data key, and the first run is one interval from now. A schedule never starts a second scan while its last one is still running. Needs the tester role or above; audited. */
+        post: operations["schedule_add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan/schedules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Switch a schedule on or off. Switching on waits one interval for the next run. Needs the tester role or above; audited. */
+        put: operations["schedule_enable"];
+        post?: never;
+        /** @description Remove a schedule. Its past runs stay. Needs the tester role or above; audited. */
+        delete: operations["schedule_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan/schedules/{id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The schedule's last two runs compared: new, fixed and unchanged findings. Needs the viewer role or above. */
+        get: operations["schedule_diff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan/schedules/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start the schedule's scan now and set the next run an interval from now. Refused while its last scan is still running. Needs the tester role or above; audited. */
+        post: operations["schedule_run"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2650,6 +2754,17 @@ export interface components {
             /** Format: int64 */
             deleted: number;
         };
+        Diff: {
+            /** @description Both runs ended normally. A stopped or failed run saw less, so what looks fixed may only be unvisited. */
+            complete: boolean;
+            /** @description In `from` and not in `to`. Only meaningful when `to` ran to the end: see `complete`. */
+            fixed: components["schemas"]["RunFinding"][];
+            from: components["schemas"]["RunInfo"];
+            /** @description In `to` and not in `from`. */
+            new: components["schemas"]["RunFinding"][];
+            to: components["schemas"]["RunInfo"];
+            unchanged: components["schemas"]["RunFinding"][];
+        };
         DiffBody: {
             /** @description The left side, base64 (up to 1 MiB). */
             a: string;
@@ -2794,6 +2909,9 @@ export interface components {
             /** @description The path below the wordlist directory (see `GET /intruder/wordlists`). */
             name: string;
         };
+        EnabledBody: {
+            enabled: boolean;
+        };
         EndpointStat: {
             /** Format: int32 */
             count: number;
@@ -2865,6 +2983,10 @@ export interface components {
              * @description The statistic (ones, poker X, total runs or the longest run).
              */
             value: number;
+        };
+        Fired: {
+            /** Format: int64 */
+            scan_id: number;
         };
         /** @description A flow without its bodies: its summary, and each stored message's head and size. */
         FlowMeta: components["schemas"]["FlowSummary"] & {
@@ -4069,6 +4191,34 @@ export interface components {
         };
         /** @enum {string} */
         RuleTarget: "request_first_line" | "request_header" | "request_body" | "response_first_line" | "response_header" | "response_body";
+        /**
+         * @description What a run keeps of a finding: enough to tell findings apart and show them, without the payloads or the
+         *     target's response text.
+         */
+        RunFinding: {
+            check: string;
+            confidence: string;
+            point: string;
+            severity: string;
+            title: string;
+            url: string;
+        };
+        RunInfo: {
+            /** Format: int64 */
+            created_ms: number;
+            findings: number;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            scan_id: number;
+            /** Format: int64 */
+            schedule_id?: number | null;
+            /** @description `done`, `stopped` or `failed`. */
+            state: string;
+        };
+        RunList: {
+            runs: components["schemas"]["RunInfo"][];
+        };
         /** @description A history query kept under a name, for the whole project. */
         SavedFilter: {
             name: string;
@@ -4172,6 +4322,41 @@ export interface components {
             method?: string | null;
             /** @description Absolute `http` or `https` URL; its query values are insertion points. */
             url: string;
+        };
+        ScheduleBody: {
+            /**
+             * Format: int64
+             * @description Seconds between runs: 300 to 2592000 (30 days). The first run is one interval from now (or use `run`).
+             */
+            every_secs: number;
+            /** @description A label (1 to 80 characters). */
+            name: string;
+            /**
+             * @description The scan to run, as for `POST /scan/scans`. An OAST server named here is set for the project now; a run uses
+             *     the project's OAST settings.
+             */
+            scan: components["schemas"]["ScanStartBody"];
+        };
+        ScheduleInfo: {
+            enabled: boolean;
+            /** Format: int64 */
+            every_secs: number;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            last_ms?: number | null;
+            name: string;
+            /**
+             * Format: int64
+             * @description When the next run is due (milliseconds since the epoch).
+             */
+            next_ms: number;
+            /** @description A scan this schedule started that has not ended. */
+            running: boolean;
+            targets: number;
+        };
+        ScheduleList: {
+            schedules: components["schemas"]["ScheduleInfo"][];
         };
         /** @enum {string} */
         Scheme: "http" | "https";
@@ -11414,6 +11599,101 @@ export interface operations {
             };
         };
     };
+    scan_diff: {
+        parameters: {
+            query: {
+                /** @description The earlier run */
+                from: number;
+                /** @description The later run */
+                to: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Diff"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such run */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    scan_runs: {
+        parameters: {
+            query?: {
+                /** @description Only this schedule's runs */
+                schedule?: number;
+                /** @description Up to 200; default 50 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunList"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     scan_list: {
         parameters: {
             query?: never;
@@ -11703,6 +11983,333 @@ export interface operations {
             };
             /** @description No such scan */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    schedule_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleList"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    schedule_add: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleInfo"];
+                };
+            };
+            /** @description The request is not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many schedules */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    schedule_enable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Schedule id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnabledBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleInfo"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such schedule */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    schedule_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Schedule id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such schedule */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    schedule_diff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Schedule id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Diff"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Fewer than two runs */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    schedule_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Schedule id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Fired"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such schedule */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Its last scan is still running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The stored request can no longer be used */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many scans are waiting or running */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -17,6 +17,7 @@
 //! package.
 
 mod bodies;
+mod cache;
 mod checks;
 mod extra;
 mod oast;
@@ -146,6 +147,10 @@ pub const CHECKS: &[(&str, &str)] = &[
     (
         oast::XSS_BLIND,
         "Blind cross-site scripting (needs an OAST server; saves data, so only when named): markup that loads a script from the scan's OAST server is stored, and a callback proves something rendered it, possibly long after",
+    ),
+    (
+        cache::CACHE_POISONING,
+        "Web cache poisoning: a value sent in an unkeyed header (`X-Forwarded-Host` and similar) comes back in the page, and a later request for the same URL without the header gets the poisoned page from a cache. Probed under a cache-busting parameter, so no real visitor is served the probe",
     ),
     (
         checks::TLS,

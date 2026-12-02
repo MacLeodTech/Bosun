@@ -8256,6 +8256,142 @@
         }
       }
     },
+    "/scan/diff": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "description": "Two runs compared by check, URL and insertion point: new (only in `to`), fixed (only in `from`) and unchanged. `complete` is false when either run was stopped or failed, because a run that saw less makes things look fixed. Needs the viewer role or above.",
+        "operationId": "scan_diff",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The earlier run",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The later run",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diff"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scan/runs": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "description": "Finished scans (by hand or scheduled), newest first, kept in the project file (the last 200). Needs the viewer role or above.",
+        "operationId": "scan_runs",
+        "parameters": [
+          {
+            "name": "schedule",
+            "in": "query",
+            "description": "Only this schedule's runs",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Up to 200; default 50",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/scan/scans": {
       "get": {
         "tags": [
@@ -8611,6 +8747,399 @@
           },
           "404": {
             "description": "No such scan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scan/schedules": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "description": "The scan schedules of the project: interval, next run, and whether a scan it started is still running. Needs the viewer role or above.",
+        "operationId": "schedule_list",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "description": "Run a scan every so often (300 seconds to 30 days). The scan request is checked as for `POST /scan/scans`, sealed with the data key, and the first run is one interval from now. A schedule never starts a second scan while its last one is still running. Needs the tester role or above; audited.",
+        "operationId": "schedule_add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many schedules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scan/schedules/{id}": {
+      "put": {
+        "tags": [
+          "scan"
+        ],
+        "description": "Switch a schedule on or off. Switching on waits one interval for the next run. Needs the tester role or above; audited.",
+        "operationId": "schedule_enable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Schedule id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnabledBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such schedule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "scan"
+        ],
+        "description": "Remove a schedule. Its past runs stay. Needs the tester role or above; audited.",
+        "operationId": "schedule_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Schedule id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such schedule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scan/schedules/{id}/diff": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "description": "The schedule's last two runs compared: new, fixed and unchanged findings. Needs the viewer role or above.",
+        "operationId": "schedule_diff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Schedule id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diff"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Fewer than two runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scan/schedules/{id}/run": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "description": "Start the schedule's scan now and set the next run an interval from now. Refused while its last scan is still running. Needs the tester role or above; audited.",
+        "operationId": "schedule_run",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Schedule id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fired"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such schedule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Its last scan is still running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The stored request can no longer be used",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many scans are waiting or running",
             "content": {
               "application/json": {
                 "schema": {
@@ -12294,6 +12823,49 @@
           }
         }
       },
+      "Diff": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "new",
+          "fixed",
+          "unchanged",
+          "complete"
+        ],
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "description": "Both runs ended normally. A stopped or failed run saw less, so what looks fixed may only be unvisited."
+          },
+          "fixed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunFinding"
+            },
+            "description": "In `from` and not in `to`. Only meaningful when `to` ran to the end: see `complete`."
+          },
+          "from": {
+            "$ref": "#/components/schemas/RunInfo"
+          },
+          "new": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunFinding"
+            },
+            "description": "In `to` and not in `from`."
+          },
+          "to": {
+            "$ref": "#/components/schemas/RunInfo"
+          },
+          "unchanged": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunFinding"
+            }
+          }
+        }
+      },
       "DiffBody": {
         "type": "object",
         "required": [
@@ -12731,6 +13303,17 @@
           }
         }
       },
+      "EnabledBody": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
       "EndpointStat": {
         "type": "object",
         "required": [
@@ -12975,6 +13558,19 @@
             "type": "number",
             "format": "double",
             "description": "The statistic (ones, poker X, total runs or the longest run)."
+          }
+        }
+      },
+      "Fired": {
+        "type": "object",
+        "required": [
+          "scan_id"
+        ],
+        "properties": {
+          "scan_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -16721,6 +17317,91 @@
           "response_body"
         ]
       },
+      "RunFinding": {
+        "type": "object",
+        "description": "What a run keeps of a finding: enough to tell findings apart and show them, without the payloads or the\ntarget's response text.",
+        "required": [
+          "check",
+          "title",
+          "severity",
+          "confidence",
+          "url",
+          "point"
+        ],
+        "properties": {
+          "check": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "string"
+          },
+          "point": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "RunInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "scan_id",
+          "created_ms",
+          "state",
+          "findings"
+        ],
+        "properties": {
+          "created_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "findings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "scan_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "schedule_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "`done`, `stopped` or `failed`."
+          }
+        }
+      },
+      "RunList": {
+        "type": "object",
+        "required": [
+          "runs"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunInfo"
+            }
+          }
+        }
+      },
       "SavedFilter": {
         "type": "object",
         "description": "A history query kept under a name, for the whole project.",
@@ -17073,6 +17754,93 @@
           "url": {
             "type": "string",
             "description": "Absolute `http` or `https` URL; its query values are insertion points."
+          }
+        }
+      },
+      "ScheduleBody": {
+        "type": "object",
+        "required": [
+          "name",
+          "every_secs",
+          "scan"
+        ],
+        "properties": {
+          "every_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds between runs: 300 to 2592000 (30 days). The first run is one interval from now (or use `run`).",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "A label (1 to 80 characters)."
+          },
+          "scan": {
+            "$ref": "#/components/schemas/ScanStartBody",
+            "description": "The scan to run, as for `POST /scan/scans`. An OAST server named here is set for the project now; a run uses\nthe project's OAST settings."
+          }
+        }
+      },
+      "ScheduleInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "every_secs",
+          "enabled",
+          "next_ms",
+          "targets",
+          "running"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "every_secs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the next run is due (milliseconds since the epoch)."
+          },
+          "running": {
+            "type": "boolean",
+            "description": "A scan this schedule started that has not ended."
+          },
+          "targets": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ScheduleList": {
+        "type": "object",
+        "required": [
+          "schedules"
+        ],
+        "properties": {
+          "schedules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleInfo"
+            }
           }
         }
       },

@@ -21,26 +21,24 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ---
 
-## Where we are (updated 2026-11-30): resume here
+## Where we are (updated 2026-12-01): resume here
 
 ### Starting point for the next session
 
-- **Branch:** `phase-6-scanning` (HEAD `9575bb3`), not yet pushed and no PR. It holds the Phase 6 work to date plus
-  batch 1 (below). The merged tree passes `cargo clippy --all-targets -- -D warnings`, `cargo test`, `npm run check`,
-  `npm run build` and the docs build. The e2e suite, the fuzzers and the changed CI workflows were not re-run on the
-  merged tree; do that before the PR. The owner confirms before anything is pushed.
-- **Batch 1 (done 2026-11-30), merged:** WP-54/56 (persistent scan queue, Scans panel), WP-82 (Technology panel,
-  back-port awareness, signed advisory feed in `release.yml`), WP-58 (Lookout crate and image recipe), WP-72 (ZAP
-  benchmark harness, never run live), WP-70 (first docs pages and the CI build). What each left is in its index row.
-- **Batch 2 (start here):** WP-59 (OAST client, payloads and checks; build against Lookout's polling API), WP-85
-  (issue tracker export), WP-53 (the crawler; needs WP-21's browser download, so start with the `BrowserEngine`
-  trait and the pooled-CDP parts that don't). Also the small WP-55 leftovers (JWT key confusion, GraphQL depth).
-- **Waiting on the owner (blocks work):** approve
-  `@axe-core/playwright` (WP-73); approve a dependency or an in-house client for ACME (WP-58); create the repo
-  secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick where the docs site is published (WP-70);
-  say whether minisign-format feed signatures are wanted (needs a BLAKE2b dependency).
-- **Cleanup:** ten worktrees under `.claude/worktrees/` remain. Every agent branch in them is merged into
-  `phase-6-scanning`, so they can be removed (`git worktree remove`, then delete the branches).
+- **Branch:** `main` holds everything through batch 4 (PR #57, merged 2026-12-01). Phase 6 and batches 1 to 4 are
+  merged. Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts (checked 2026-12-01) and are waiting for the owner to say they can go. Batch 5 (`batch-5`, not pushed, no PR) adds WP-84.
+- **Batches so far:** 1 (WP-54/56 queue, WP-82, WP-58 Lookout crate, WP-72 harness, WP-70 first pages), 2 (WP-59 OAST,
+  WP-85 tracker export, WP-53 crawler, WP-55 leftovers), 3 (interactsh against a real server, e2e fixes), 4 (browser
+  crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
+  `seccomp-browser` CI jobs). What each left is in its index row.
+- **Not built yet, in rough order of value:** WP-84 notifications, WP-63 (advanced checks), WP-46 (`legacy-tls`; needs
+  an OpenSSL dependency approved), WP-83 (needs the owner's call on how far exploitation goes), WP-29 (encrypted
+  projects), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
+  WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
+- **Waiting on the owner (blocks work):** approve `@axe-core/playwright` (WP-73); approve a dependency or an
+  in-house client for ACME (WP-58); create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
+  where the docs site is published (WP-70); say whether minisign-format feed signatures are wanted (needs a BLAKE2b
+  dependency); the decisions listed under "Decisions waiting for the owner" below.
 
 ### How we work: batches
 
@@ -249,9 +247,9 @@ valid in the "Depends on" column.
 | [x] | WP-85 | Issue tracker export (settings form, push button, `bosun issue push`, kept links, bearer and OAuth-refresh authentication, atomic push) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
-| [ ] | WP-63 | Advanced checks | 8 | L | WP-40, WP-53, WP-54 |
+| [~] | WP-63 | Advanced checks | 8 | L | WP-40, WP-53, WP-54 |
 | [ ] | WP-83 | SQL injection exploitation helper (opt-in) | 8 | L | WP-55 |
-| [ ] | WP-84 | Scheduled scans and scan diff | 8 | M | WP-51, WP-57 |
+| [~] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, CLI and Scans panel done; left: notifications to configured destinations, cron-style times) | 8 | M | WP-51, WP-57 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
 | [ ] | WP-64 | Teams: OIDC, per-project permissions, collaboration | 9 | L | WP-30, WP-16, WP-17 |
 | [ ] | WP-65 | In-container browser over CDP screencast | 9 | L | WP-53, WP-24 |

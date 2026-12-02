@@ -50,6 +50,9 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(SESSION) {
         session(sh, req).await;
     }
+    if o.enabled(crate::cache::CACHE_POISONING) {
+        crate::cache::poisoning(sh, req).await;
+    }
     if o.enabled(TLS) {
         tls(sh, req).await;
     }

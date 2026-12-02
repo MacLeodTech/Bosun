@@ -1997,6 +1997,49 @@ test('oast: an Intruder OAST payload set sends a host of its own per request, an
   await expect(intruderRows.first()).toContainText(/flow \d+/);
 });
 
+test('scans: a schedule runs a scan, finished scans are kept as runs, and two runs compare into new, fixed and unchanged', async () => {
+  await layoutMenu('Reset layout');
+  await page.getByRole('navigation').getByRole('button', { name: 'Scans' }).click();
+  const sc = page.getByRole('tabpanel', { name: 'Scans', exact: true });
+  const panel = sc.getByTestId('schedules-panel');
+  await sc.getByLabel('URLs to scan').fill(`${TESTBED}/search?q=boat`);
+  await panel.locator('summary').click();
+  await panel.getByLabel('Schedule name').fill('nightly');
+  await panel.getByRole('button', { name: 'Schedule this scan' }).click();
+  const row = panel.getByTestId('schedules').getByRole('row', { name: /nightly/ });
+  await expect(row).toContainText('1440 min');
+  await expect(row).toContainText('never');
+  // Run it now: the scan ends Done, and the schedule shows when it last ran.
+  await row.getByRole('button', { name: 'Run now' }).click();
+  const list = sc.getByTestId('scans-list');
+  const newest = async () => (await list.getByRole('row').nth(1).getByRole('button').first().innerText()).trim();
+  await expect(list.getByTestId('scan-state').first()).toContainText('Done', { timeout: 30_000 });
+  await expect(row).not.toContainText('never');
+  const scheduled = await newest();
+  const later = panel.getByLabel('Later run');
+  await expect(later.locator('option').nth(1)).toContainText(`scan ${scheduled},`);
+  // A scan by hand with a second vulnerable page: its run has a finding the scheduled run did not.
+  await sc.getByLabel('URLs to scan').fill(`${TESTBED}/search?q=boat\n${TESTBED}/item?id=1`);
+  await sc.getByTestId('scans-start').click();
+  await expect.poll(newest, { timeout: 30_000 }).not.toBe(scheduled);
+  const manual = await newest();
+  await expect(list.getByTestId('scan-state').first()).toContainText('Done', { timeout: 30_000 });
+  await expect(later.locator('option').nth(1)).toContainText(`scan ${manual},`);
+  // The newest run is the later one, the scheduled run the earlier one.
+  await panel.getByLabel('Earlier run').selectOption({ index: 2 });
+  await later.selectOption({ index: 1 });
+  await panel.getByRole('button', { name: 'Compare' }).click();
+  const diff = panel.getByTestId('scan-diff');
+  await expect(diff.getByRole('row', { name: /^new .*sql/i })).toBeVisible();
+  await expect(diff.getByRole('row', { name: /^unchanged/ }).first()).toBeVisible();
+  await expect(diff.getByRole('row', { name: /^fixed/ })).toHaveCount(0);
+  // Removing the schedule keeps the runs.
+  await row.getByRole('button', { name: 'Remove' }).click();
+  await expect(panel.getByTestId('schedules')).toHaveCount(0);
+  await expect(later.locator('option').nth(1)).toContainText(`scan ${manual},`);
+  await expect(later.locator('option').nth(2)).toContainText(`scan ${scheduled},`);
+});
+
 test('oast: a scan with out-of-band checks finds the blind SSRF, and removing the server ends the session', async () => {
   await layoutMenu('Reset layout');
   await page.getByRole('navigation').getByRole('button', { name: 'Scans' }).click();

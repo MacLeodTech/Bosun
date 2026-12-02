@@ -611,8 +611,33 @@ async fn run(
         st: st.clone(),
         job: job.clone(),
     });
-    let result =
-        bosun_active::scan_with_session(&st.inner.repeater, &opts, &targets, sink, &job.ctl, session).await;
+    let mut result = bosun_active::scan_with_session(
+        &st.inner.repeater,
+        &opts,
+        &targets,
+        sink.clone(),
+        &job.ctl,
+        session,
+    )
+    .await;
+    // DOM XSS goes through the browser, after the checks that send requests, and only when named.
+    if opts.checks.iter().any(|c| bosun_active::is_browser_check(c)) && !job.ctl.is_stopped() {
+        match crate::browsercrawl::browser_checks(&st, &targets, &job.ctl, &opts.checks).await {
+            Ok(found) => {
+                for f in &found {
+                    sink.finding(f);
+                }
+                if let Ok(r) = &mut result {
+                    r.findings.extend(found);
+                }
+            }
+            Err(e) => {
+                if let Ok(r) = &mut result {
+                    r.session_error.get_or_insert(e);
+                }
+            }
+        }
+    }
     let mut stored = Vec::new();
     {
         let mut g = lock(&job.inner);
@@ -682,6 +707,19 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
     }
     let with_session = b.session.is_some();
     let b_oast = apply_oast(&st, &caller, &b).await?;
+    if b.checks.iter().any(|c| bosun_active::is_browser_check(c)) {
+        let found = st
+            .inner
+            .crawl_browser
+            .as_ref()
+            .is_some_and(|l| l.find().is_some());
+        if !found {
+            return Err(reject(
+                StatusCode::CONFLICT,
+                "This check needs a browser: none is available on this server",
+            ));
+        }
+    }
     let n_targets = targets.len();
     let job = enqueue(&st, b, None).await?;
     let id = job.id;

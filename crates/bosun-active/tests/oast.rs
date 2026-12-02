@@ -125,6 +125,9 @@ async fn run_checks(
     let opts = Options {
         checks: checks.iter().map(|c| (*c).into()).collect(),
         strength,
+        // One at a time: the rebinding check measures a host once, for whichever page reaches it first, so with
+        // several in flight the twin could take the measurement and the planted page would never be looked at.
+        concurrency: 1,
         oast: Some(OastOptions {
             client: Arc::new(client),
             wait,

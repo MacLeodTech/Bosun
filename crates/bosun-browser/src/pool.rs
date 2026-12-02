@@ -52,6 +52,35 @@ impl<E: BrowserEngine> PooledPage<E> {
     }
 }
 
+impl<E: BrowserEngine> PooledPage<E> {
+    /// See [`BrowserPage::trace`].
+    pub async fn trace(
+        &mut self,
+        url: &str,
+        canary: &str,
+        window_name: Option<&str>,
+    ) -> Result<crate::domxss::Trace, BrowserError> {
+        match self.page.as_mut() {
+            Some(p) => p.trace(url, canary, window_name).await,
+            None => Err(BrowserError::Protocol("page already released".into())),
+        }
+    }
+}
+
+impl<E: BrowserEngine> PooledPage<E> {
+    /// See [`BrowserPage::fetches`].
+    pub async fn fetches(
+        &mut self,
+        target: &str,
+        script: &str,
+    ) -> Result<Vec<crate::observe::Observed>, BrowserError> {
+        match self.page.as_mut() {
+            Some(p) => p.fetches(target, script).await,
+            None => Err(BrowserError::Protocol("page already released".into())),
+        }
+    }
+}
+
 impl<E: BrowserEngine> Drop for PooledPage<E> {
     fn drop(&mut self) {
         drop(self.page.take());

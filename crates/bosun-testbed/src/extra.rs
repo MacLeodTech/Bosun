@@ -440,9 +440,101 @@ fn cached(rq: &Rq<'_>, st: &State, keyed: bool) -> Reply {
         .header("Cache-Control: public, max-age=60")
 }
 
+/// A signed-in page behind a cache. The server ignores anything after `/account/`, so `/account/x.css` shows the
+/// same page; the vulnerable cache stores any path that ends in `.css` whatever the cookie, the safe one honours
+/// `Cache-Control: private`. The user is the `user` cookie (a stranger is `guest`).
+fn account(rq: &Rq<'_>, st: &State, private: bool) -> Reply {
+    let path = rq.target.split_once('?').map_or(rq.target, |(p, _)| p);
+    let user = rq
+        .header("cookie")
+        .split(';')
+        .find_map(|c| c.trim().strip_prefix("user="))
+        .unwrap_or("guest");
+    let mut cache = st.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let key = format!("account|{path}");
+    if !private && let Some(page) = cache.get(&key) {
+        return html(page).header("X-Cache: HIT");
+    }
+    let page = if user == "guest" {
+        "<h1>Sign in to see your account</h1><p>Nothing to show to a visitor who is not signed in.</p>"
+            .to_string()
+    } else {
+        format!(
+            "<h1>Account of {}</h1><p>Card ending 4242, balance 1,204.50, address on file.</p>",
+            super::escape(user)
+        )
+    };
+    let reply = html(&page);
+    if private {
+        return reply.header("Cache-Control: private, no-store");
+    }
+    if path.ends_with(".css") {
+        cache.insert(key, page);
+    }
+    reply.header("X-Cache: MISS")
+}
+
+/// An authorization endpoint. `how`: 0 sends the code wherever `redirect_uri` says, 1 compares only the start of it
+/// with the registered one, 2 compares all of it.
+fn authorize(rq: &Rq<'_>, how: u8) -> Reply {
+    const REGISTERED: &str = "https://app.example/cb";
+    let q = rq.target.split_once('?').map_or("", |x| x.1);
+    let uri = super::param(q, "redirect_uri");
+    let ok = match how {
+        0 => !uri.is_empty(),
+        1 => uri.starts_with("https://app.example"),
+        _ => uri == REGISTERED,
+    };
+    if !ok {
+        return Reply::new(400, "text/html", "invalid redirect_uri");
+    }
+    let state = super::param(q, "state");
+    let sep = if uri.contains('?') { '&' } else { '?' };
+    Reply::new(302, "text/html", "").header(format!("Location: {uri}{sep}code=abc123&state={state}"))
+}
+
+/// A provider document with three weak options.
+fn openid_configuration() -> Reply {
+    Reply::new(
+        200,
+        "application/json",
+        r#"{"issuer":"https://id.testbed.example","authorization_endpoint":"/oauth/authorize","id_token_signing_alg_values_supported":["RS256","none"],"response_types_supported":["code","token"],"code_challenge_methods_supported":["plain"]}"#,
+    )
+}
+
+/// A single-use voucher. The vulnerable page checks and records in two steps with a window between them: a request
+/// that arrives within 100 ms of the first claim still sees the voucher as unused. Every success takes 150 ms to
+/// answer, so a burst overlaps the window and a request after it does not. The safe one claims atomically.
+fn redeem(rq: &Rq<'_>, st: &State, atomic: bool) -> Reply {
+    let mut claims = st
+        .claims
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let key = rq.target.to_string();
+    let open = match claims.get(&key) {
+        None => true,
+        Some(t) => !atomic && t.elapsed() < std::time::Duration::from_millis(100),
+    };
+    if !open {
+        return Reply::new(409, "text/html", "voucher already used");
+    }
+    claims.entry(key).or_insert_with(std::time::Instant::now);
+    let mut r = html("voucher redeemed");
+    r.delay = std::time::Duration::from_millis(150);
+    r
+}
+
 pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
     let (path, query) = rq.target.split_once('?').unwrap_or((rq.target, ""));
     Some(match (rq.method, path) {
+        ("GET", p) if p == "/account" || p.starts_with("/account/") => account(rq, st, false),
+        ("GET", p) if p == "/account-safe" || p.starts_with("/account-safe/") => account(rq, st, true),
+        ("GET", "/oauth/authorize") => authorize(rq, 0),
+        ("GET", "/oauth-prefix/authorize") => authorize(rq, 1),
+        ("GET", "/oauth-safe/authorize") => authorize(rq, 2),
+        ("GET", "/.well-known/openid-configuration") if st.oidc => openid_configuration(),
+        ("POST", "/redeem") => redeem(rq, st, false),
+        ("POST", "/redeem-safe") => redeem(rq, st, true),
         ("GET", "/cached") => cached(rq, st, false),
         ("GET", "/cached-safe") => cached(rq, st, true),
         ("POST", "/xml/import") => xml_import(rq.body, true),
@@ -542,7 +634,7 @@ pub async fn start_tls(kind: TlsKind) -> std::io::Result<SocketAddr> {
     Ok(addr)
 }
 
-fn server_config(kind: TlsKind) -> std::io::Result<rustls::ServerConfig> {
+pub(crate) fn server_config(kind: TlsKind) -> std::io::Result<rustls::ServerConfig> {
     use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair};
     let bad = |e: &dyn std::fmt::Display| std::io::Error::other(e.to_string());
     let name = |cn: &str| {

@@ -128,7 +128,10 @@ async fn stored_xss_is_destructive_off_by_default_and_found_when_named() {
     assert!(got.is_empty(), "{got:?}");
     assert!(r.requests > 0);
     assert!(
-        !tb.hits().iter().any(|h| h.starts_with("GET")),
+        // The one GET is the provider document, read once per host; nothing is read back from the pages.
+        !tb.hits()
+            .iter()
+            .any(|h| h.starts_with("GET") && !h.starts_with("GET /.well-known/")),
         "the defaults read the page back: {:?}",
         tb.hits()
     );
@@ -325,4 +328,162 @@ async fn cache_poisoning_is_found_and_not_in_the_keyed_twin() {
     )
     .await;
     assert_eq!(got, want("active-cache-poisoning", "/cached", "request"));
+}
+
+#[tokio::test]
+async fn cache_deception_is_found_for_a_signed_in_page_and_not_in_the_private_twin() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let signed_in = |p: &str| Target {
+        headers: vec![("Cookie".into(), "user=alice".into())],
+        ..get(format!("{base}{p}"))
+    };
+    let t = vec![
+        signed_in("/account/overview"),
+        signed_in("/account-safe/overview"),
+        // Public, so nothing personal to leak even though it is cached the same way.
+        signed_in("/cached"),
+        // No login at all: the check has nothing to compare.
+        get(format!("{base}/account/anonymous")),
+    ];
+    let opts = Options {
+        checks: vec!["active-cache-deception".into()],
+        strength: Strength::Medium,
+        concurrency: 1,
+        ..Options::default()
+    };
+    let r = scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let got: Vec<_> = r
+        .findings
+        .iter()
+        .map(|f| {
+            (
+                f.check.as_str(),
+                f.url.strip_prefix(&base).unwrap(),
+                f.point.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(got, [("active-cache-deception", "/account/overview", "request")]);
+    assert_eq!(r.findings[0].cwe, vec![524]);
+}
+
+/// The smuggling check against servers that read a request body in different ways. Returns the findings.
+async fn smuggle(mode: bosun_testbed::Framing, strength: Strength) -> Vec<bosun_active::Finding> {
+    let tb = bosun_testbed::start_framing(mode).await.unwrap();
+    let t = vec![get(format!("http://127.0.0.1:{}/", tb.addr.port()))];
+    let opts = Options {
+        checks: vec!["active-request-smuggling".into()],
+        strength,
+        timeout_secs: 10,
+        ..Options::default()
+    };
+    scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+        .await
+        .unwrap()
+        .findings
+}
+
+#[tokio::test]
+async fn request_smuggling_is_found_when_front_and_back_end_disagree() {
+    use bosun_testbed::Framing;
+    let f = smuggle(Framing::ClTe, Strength::Medium).await;
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].cwe, vec![444]);
+    assert!(f[0].detail.contains("CL.TE"), "{}", f[0].detail);
+    // TE.CL is only tried at high strength, as it can eat a byte of someone else's request.
+    assert!(smuggle(Framing::TeCl, Strength::Medium).await.is_empty());
+    let f = smuggle(Framing::TeCl, Strength::High).await;
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].detail.contains("TE.CL"), "{}", f[0].detail);
+    // Servers that agree with themselves are quiet.
+    assert!(smuggle(Framing::Strict, Strength::High).await.is_empty());
+}
+
+#[tokio::test]
+async fn request_smuggling_runs_only_when_named() {
+    assert!(bosun_active::is_opt_in("active-request-smuggling"));
+}
+
+#[tokio::test]
+async fn oauth_redirect_uri_is_found_when_unchecked_or_checked_by_prefix_and_not_when_exact() {
+    let q = "?client_id=web&response_type=code&state=s&redirect_uri=https%3A%2F%2Fapp.example%2Fcb";
+    let anywhere = format!("/oauth/authorize{q}");
+    let prefix = format!("/oauth-prefix/authorize{q}");
+    let exact = format!("/oauth-safe/authorize{q}");
+    let (got, r, _) = found(
+        &["active-oauth-redirect-uri"],
+        Strength::Medium,
+        &[&anywhere, &prefix, &exact, "/search?q=boat"],
+    )
+    .await;
+    let mut want = vec![
+        (
+            "active-oauth-redirect-uri".to_string(),
+            "/oauth/authorize".to_string(),
+            "query:redirect_uri".to_string(),
+        ),
+        (
+            "active-oauth-redirect-uri".to_string(),
+            "/oauth-prefix/authorize".to_string(),
+            "query:redirect_uri".to_string(),
+        ),
+    ];
+    want.sort();
+    assert_eq!(got, want, "{:?}", r.findings);
+    // At low strength only the unregistered host is tried, so the prefix check is not caught.
+    let (low, ..) = found(
+        &["active-oauth-redirect-uri"],
+        Strength::Low,
+        &[&anywhere, &prefix, &exact],
+    )
+    .await;
+    assert_eq!(low.len(), 1, "{low:?}");
+}
+
+#[tokio::test]
+async fn the_openid_provider_document_is_read_once_and_its_weak_options_reported() {
+    let tb = bosun_testbed::start_with_oidc("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let t = vec![get(format!("{base}/search?q=boat")), get(format!("{base}/about"))];
+    let opts = Options {
+        checks: vec!["active-oidc-config".into()],
+        ..Options::default()
+    };
+    let r = scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let mut points: Vec<_> = r.findings.iter().map(|f| f.point.as_str()).collect();
+    points.sort_unstable();
+    assert_eq!(
+        points,
+        [
+            "code_challenge_methods_supported",
+            "id_token_signing_alg_values_supported",
+            "response_types_supported"
+        ],
+        "{:?}",
+        r.findings
+    );
+}
+
+#[tokio::test]
+async fn a_race_on_a_single_use_action_is_found_and_the_atomic_twin_is_quiet() {
+    let t = [
+        "POST /redeem code=a1",
+        "POST /redeem-safe code=a1",
+        "POST /notes msg=hi",
+    ];
+    let (got, ..) = found(&["active-race-condition"], Strength::Medium, &t).await;
+    assert_eq!(got, want("active-race-condition", "/redeem", "request"));
+    // State-changing, so a default scan never sends the burst.
+    assert!(bosun_active::is_destructive("active-race-condition"));
+    let (got, r, _) = found(&[], Strength::Medium, &t).await;
+    assert!(
+        got.iter().all(|g| g.0 != "active-race-condition"),
+        "{:?}",
+        r.findings
+    );
 }

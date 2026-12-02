@@ -758,6 +758,7 @@ dependencies = [
  "bosun-http",
  "bosun-model",
  "bosun-scope",
+ "bosun-testbed",
  "futures-util",
  "proptest",
  "serde",

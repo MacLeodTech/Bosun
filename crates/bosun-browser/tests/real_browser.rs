@@ -149,6 +149,7 @@ async fn start(bin: &PathBuf, pins: Pins) -> Option<Pool<ProcessEngine>> {
     for sandbox in [true, false] {
         let mut cfg = LaunchConfig::new(bin, clean_env(), pins.clone());
         cfg.sandbox = sandbox;
+        cfg.local_network = true;
         cfg.cdp.settle = Duration::from_millis(300);
         let pool = Pool::new(ProcessEngine::new(cfg), 2);
         match pool.page(Arc::new(Open)).await {
@@ -247,4 +248,108 @@ async fn crawls_script_built_links_and_resolves_only_what_the_gate_approved() {
     // Idle browsers are stopped.
     pool.shutdown().await;
     assert!(!pool.running());
+}
+
+/// DOM XSS against the testbed's pages in the real browser: the injected script sees the sinks, and the payloads
+/// run there. The safe twins have nothing.
+#[tokio::test]
+async fn dom_xss_finds_the_sinks_the_testbed_plants_and_not_their_safe_twins() {
+    use bosun_browser::domxss::{Limits, Source, scan_url};
+
+    let Some(bin) = find_browser() else {
+        eprintln!("skipped: no Chromium-family browser found (set BOSUN_BROWSER)");
+        return;
+    };
+    let bed = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = bed.addr.port();
+    let gate = gate();
+    let pins = tokio::task::spawn_blocking({
+        let gate = gate.clone();
+        move || Pins::resolve(&gate, &[format!("http://app.test:{port}/")])
+    })
+    .await
+    .unwrap();
+    let Some(pool) = start(&bin, pins).await else {
+        eprintln!("skipped: the browser would not start here");
+        return;
+    };
+    let scan = |path: &str| {
+        let (pool, url) = (pool.clone(), format!("http://app.test:{port}{path}"));
+        async move { scan_url(&pool, Arc::new(Open), &url, 11, Limits::default(), &|| false).await }
+    };
+
+    let hash = scan("/dom/hash").await;
+    assert_eq!(hash.len(), 1, "{hash:?}");
+    assert_eq!(
+        (hash[0].source.clone(), hash[0].sink.as_str()),
+        (Source::Fragment, "innerHTML")
+    );
+    assert!(hash[0].proven, "{hash:?}");
+
+    let query = scan("/dom/query?q=x").await;
+    assert_eq!(query.len(), 1, "{query:?}");
+    assert_eq!(
+        (query[0].source.clone(), query[0].sink.as_str()),
+        (Source::Query("q".into()), "document.write")
+    );
+    assert!(query[0].proven, "{query:?}");
+
+    let name = scan("/dom/name").await;
+    assert_eq!(name.len(), 1, "{name:?}");
+    assert_eq!(
+        (name[0].source.clone(), name[0].sink.as_str()),
+        (Source::WindowName, "eval")
+    );
+    assert!(name[0].proven, "{name:?}");
+
+    for safe in ["/dom/hash-safe", "/dom/query-safe?q=x", "/dom/name-safe"] {
+        let f = scan(safe).await;
+        assert!(f.is_empty(), "{safe}: {f:?}");
+    }
+    pool.shutdown().await;
+}
+
+/// Client-side desync in the real browser: the vulnerable testbed server answers the POST without reading its body,
+/// and the browser's next request on that connection gets the answer to the smuggled one. The twin reads it.
+#[tokio::test]
+async fn client_side_desync_finds_the_server_that_leaves_the_body_and_not_its_twin() {
+    use bosun_browser::desync::scan_url;
+
+    let Some(bin) = find_browser() else {
+        eprintln!("skipped: no Chromium-family browser found (set BOSUN_BROWSER)");
+        return;
+    };
+    let bad = bosun_testbed::start_desync(true).await.unwrap();
+    let good = bosun_testbed::start_desync(false).await.unwrap();
+    let (bp, gp) = (bad.addr.port(), good.addr.port());
+    let gate = gate();
+    let pins = tokio::task::spawn_blocking({
+        let gate = gate.clone();
+        move || {
+            Pins::resolve(
+                &gate,
+                &[format!("http://app.test:{bp}/"), format!("http://app.test:{gp}/")],
+            )
+        }
+    })
+    .await
+    .unwrap();
+    let Some(pool) = start(&bin, pins).await else {
+        eprintln!("skipped: the browser would not start here");
+        return;
+    };
+    let found = scan_url(&pool, Arc::new(Open), &format!("http://app.test:{bp}/app"), 3)
+        .await
+        .unwrap()
+        .expect("the vulnerable server shows the desync");
+    assert_eq!(
+        (found.baseline_status, found.poisoned_status),
+        (200, 404),
+        "{found:?}"
+    );
+    let twin = scan_url(&pool, Arc::new(Open), &format!("http://app.test:{gp}/app"), 4)
+        .await
+        .unwrap();
+    assert!(twin.is_none(), "{twin:?}");
+    pool.shutdown().await;
 }

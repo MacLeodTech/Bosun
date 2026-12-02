@@ -135,6 +135,10 @@ pub struct LaunchConfig {
     /// Keep the browser's own sandbox on. Turn it off only where it cannot work (some containers) and the
     /// container itself confines the browser; the sandbox is the first layer and the seccomp profile the second.
     pub sandbox: bool,
+    /// Let a page with no origin of its own (the probe page of the client-side desync check) request addresses on
+    /// the local network. Chromium blocks that by default (Local Network Access), which would hide every internal
+    /// target. The gate and the pinned names still decide which addresses can be reached at all.
+    pub local_network: bool,
     /// How long the browser has to start listening.
     pub startup: Duration,
     pub cdp: CdpConfig,
@@ -147,6 +151,7 @@ impl LaunchConfig {
             env,
             pins,
             sandbox: true,
+            local_network: false,
             startup: Duration::from_secs(20),
             // Replaced with the real endpoint once the browser is up.
             cdp: CdpConfig::new(String::new()),
@@ -177,6 +182,9 @@ pub fn browser_args(cfg: &LaunchConfig, profile: &Path) -> Vec<String> {
         "--disable-domain-reliability".into(),
         "--mute-audio".into(),
     ];
+    if cfg.local_network {
+        a.push("--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests".into());
+    }
     if !cfg.sandbox {
         a.push("--no-sandbox".into());
     }
@@ -374,6 +382,14 @@ mod tests {
         assert!(a.contains(&"--no-proxy-server".to_string()));
         assert!(a.contains(&"--remote-debugging-address=127.0.0.1".to_string()));
         assert!(!a.iter().any(|x| x == "--no-sandbox"));
+        assert!(!a.iter().any(|x| x.contains("LocalNetworkAccess")));
+        let mut open = cfg.clone();
+        open.local_network = true;
+        assert!(
+            browser_args(&open, Path::new("/tmp/p"))
+                .iter()
+                .any(|x| x.contains("LocalNetworkAccessChecks"))
+        );
         cfg.sandbox = false;
         assert!(browser_args(&cfg, Path::new("/tmp/p")).contains(&"--no-sandbox".to_string()));
     }

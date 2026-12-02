@@ -107,18 +107,190 @@ fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-async fn run(st: AppState, job: Arc<Job>, opts: Options, bin: std::path::PathBuf, no_sandbox: bool) {
-    let gate = st.inner.gate.clone();
-    // Resolve through the gate now; the browser may then resolve only what it approved (no DNS rebinding).
+/// A pool for a browser Bosun starts itself (`local_network` only for the client-side desync probe, see
+/// `LaunchConfig::local_network`): clean environment, own profile directory, sandbox on unless
+/// `no_sandbox`, and only the addresses the gate approves for `urls` resolvable (no DNS rebinding).
+async fn browser_pool(
+    st: &AppState,
+    urls: &[String],
+    bin: &std::path::Path,
+    no_sandbox: bool,
+    pages: usize,
+    local_network: bool,
+) -> Pool<ProcessEngine> {
     let pins = {
-        let (gate, start) = (gate.clone(), opts.start.clone());
-        tokio::task::spawn_blocking(move || Pins::resolve(&gate, &start))
+        let (gate, urls) = (st.inner.gate.clone(), urls.to_vec());
+        tokio::task::spawn_blocking(move || Pins::resolve(&gate, &urls))
             .await
             .unwrap_or_default()
     };
-    let mut cfg = LaunchConfig::new(&bin, filter_env(std::env::vars_os()), pins);
+    let mut cfg = LaunchConfig::new(bin, filter_env(std::env::vars_os()), pins);
     cfg.sandbox = !no_sandbox;
-    let pool = Pool::new(ProcessEngine::new(cfg), opts.concurrency as usize);
+    cfg.local_network = local_network;
+    Pool::new(ProcessEngine::new(cfg), pages)
+}
+
+/// The most URLs a scan loads in the browser for DOM XSS.
+const MAX_DOM_URLS: usize = 50;
+
+/// Browser-driven checks for a scan (DOM XSS, client-side desync): each GET target is loaded in the browser with canaries in its sources, every request
+/// through the gate as source `scanner`. Needs a browser; an `Err` says why there is none. Findings use the
+/// active scanner's type so they show in the Scans panel, in diffs and as issues.
+pub(crate) async fn browser_checks(
+    st: &AppState,
+    targets: &[bosun_active::Target],
+    ctl: &bosun_active::Control,
+    checks: &[String],
+) -> Result<Vec<bosun_active::Finding>, String> {
+    let want = |id: &str| checks.iter().any(|c| c == id);
+    let Some(launcher) = st.inner.crawl_browser.as_ref() else {
+        return Err("DOM XSS needs a browser, which is not available on this server".into());
+    };
+    let Some(bin) = launcher.find() else {
+        return Err("DOM XSS needs a browser: no Chromium-based browser found".into());
+    };
+    let mut urls: Vec<String> = Vec::new();
+    for t in targets {
+        let get = t.method.as_deref().is_none_or(|m| m.eq_ignore_ascii_case("GET"));
+        let plain = t.url.split('#').next().unwrap_or("").to_string();
+        if get && t.body.is_none() && bosun_crawl::parse_url(&plain).is_some() && !urls.contains(&plain) {
+            urls.push(plain);
+        }
+    }
+    urls.truncate(MAX_DOM_URLS);
+    let pool = browser_pool(
+        st,
+        &urls,
+        &bin,
+        launcher.no_sandbox,
+        2,
+        want(bosun_active::CLIENT_SIDE_DESYNC),
+    )
+    .await;
+    let policy: Arc<dyn bosun_browser::engine::RequestPolicy> = Arc::new(GatePolicy::with_source(
+        st.inner.gate.clone(),
+        FlowSource::Scanner,
+    ));
+    let seed = now_seed();
+    let mut out = Vec::new();
+    // Client-side desync: one probe per origin.
+    if want(bosun_active::CLIENT_SIDE_DESYNC) {
+        let mut origins: Vec<String> = Vec::new();
+        for url in &urls {
+            let origin = bosun_browser::desync::path_url(url, "/").unwrap_or_default();
+            if origins.contains(&origin) {
+                continue;
+            }
+            origins.push(origin);
+            if ctl.is_stopped() {
+                break;
+            }
+            let seed = seed.wrapping_add(500_000 + origins.len() as u64);
+            // A refused or failed probe is no finding.
+            if let Ok(Some(d)) = bosun_browser::desync::scan_url(&pool, policy.clone(), url, seed).await {
+                out.push(desync_finding(&d));
+            }
+        }
+    }
+    for (i, url) in urls.iter().enumerate() {
+        if ctl.is_stopped() || !want(bosun_active::DOM_XSS) {
+            break;
+        }
+        let found = bosun_browser::domxss::scan_url(
+            &pool,
+            policy.clone(),
+            url,
+            seed.wrapping_add(i as u64 * 1_000),
+            bosun_browser::domxss::Limits::default(),
+            &|| ctl.is_stopped(),
+        )
+        .await;
+        out.extend(found.iter().map(dom_finding));
+    }
+    pool.shutdown().await;
+    Ok(out)
+}
+
+fn now_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64)
+}
+
+/// A client-side desync as a scan finding. The browser saw the answer to the smuggled request, so it is certain.
+fn desync_finding(d: &bosun_browser::desync::Desync) -> bosun_active::Finding {
+    bosun_active::Finding {
+        check: bosun_active::CLIENT_SIDE_DESYNC.into(),
+        title: "Client-side desync".into(),
+        severity: bosun_active::Severity::High,
+        confidence: bosun_active::Confidence::Certain,
+        url: d.url.clone(),
+        point: "POST body".into(),
+        payload: format!("GET {} HTTP/1.1", d.smuggled_path),
+        detail: format!(
+            "A cross-origin POST to this URL was answered without its body being read. The browser's next \
+             request for the URL, on the same connection (id {}), got status {}, the answer to the request in \
+             the body, instead of {}.",
+            d.connection_id, d.poisoned_status, d.baseline_status
+        ),
+        remediation:
+            "Read or discard the whole request body before answering, on every route (including ones that only \
+             redirect or return an error), or close the connection after a response that did not consume it. \
+             Serve over HTTP/2 end to end where possible."
+                .into(),
+        cwe: vec![444],
+        flow_id: 0,
+    }
+}
+
+/// A DOM XSS result as a scan finding. A payload that ran is certain; a canary in a sink is tentative.
+fn dom_finding(d: &bosun_browser::domxss::DomXss) -> bosun_active::Finding {
+    use bosun_active::{Confidence, Severity};
+    let (confidence, severity) = if d.proven {
+        (Confidence::Certain, Severity::High)
+    } else {
+        (Confidence::Tentative, Severity::Medium)
+    };
+    let how = if d.proven {
+        "A payload from there ran in the page."
+    } else {
+        "The value reached the sink; no payload was shown to run."
+    };
+    bosun_active::Finding {
+        check: bosun_active::DOM_XSS.into(),
+        title: format!("DOM-based cross-site scripting into {}", d.sink),
+        severity,
+        confidence,
+        url: d.url.clone(),
+        point: format!("{} -> {}", d.source.label(), d.sink),
+        payload: d.payload.clone().unwrap_or_else(|| d.evidence.clone()),
+        detail: format!(
+            "A script on the page passes the {} to `{}`. {how} Loaded as {}",
+            d.source.label(),
+            d.sink,
+            d.probe_url
+        ),
+        remediation:
+            "Do not pass data from the URL or `window.name` to an HTML, script or navigation sink. Use \
+                      `textContent` or build elements with the DOM API, and validate what must be a URL."
+                .into(),
+        cwe: vec![79],
+        // The browser's own load is not a flow of the scan's.
+        flow_id: 0,
+    }
+}
+
+async fn run(st: AppState, job: Arc<Job>, opts: Options, bin: std::path::PathBuf, no_sandbox: bool) {
+    let gate = st.inner.gate.clone();
+    let pool = browser_pool(
+        &st,
+        &opts.start,
+        &bin,
+        no_sandbox,
+        opts.concurrency as usize,
+        false,
+    )
+    .await;
     let policy = Arc::new(GatePolicy::new(gate.clone()));
     let observer = {
         let (st, job) = (st.clone(), job.clone());

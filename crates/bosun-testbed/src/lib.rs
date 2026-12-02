@@ -46,8 +46,12 @@ mod auth;
 mod bodies;
 mod extra;
 mod found;
+mod h2;
 mod jwtkeys;
 mod oast;
+mod smuggle;
+pub use h2::{Downgrade, start_secure, start_secure_with};
+pub use smuggle::{Framing, framing_addr, start_desync, start_framing};
 
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
 pub use jwtkeys::{RS256_TOKEN, RSA_N, RSA_PUBLIC_PEM};
@@ -67,6 +71,10 @@ pub struct Testbed {
 }
 
 impl Testbed {
+    pub(crate) fn from_parts(addr: SocketAddr, hits: Arc<Mutex<Vec<String>>>) -> Self {
+        Self { addr, hits }
+    }
+
     /// Every request line the server has seen, `METHOD target`, in order.
     pub fn hits(&self) -> Vec<String> {
         self.hits
@@ -82,11 +90,25 @@ pub async fn start(bind: &str, external: Option<String>) -> std::io::Result<Test
     start_with_fetch(bind, external, None).await
 }
 
+/// [`start`], and `/.well-known/openid-configuration` answers with a provider document that has weak options.
+pub async fn start_with_oidc(bind: &str) -> std::io::Result<Testbed> {
+    spawn(bind, None, None, true).await
+}
+
 /// [`start`], with `/fetch?url=` (a blind SSRF) connecting to `fetch_to` for any `http://` URL it is given.
 pub async fn start_with_fetch(
     bind: &str,
     external: Option<String>,
     fetch_to: Option<SocketAddr>,
+) -> std::io::Result<Testbed> {
+    spawn(bind, external, fetch_to, false).await
+}
+
+async fn spawn(
+    bind: &str,
+    external: Option<String>,
+    fetch_to: Option<SocketAddr>,
+    oidc: bool,
 ) -> std::io::Result<Testbed> {
     let l = TcpListener::bind(bind).await?;
     let addr = l.local_addr()?;
@@ -94,6 +116,7 @@ pub async fn start_with_fetch(
     let log = hits.clone();
     let state = Arc::new(State {
         fetch_to,
+        oidc,
         ..State::default()
     });
     tokio::spawn(async move {
@@ -174,6 +197,11 @@ struct State {
     sessions: Mutex<Vec<(String, String)>>,
     /// Pages a shared cache holds, by key (`/cached`, see `extra.rs`).
     cache: Mutex<std::collections::HashMap<String, String>>,
+    /// Whether `/.well-known/openid-configuration` is served (a weak provider document). Off by default so a
+    /// default scan of the testbed does not find it everywhere.
+    oidc: bool,
+    /// When each single-use action was first claimed (the race pages).
+    claims: Mutex<std::collections::HashMap<String, std::time::Instant>>,
     /// Where `/fetch` connects, whatever the name (see `oast.rs`); `None`: it fetches nothing.
     fetch_to: Option<SocketAddr>,
 }
@@ -212,6 +240,31 @@ fn blind(st: &State, kind: oast::Kind, text: &str) -> Reply {
         }
     }
     html("queued")
+}
+
+/// Pages whose own script moves a source into a sink (DOM XSS), and twins that do it safely. The pages carry no
+/// server-side reflection: everything happens in the browser.
+fn dom_page(name: &str) -> Reply {
+    let script = match name {
+        // The fragment into `innerHTML`, decoded as a client-side router would.
+        "hash" => "document.getElementById('o').innerHTML = decodeURIComponent(location.hash.slice(1));",
+        "hash-safe" => {
+            "document.getElementById('o').textContent = decodeURIComponent(location.hash.slice(1));"
+        }
+        // A query parameter into `document.write`.
+        "query" => {
+            "var q = new URLSearchParams(location.search).get('q') || ''; document.write('<p>' + q + '</p>');"
+        }
+        "query-safe" => {
+            "var q = new URLSearchParams(location.search).get('q') || ''; \
+             document.getElementById('o').textContent = q;"
+        }
+        // `window.name` into `eval`.
+        "name" => "eval('var shown = \\'' + window.name + '\\';');",
+        "name-safe" => "document.getElementById('o').textContent = window.name;",
+        _ => return Reply::new(404, "text/plain", "no such page"),
+    };
+    html(&format!("<div id=\"o\"></div><script>{script}</script>"))
 }
 
 fn html(body: &str) -> Reply {
@@ -458,6 +511,7 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             }
         }
         ("GET", "/safe") => html(&format!("Item {}", escape(&param(query, "id")))),
+        ("GET", p) if p.starts_with("/dom/") => dom_page(&p[5..]),
         ("GET", "/prefs") => {
             let theme = cookie
                 .split(';')
@@ -568,8 +622,8 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
     }
 }
 
-async fn conn(
-    mut s: tokio::net::TcpStream,
+async fn conn<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    mut s: S,
     log: Arc<Mutex<Vec<String>>>,
     external: Option<String>,
     st: Arc<State>,

@@ -21,7 +21,10 @@ mod cache;
 mod checks;
 mod extra;
 mod oast;
+mod oauth;
 mod points;
+mod race;
+mod smuggle;
 mod tokens;
 
 use std::collections::{HashMap, HashSet};
@@ -153,13 +156,46 @@ pub const CHECKS: &[(&str, &str)] = &[
         "Web cache poisoning: a value sent in an unkeyed header (`X-Forwarded-Host` and similar) comes back in the page, and a later request for the same URL without the header gets the poisoned page from a cache. Probed under a cache-busting parameter, so no real visitor is served the probe",
     ),
     (
+        cache::CACHE_DECEPTION,
+        "Web cache deception: a signed-in page is also served under a made-up path ending in `.css`, and a stranger asking for that path gets the signed-in user's page from a cache. The path is one only this probe uses, so no real visitor is served it",
+    ),
+    (
+        smuggle::REQUEST_SMUGGLING,
+        "HTTP request smuggling (CL.TE, and TE.CL at high strength; on https targets that negotiate h2, H2.TE, and H2.CL at high strength): a request whose framing headers disagree with its body makes the server wait for bytes that never come, twice, while a plain request is answered at once. Timing only, nothing is smuggled; off unless named",
+    ),
+    (
+        oauth::OAUTH_REDIRECT_URI,
+        "OAuth redirect_uri: a request with a `redirect_uri` parameter is redirected to a host the scanner made up (and, at medium strength, to the registered host followed by a name of the scanner's), so authorization codes can be sent to anyone",
+    ),
+    (
+        oauth::OIDC_CONFIG,
+        "OpenID Connect provider document (`/.well-known/openid-configuration`, read once per host): unsigned ID tokens (`none`), the implicit flow, and PKCE without S256",
+    ),
+    (
+        race::RACE_CONDITION,
+        "Race conditions: a POST, PUT, PATCH or DELETE sent several times at once succeeds more than once, and the same request afterwards is refused (a single-use action that is not atomic). Changes state, so it runs only when named",
+    ),
+    (
+        DOM_XSS,
+        "DOM-based cross-site scripting (needs a browser; opt in): each GET target is loaded in the browser with a canary in each query parameter, the fragment and `window.name`, and the page's sinks (`innerHTML`, `document.write`, `eval`, ...) are watched. A canary that reaches a sink is tentative; a payload that runs in the page is certain. Loads the target's own scripts in the sandboxed browser",
+    ),
+    (
+        CLIENT_SIDE_DESYNC,
+        "Client-side desync (needs a browser; opt in): from a blank page the browser sends the target a POST whose body is a cut-off second request, then asks for the target again. If the server answered the POST without reading its body, the second request gets the answer to the smuggled one, on the same connection. One probe per origin, five requests; nothing is read by a script",
+    ),
+    (
         checks::TLS,
         "TLS configuration: TLS 1.1 or older, RC4, 3DES, NULL or export suites accepted, an expired or self-signed certificate",
     ),
 ];
 
 /// Checks that change state in the application (they save data), off unless named in [`Options::checks`].
-pub const DESTRUCTIVE: &[&str] = &[checks::XSS_STORED, checks::FILE_UPLOAD, oast::XSS_BLIND];
+pub const DESTRUCTIVE: &[&str] = &[
+    checks::XSS_STORED,
+    checks::FILE_UPLOAD,
+    oast::XSS_BLIND,
+    race::RACE_CONDITION,
+];
 
 pub fn is_destructive(id: &str) -> bool {
     DESTRUCTIVE.contains(&id)
@@ -168,7 +204,28 @@ pub fn is_destructive(id: &str) -> bool {
 /// Checks that are not destructive but still leave something behind in the target, so they too run only when named.
 /// Prototype pollution sets a property on every object of a running server; it is inert and random-named but stays
 /// until the server restarts, and a bad merge can break other requests. Decision (WP-55): off by default.
-pub const OPT_IN: &[&str] = &[checks::PROTOTYPE_POLLUTION];
+/// Request smuggling sends requests whose framing is broken on purpose; a shared back-end connection left waiting
+/// can eat the start of someone else's request, so it runs only when named.
+/// DOM XSS starts a browser and runs the target's scripts in it, so it too runs only when named.
+/// Client-side desync is request smuggling aimed at the visitor's own connection, so it too runs only when named.
+pub const OPT_IN: &[&str] = &[
+    checks::PROTOTYPE_POLLUTION,
+    smuggle::REQUEST_SMUGGLING,
+    DOM_XSS,
+    CLIENT_SIDE_DESYNC,
+];
+
+/// Client-side desync, found through the browser like [`DOM_XSS`].
+pub const CLIENT_SIDE_DESYNC: &str = "active-client-side-desync";
+
+/// DOM-based XSS. The engine here sends no request for it: the API's scan runs it through the browser after the
+/// other checks, and only when a browser is available.
+pub const DOM_XSS: &str = "active-dom-xss";
+
+/// Checks that need a browser, which this crate does not have.
+pub fn is_browser_check(id: &str) -> bool {
+    id == DOM_XSS || id == CLIENT_SIDE_DESYNC
+}
 
 pub fn is_opt_in(id: &str) -> bool {
     OPT_IN.contains(&id)
@@ -402,6 +459,8 @@ pub(crate) struct Shared {
     tls_done: Mutex<HashSet<String>>,
     /// `host:port` of the targets the DNS rebinding check has measured.
     rebind_done: Mutex<HashSet<String>>,
+    /// `host:port` of the targets the request smuggling check has been run for.
+    smuggle_done: Mutex<HashSet<String>>,
     /// Signs in and keeps the scan logged in, when the scan has a login macro.
     session: Option<Arc<bosun_auth::Session>>,
     session_error: Mutex<Option<String>>,
@@ -457,6 +516,28 @@ impl Shared {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(format!("{}:{}", req.host, req.port))
+    }
+
+    /// Whether this scan has not yet probed request smuggling on `host:port`; remembers that it now has.
+    pub(crate) fn first_smuggle(&self, req: &Req) -> bool {
+        self.first_once("smuggle", req)
+    }
+
+    /// Whether the gate has refused this request's URL: a check that goes on to ask for another page on the same
+    /// host leaves it alone, so the refused list names the targets and not pages the scanner made up.
+    pub(crate) fn is_refused(&self, req: &Req) -> bool {
+        self.refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&req.base_url())
+    }
+
+    /// Whether the check `what` has not yet run for `host:port` in this scan; remembers that it now has.
+    pub(crate) fn first_once(&self, what: &str, req: &Req) -> bool {
+        self.smuggle_done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(format!("{what}|{}:{}", req.host, req.port))
     }
 
     /// Send raw bytes (a TLS hello) to the target's address and read one record of the answer (at most `max`
@@ -558,6 +639,16 @@ impl Shared {
             .await
     }
 
+    pub(crate) fn has_session(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// [`Shared::send`] without the scan's login: the request goes out exactly as written (for the checks that
+    /// compare what a signed-in user and a stranger are given).
+    pub(crate) async fn send_anonymous(&self, req: &Req, raw: Vec<u8>) -> Option<Answer> {
+        self.send_once(req, raw, self.opts.verify_tls).await
+    }
+
     fn session_failed(&self, e: bosun_auth::SessionError) -> Option<Answer> {
         *self
             .session_error
@@ -568,13 +659,128 @@ impl Shared {
     }
 
     async fn send_once(&self, req: &Req, raw: Vec<u8>, verify_tls: bool) -> Option<Answer> {
+        self.send_core(req, raw, verify_tls, None).await
+    }
+
+    /// Send `raw` exactly as written (its lengths are not corrected) and give up after `wait`: the request
+    /// smuggling check reads a server that waits for bytes that never come as the answer. No answer in time is
+    /// `None`, like any other failure; the caller measures the time to tell them apart.
+    pub(crate) async fn send_framed(&self, req: &Req, raw: Vec<u8>, wait: Duration) -> Option<Answer> {
+        self.send_core(req, raw, self.opts.verify_tls, Some(wait)).await
+    }
+
+    /// What a check reads from an exchange: the response parsed, chunking undone, and the flow recorded.
+    fn answer_of(&self, ex: &bosun_http::Exchange, sent_at: Instant) -> Option<Answer> {
+        let flow_id = self.sink.exchange(ex);
+        let r = RawResponse::parse(&ex.response).ok()?;
+        let chunked = r
+            .header("transfer-encoding")
+            .is_some_and(|v| v.to_ascii_lowercase().windows(7).any(|w| w == b"chunked"));
+        let bytes = if chunked {
+            bosun_crawl::dechunk(&r.body).unwrap_or_default()
+        } else {
+            r.body.clone()
+        };
+        Some(Answer {
+            status: ex.status.unwrap_or(0),
+            headers: r
+                .headers
+                .iter()
+                .map(|(k, v)| (k.to_ascii_lowercase(), String::from_utf8_lossy(v).into_owned()))
+                .collect(),
+            elapsed: sent_at.elapsed(),
+            content_type: r
+                .header("content-type")
+                .map_or(String::new(), |v| String::from_utf8_lossy(v).to_ascii_lowercase()),
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+            flow_id,
+            tls: ex.tls.clone(),
+        })
+    }
+
+    /// `n` copies of `raw` sent together on one HTTP/2 connection (all written in one go, so they reach the server
+    /// as close to the same moment as the network allows: the single-packet form of a race test). `None` when the
+    /// target is not https, does not negotiate h2, the request cannot be written in HTTP/2, or the scan must stop
+    /// or has no requests left for all `n`. Counts as `n` requests and goes through the gate.
+    pub(crate) async fn send_h2_burst(&self, req: &Req, raw: Vec<u8>, n: usize) -> Option<Vec<Answer>> {
+        let one = bosun_http::h2::H2Request::from_http1(&raw, "https").ok()?;
+        self.send_h2_many(req, vec![one; n], None).await
+    }
+
+    /// One HTTP/2 request written exactly as given (its `content-length` or `transfer-encoding` may lie), given
+    /// up on after `wait`. No answer in time is `None`; the caller measures the time to tell it from a refusal.
+    pub(crate) async fn send_h2_framed(
+        &self,
+        req: &Req,
+        one: bosun_http::h2::H2Request,
+        wait: Duration,
+    ) -> Option<Answer> {
+        self.send_h2_many(req, vec![one], Some(wait)).await?.pop()
+    }
+
+    async fn send_h2_many(
+        &self,
+        req: &Req,
+        reqs: Vec<bosun_http::h2::H2Request>,
+        wait: Option<Duration>,
+    ) -> Option<Vec<Answer>> {
+        if req.scheme != bosun_model::Scheme::Https || self.ctl.is_stopped() {
+            return None;
+        }
+        let n = reqs.len();
+        let n64 = n as u64;
+        if self.requests.fetch_add(n64, Ordering::SeqCst) + n64 > self.opts.max_requests {
+            self.requests.fetch_sub(n64, Ordering::SeqCst);
+            self.capped.store(true, Ordering::SeqCst);
+            return None;
+        }
         let send = SendOptions {
             source: FlowSource::Scanner,
-            update_content_length: true,
+            update_content_length: false,
+            verify_tls: self.opts.verify_tls,
+            connect_timeout: Duration::from_secs(self.opts.timeout_secs.min(15)),
+            idle_timeout: wait.unwrap_or(Duration::from_secs(self.opts.timeout_secs)),
+            total_timeout: wait.unwrap_or(Duration::from_secs(self.opts.timeout_secs)),
+            max_response: self.opts.max_body,
+            reuse: false,
+        };
+        let target = Origin::new(req.scheme, &req.host, req.port);
+        let sent_at = Instant::now();
+        match self.engine.send_h2_batch(&target, &reqs, &send).await {
+            Ok(exs) => exs.iter().map(|ex| self.answer_of(ex, sent_at)).collect(),
+            Err(e) => {
+                // Nothing (or not all) was sent: give the requests back.
+                self.requests.fetch_sub(n64, Ordering::SeqCst);
+                if let SendError::Refused(ScopeError::Stopped) = e {
+                    self.ctl.stop();
+                } else if let SendError::Refused(ScopeError::RateLimited(..)) = e {
+                    // Waiting is the caller's business: it falls back to single requests, which wait.
+                } else if let SendError::Refused(_) = e {
+                    self.refused
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(req.base_url());
+                }
+                None
+            }
+        }
+    }
+
+    async fn send_core(
+        &self,
+        req: &Req,
+        raw: Vec<u8>,
+        verify_tls: bool,
+        framed: Option<Duration>,
+    ) -> Option<Answer> {
+        let wait = framed.unwrap_or(Duration::from_secs(self.opts.timeout_secs));
+        let send = SendOptions {
+            source: FlowSource::Scanner,
+            update_content_length: framed.is_none(),
             verify_tls,
             connect_timeout: Duration::from_secs(self.opts.timeout_secs.min(15)),
-            idle_timeout: Duration::from_secs(self.opts.timeout_secs),
-            total_timeout: Duration::from_secs(self.opts.timeout_secs),
+            idle_timeout: wait,
+            total_timeout: wait,
             max_response: self.opts.max_body,
             reuse: false,
         };
@@ -598,31 +804,7 @@ impl Shared {
             let sent_at = Instant::now();
             match self.engine.send(&target, &raw, &send).await {
                 Ok(ex) => {
-                    let flow_id = self.sink.exchange(&ex);
-                    let r = RawResponse::parse(&ex.response).ok()?;
-                    let chunked = r
-                        .header("transfer-encoding")
-                        .is_some_and(|v| v.to_ascii_lowercase().windows(7).any(|w| w == b"chunked"));
-                    let bytes = if chunked {
-                        bosun_crawl::dechunk(&r.body).unwrap_or_default()
-                    } else {
-                        r.body.clone()
-                    };
-                    return Some(Answer {
-                        status: ex.status.unwrap_or(0),
-                        headers: r
-                            .headers
-                            .iter()
-                            .map(|(k, v)| (k.to_ascii_lowercase(), String::from_utf8_lossy(v).into_owned()))
-                            .collect(),
-                        elapsed: sent_at.elapsed(),
-                        content_type: r
-                            .header("content-type")
-                            .map_or(String::new(), |v| String::from_utf8_lossy(v).to_ascii_lowercase()),
-                        body: String::from_utf8_lossy(&bytes).into_owned(),
-                        flow_id,
-                        tls: ex.tls.clone(),
-                    });
+                    return self.answer_of(&ex, sent_at);
                 }
                 Err(SendError::Refused(ScopeError::RateLimited(..))) => {
                     self.requests.fetch_sub(1, Ordering::SeqCst);
@@ -698,6 +880,7 @@ pub async fn scan_with_session(
         findings: Mutex::default(),
         tls_done: Mutex::default(),
         rebind_done: Mutex::default(),
+        smuggle_done: Mutex::default(),
         session,
         session_error: Mutex::default(),
         pending: Mutex::default(),

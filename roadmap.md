@@ -21,12 +21,12 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ---
 
-## Where we are (updated 2026-12-01): resume here
+## Where we are (updated 2026-12-02): resume here
 
 ### Starting point for the next session
 
-- **Branch:** `main` holds everything through batch 4 (PR #57, merged 2026-12-01). Phase 6 and batches 1 to 4 are
-  merged. Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts (checked 2026-12-01) and are waiting for the owner to say they can go. Batch 5 (`batch-5`, not pushed, no PR) adds WP-84.
+- **Branch:** `main` holds everything through batch 5 (PR #58, merged 2026-12-01). Phase 6 and batches 1 to 4 are
+  merged. Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts (checked 2026-12-01) and are waiting for the owner to say they can go. Batch 5 (PR #58, merged) added WP-84 and the first WP-63 check. Batch 6 (`batch-6`, 7 commits plus uncommitted DOM XSS and client-side desync work, not pushed, no PR) completes WP-63: see its section. **Resume with: commit the DOM XSS and client-side desync work on `batch-6` (when the owner says), ask the owner to push and open the PR, then pick the next work package (WP-46, WP-64 ...).**
 - **Batches so far:** 1 (WP-54/56 queue, WP-82, WP-58 Lookout crate, WP-72 harness, WP-70 first pages), 2 (WP-59 OAST,
   WP-85 tracker export, WP-53 crawler, WP-55 leftovers), 3 (interactsh against a real server, e2e fixes), 4 (browser
   crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
@@ -247,7 +247,7 @@ valid in the "Depends on" column.
 | [x] | WP-85 | Issue tracker export (settings form, push button, `bosun issue push`, kept links, bearer and OAuth-refresh authentication, atomic push) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
-| [~] | WP-63 | Advanced checks | 8 | L | WP-40, WP-53, WP-54 |
+| [x] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri, OIDC document, a race check (h2 single-packet), H2.TE and H2.CL downgrade smuggling, the TLS+h2 testbed, DOM XSS and client-side desync through the browser; all done on `batch-6`, leftovers listed in the WP-63 section) | 8 | L | WP-40, WP-53, WP-54 |
 | [ ] | WP-83 | SQL injection exploitation helper (opt-in) | 8 | L | WP-55 |
 | [~] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, CLI and Scans panel done; left: notifications to configured destinations, cron-style times) | 8 | M | WP-51, WP-57 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
@@ -614,6 +614,29 @@ Open packages only; finished ones are in `docs/releases.md`.
   cache poisoning and deception, DOM XSS through browser instrumentation (WP-53), race conditions (WP-41's
   single-packet sends), and OAuth/OIDC misconfiguration.
 - **Done when:** each check has a testbed case.
+- **Status (2026-12-02, on `batch-6`): all seven kinds done.** All are in `bosun-active` (`cache.rs`, `smuggle.rs`,
+  `oauth.rs`, `race.rs`), each with a vulnerable page and a safe twin in `bosun-testbed`. Details are in
+  `docs/releases.md`, "Advanced checks".
+  - Done: web cache poisoning and deception; request smuggling by timing (CL.TE, TE.CL at high strength, and over h2 H2.TE
+    and H2.CL at high strength; opt in); OAuth `redirect_uri` and the OIDC provider document; race conditions (opt in,
+    destructive, in one HTTP/2 write on h2 targets); the TLS + h2 testbed (`start_secure`, `start_secure_with`).
+  - DOM XSS through browser instrumentation (`bosun-browser/src/domxss.rs`, `active-dom-xss`, opt in; see
+    `docs/releases.md`).
+  - Client-side desync (`bosun-browser/src/desync.rs`, `active-client-side-desync`, opt in): a blank page in the
+    browser sends a `no-cors` `POST` whose body is a cut-off request, then asks again; the answer to the smuggled
+    request on the same connection is the finding. Testbed `start_desync`, real-Chromium test (it ran and passed here).
+- **DOM XSS leftovers (not blocking):** an e2e (Playwright) case through the UI; `location = ...` assignments as a
+  sink (the property cannot be wrapped: needs a different approach, e.g. watching navigations); findings have no flow
+  (`flow_id` 0) and the browser's loads do not count against `max_requests`; no full-scan-through-the-API test against
+  a real browser (the API stack has none).
+- **Client-side desync leftovers (not blocking):** one probe per origin, from the first URL of the origin; the
+  smuggled request is a `GET` only (no `POST` pause, no cookie or `Host` variants); HTTP/1.1 only (a browser on
+  HTTP/2 to the target cannot show it); the `POST` body is not varied (`Content-Type`, chunked); no e2e (Playwright) case.
+- **Smaller leftovers in WP-63 (not blocking):** the smuggling checks are timing only (no confirming request that is
+  read as two); no `Transfer-Encoding` obfuscations (`xchunked`, tab or space before the colon, duplicated headers) for
+  CL.TE and TE.CL; cache poisoning tries three headers only; cache deception tries `.css` only (not `;.css`, `%2f`,
+  `%0a` or dot-segment variants); no OAuth `state`, PKCE or `response_type` checks on the authorization request; the
+  race check needs a state-changing request given as a target, and has no baseline for counters that increase.
 
 ### WP-64 to WP-74: M8, release and the long tail
 
@@ -875,7 +898,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [ ] A Rust guest SDK, example plugins, docs; later SDKs for other languages that compile to WASM → **WP-62**
 - [ ] Plugin hooks: passive and active checks, message editors and views, payload generators and processors,
   context menu actions, UI panels in a sandboxed iframe → **WP-62**
-- [ ] Advanced checks: request smuggling (CL.TE, TE.CL, H2 downgrade, client-side desync), web cache poisoning and
+- [x] Advanced checks: request smuggling (CL.TE, TE.CL, H2 downgrade, client-side desync), web cache poisoning and
   deception, DOM XSS through browser instrumentation, race conditions, OAuth/OIDC misconfiguration → **WP-63**
 - [ ] Opt-in SQL injection exploitation helper → **WP-83**
 

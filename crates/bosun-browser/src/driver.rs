@@ -13,10 +13,11 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
 
 use crate::cdp::{self, Incoming};
+use crate::domxss::{self, Trace};
 use crate::engine::{
     Browser, BrowserEngine, BrowserError, BrowserPage, PageSnapshot, RequestPolicy, parse_snapshot,
 };
-use crate::observe::{self, Recorder};
+use crate::observe::{self, Observed, Recorder};
 use crate::transport::{Connector, Transport};
 
 /// Runs in the page after it settles and returns what the crawler needs as a JSON string.
@@ -149,6 +150,81 @@ pub struct CdpPage<T: Transport> {
 
 impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
     async fn navigate(&mut self, url: &str) -> Result<PageSnapshot, BrowserError> {
+        self.load(url).await?;
+        self.collect_bodies().await;
+        let text = self.evaluate(EXTRACT_JS).await?;
+        let mut snap = parse_snapshot(&text)?;
+        snap.blocked = std::mem::take(&mut self.s.blocked);
+        snap.requests = self.s.allowed;
+        snap.observed = self.s.rec.take();
+        Ok(snap)
+    }
+
+    async fn trace(
+        &mut self,
+        url: &str,
+        canary: &str,
+        window_name: Option<&str>,
+    ) -> Result<Trace, BrowserError> {
+        // Injected before the page's own scripts, and not subject to its CSP.
+        let r = self
+            .s
+            .call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({"source": domxss::instrument_script(canary, window_name)}),
+            )
+            .await?;
+        let id = str_field(&r, "identifier")?;
+        let loaded = self.load(url).await;
+        let text = match loaded {
+            Ok(()) => self.evaluate(domxss::READ_JS).await,
+            Err(e) => Err(e),
+        };
+        // Best effort: the page is normally dropped next.
+        let _ = self
+            .s
+            .call(
+                "Page.removeScriptToEvaluateOnNewDocument",
+                json!({"identifier": id}),
+            )
+            .await;
+        domxss::parse_trace(&text?, canary)
+    }
+
+    async fn fetches(&mut self, target: &str, script: &str) -> Result<Vec<Observed>, BrowserError> {
+        // The target is checked first (the blank page's own requests are checked as they are made, too).
+        let policy = self.s.policy.clone();
+        let t = target.to_string();
+        match tokio::task::spawn_blocking(move || policy.check(&t)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(why)) => return Err(BrowserError::Navigation(why)),
+            Err(e) => return Err(BrowserError::Navigation(e.to_string())),
+        }
+        self.load("about:blank").await?;
+        let r = self
+            .s
+            .call(
+                "Runtime.evaluate",
+                json!({"expression": script, "returnByValue": true, "awaitPromise": true}),
+            )
+            .await?;
+        if r.get("exceptionDetails").is_some() {
+            return Err(BrowserError::Protocol("the probe script failed".into()));
+        }
+        // Events that arrived after the last reply (the final response, its end).
+        let end = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < end {
+            if timeout_at(end, self.s.pump()).await.is_err() {
+                break;
+            }
+        }
+        Ok(self.s.rec.take())
+    }
+}
+
+impl<T: Transport + 'static> CdpPage<T> {
+    /// Navigate, wait for `load` and for scripts to settle, answering paused requests meanwhile.
+    async fn load(&mut self, url: &str) -> Result<(), BrowserError> {
         // The document request is also paused and checked; checking here first saves the round trip and keeps
         // the reason.
         let policy = self.s.policy.clone();
@@ -179,31 +255,28 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
                 break;
             }
         }
-        self.collect_bodies().await;
+        Ok(())
+    }
+
+    /// Run `expression` in the page and return the string it yields.
+    async fn evaluate(&mut self, expression: &str) -> Result<String, BrowserError> {
         let r = self
             .s
             .call(
                 "Runtime.evaluate",
-                json!({"expression": EXTRACT_JS, "returnByValue": true, "awaitPromise": false}),
+                json!({"expression": expression, "returnByValue": true, "awaitPromise": false}),
             )
             .await?;
         if r.get("exceptionDetails").is_some() {
             return Err(BrowserError::Protocol("the page script failed".into()));
         }
-        let text = r
-            .get("result")
+        r.get("result")
             .and_then(|x| x.get("value"))
             .and_then(Value::as_str)
-            .ok_or_else(|| BrowserError::Protocol("no value from the page".into()))?;
-        let mut snap = parse_snapshot(text)?;
-        snap.blocked = std::mem::take(&mut self.s.blocked);
-        snap.requests = self.s.allowed;
-        snap.observed = self.s.rec.take();
-        Ok(snap)
+            .map(str::to_string)
+            .ok_or_else(|| BrowserError::Protocol("no value from the page".into()))
     }
-}
 
-impl<T: Transport + 'static> CdpPage<T> {
     /// Ask the browser for the bodies of the text responses it just loaded (what it holds is already decoded).
     /// A body that is gone, or a failure, only means that exchange is stored without one.
     async fn collect_bodies(&mut self) {
@@ -440,6 +513,59 @@ mod tests {
         ] {
             assert!(methods.contains(&m), "{m}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_trace_injects_the_script_first_and_reads_the_record_back() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let conn = ScriptedConnector::new({
+            let log = log.clone();
+            move || {
+                let mut inner = browser(log.clone());
+                let log = log.clone();
+                ScriptedTransport::new(move |m| {
+                    let method = m["method"].as_str().unwrap_or("");
+                    let id = m["id"].clone();
+                    match method {
+                        "Page.addScriptToEvaluateOnNewDocument" => {
+                            log.lock().unwrap().push(m.clone());
+                            vec![json!({"id": id, "result": {"identifier": "I1"}, "sessionId": m.get("sessionId")}).to_string()]
+                        }
+                        "Runtime.evaluate" => {
+                            log.lock().unwrap().push(m.clone());
+                            let rec = json!({"hits": [{"sink": "innerHTML", "value": "x bsn1x1 y"}], "ran": "bsn1x1"});
+                            vec![json!({"id": id, "result": {"result": {"type": "string", "value": rec.to_string()}}, "sessionId": m.get("sessionId")}).to_string()]
+                        }
+                        _ => inner(m),
+                    }
+                })
+            }
+        });
+        let mut cfg = CdpConfig::new("ws://127.0.0.1:1/devtools/browser/x");
+        cfg.settle = Duration::ZERO;
+        let engine = CdpEngine::new(conn, cfg);
+        let b = engine.launch().await.unwrap();
+        let mut p = b.new_page(Arc::new(Allow("http://ok.test"))).await.unwrap();
+        let t = p
+            .trace("http://ok.test/#bsn1x1", "bsn1x1", Some("bsn1x1"))
+            .await
+            .unwrap();
+        assert_eq!(t.hits.len(), 1);
+        assert!(t.ran);
+        let sent = log.lock().unwrap().clone();
+        let at = |m: &str| sent.iter().position(|x| x["method"] == m);
+        // The script goes in before the navigation, and the record is read after it.
+        assert!(at("Page.addScriptToEvaluateOnNewDocument") < at("Page.navigate"));
+        assert!(at("Page.navigate") < at("Runtime.evaluate"));
+        assert!(at("Page.removeScriptToEvaluateOnNewDocument").is_some());
+        let src = sent[at("Page.addScriptToEvaluateOnNewDocument").unwrap()]["params"]["source"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(src.contains("\"bsn1x1\""));
+        // A URL the policy refuses is not loaded.
+        let e = p.trace("http://evil.test/", "c", None).await.unwrap_err();
+        assert!(matches!(e, BrowserError::Navigation(_)));
     }
 
     #[tokio::test]

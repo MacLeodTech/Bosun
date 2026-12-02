@@ -304,6 +304,18 @@ This document says what is protected, from whom, and how. Code comments refer ba
   names under the listed domains only, all IP addresses excluded), which limits what a stolen key can
   impersonate on test devices to the scope's own domains; it relies on the client enforcing the constraint
   (current browsers and OSes do, some embedded TLS stacks do not).
+- *The DOM XSS scan.* `active-dom-xss` loads target pages, with payloads in the URL, in the crawler's browser, so
+  the page's scripts run there. That browser already holds nothing of value (own profile, clean environment, sandbox,
+  only gate-approved addresses resolvable, WebSockets blocked), every request it makes goes through the gate as source
+  `scanner`, and a payload only sets a global. The instrumentation record is written by the page, so it is capped and
+  parsed as untrusted (fuzzed), and a page cannot claim a payload ran without knowing the canary. The check is opt-in.
+- *The client-side desync scan.* `active-client-side-desync` makes the browser send a `POST` whose body is a
+  second, cut-off request, to a server that may read it as one. The page is blank (no origin of the target's), the
+  script reads no response, and every request goes through the gate as source `scanner`: five per origin. The
+  connection is the browser's own, in a profile used for nothing else, so no other user's request can be hit (that
+  is the difference from the server-side smuggling checks). The browser for this check runs with Chromium's Local
+  Network Access check off so internal targets can be probed; the gate and the pinned names still decide what can
+  be reached. Opt-in.
 - *Secrets in child processes.* The launched browser (and any later child: crawler browsers, plugins) starts from an
   empty environment plus an allowlist (`PATH`, `HOME`, display and `XDG_*` variables and similar), so
   `BOSUN_DATA_KEY` never reaches a process that loads hostile pages. Every spawn goes through
@@ -678,7 +690,15 @@ This document says what is protected, from whom, and how. Code comments refer ba
   system file, a header only the probe could have named, an origin or host of the scanner's own choosing coming
   back). Probes are a quote, a marker, template and shell arithmetic, short sleeps (2 seconds, at most a few
   per insertion point), dot-dot paths, and `Origin`, `Host` and `X-Forwarded-Host` headers; none runs a command of
-  the scanner's choosing, and the hosts it plants end in `.invalid`. Redirects are read, never followed. A line break
+  the scanner's choosing, and the hosts it plants end in `.invalid`. Redirects are read, never followed. The cache
+  checks (WP-63) prove a finding from a second request: cache poisoning plants a `.invalid` name in an unkeyed header
+  under a cache-busting query parameter and reports only if a request without the header gets it back; cache deception
+  asks for a made-up `<path>/<marker>.css` as the signed-in scan and then as a stranger (no cookies, no credential
+  headers, sent outside the scan's login), so no visitor can be handed a planted or private page, and a public page is
+  never reported. The OAuth check sends a `redirect_uri` on `.invalid` names and reads the `Location`; redirects are never followed, so no code or token goes anywhere. The OIDC check reads one public document per host. The race check changes state (it sends the same POST, PUT, PATCH or DELETE 12 times at once and once more), so it is in the destructive list and runs only when named. Request smuggling is timing only and opt in: a `POST` with `Content-Length` and `Transfer-Encoding`
+  that disagree is left unanswered for 4 seconds, twice, between ordinary requests; nothing is smuggled, but a back-end
+  connection left waiting can take the first byte of another user's request, which is why TE.CL (and H2.CL, its HTTP/2 form) need high strength and
+  the check needs naming. On an https target that negotiates h2 it sends HTTP/2 requests with a `transfer-encoding` or a mismatched `content-length` the same way (a compliant server rejects them at once). A line break
   is sent only in query, form and path values, never in a cookie or request header. The check that saves data in
   the target (stored XSS and file upload, flagged `destructive` in `/scan/checks`) is off unless a scan names it in
   `checks`, and so is prototype pollution (not destructive, but its inert property cannot be removed without restarting

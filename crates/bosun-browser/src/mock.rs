@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
+use crate::domxss::Trace;
 use crate::engine::{
     Browser, BrowserEngine, BrowserError, BrowserPage, FormSnapshot, PageSnapshot, RequestPolicy,
 };
@@ -105,11 +106,39 @@ struct Stats {
     navigations: Mutex<Vec<String>>,
 }
 
+/// Plays a page's scripts for [`BrowserPage::trace`]: given the URL, the canary and the `window.name`, what the
+/// instrumented sinks saw.
+pub type Tracer = dyn Fn(&str, &str, Option<&str>) -> Trace + Send + Sync;
+
+/// Plays a probe page's `fetch` calls for [`BrowserPage::fetches`]: given the target and the script, what the
+/// browser saw.
+pub type Fetcher = dyn Fn(&str, &str) -> Vec<Observed> + Send + Sync;
+
+#[derive(Clone, Default)]
+struct FetcherSlot(Option<Arc<Fetcher>>);
+
+impl std::fmt::Debug for FetcherSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "Fetcher(..)" } else { "None" })
+    }
+}
+
+#[derive(Clone, Default)]
+struct TracerSlot(Option<Arc<Tracer>>);
+
+impl std::fmt::Debug for TracerSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "Tracer(..)" } else { "None" })
+    }
+}
+
 /// An engine over a map of URL to [`MockPage`]. Cloning shares the site and the counters.
 #[derive(Debug, Clone, Default)]
 pub struct MockEngine {
     site: Arc<HashMap<String, MockPage>>,
     stats: Arc<Stats>,
+    tracer: TracerSlot,
+    fetcher: FetcherSlot,
 }
 
 impl MockEngine {
@@ -117,7 +146,24 @@ impl MockEngine {
         Self {
             site: Arc::new(pages.into_iter().collect()),
             stats: Arc::default(),
+            tracer: TracerSlot::default(),
+            fetcher: FetcherSlot::default(),
         }
+    }
+    /// Make [`BrowserPage::trace`] answer with `f` (the policy is still asked about the URL first).
+    #[must_use]
+    pub fn with_tracer(
+        mut self,
+        f: impl Fn(&str, &str, Option<&str>) -> Trace + Send + Sync + 'static,
+    ) -> Self {
+        self.tracer = TracerSlot(Some(Arc::new(f)));
+        self
+    }
+    /// Make [`BrowserPage::fetches`] answer with `f`.
+    #[must_use]
+    pub fn with_fetcher(mut self, f: impl Fn(&str, &str) -> Vec<Observed> + Send + Sync + 'static) -> Self {
+        self.fetcher = FetcherSlot(Some(Arc::new(f)));
+        self
     }
     pub fn launches(&self) -> usize {
         self.stats.launches.load(Ordering::SeqCst)
@@ -178,6 +224,39 @@ impl Drop for MockBrowserPage {
 }
 
 impl BrowserPage for MockBrowserPage {
+    async fn fetches(&mut self, target: &str, script: &str) -> Result<Vec<Observed>, BrowserError> {
+        self.policy.check(target).map_err(BrowserError::Navigation)?;
+        let f = self
+            .engine
+            .fetcher
+            .0
+            .clone()
+            .ok_or_else(|| BrowserError::Protocol("this mock has no fetcher".into()))?;
+        Ok(f(target, script))
+    }
+
+    async fn trace(
+        &mut self,
+        url: &str,
+        canary: &str,
+        window_name: Option<&str>,
+    ) -> Result<Trace, BrowserError> {
+        self.engine
+            .stats
+            .navigations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(url.to_string());
+        self.policy.check(url).map_err(BrowserError::Navigation)?;
+        let f = self
+            .engine
+            .tracer
+            .0
+            .clone()
+            .ok_or_else(|| BrowserError::Protocol("this mock has no tracer".into()))?;
+        Ok(f(url, canary, window_name))
+    }
+
     async fn navigate(&mut self, url: &str) -> Result<PageSnapshot, BrowserError> {
         self.engine
             .stats

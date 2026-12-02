@@ -9,6 +9,91 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Advanced checks, client-side desync (WP-63, 2026-12-02)
+
+- `active-client-side-desync` (CWE-444; opt in, so only when named, and only on a server with a browser): for each
+  origin in the scan (one URL per origin), the browser opens a blank page (never a page of the target's) and makes
+  four requests in turn: the URL, a path that does not exist (`/bosun-csd-<canary>`), a `no-cors` `POST` to the URL
+  whose body is `GET /bosun-csd-<canary> HTTP/1.1` and one header left open, and the URL again. If the server answered
+  the `POST` without reading its body, the body and the next request make one request, and the last answer is the
+  missing path's (`404` where the URL gave `200`). The finding is certain (high) when the last answer has the status of
+  the missing path, not the URL's, on the same connection the `POST` used and a reused one (from the DevTools
+  `Network` events: `connectionId` and `connectionReused`, now kept on every observed exchange together with a
+  start order). No script reads a response.
+- Every request goes through the gate as source `scanner`. Five requests per origin. A page that cannot be probed
+  (refused by the gate, a timeout) gives no finding. The pool for this check starts the browser with Chromium's Local
+  Network Access check off (`LaunchConfig::local_network`), because a blank page is "public" to it and would not be
+  allowed to reach an internal target at all.
+- Testbed: `start_desync(vulnerable)` is a keep-alive server that answers a `POST` without reading its body, and its
+  twin that does. A real-Chromium test finds the first and not the second (skipped where no browser can start).
+
+## Advanced checks, DOM XSS through the browser (WP-63, 2026-12-02)
+
+- `active-dom-xss` (CWE-79; opt in, so only when named, and only on a server with a browser): each GET target is
+  loaded in the crawler's browser (clean environment, own profile, sandbox, only the gate's approved addresses
+  resolvable) with a fresh canary in one source at a time: each query parameter, the fragment, and `window.name`. A
+  script injected with `Page.addScriptToEvaluateOnNewDocument` (the page's CSP does not apply to it) wraps the sinks
+  (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write(ln)`, `eval`, `Function`, string `setTimeout` and
+  `setInterval`, `script.src` and `.text`, `iframe.src` and `.srcdoc`, `a.href`, `window.open`) and records the ones
+  handed the canary. That is a tentative finding (medium). It is certain (high) when a payload for that sink kind
+  makes the page set `window.__bosun_ran` to the canary; never an `alert`.
+- Every request the browser makes goes through the gate as source `scanner`. Probes are capped at 40 page loads per
+  URL, 12 query parameters and 50 URLs per scan; stopping the scan stops the phase. The findings are ordinary scan
+  findings (Scans panel, diffs, issues). Naming the check on a server with no browser is a 409 at start.
+- `location = ...` cannot be wrapped (the property is unforgeable), so assignments to it are not seen. While the
+  script is injected `eval` is indirect. The finding has no flow (`flow_id` 0): the browser's own load is not stored
+  as a scan flow, and its loads do not count against `max_requests`.
+- Testbed: `/dom/hash` (fragment to `innerHTML`), `/dom/query?q=` (to `document.write`), `/dom/name` (`window.name`
+  to `eval`) and the safe twins `/dom/*-safe` (`textContent`). Tests: unit tests over the scripted CDP transport and a
+  mock engine, a real Chromium test in `crates/bosun-browser/tests/real_browser.rs`, the API refusal in
+  `crates/bosun-api/tests/scan.rs`. The trace parser is in the `cdp_messages` fuzz target.
+
+## Advanced checks, second part: cache deception and request smuggling (WP-63, 2026-12-01)
+
+- `active-cache-deception` (CWE-524, high, certain): for a GET page the scan is signed in to (cookies, a credential
+  header, or a login macro). It compares the page as the scan sees it with the page as a stranger sees it (the same
+  means the page is public and the check stops), then asks for `<path>/<marker>.css` signed in (must be the same
+  page) and again as a stranger; the signed-in page coming back to the stranger means a cache stored it. The path is
+  made up by the probe, so no real visitor is served the page.
+- `active-request-smuggling` (CWE-444, high, firm; opt in, like prototype pollution): timing only, nothing is
+  smuggled. A `POST` whose `Content-Length` and `Transfer-Encoding: chunked` disagree (CL.TE; TE.CL as well at high
+  strength, as it can take a byte of someone else's request) must hang for the whole 4 second window twice, with an
+  ordinary request answered at once before and after. Once per `host:port`.
+- Testbed: `/account` and `/account-safe` (a `.css` path is cached whatever the cookie; the twin sends
+  `Cache-Control: private`), and `Framing::{ClTe, TeCl, Strict}` servers that read a body the way a pair of servers
+  that disagree would. Tests in `bosun-active/tests/core_checks.rs`.
+- Two flaky tests fixed: the rebinding test in `oast.rs` scanned the planted page and its twin at concurrency 4, and
+  the check measures a host once, so the twin could use up the measurement (the scan now runs one at a time); the
+  `discover.rs` test waited a fixed 300 ms for the history and now polls.
+- `active-oauth-redirect-uri` (CWE-601, high, certain): a GET with a `redirect_uri` parameter is sent again with a
+  made-up host and (medium strength and up) the registered host followed by a name of ours; a redirect to that host
+  means the endpoint does not compare the value with the registered one, or compares only its start.
+- `active-oidc-config` (CWE-757): reads `/.well-known/openid-configuration` once per host and reports `none` among the
+  ID token algorithms (high), the implicit flow, and PKCE offered without S256 (low). Only a document that names an
+  issuer counts. The parser of the document is unit tested with a strong and a weak provider.
+- Testbed: `/oauth/authorize` (any value), `/oauth-prefix/authorize` (start only), `/oauth-safe/authorize` (exact) and
+  `start_with_oidc` (the weak provider document; off otherwise so default scans stay exact).
+- `active-race-condition` (CWE-362, high, firm; destructive, so only when named): a POST, PUT, PATCH or DELETE is
+  sent 12 times at once (6 at low strength) on separate connections. It is reported when at least two succeed and the
+  same request sent afterwards is refused with a 4xx (not 429 or 408): a single-use action that is not atomic. A
+  request that simply repeats (every copy and the later one succeed) is never reported. Testbed: `/redeem` (a window
+  between check and claim) and `/redeem-safe` (atomic).
+- The same check sends its copies in one write on one HTTP/2 connection (`Engine::send_h2_batch`, WP-41) when the
+  target is https and negotiates h2, which narrows the window to what the network allows; otherwise on separate
+  connections. The finding says which. The burst counts as that many requests against the cap and goes through the
+  gate; any failure to use h2 falls back to the separate connections.
+- Testbed: `start_secure()` is the whole testbed over TLS (self-signed, `127.0.0.1`) that speaks h2 to a client that
+  asks for it and HTTP/1.1 otherwise. Its h2 side is a small hand-written server (settings and ping acknowledged,
+  each stream answered as its own task, so one slow answer does not hold up the rest) that reads only the literal
+  header encoding the scanner's client writes. Tests in `bosun-active/tests/secure_testbed.rs`.
+- `active-request-smuggling` now also covers HTTP/2 downgrade on an https target that negotiates h2 (same two-hang
+  timing rule, ordinary h2 requests before and after): H2.TE (a `transfer-encoding: chunked` header with a chunked body
+  that never ends) at medium strength and up, H2.CL (a `content-length` longer than the body) at high strength only,
+  as the back end is left waiting for bytes it takes from the next request. The scan engine sends these with
+  `Shared::send_h2_framed`, which writes the h2 request exactly as built. Testbed: `start_secure_with(Downgrade::{None,
+  Te, Cl})`, an HTTP/2 side that behaves like a front end passing that header to a back end that reads it.
+- Left in WP-63: client-side desync (needs the browser) and DOM XSS through the browser.
+
 ## Advanced checks, first part: web cache poisoning (WP-63, 2026-12-01)
 
 - `active-cache-poisoning` (CWE-349, high, certain): a GET page is requested with `X-Forwarded-Host`, `X-Host` or

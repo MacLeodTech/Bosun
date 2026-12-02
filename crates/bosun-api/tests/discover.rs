@@ -98,15 +98,22 @@ async fn discovery_finds_planted_content_records_only_hits_and_respects_scope() 
     assert_eq!(d["results"][0]["word"], "debug");
 
     // Only hits are in the history, source intruder; the start is audited.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let flows: Value = c
-        .get(s.url("/flows?limit=200"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    // The history is written by a background task: wait for the first hit to show up rather than for a set time.
+    let mut flows = Value::Null;
+    for _ in 0..100 {
+        flows = c
+            .get(s.url("/flows?limit=200"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if flows.as_array().is_some_and(|a| !a.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let n = flows.as_array().map_or(0, Vec::len);
     assert!((1..=12).contains(&n), "{n} flows: {flows}");
     let audit = c.get(s.url("/audit")).send().await.unwrap().text().await.unwrap();

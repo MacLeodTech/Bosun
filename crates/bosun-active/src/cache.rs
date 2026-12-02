@@ -4,6 +4,7 @@ use crate::checks::{Hit, header, report};
 use crate::{Answer, Confidence, Point, Req, Severity, Shared, Strength};
 
 pub const CACHE_POISONING: &str = "active-cache-poisoning";
+pub const CACHE_DECEPTION: &str = "active-cache-deception";
 
 /// Headers that proxies and frameworks read but caches rarely include in the cache key.
 const HEADERS: &[&str] = &["X-Forwarded-Host", "X-Host", "X-Forwarded-Server"];
@@ -64,5 +65,73 @@ pub(crate) async fn poisoning(sh: &Shared, req: &Req) {
             );
             return;
         }
+    }
+}
+
+fn ok(a: &Answer) -> bool {
+    (200..300).contains(&a.status)
+}
+
+/// Web cache deception. A cache that stores anything whose path *looks* static (ends in `.css`) while the server
+/// ignores the extra path segment and shows the signed-in user's page will hand that page to the next person who
+/// asks for the same path. Proven in four requests for a page the scan is signed in to:
+///
+/// 1. the page as the scan sees it, and 2. as a stranger sees it: if the two are alike the page is public and the
+///    check stops;
+/// 3. the page under `/<marker>.css`, signed in, which must be the very same page as (1);
+/// 4. that same path as a stranger: if it is the signed-in page, a cache kept it.
+///
+/// The path in (3) and (4) is made up by the scanner, so no real visitor can be handed the page.
+pub(crate) async fn deception(sh: &Shared, req: &Req) {
+    if req.method() != "GET" || !(req.has_credentials() || sh.has_session()) {
+        return;
+    }
+    let Some(own) = sh.send(req, req.bytes(None)).await else {
+        return;
+    };
+    if !ok(&own) || own.body.trim().len() < 32 {
+        return;
+    }
+    let anon = req.anonymous();
+    let Some(public) = sh.send_anonymous(&anon, anon.bytes(None)).await else {
+        return;
+    };
+    if ok(&public) && public.body == own.body {
+        return;
+    }
+    let decoy = req.with_path_suffix(&format!("{}.css", sh.marker()));
+    let Some(seen) = sh.send(&decoy, decoy.bytes(None)).await else {
+        return;
+    };
+    if !ok(&seen) || seen.body != own.body {
+        return;
+    }
+    let stranger = decoy.anonymous();
+    let Some(got) = sh.send_anonymous(&stranger, stranger.bytes(None)).await else {
+        return;
+    };
+    if ok(&got) && got.body == own.body {
+        report(
+            sh,
+            req,
+            &Point::Whole,
+            got.flow_id,
+            Hit {
+                check: CACHE_DECEPTION,
+                title: "Web cache deception",
+                severity: Severity::High,
+                confidence: Confidence::Certain,
+                payload: format!("GET {}", decoy.base_url()),
+                detail: format!(
+                    "The signed-in page also answers under a path ending in `.css`, and a request for that path \
+                     with no cookies or credentials got the signed-in page ({} bytes) back: a cache stored it \
+                     because the path looks static. An attacker who gets a user to open such a link can then read \
+                     that user's page. Proven on a path only this probe used.",
+                    own.body.len()
+                ),
+                remediation: "Make the cache key and the storing rule depend on what the server answered (Cache-Control: private/no-store on personal pages, and honour it), and answer 404 for paths the page does not have instead of ignoring the extra segment.",
+                cwe: 524,
+            },
+        );
     }
 }

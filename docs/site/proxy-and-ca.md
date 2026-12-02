@@ -15,6 +15,42 @@ profile for testing so nothing else passes through Bosun. Bosun's own **Open bro
 Chaining to an upstream proxy, listener options and the memory budget are set in the configuration file; the
 comments in the example explain each key.
 
+## Reverse-proxy mode
+
+A reverse listener sits in front of one server instead of acting as a proxy for a browser. Clients are pointed at
+the listener as if it were the server (a hosts entry, a changed base URL), and every request goes to that one
+upstream, whatever its request line or `Host` header says.
+
+```sh
+bosun serve --reverse-upstream https://app.example.test          # Host is rewritten to app.example.test
+bosun serve --reverse-upstream http://10.0.0.5:8080 --reverse-keep-host   # pass the client's Host through
+```
+
+In the configuration file it is the `[proxy.reverse]` table (`upstream`, `rewrite_host`); more listeners can be added
+while running through `POST /proxy/listeners` with a `reverse` field. The upstream is a scheme, host and optional
+port only. A TLS client of a reverse listener is given a certificate for the name it asks for, signed by the Bosun
+CA, and the listener's traffic to an `https` upstream is a separate TLS connection.
+
+- **The scope gate applies.** The upstream must be in scope, like a Map Remote target; out-of-scope traffic and the
+  global stop switch get a 403 and nothing is sent. Loopback and private upstreams need a scope rule that allows
+  them (a literal IP rule, or `allow_private`).
+- It is not a general proxy: `CONNECT` is refused and a client cannot steer a request to another host.
+- It cannot be combined with `invisible` or `[proxy.auth]`. Outside loopback it needs `allow_clients`.
+- Everything is recorded in History like any other traffic, with the client's original `Host` in the request.
+
+## TLS key log (for Wireshark)
+
+`bosun serve --tls-key-log keys.log` (or `tls_key_log_file` in the configuration file) writes the secrets of the TLS
+connections the proxy handles to a file in the `SSLKEYLOGFILE` format. Point Wireshark at it (Preferences, Protocols,
+TLS, "(Pre)-Master-Secret log filename") and a packet capture of those connections decrypts. Both legs are logged:
+browser to Bosun, and Bosun to the target.
+
+> **Warning.** The file lets anyone who has it and a capture read that traffic, passwords and tokens included. It is
+> off by default, it is created readable by you only (on Unix), Bosun never reads it back or serves it, and it is not
+> in project exports or backups. Keep it private and delete it when you are done. It cannot be turned on from the
+> web UI or API, only by starting Bosun with the option. It covers the proxy's connections, not the Repeater,
+> Intruder or scanner.
+
 ## The CA
 
 To read HTTPS, Bosun makes a certificate for each site on the fly, signed by a certificate authority (CA) created

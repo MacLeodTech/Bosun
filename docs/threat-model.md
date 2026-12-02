@@ -492,7 +492,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
   rather than half applied; removing a listener leaves connections it already accepted to finish.
 - *Out-of-scope traffic from tools.* Every request from Repeater, Intruder, the scanner, the crawler and plugins
   goes through one gate (`bosun-scope`) that refuses out-of-scope targets and honours a global stop switch. The
-  proxy itself is exempt: it forwards what the user's own browser asks for.
+  proxy itself is exempt: it forwards what the user's own browser asks for. The exception is a reverse listener
+  (see "Proxy modes: the reverse listener and the TLS key log"), whose traffic comes from outside and is checked.
 - *Imports send nothing of their own.* The importers only produce request definitions; they open no connection
   (not even to fetch a `$ref` or a server URL). The one fetch is explicit: a GraphQL import with `introspection_url`
   POSTs the standard introspection query to that URL through the Repeater's engine, so the scope gate (scope, kill
@@ -956,6 +957,60 @@ internet sent to that server.
 - **The key lives in the vault.** A scan names a vault entry (kind `oast_key`); the engine opens it when the scan
   starts and never returns it. A queued scan keeps only the entry id and the server address in its sealed request.
   The audit entry for `scan.start` names the server and the entry id, not the key.
+
+## Proxy modes: the reverse listener and the TLS key log (WP-78)
+
+Two additions to the proxy (`crates/bosun-proxy`): a listener that sits in front of one upstream, and an optional file
+of TLS secrets. Everything else in this document still applies to them.
+
+**The reverse listener** (`proxy.reverse`, `--reverse-upstream`, or a `reverse` field on a listener added through
+`/proxy/listeners`) is a new way in: its clients are not the tester's browser but whatever can reach the address.
+
+- *Using it to reach other hosts.* The target is fixed when the listener is made. The request line, an absolute-form
+  target, the `Host` header and a CONNECT never pick the destination: CONNECT gets 405 and the others are ignored in
+  favour of the upstream. It is a relay to exactly one origin, not an open proxy. The upstream is parsed as a bare
+  origin (http or https, a host, an optional port; no path, query or credentials), so a configuration cannot smuggle a
+  path prefix or credentials in.
+- *Who can reach it.* The same rule as every listener: loopback, or `allow_clients`. It cannot use `proxy.auth` (a
+  reverse proxy's clients do not send `Proxy-Authorization`), so the allowlist is the control; validation refuses a
+  non-loopback reverse listener without one. It cannot be combined with `invisible` (two different ideas of the
+  target). Added or changed through the API it needs the admin role and writes `proxy.listener.add|update` audit
+  entries that include the upstream and the Host setting; the config-file form is the operator's own setting.
+- *Out of scope and the kill switch.* Every request goes through `Gate::check` (source `plugin`, so an automated
+  source: never out of scope) before anything is sent: scope, the global stop switch, the rate limit and the
+  protected-network check all apply, as for a Map Remote target. A refusal is a 403, is recorded as a flow with the
+  reason, and nothing reaches the upstream. A private or loopback upstream needs a scope rule that allows it, exactly
+  like a tool's request. Residual: the gate resolves the name once and the connection resolves it again (as for Map
+  Remote), so a name that changes between the two is not pinned.
+- *Host rewriting.* By default `Host` (and the HTTP/2 authority) is set to the upstream's own, so a client cannot make
+  the upstream see a Host of its choosing through this listener; `rewrite_host = false` passes the client's value
+  through and is a deliberate choice of the operator (it makes virtual-host routing on the upstream depend on client
+  input).
+- *TLS.* A ClientHello on a reverse listener is answered with a certificate for the requested name signed by the
+  Bosun CA, as in transparent mode, so the CA's existing rules apply (name limits from `ca rotate --permit-domain`,
+  the CA key's protection). The connection to an `https` upstream is separate, with `verify_upstream_tls` deciding
+  whether its certificate is checked.
+- *Looping.* An upstream that is one of Bosun's own listeners is refused by the loop guard like any proxy target.
+- *Recording.* Traffic is recorded like any proxy traffic (the client's original `Host` stays in the stored request),
+  and counts against the same connection limits, memory budget and body limits.
+
+**The TLS key log file** (`proxy.tls_key_log_file`, `--tls-key-log`) writes `SSLKEYLOGFILE` lines for the TLS
+connections the proxy terminates (browser to Bosun) and opens (Bosun to the target). It is the most sensitive file
+Bosun can write: with a packet capture it decrypts every session it covers, credentials included.
+
+- *Off by default, and only by the operator.* It is set in the config file or on the command line, and it is in
+  `RESTART_ONLY`: no API call, UI setting or account of any role can switch it on or point it elsewhere.
+- *The file.* Created with mode 0600 on Unix (an existing file keeps the mode it has, so create it somewhere private)
+  and appended to; Bosun never reads it back, serves it, includes it in backups or exports, or copies it into a
+  project. A file that cannot be opened stops start-up rather than silently logging nothing. A failed write is
+  dropped: logging must not break the traffic.
+- *Warnings.* The config comment, the CLI help, the docs page, a message on stderr at start-up and a log warning all
+  say that the file exposes traffic secrets. The secrets themselves are never written to the log or the audit trail.
+- *Scope of coverage.* The proxy's two TLS legs only. The API/UI listener's TLS, the Repeater, the Intruder, the
+  scanner and Lookout do not log keys. Keys for sessions made while the option was on stay valid for those sessions
+  only; deleting the file is the clean-up.
+- *Residual.* Anyone with read access to the file (including root, or a backup tool that copies the data directory
+  if the file is placed there) can decrypt captures. Keep it outside the data directory and outside backups.
 
 ## Out of scope
 

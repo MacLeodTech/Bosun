@@ -3356,6 +3356,9 @@ export interface components {
              *     running). Unset: only the proxy-wide connection limit applies.
              */
             max_connections?: number | null;
+            /** @description Reverse-proxy mode: this listener sits in front of one upstream and rewrites `Host` (see [`ReverseSpec`]).
+             *     Clients talk to it as to the upstream itself, not as to a proxy. Cannot be combined with `invisible` or `auth`. */
+            reverse?: components["schemas"]["ReverseSpec"] | null;
             /** @description Hosts whose TLS this listener tunnels untouched (scope host pattern syntax). */
             tls_passthrough?: string[];
         };
@@ -4208,6 +4211,20 @@ export interface components {
         };
         ResultsReply: {
             rows: components["schemas"]["Row"][];
+        };
+        /**
+         * @description Reverse-proxy mode: the listener sits in front of one upstream server. Every request it receives goes to that
+         *     upstream, whatever the request line or `Host` header says, and (by default) the `Host` header is rewritten to the
+         *     upstream's own. The scope gate must allow the upstream, exactly as for a Map Remote target.
+         */
+        ReverseSpec: {
+            /**
+             * @description Send the upstream's own host (and port, when not the default) as `Host`. Turn it off to pass the client's
+             *     `Host` header through unchanged.
+             */
+            rewrite_host?: boolean;
+            /** @description The one upstream, as `http://host[:port]` or `https://host[:port]` (no path, query or credentials). */
+            upstream: string;
         };
         Revoked: {
             /** Format: int64 */

@@ -9,6 +9,22 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Proxy modes, first slice: reverse listener and TLS key log (WP-78, 2026-12-02)
+
+- **Decided (owner):** per-OS local capture comes before WireGuard. This slice is the two parts that need neither.
+- **Done:** reverse-proxy mode (`[proxy.reverse]`, `bosun serve --reverse-upstream URL [--reverse-keep-host]`, a
+  `reverse` field on `/proxy/listeners`): the listener sends every request to one upstream with `Host` rewritten,
+  refuses CONNECT, accepts plain HTTP and TLS (a certificate from the Bosun CA for the requested name), and checks
+  every request with the scope gate (out of scope and the stop switch give 403, recorded, nothing sent). TLS key log
+  (`proxy.tls_key_log_file`, `--tls-key-log FILE`): `SSLKEYLOGFILE` lines for both TLS legs, off by default, restart
+  only, mode 0600, with warnings in the config, CLI, docs and at start-up. Tests: `crates/bosun-proxy/tests/reverse.rs`
+  (a captured TLS 1.3 session is decrypted from the log with rustls's own AEAD and key schedule; the ClientHello's
+  `client_random` selects the session), config and key log unit tests, and `serve --reverse-upstream --tls-key-log`
+  in `crates/bosun/tests/admin_cmds.rs`. Threat model section added.
+- **Left in WP-78:** per-OS local capture, WireGuard (later), guided phone and emulator setup, a UI form for adding a
+  reverse listener (the Settings table shows and preserves one), key logging for the Repeater and scanner engine, and
+  an upstream path prefix.
+
 ## Lookout: ACME certificates (WP-58, 2026-12-02)
 
 - `[acme]` in Lookout's config (`directory`, `state_dir`, `terms_agreed`, optional `contact`, `ca_pem`,

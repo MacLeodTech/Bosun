@@ -54,6 +54,19 @@ enum Cmd {
         /// Record only: run the proxy without the web UI/API (no accounts, no listener for them).
         #[arg(long, conflicts_with = "embedded")]
         no_ui: bool,
+        /// Reverse-proxy mode: the proxy listener sits in front of this one upstream (`http://host[:port]` or
+        /// `https://host[:port]`) and sends every request to it, with `Host` rewritten. The upstream must be in
+        /// scope. Clients use the listener as if it were the upstream, not as a proxy.
+        #[arg(long, value_name = "URL")]
+        reverse_upstream: Option<String>,
+        /// With --reverse-upstream: pass the client's `Host` header through instead of rewriting it.
+        #[arg(long, requires = "reverse_upstream")]
+        reverse_keep_host: bool,
+        /// Write the TLS secrets of the proxy's TLS connections to FILE in SSLKEYLOGFILE format (for Wireshark).
+        /// WARNING: anyone with this file and a capture can decrypt that traffic, passwords and tokens included.
+        /// Off by default; the file is created readable by you only. Delete it when done.
+        #[arg(long, value_name = "FILE")]
+        tls_key_log: Option<PathBuf>,
     },
     /// Check the install for common problems.
     Doctor,
@@ -865,6 +878,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             listen,
             embedded,
             no_ui,
+            reverse_upstream,
+            reverse_keep_host,
+            tls_key_log,
         } => {
             if let Some(p) = project {
                 cfg.project = p;
@@ -874,6 +890,23 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             if let Some(l) = listen {
                 cfg.api.listen = l;
+            }
+            if let Some(upstream) = reverse_upstream {
+                cfg.proxy.reverse = Some(bosun_proxy::ReverseSpec {
+                    upstream,
+                    rewrite_host: !reverse_keep_host,
+                });
+            }
+            if let Some(f) = tls_key_log {
+                cfg.proxy.tls_key_log_file = Some(f);
+            }
+            if let Some(f) = &cfg.proxy.tls_key_log_file {
+                eprintln!(
+                    "WARNING: TLS key logging is on ({}). That file holds the secrets of every TLS session the proxy \
+                     handles: anyone with it and a capture can decrypt the traffic. Keep it private and delete it \
+                     when you are done.",
+                    f.display()
+                );
             }
             if embedded {
                 // The parent talks to the engine over loopback only, whatever the config file says.

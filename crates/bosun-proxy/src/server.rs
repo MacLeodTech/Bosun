@@ -26,7 +26,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::body::{CollectError, LimitBody, TeeBody, collect_budgeted, discard_body};
 use crate::budget::MemoryBudget;
-use crate::config::{ListenerSpec, LiveSettings, ProxyConfig};
+use crate::config::{ListenerSpec, LiveSettings, ProxyConfig, ReverseTarget};
 use crate::events::EventSender;
 use crate::intercept::{Decision, InterceptController, Phase};
 use crate::limits::ConnLimit;
@@ -268,6 +268,8 @@ pub(crate) struct Shared {
     /// Settings that change while running (see [`Proxy::set_live`]).
     pub live: RwLock<Arc<LiveSettings>>,
     pub listeners: Mutex<Listeners>,
+    /// Where TLS secrets go when `tls_key_log_file` is set.
+    pub key_log: Option<Arc<crate::keylog::FileKeyLog>>,
 }
 
 /// A listener's options, compiled. Swapped whole when they change, so a request sees one consistent set.
@@ -275,6 +277,7 @@ pub(crate) struct ListenerOpts {
     spec: ListenerSpec,
     passthrough: Scope,
     expected_auth: Option<String>,
+    reverse: Option<ReverseTarget>,
 }
 
 impl ListenerOpts {
@@ -299,10 +302,12 @@ impl ListenerOpts {
                 base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", a.username, a.password))
             )
         });
+        let reverse = spec.reverse.as_ref().map(|r| r.target()).transpose()?;
         Ok(Self {
             spec,
             passthrough,
             expected_auth,
+            reverse,
         })
     }
 }
@@ -449,6 +454,19 @@ impl Proxy {
         let mut self_addrs = cfg.self_addrs.clone();
         self_addrs.push(cfg.listen);
         let certs = crate::clientcert::ClientCerts::default();
+        let key_log = cfg
+            .tls_key_log_file
+            .as_deref()
+            .map(crate::keylog::FileKeyLog::open)
+            .transpose()
+            .map_err(ProxyError::Config)?;
+        if let Some(path) = &cfg.tls_key_log_file {
+            tracing::warn!(file = %path.display(), "{}", crate::keylog::FileKeyLog::WARNING);
+        }
+        let with_log = |c: Connector| match &key_log {
+            Some(l) => c.with_key_log(l.clone()),
+            None => c,
+        };
         let mk = |h2: bool| -> Result<UpClient, ProxyError> {
             let conn = Connector::new(
                 cfg.upstream.as_ref(),
@@ -461,6 +479,7 @@ impl Proxy {
             .with_sni_overrides(&cfg.upstream_sni)
             .with_legacy_tls_hosts(&cfg.legacy_tls_hosts)
             .with_client_certs(certs.clone());
+            let conn = with_log(conn);
             let mut b = Client::builder(TokioExecutor::new());
             b.pool_idle_timeout(Duration::from_secs(60))
                 .pool_max_idle_per_host(16)
@@ -479,6 +498,7 @@ impl Proxy {
         .with_sni_overrides(&cfg.upstream_sni)
         .with_legacy_tls_hosts(&cfg.legacy_tls_hosts)
         .with_client_certs(certs.clone());
+        let tcp = with_log(tcp);
         let limit = ConnLimit::new("proxy", cfg.max_connections);
         let client = mk(true)?;
         let ws_client = mk(false)?;
@@ -511,6 +531,7 @@ impl Proxy {
                 budget,
                 live: RwLock::new(Arc::new(LiveSettings::from_config(&cfg))),
                 listeners: Mutex::new(Listeners::default()),
+                key_log,
                 cfg,
             }),
         })
@@ -898,6 +919,21 @@ impl Shared {
         if ctx.listener.opts().spec.invisible {
             ctx.orig_dst = original_dst(&stream).filter(|d| Some(*d) != stream.local_addr().ok());
         }
+        if let Some(r) = ctx.listener.opts().reverse.clone() {
+            // Reverse mode: a TLS ClientHello is terminated with a certificate for the upstream's name (the client
+            // reached us under that name); anything else is plain HTTP. The target is always the upstream.
+            let mut first = [0u8; 1];
+            let seen = tokio::time::timeout(Duration::from_secs(30), stream.peek(&mut first)).await;
+            match seen {
+                Ok(Ok(1)) if first[0] == 0x16 => {
+                    let port = stream.local_addr().map_or(r.port, |a| a.port());
+                    self.mitm(stream, ctx, r.host.clone(), port).await;
+                    return;
+                }
+                Ok(Ok(n)) if n > 0 => {}
+                _ => return,
+            }
+        }
         if ctx.listener.opts().spec.invisible {
             // Transparent HTTPS: a TLS ClientHello arriving straight at the listener. The target is the SNI
             // (port 443); without one there is nothing to name the host, so the connection is closed.
@@ -955,6 +991,34 @@ impl Shared {
                 StatusCode::LOOP_DETECTED,
                 "refusing a request from the proxy's own outbound connection",
             );
+        }
+        if let Some(r) = ctx.listener.opts().reverse.clone() {
+            if req.method() == Method::CONNECT {
+                return text(
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    "this is a reverse proxy: CONNECT is not supported",
+                );
+            }
+            // Everything goes to the one upstream, whatever the request line or Host header names.
+            let target = Tunnel {
+                scheme: r.scheme,
+                host: r.host,
+                port: r.port,
+            };
+            let path = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/");
+            let maps = self.maps();
+            let decision = if maps.is_empty() {
+                MapDecision::default()
+            } else {
+                maps.decide(&target.host, req.method().as_str(), path)
+            };
+            let bps = decision.throttle.map_or(0, |t| t.bytes_per_sec);
+            let resp = self.proxy_request(ctx, target, req, decision).await;
+            if bps == 0 {
+                return resp;
+            }
+            let (parts, body) = resp.into_parts();
+            return Response::from_parts(parts, UnsyncBoxBody::new(ThrottleBody::new(body, bps)));
         }
         if req.method() == Method::CONNECT {
             return self.connect(ctx, req).await;
@@ -1123,7 +1187,14 @@ impl Shared {
             }
             let cert_host = sni.clone().unwrap_or_else(|| host.clone());
             let cfg = match self.ca.server_config(&cert_host, self.live().http2) {
-                Ok(c) => c,
+                Ok(c) => match &self.key_log {
+                    Some(l) => {
+                        let mut c = (*c).clone();
+                        c.key_log = l.clone();
+                        Arc::new(c)
+                    }
+                    None => c,
+                },
                 Err(e) => {
                     tracing::debug!(error = %e, host = cert_host, "cannot issue a certificate");
                     return;
@@ -1218,7 +1289,7 @@ impl Shared {
 
     async fn proxy_request(
         self: Arc<Self>,
-        _ctx: ConnCtx,
+        ctx: ConnCtx,
         target: Tunnel,
         mut req: Request<Incoming>,
         decision: MapDecision,
@@ -1398,6 +1469,42 @@ impl Shared {
         // shown keeps the original target).
         let mut out_target = target.clone();
         let mut remapped = false;
+        if let Some(r) = ctx.listener.opts().reverse.clone() {
+            // Reverse mode sends traffic that came from outside to a fixed upstream, so the scope gate decides
+            // first, exactly as for a Map Remote target (and as for any automated source: never out of scope).
+            let (gate, t2, p) = (self.gate.clone(), target.clone(), req_state.path.clone());
+            let checked = tokio::task::spawn_blocking(move || {
+                gate.check(FlowSource::Plugin, t2.scheme, &t2.host, t2.port, &p)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            })
+            .await
+            .unwrap_or_else(|_| Err("the check did not finish".into()));
+            if let Err(msg) = checked {
+                let msg = format!("reverse proxy refused: {msg}");
+                if record {
+                    submit(
+                        &active,
+                        self.new_flow(
+                            flow_id.unwrap_or_default(),
+                            &target,
+                            started,
+                            t0,
+                            req_state,
+                            None,
+                            None,
+                            None,
+                            false,
+                            Some(msg.clone()),
+                            in_scope,
+                        ),
+                    );
+                }
+                return text(StatusCode::FORBIDDEN, &msg);
+            }
+            // The upstream's own Host (unless the listener keeps the client's).
+            remapped = r.rewrite_host;
+        }
         match &decision.action {
             Some(MapAction::Local(local)) => {
                 let (local, p, max) = (

@@ -132,7 +132,7 @@ passive:
 <div class="body">
   <div class="scroll">
     <table class="grid">
-      <thead><tr><th>On</th><th>Rule id</th><th>Name</th><th>Severity</th><th></th></tr></thead>
+      <thead><tr><th>On</th><th>Rule id</th><th>Name</th><th>Severity</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>
         {#each checks as c (c.id)}
           <tr>

@@ -35,7 +35,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   an OpenSSL dependency approved), WP-83 (needs the owner's call on how far exploitation goes), WP-29 (encrypted
   projects), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
   WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
-- **Waiting on the owner (blocks work):** approve `@axe-core/playwright` (WP-73); approve a dependency or an
+- **Waiting on the owner (blocks work):** approve a dependency or an
   in-house client for ACME (WP-58); create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
   where the docs site is published (WP-70); say whether minisign-format feed signatures are wanted (needs a BLAKE2b
   dependency); the decisions listed under "Decisions waiting for the owner" below.
@@ -102,8 +102,7 @@ Work goes in batches of work packages that touch different files, run in paralle
 - **UI follow-ups (from PR #25; owner: the Linux session unless noted):**
   1. **Scanner and Intruder panels** when WP-47 and WP-49 land: reuse the shared viewer (`MessageView`, `CodeView`,
      `DiffView`). The Decoder and Comparer panels are on `main` (PR #26).
-  2. **axe-core scan (WP-73)** with `@axe-core/playwright`: needs the owner's approval for the new dependency
-     (pinned, `npm audit` in CI). Until then the e2e suite has an in-page audit.
+  2. **axe-core scan (WP-73):** done (2026-12-02), see WP-73.
   3. **Screen-reader pass** (NVDA, VoiceOver or Orca) on the dock, tabs, menus and table: needs a person.
   4. **Desktop pop-out and shortcuts.** Pop-out windows work in the browser only; the page cannot tell it is in the
      desktop shell. `Alt+1..9` and `Ctrl+Alt+I` replace `Ctrl+1..9` and `Ctrl+Shift+I`, which browsers reserve.
@@ -235,7 +234,7 @@ valid in the "Depends on" column.
 | [~] | WP-70 | Docs site (first pages and the CI build done; rest: publishing with each release, hosting, later pages) | 3 | M | WP-13 |
 | [ ] | WP-46 | Optional `legacy-tls` backend | 4 | M | WP-40 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
-| [ ] | WP-73 | Accessibility and keyboard shortcuts | 5 | M | WP-44 |
+| [~] | WP-73 | Accessibility and keyboard shortcuts (rest: a screen-reader pass) | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
 | [~] | WP-53 | Browser crawler and the `BrowserEngine` trait (rest: a real-browser run on the testbed once it has script-built pages) | 6 | L | WP-01, WP-21, WP-24 |
 | [~] | WP-54 | Active scan engine and the testbed (rest: checks written in WP-50's language) | 6 | L | WP-40, WP-49, WP-50 |
@@ -683,7 +682,11 @@ Open packages only; finished ones are in `docs/releases.md`.
 - **Done when:** axe checks in the Playwright suite (WP-36) pass on every main view.
 - **Progress (2026-11-25, PR #25):** shortcut map and help overlay, visible focus, ARIA roles, a CI contrast check of
   every text token in both themes, an in-page accessibility audit and a keyboard-only test in the e2e suite. Still
-  open: the axe-core scan (needs approval for the dependency) and a screen-reader pass.
+  open: the axe-core scan and a screen-reader pass.
+- **Progress (2026-12-02):** the axe-core scan is in (`@axe-core/playwright` 4.14.1, pinned in `e2e/package.json`, owner
+  approved): WCAG 2.0 to 2.2 A and AA plus axe's best practices, in both themes, on the main view, context menu, Layout
+  menu, palette, shortcut help, layouts dialog and every panel the header offers; zero violations, no exceptions.
+  Only the screen-reader pass is open (needs a person).
 
 #### WP-74 HTTP/3 · Phase 9 · L
 

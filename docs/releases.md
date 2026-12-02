@@ -9,6 +9,20 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Accessibility: axe-core scan (WP-73, 2026-12-02)
+
+- `@axe-core/playwright` 4.14.1 (with `axe-core`, locked in `e2e/package-lock.json`; `npm audit` already runs in the `e2e`
+  CI job) scans the UI in the Playwright suite, in both themes, with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`,
+  `wcag22aa` and `best-practice`: the main view, context menu, Layout menu, command palette, shortcut help, layouts
+  dialog and every panel in the header. A run lists every violation with its view; there are no exceptions.
+- Real problems it found and the fixes: the tab strip held non-tab buttons (the tablist now holds only tabs; the
+  mouse-only close buttons are hidden from it); the History header had rows outside a table; empty column headers got
+  hidden text; menu items and Intercept buttons had names that dropped their visible shortcut text; unnamed selects in
+  Settings; the audit log's scroll area was not keyboard reachable; no page heading (`Bosun` is the `h1`); heading levels
+  skipped in Findings, Target and Projects; targets under 24 px (filter chips, filter box, disclosure headings); the
+  context menu outside any landmark (now inside `<main>`); black text on the light accent in Projects (now `--on-accent`).
+- Still open in WP-73: a screen-reader pass (needs a person).
+
 ## Advanced checks, first part: web cache poisoning (WP-63, 2026-12-01)
 
 - `active-cache-poisoning` (CWE-349, high, certain): a GET page is requested with `X-Forwarded-Host`, `X-Host` or

@@ -42,7 +42,6 @@
       <button
         type="button"
         role={it.checked !== undefined ? 'menuitemradio' : 'menuitem'}
-        aria-label={it.label}
         aria-checked={it.checked}
         disabled={it.disabled}
         tabindex="-1"
@@ -50,7 +49,7 @@
       >
         <span class="tick" aria-hidden="true">{it.checked ? '✓' : ''}</span>
         <span class="text">{it.label}</span>
-        {#if it.hint}<span class="hint">{it.hint}</span>{/if}
+        {#if it.hint}<span class="hint" aria-hidden="true">{it.hint}</span>{/if}
       </button>
     {/if}
   {/each}

@@ -282,6 +282,7 @@
   .bar .toolbar { border-bottom: 0; }
   .saver { padding-top: 0; }
   .field { position: relative; display: flex; }
+  .field input { min-height: 24px; }
   .suggest { position: absolute; left: 0; top: 100%; z-index: 60; margin: 2px 0 0; padding: .15rem; list-style: none; min-width: 16rem; background: var(--surface-1, var(--surface-2)); border: 1px solid var(--border-subtle); border-radius: 4px; box-shadow: 0 4px 12px rgb(0 0 0 / .25); }
   .suggest li { display: flex; justify-content: space-between; gap: 1rem; padding: .15rem .5rem; font-family: var(--font-mono); font-size: var(--fs-xs); cursor: pointer; border-radius: 3px; }
   .suggest li.on, .suggest li:hover { background: var(--surface-2); outline: 1px solid var(--border-subtle); }
@@ -290,7 +291,7 @@
   .chip { display: inline-flex; align-items: center; gap: .15rem; padding: 0 .2rem 0 .5rem; background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: 10px; font-family: var(--font-mono); font-size: var(--fs-xs); }
   .chip.host { color: var(--info); } .chip.method { color: var(--m-post); } .chip.status { color: var(--warn); }
   .chip.scope { color: var(--ok); } .chip.ext { color: var(--text-2); }
-  .x { background: none; border: 0; padding: 0 .3rem; line-height: 1; color: var(--text-2); }
+  .x { background: none; border: 0; padding: 0 .3rem; min-width: 24px; min-height: 24px; line-height: 1; color: var(--text-2); }
   .x:hover:not(:disabled) { color: var(--text-1); border: 0; }
   .errs { color: var(--bad); }
 </style>

@@ -90,7 +90,7 @@
 <div class="scroll">
   {#if list}
     <table class="grid">
-      <thead><tr><th>Name</th><th>Size</th><th>Modified</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>Size</th><th>Modified</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>
         {#each list.projects as p (p.name)}
           <tr>
@@ -122,13 +122,13 @@
       </tbody>
     </table>
     {#if admin}
-      <h3>New project</h3>
+      <h2>New project</h2>
       <div class="row">
         <input bind:value={newName} placeholder="Name" aria-label="Project name" />
         <button class="primary" onclick={create} disabled={!newName}>Create</button>
         <label><input type="checkbox" bind:checked={openAfter} /> open it</label>
       </div>
-      <h3>Import a project file</h3>
+      <h2>Import a project file</h2>
       <p class="muted small">
         The file is never opened as it is: it is checked, and only its recorded content is copied into a new project. Projects can hold
         credentials captured from targets; import only files you trust the origin of.
@@ -144,7 +144,7 @@
 
 <style>
   .row { display: flex; gap: .5rem; align-items: center; padding: .25rem .5rem; }
-  h3 { margin: 1rem .5rem .25rem; }
-  .count { margin-left: .5rem; background: var(--accent); color: #000; border-radius: 8px; padding: 0 .4rem; font-size: .75rem; }
+  h2 { margin: 1rem .5rem .25rem; }
+  .count { margin-left: .5rem; background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 0 .4rem; font-size: .75rem; }
   a.btn { display: inline-block; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: 4px; color: inherit; text-decoration: none; background: var(--bg2); }
 </style>

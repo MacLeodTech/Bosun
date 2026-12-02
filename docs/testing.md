@@ -49,7 +49,7 @@ uses `BOSUN_BROWSER`, else the Chromium Playwright installed (the engine runs it
 there is none; the "no browser" answer is checked against a second engine started with `BOSUN_BROWSER` pointing nowhere
 (ports 18081 and 18091). Binaries: `BOSUN_BIN`, `BOSUN_LOOKOUT_BIN`, `BOSUN_TESTBED_BIN`.
 
-The suite also audits accessibility in both themes (names, ARIA references, duplicate ids) and drives the dock, palette,
+The suite also scans every main view, menu and dialog with axe-core (`@axe-core/playwright`, WCAG 2.0 to 2.2 A and AA plus best practices, both themes; a new violation fails the run) and audits accessibility in both themes (names, ARIA references, duplicate ids) and drives the dock, palette,
 menus and list by keyboard alone. Performance at 100,000 rows is not a CI test (it takes minutes); the method used for
 Phase 5 was: send 100,000 requests through the proxy in batches of 500 with a pause (a faster burst is not fully
 recorded), open History, load every page, then time scrolling, key presses, select all, a filter and live tail with a

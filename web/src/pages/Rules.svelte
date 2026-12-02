@@ -69,7 +69,7 @@
 {#if msg}<p class="ok">{msg}</p>{/if}
 <div class="scroll">
   <table class="grid">
-    <thead><tr><th>On</th><th>Where</th><th>Match</th><th>Replace</th><th>Regex</th><th>GraphQL operation</th><th>Comment</th><th></th></tr></thead>
+    <thead><tr><th>On</th><th>Where</th><th>Match</th><th>Replace</th><th>Regex</th><th>GraphQL operation</th><th>Comment</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
       {#each rules as r, i (i)}
         <tr>
@@ -105,7 +105,7 @@
   {#if mapError}<p class="error">{mapError}</p>{/if}
   {#if mapMsg}<p class="ok">{mapMsg}</p>{/if}
   <table class="grid">
-    <thead><tr><th>On</th><th>Kind</th><th>Host</th><th>Path prefix</th><th>Directory, target or limits</th><th>Comment</th><th></th></tr></thead>
+    <thead><tr><th>On</th><th>Kind</th><th>Host</th><th>Path prefix</th><th>Directory, target or limits</th><th>Comment</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
       {#each maps as m, i (i)}
         <tr>

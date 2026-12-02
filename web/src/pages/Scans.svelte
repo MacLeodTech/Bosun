@@ -27,6 +27,17 @@
   let maxRequests = $state(5000);
   let checks = $state<Check[]>([]);
   let named = $state<string[]>([]);
+  // The intrusive checks (the SQL injection fingerprint) need the person to confirm the targets of this scan.
+  let confirmIntrusive = $state(false);
+  const intrusiveNamed = $derived(checks.some((c) => c.intrusive && named.includes(c.id)));
+  function hostPort(url: string): string | null {
+    try {
+      const u = new URL(url);
+      return `${u.hostname}:${u.port || (u.protocol === 'https:' ? '443' : '80')}`;
+    } catch {
+      return null;
+    }
+  }
   let signIn = $state(false);
   let loginUrl = $state('http://');
   let loginBody = $state('user=&pass=');
@@ -99,6 +110,7 @@
       strength,
       max_requests: maxRequests,
       checks: named,
+      confirm_fingerprint: intrusiveNamed && confirmIntrusive ? [...new Set(targets.map((t) => hostPort(t.url)).filter((h): h is string => !!h))] : [],
       // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
       session: signIn ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
       // Out-of-band checks: the Lookout server's API address and the vault entry holding its key.
@@ -199,7 +211,7 @@
     </select>
   </label>
   <label class="small">Requests <input class="num" type="number" min="1" max="200000" aria-label="Request limit" bind:value={maxRequests} /></label>
-  <button class="primary" data-testid="scans-start" disabled={!canSend || urls.trim().length < 8} onclick={start}>Queue scan</button>
+  <button class="primary" data-testid="scans-start" disabled={!canSend || urls.trim().length < 8 || (intrusiveNamed && !confirmIntrusive)} onclick={start}>Queue scan</button>
 </div>
 <div class="toolbar">
   <textarea class="mono grow" rows="3" aria-label="URLs to scan" placeholder="One URL per line; its query values are tested" bind:value={urls}></textarea>
@@ -256,8 +268,11 @@
   <details class="small pad">
     <summary>Checks ({named.length ? `${named.length} named` : 'all that are not destructive'})</summary>
     {#each checks as c (c.id)}
-      <label class="check"><input type="checkbox" value={c.id} bind:group={named} /> <span class="mono">{c.id}</span> {c.description}{#if c.destructive} <span class="bad">(saves data in the target: runs only when ticked)</span>{/if}</label>
+      <label class="check"><input type="checkbox" value={c.id} bind:group={named} /> <span class="mono">{c.id}</span> {c.description}{#if c.destructive} <span class="bad">(saves data in the target: runs only when ticked)</span>{/if}{#if c.intrusive} <span class="bad">(intrusive: sends many requests, makes the server sleep, and reads the database type, version, name and user. Runs only when ticked and the targets are confirmed below)</span>{:else if c.opt_in && !c.destructive} <span class="bad">(runs only when ticked)</span>{/if}</label>
     {/each}
+    {#if intrusiveNamed}
+      <label class="check" data-testid="confirm-intrusive"><input type="checkbox" aria-label="Confirm the SQL injection fingerprint targets" bind:checked={confirmIntrusive} /> I am allowed to probe every target above for SQL injection. Confirmed for this scan only. It proves the injection and names the DBMS, its version, the current database and user; it never reads tables, rows, credentials or files.</label>
+    {/if}
   </details>
 {/if}
 <details class="small pad" data-testid="schedules-panel" bind:open={schedOpen}>

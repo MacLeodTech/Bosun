@@ -17423,7 +17423,9 @@
         "required": [
           "id",
           "description",
-          "destructive"
+          "destructive",
+          "opt_in",
+          "intrusive"
         ],
         "properties": {
           "description": {
@@ -17435,6 +17437,14 @@
           },
           "id": {
             "type": "string"
+          },
+          "intrusive": {
+            "type": "boolean",
+            "description": "Intrusive: needs each target confirmed in `confirm_fingerprint` (the SQL injection fingerprint)."
+          },
+          "opt_in": {
+            "type": "boolean",
+            "description": "Off unless named in `checks` (destructive checks, prototype pollution and the intrusive checks)."
           }
         }
       },
@@ -17630,7 +17640,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target) and the opt-in prototype pollution run only when named."
+            "description": "Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target), the opt-in prototype pollution and the intrusive SQL injection fingerprint run only when named."
           },
           "concurrency": {
             "type": [
@@ -17640,6 +17650,13 @@
             "format": "int32",
             "description": "Units of work in flight at once (1 to 32, default 4).",
             "minimum": 0
+          },
+          "confirm_fingerprint": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The targets (`host:port`) the user confirms for `active-sqli-fingerprint`, the intrusive SQL injection\nfingerprint (WP-83). The check is off unless named in `checks`, needs at least one, and never probes a target\nthat is not listed. It only proves the injection and reads the DBMS, version, database name and user."
           },
           "delay_ms": {
             "type": [

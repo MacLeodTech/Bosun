@@ -21,8 +21,8 @@ pub use crate::extra::{DESERIALIZATION, FILE_UPLOAD, GRAPHQL, JWT, PROTOTYPE_POL
 
 /// How long an injected sleep lasts. The answer must take at least this long with the sleep and not with a sleep of
 /// zero, twice.
-const DELAY: Duration = Duration::from_secs(2);
-const DELAY_SECS: u64 = 2;
+pub(crate) const DELAY: Duration = Duration::from_secs(2);
+pub(crate) const DELAY_SECS: u64 = 2;
 
 /// Database error text that has no business in a page.
 const SQL_ERRORS: &[&str] = &[
@@ -69,6 +69,9 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     }
     if o.enabled(SQLI_TIME) {
         sqli_time(sh, req, point).await;
+    }
+    if o.enabled(crate::fingerprint::SQLI_FINGERPRINT) {
+        crate::fingerprint::run(sh, req, point).await;
     }
     if o.enabled(XSS_STORED) {
         xss_stored(sh, req, point).await;
@@ -300,7 +303,13 @@ async fn sqli_boolean(sh: &Shared, req: &Req, point: &Point) {
 
 /// The proof by time shared by the sleep checks: `slow` takes at least [`DELAY`], `fast` does not, and `slow` takes
 /// it again. Outer `None`: the scan must stop; inner `None`: not proven.
-async fn timed(sh: &Shared, req: &Req, point: &Point, slow: &str, fast: &str) -> Option<Option<Answer>> {
+pub(crate) async fn timed(
+    sh: &Shared,
+    req: &Req,
+    point: &Point,
+    slow: &str,
+    fast: &str,
+) -> Option<Option<Answer>> {
     let a = sh.send(req, req.bytes(Some((point, slow)))).await?;
     if a.elapsed < DELAY {
         return Some(None);
@@ -314,7 +323,7 @@ async fn timed(sh: &Shared, req: &Req, point: &Point, slow: &str, fast: &str) ->
 }
 
 /// A page too slow on its own proves nothing by time.
-async fn is_quick(sh: &Shared, req: &Req, point: &Point, orig: &str) -> bool {
+pub(crate) async fn is_quick(sh: &Shared, req: &Req, point: &Point, orig: &str) -> bool {
     match sh.send(req, req.bytes(Some((point, orig)))).await {
         Some(b) => b.elapsed < DELAY * 3 / 4,
         None => false,

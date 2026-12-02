@@ -259,3 +259,71 @@ async fn an_engine_without_the_web_ui_still_serves_the_api() {
         StatusCode::OK
     );
 }
+
+#[tokio::test]
+async fn the_sql_injection_fingerprint_is_intrusive_confirmed_per_target_and_audited() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    let url = format!("http://127.0.0.1:{port}/sqli/error/pg?id=1");
+    // Listed as intrusive and opt-in, not destructive.
+    let checks = get(&s, &c, "/scan/checks").await;
+    let f = checks["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "active-sqli-fingerprint")
+        .unwrap();
+    assert_eq!(
+        (&f["intrusive"], &f["opt_in"], &f["destructive"]),
+        (&json!(true), &json!(true), &json!(false))
+    );
+    // Named without a confirmed target: refused, and nothing is sent.
+    let named = json!({ "targets": [{ "url": url }], "checks": ["active-sqli-fingerprint"] });
+    let (st, v) = post(&s, &c, &csrf, "/scan/scans", named).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("confirmed"), "{v}");
+    // It cannot be scheduled.
+    let sched = json!({
+        "name": "nightly", "every_secs": 3600,
+        "scan": {
+            "targets": [{ "url": url }],
+            "checks": ["active-sqli-fingerprint"],
+            "confirm_fingerprint": [format!("127.0.0.1:{port}")],
+        },
+    });
+    let (st, v) = post(&s, &c, &csrf, "/scan/schedules", sched).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+    assert!(tb.hits().is_empty());
+    // Confirmed: the DBMS is named, and the confirmation is in the audit entry.
+    let body = json!({
+        "targets": [{ "url": url }],
+        "checks": ["active-sqli-fingerprint"],
+        "strength": "low",
+        "confirm_fingerprint": [format!("127.0.0.1:{port}")],
+    });
+    let (st, v) = post(&s, &c, &csrf, "/scan/scans", body).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let id = v["id"].as_u64().unwrap();
+    let mut d = Value::Null;
+    for _ in 0..300 {
+        d = get(&s, &c, &format!("/scan/scans/{id}")).await;
+        if d["state"] == "done" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(d["state"], "done", "{d}");
+    let detail = d["results"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("PostgreSQL") && detail.contains("Current user: app_rw"),
+        "{detail}"
+    );
+    let audit = get(&s, &c, "/audit").await.to_string();
+    assert!(
+        audit.contains("intrusive SQL injection fingerprint") && audit.contains(&format!("127.0.0.1:{port}")),
+        "{audit}"
+    );
+}

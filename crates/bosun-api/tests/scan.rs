@@ -115,7 +115,12 @@ async fn a_scan_of_the_testbed_pauses_resumes_finds_issues_and_is_audited() {
         .collect();
     assert_eq!(
         destructive,
-        ["active-xss-stored", "active-file-upload", "active-xss-blind"]
+        [
+            "active-xss-stored",
+            "active-file-upload",
+            "active-xss-blind",
+            "active-race-condition"
+        ]
     );
     // The DNS rebinding probe is listed, needs an OAST session and only reads pages, so it is not destructive.
     assert!(

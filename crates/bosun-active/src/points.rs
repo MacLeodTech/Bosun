@@ -66,6 +66,16 @@ pub(crate) fn clean_header(k: &str, v: &str) -> bool {
     clean(k) && clean(v) && !k.is_empty() && !k.contains([':', ' '])
 }
 
+/// Whether a header carries who the caller is.
+fn is_credential(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == "cookie"
+        || n.contains("auth")
+        || n.contains("token")
+        || n.contains("api-key")
+        || n.contains("apikey")
+}
+
 pub(crate) fn enc(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -555,6 +565,27 @@ impl Req {
         r
     }
 
+    /// Whether the request carries a login of its own: a cookie, or a header that looks like a credential.
+    pub fn has_credentials(&self) -> bool {
+        !self.cookies.is_empty() || self.headers.iter().any(|(k, _)| is_credential(k))
+    }
+
+    /// This request as a stranger would send it: no cookies and no credential headers.
+    pub fn anonymous(&self) -> Req {
+        let mut r = self.clone();
+        r.cookies.clear();
+        r.headers.retain(|(k, _)| !is_credential(k));
+        r
+    }
+
+    /// This request with `/name` added to the path (before the query): a URL the server may treat as the same page
+    /// but that no cache has seen.
+    pub fn with_path_suffix(&self, name: &str) -> Req {
+        let mut r = self.clone();
+        r.path = format!("{}/{name}", r.path.trim_end_matches('/'));
+        r
+    }
+
     /// This request with the cookie `name` set to `value` (added if it was not there).
     pub fn with_cookie(&self, name: &str, value: &str) -> Req {
         let mut r = self.clone();
@@ -563,6 +594,24 @@ impl Req {
             None => r.cookies.push((name.into(), value.into())),
         }
         r
+    }
+
+    /// A `POST` of `body` to this request's path (no query) with exactly the headers given, after `Host` and
+    /// `Connection: close`. Lengths are the caller's: the request smuggling check sends bodies whose framing
+    /// headers disagree on purpose.
+    pub fn framing_probe(&self, headers: &[&str], body: &str) -> Vec<u8> {
+        let mut out = format!(
+            "POST {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n",
+            if self.path.is_empty() { "/" } else { &self.path },
+            self.authority
+        );
+        for h in headers {
+            out.push_str(h);
+            out.push_str("\r\n");
+        }
+        out.push_str("\r\n");
+        out.push_str(body);
+        out.into_bytes()
     }
 
     /// `:port` as written in the target's authority, or nothing when it had no port.

@@ -48,6 +48,8 @@ mod extra;
 mod found;
 mod jwtkeys;
 mod oast;
+mod smuggle;
+pub use smuggle::{Framing, framing_addr, start_framing};
 
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
 pub use jwtkeys::{RS256_TOKEN, RSA_N, RSA_PUBLIC_PEM};
@@ -67,6 +69,10 @@ pub struct Testbed {
 }
 
 impl Testbed {
+    pub(crate) fn from_parts(addr: SocketAddr, hits: Arc<Mutex<Vec<String>>>) -> Self {
+        Self { addr, hits }
+    }
+
     /// Every request line the server has seen, `METHOD target`, in order.
     pub fn hits(&self) -> Vec<String> {
         self.hits

@@ -440,9 +440,45 @@ fn cached(rq: &Rq<'_>, st: &State, keyed: bool) -> Reply {
         .header("Cache-Control: public, max-age=60")
 }
 
+/// A signed-in page behind a cache. The server ignores anything after `/account/`, so `/account/x.css` shows the
+/// same page; the vulnerable cache stores any path that ends in `.css` whatever the cookie, the safe one honours
+/// `Cache-Control: private`. The user is the `user` cookie (a stranger is `guest`).
+fn account(rq: &Rq<'_>, st: &State, private: bool) -> Reply {
+    let path = rq.target.split_once('?').map_or(rq.target, |(p, _)| p);
+    let user = rq
+        .header("cookie")
+        .split(';')
+        .find_map(|c| c.trim().strip_prefix("user="))
+        .unwrap_or("guest");
+    let mut cache = st.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let key = format!("account|{path}");
+    if !private && let Some(page) = cache.get(&key) {
+        return html(page).header("X-Cache: HIT");
+    }
+    let page = if user == "guest" {
+        "<h1>Sign in to see your account</h1><p>Nothing to show to a visitor who is not signed in.</p>"
+            .to_string()
+    } else {
+        format!(
+            "<h1>Account of {}</h1><p>Card ending 4242, balance 1,204.50, address on file.</p>",
+            super::escape(user)
+        )
+    };
+    let reply = html(&page);
+    if private {
+        return reply.header("Cache-Control: private, no-store");
+    }
+    if path.ends_with(".css") {
+        cache.insert(key, page);
+    }
+    reply.header("X-Cache: MISS")
+}
+
 pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
     let (path, query) = rq.target.split_once('?').unwrap_or((rq.target, ""));
     Some(match (rq.method, path) {
+        ("GET", p) if p == "/account" || p.starts_with("/account/") => account(rq, st, false),
+        ("GET", p) if p == "/account-safe" || p.starts_with("/account-safe/") => account(rq, st, true),
         ("GET", "/cached") => cached(rq, st, false),
         ("GET", "/cached-safe") => cached(rq, st, true),
         ("POST", "/xml/import") => xml_import(rq.body, true),

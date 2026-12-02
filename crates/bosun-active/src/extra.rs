@@ -53,6 +53,12 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(crate::cache::CACHE_POISONING) {
         crate::cache::poisoning(sh, req).await;
     }
+    if o.enabled(crate::cache::CACHE_DECEPTION) {
+        crate::cache::deception(sh, req).await;
+    }
+    if o.enabled(crate::smuggle::REQUEST_SMUGGLING) {
+        crate::smuggle::smuggling(sh, req).await;
+    }
     if o.enabled(TLS) {
         tls(sh, req).await;
     }

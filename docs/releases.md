@@ -9,6 +9,26 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Advanced checks, second part: cache deception and request smuggling (WP-63, 2026-12-01)
+
+- `active-cache-deception` (CWE-524, high, certain): for a GET page the scan is signed in to (cookies, a credential
+  header, or a login macro). It compares the page as the scan sees it with the page as a stranger sees it (the same
+  means the page is public and the check stops), then asks for `<path>/<marker>.css` signed in (must be the same
+  page) and again as a stranger; the signed-in page coming back to the stranger means a cache stored it. The path is
+  made up by the probe, so no real visitor is served the page.
+- `active-request-smuggling` (CWE-444, high, firm; opt in, like prototype pollution): timing only, nothing is
+  smuggled. A `POST` whose `Content-Length` and `Transfer-Encoding: chunked` disagree (CL.TE; TE.CL as well at high
+  strength, as it can take a byte of someone else's request) must hang for the whole 4 second window twice, with an
+  ordinary request answered at once before and after. Once per `host:port`.
+- Testbed: `/account` and `/account-safe` (a `.css` path is cached whatever the cookie; the twin sends
+  `Cache-Control: private`), and `Framing::{ClTe, TeCl, Strict}` servers that read a body the way a pair of servers
+  that disagree would. Tests in `bosun-active/tests/core_checks.rs`.
+- Two flaky tests fixed: the rebinding test in `oast.rs` scanned the planted page and its twin at concurrency 4, and
+  the check measures a host once, so the twin could use up the measurement (the scan now runs one at a time); the
+  `discover.rs` test waited a fixed 300 ms for the history and now polls.
+- Left in WP-63: H2 downgrade and client-side desync smuggling, DOM XSS through the browser, race conditions
+  (single-packet sends) and OAuth/OIDC misconfiguration.
+
 ## Advanced checks, first part: web cache poisoning (WP-63, 2026-12-01)
 
 - `active-cache-poisoning` (CWE-349, high, certain): a GET page is requested with `X-Forwarded-Host`, `X-Host` or

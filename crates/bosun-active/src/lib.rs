@@ -22,6 +22,7 @@ mod checks;
 mod extra;
 mod oast;
 mod points;
+mod smuggle;
 mod tokens;
 
 use std::collections::{HashMap, HashSet};
@@ -153,6 +154,14 @@ pub const CHECKS: &[(&str, &str)] = &[
         "Web cache poisoning: a value sent in an unkeyed header (`X-Forwarded-Host` and similar) comes back in the page, and a later request for the same URL without the header gets the poisoned page from a cache. Probed under a cache-busting parameter, so no real visitor is served the probe",
     ),
     (
+        cache::CACHE_DECEPTION,
+        "Web cache deception: a signed-in page is also served under a made-up path ending in `.css`, and a stranger asking for that path gets the signed-in user's page from a cache. The path is one only this probe uses, so no real visitor is served it",
+    ),
+    (
+        smuggle::REQUEST_SMUGGLING,
+        "HTTP request smuggling (CL.TE, and TE.CL at high strength): a request whose Content-Length and Transfer-Encoding disagree makes the server wait for body bytes that never come, twice, while a plain request is answered at once. Timing only, nothing is smuggled; off unless named",
+    ),
+    (
         checks::TLS,
         "TLS configuration: TLS 1.1 or older, RC4, 3DES, NULL or export suites accepted, an expired or self-signed certificate",
     ),
@@ -168,7 +177,9 @@ pub fn is_destructive(id: &str) -> bool {
 /// Checks that are not destructive but still leave something behind in the target, so they too run only when named.
 /// Prototype pollution sets a property on every object of a running server; it is inert and random-named but stays
 /// until the server restarts, and a bad merge can break other requests. Decision (WP-55): off by default.
-pub const OPT_IN: &[&str] = &[checks::PROTOTYPE_POLLUTION];
+/// Request smuggling sends requests whose framing is broken on purpose; a shared back-end connection left waiting
+/// can eat the start of someone else's request, so it runs only when named.
+pub const OPT_IN: &[&str] = &[checks::PROTOTYPE_POLLUTION, smuggle::REQUEST_SMUGGLING];
 
 pub fn is_opt_in(id: &str) -> bool {
     OPT_IN.contains(&id)
@@ -402,6 +413,8 @@ pub(crate) struct Shared {
     tls_done: Mutex<HashSet<String>>,
     /// `host:port` of the targets the DNS rebinding check has measured.
     rebind_done: Mutex<HashSet<String>>,
+    /// `host:port` of the targets the request smuggling check has been run for.
+    smuggle_done: Mutex<HashSet<String>>,
     /// Signs in and keeps the scan logged in, when the scan has a login macro.
     session: Option<Arc<bosun_auth::Session>>,
     session_error: Mutex<Option<String>>,
@@ -454,6 +467,14 @@ impl Shared {
     /// Whether this scan has not yet measured the DNS rebinding exposure of `host:port`; remembers that it now has.
     pub(crate) fn first_rebind(&self, req: &Req) -> bool {
         self.rebind_done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(format!("{}:{}", req.host, req.port))
+    }
+
+    /// Whether this scan has not yet probed request smuggling on `host:port`; remembers that it now has.
+    pub(crate) fn first_smuggle(&self, req: &Req) -> bool {
+        self.smuggle_done
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(format!("{}:{}", req.host, req.port))
@@ -558,6 +579,16 @@ impl Shared {
             .await
     }
 
+    pub(crate) fn has_session(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// [`Shared::send`] without the scan's login: the request goes out exactly as written (for the checks that
+    /// compare what a signed-in user and a stranger are given).
+    pub(crate) async fn send_anonymous(&self, req: &Req, raw: Vec<u8>) -> Option<Answer> {
+        self.send_once(req, raw, self.opts.verify_tls).await
+    }
+
     fn session_failed(&self, e: bosun_auth::SessionError) -> Option<Answer> {
         *self
             .session_error
@@ -568,13 +599,31 @@ impl Shared {
     }
 
     async fn send_once(&self, req: &Req, raw: Vec<u8>, verify_tls: bool) -> Option<Answer> {
+        self.send_core(req, raw, verify_tls, None).await
+    }
+
+    /// Send `raw` exactly as written (its lengths are not corrected) and give up after `wait`: the request
+    /// smuggling check reads a server that waits for bytes that never come as the answer. No answer in time is
+    /// `None`, like any other failure; the caller measures the time to tell them apart.
+    pub(crate) async fn send_framed(&self, req: &Req, raw: Vec<u8>, wait: Duration) -> Option<Answer> {
+        self.send_core(req, raw, self.opts.verify_tls, Some(wait)).await
+    }
+
+    async fn send_core(
+        &self,
+        req: &Req,
+        raw: Vec<u8>,
+        verify_tls: bool,
+        framed: Option<Duration>,
+    ) -> Option<Answer> {
+        let wait = framed.unwrap_or(Duration::from_secs(self.opts.timeout_secs));
         let send = SendOptions {
             source: FlowSource::Scanner,
-            update_content_length: true,
+            update_content_length: framed.is_none(),
             verify_tls,
             connect_timeout: Duration::from_secs(self.opts.timeout_secs.min(15)),
-            idle_timeout: Duration::from_secs(self.opts.timeout_secs),
-            total_timeout: Duration::from_secs(self.opts.timeout_secs),
+            idle_timeout: wait,
+            total_timeout: wait,
             max_response: self.opts.max_body,
             reuse: false,
         };
@@ -698,6 +747,7 @@ pub async fn scan_with_session(
         findings: Mutex::default(),
         tls_done: Mutex::default(),
         rebind_done: Mutex::default(),
+        smuggle_done: Mutex::default(),
         session,
         session_error: Mutex::default(),
         pending: Mutex::default(),

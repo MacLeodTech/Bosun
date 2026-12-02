@@ -326,3 +326,80 @@ async fn cache_poisoning_is_found_and_not_in_the_keyed_twin() {
     .await;
     assert_eq!(got, want("active-cache-poisoning", "/cached", "request"));
 }
+
+#[tokio::test]
+async fn cache_deception_is_found_for_a_signed_in_page_and_not_in_the_private_twin() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let signed_in = |p: &str| Target {
+        headers: vec![("Cookie".into(), "user=alice".into())],
+        ..get(format!("{base}{p}"))
+    };
+    let t = vec![
+        signed_in("/account/overview"),
+        signed_in("/account-safe/overview"),
+        // Public, so nothing personal to leak even though it is cached the same way.
+        signed_in("/cached"),
+        // No login at all: the check has nothing to compare.
+        get(format!("{base}/account/anonymous")),
+    ];
+    let opts = Options {
+        checks: vec!["active-cache-deception".into()],
+        strength: Strength::Medium,
+        concurrency: 1,
+        ..Options::default()
+    };
+    let r = scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let got: Vec<_> = r
+        .findings
+        .iter()
+        .map(|f| {
+            (
+                f.check.as_str(),
+                f.url.strip_prefix(&base).unwrap(),
+                f.point.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(got, [("active-cache-deception", "/account/overview", "request")]);
+    assert_eq!(r.findings[0].cwe, vec![524]);
+}
+
+/// The smuggling check against servers that read a request body in different ways. Returns the findings.
+async fn smuggle(mode: bosun_testbed::Framing, strength: Strength) -> Vec<bosun_active::Finding> {
+    let tb = bosun_testbed::start_framing(mode).await.unwrap();
+    let t = vec![get(format!("http://127.0.0.1:{}/", tb.addr.port()))];
+    let opts = Options {
+        checks: vec!["active-request-smuggling".into()],
+        strength,
+        timeout_secs: 10,
+        ..Options::default()
+    };
+    scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+        .await
+        .unwrap()
+        .findings
+}
+
+#[tokio::test]
+async fn request_smuggling_is_found_when_front_and_back_end_disagree() {
+    use bosun_testbed::Framing;
+    let f = smuggle(Framing::ClTe, Strength::Medium).await;
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].cwe, vec![444]);
+    assert!(f[0].detail.contains("CL.TE"), "{}", f[0].detail);
+    // TE.CL is only tried at high strength, as it can eat a byte of someone else's request.
+    assert!(smuggle(Framing::TeCl, Strength::Medium).await.is_empty());
+    let f = smuggle(Framing::TeCl, Strength::High).await;
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].detail.contains("TE.CL"), "{}", f[0].detail);
+    // Servers that agree with themselves are quiet.
+    assert!(smuggle(Framing::Strict, Strength::High).await.is_empty());
+}
+
+#[tokio::test]
+async fn request_smuggling_runs_only_when_named() {
+    assert!(bosun_active::is_opt_in("active-request-smuggling"));
+}

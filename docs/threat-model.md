@@ -678,7 +678,15 @@ This document says what is protected, from whom, and how. Code comments refer ba
   system file, a header only the probe could have named, an origin or host of the scanner's own choosing coming
   back). Probes are a quote, a marker, template and shell arithmetic, short sleeps (2 seconds, at most a few
   per insertion point), dot-dot paths, and `Origin`, `Host` and `X-Forwarded-Host` headers; none runs a command of
-  the scanner's choosing, and the hosts it plants end in `.invalid`. Redirects are read, never followed. A line break
+  the scanner's choosing, and the hosts it plants end in `.invalid`. Redirects are read, never followed. The cache
+  checks (WP-63) prove a finding from a second request: cache poisoning plants a `.invalid` name in an unkeyed header
+  under a cache-busting query parameter and reports only if a request without the header gets it back; cache deception
+  asks for a made-up `<path>/<marker>.css` as the signed-in scan and then as a stranger (no cookies, no credential
+  headers, sent outside the scan's login), so no visitor can be handed a planted or private page, and a public page is
+  never reported. Request smuggling is timing only and opt in: a `POST` with `Content-Length` and `Transfer-Encoding`
+  that disagree is left unanswered for 4 seconds, twice, between ordinary requests; nothing is smuggled, but a back-end
+  connection left waiting can take the first byte of another user's request, which is why TE.CL needs high strength and
+  the check needs naming. A line break
   is sent only in query, form and path values, never in a cookie or request header. The check that saves data in
   the target (stored XSS and file upload, flagged `destructive` in `/scan/checks`) is off unless a scan names it in
   `checks`, and so is prototype pollution (not destructive, but its inert property cannot be removed without restarting

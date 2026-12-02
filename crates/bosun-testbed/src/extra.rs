@@ -502,6 +502,28 @@ fn openid_configuration() -> Reply {
     )
 }
 
+/// A single-use voucher. The vulnerable page checks and records in two steps with a window between them: a request
+/// that arrives within 100 ms of the first claim still sees the voucher as unused. Every success takes 150 ms to
+/// answer, so a burst overlaps the window and a request after it does not. The safe one claims atomically.
+fn redeem(rq: &Rq<'_>, st: &State, atomic: bool) -> Reply {
+    let mut claims = st
+        .claims
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let key = rq.target.to_string();
+    let open = match claims.get(&key) {
+        None => true,
+        Some(t) => !atomic && t.elapsed() < std::time::Duration::from_millis(100),
+    };
+    if !open {
+        return Reply::new(409, "text/html", "voucher already used");
+    }
+    claims.entry(key).or_insert_with(std::time::Instant::now);
+    let mut r = html("voucher redeemed");
+    r.delay = std::time::Duration::from_millis(150);
+    r
+}
+
 pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
     let (path, query) = rq.target.split_once('?').unwrap_or((rq.target, ""));
     Some(match (rq.method, path) {
@@ -511,6 +533,8 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
         ("GET", "/oauth-prefix/authorize") => authorize(rq, 1),
         ("GET", "/oauth-safe/authorize") => authorize(rq, 2),
         ("GET", "/.well-known/openid-configuration") if st.oidc => openid_configuration(),
+        ("POST", "/redeem") => redeem(rq, st, false),
+        ("POST", "/redeem-safe") => redeem(rq, st, true),
         ("GET", "/cached") => cached(rq, st, false),
         ("GET", "/cached-safe") => cached(rq, st, true),
         ("POST", "/xml/import") => xml_import(rq.body, true),

@@ -65,6 +65,9 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(crate::oauth::OIDC_CONFIG) {
         crate::oauth::config(sh, req).await;
     }
+    if o.enabled(crate::race::RACE_CONDITION) {
+        crate::race::race(sh, req).await;
+    }
     if o.enabled(TLS) {
         tls(sh, req).await;
     }

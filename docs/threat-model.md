@@ -683,7 +683,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   under a cache-busting query parameter and reports only if a request without the header gets it back; cache deception
   asks for a made-up `<path>/<marker>.css` as the signed-in scan and then as a stranger (no cookies, no credential
   headers, sent outside the scan's login), so no visitor can be handed a planted or private page, and a public page is
-  never reported. The OAuth check sends a `redirect_uri` on `.invalid` names and reads the `Location`; redirects are never followed, so no code or token goes anywhere. The OIDC check reads one public document per host. Request smuggling is timing only and opt in: a `POST` with `Content-Length` and `Transfer-Encoding`
+  never reported. The OAuth check sends a `redirect_uri` on `.invalid` names and reads the `Location`; redirects are never followed, so no code or token goes anywhere. The OIDC check reads one public document per host. The race check changes state (it sends the same POST, PUT, PATCH or DELETE 12 times at once and once more), so it is in the destructive list and runs only when named. Request smuggling is timing only and opt in: a `POST` with `Content-Length` and `Transfer-Encoding`
   that disagree is left unanswered for 4 seconds, twice, between ordinary requests; nothing is smuggled, but a back-end
   connection left waiting can take the first byte of another user's request, which is why TE.CL needs high strength and
   the check needs naming. A line break

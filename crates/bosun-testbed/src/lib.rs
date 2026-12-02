@@ -198,6 +198,8 @@ struct State {
     /// Whether `/.well-known/openid-configuration` is served (a weak provider document). Off by default so a
     /// default scan of the testbed does not find it everywhere.
     oidc: bool,
+    /// When each single-use action was first claimed (the race pages).
+    claims: Mutex<std::collections::HashMap<String, std::time::Instant>>,
     /// Where `/fetch` connects, whatever the name (see `oast.rs`); `None`: it fetches nothing.
     fetch_to: Option<SocketAddr>,
 }

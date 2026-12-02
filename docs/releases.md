@@ -34,8 +34,16 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   issuer counts. The parser of the document is unit tested with a strong and a weak provider.
 - Testbed: `/oauth/authorize` (any value), `/oauth-prefix/authorize` (start only), `/oauth-safe/authorize` (exact) and
   `start_with_oidc` (the weak provider document; off otherwise so default scans stay exact).
-- Left in WP-63: H2 downgrade and client-side desync smuggling, DOM XSS through the browser and race conditions
-  (single-packet sends).
+- `active-race-condition` (CWE-362, high, firm; destructive, so only when named): a POST, PUT, PATCH or DELETE is
+  sent 12 times at once (6 at low strength) on separate connections. It is reported when at least two succeed and the
+  same request sent afterwards is refused with a 4xx (not 429 or 408): a single-use action that is not atomic. A
+  request that simply repeats (every copy and the later one succeed) is never reported. Testbed: `/redeem` (a window
+  between check and claim) and `/redeem-safe` (atomic).
+- Not done in this check: the single-packet form over one HTTP/2 connection (`Engine::send_h2_batch` exists from
+  WP-41). It needs a target that negotiates h2, and the testbed does not speak TLS; the plain concurrent form is what
+  is tested.
+- Left in WP-63: H2 downgrade and client-side desync smuggling, DOM XSS through the browser, and the h2 single-packet
+  form of the race check.
 
 ## Advanced checks, first part: web cache poisoning (WP-63, 2026-12-01)
 

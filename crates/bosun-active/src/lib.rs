@@ -23,6 +23,7 @@ mod extra;
 mod oast;
 mod oauth;
 mod points;
+mod race;
 mod smuggle;
 mod tokens;
 
@@ -171,13 +172,22 @@ pub const CHECKS: &[(&str, &str)] = &[
         "OpenID Connect provider document (`/.well-known/openid-configuration`, read once per host): unsigned ID tokens (`none`), the implicit flow, and PKCE without S256",
     ),
     (
+        race::RACE_CONDITION,
+        "Race conditions: a POST, PUT, PATCH or DELETE sent several times at once succeeds more than once, and the same request afterwards is refused (a single-use action that is not atomic). Changes state, so it runs only when named",
+    ),
+    (
         checks::TLS,
         "TLS configuration: TLS 1.1 or older, RC4, 3DES, NULL or export suites accepted, an expired or self-signed certificate",
     ),
 ];
 
 /// Checks that change state in the application (they save data), off unless named in [`Options::checks`].
-pub const DESTRUCTIVE: &[&str] = &[checks::XSS_STORED, checks::FILE_UPLOAD, oast::XSS_BLIND];
+pub const DESTRUCTIVE: &[&str] = &[
+    checks::XSS_STORED,
+    checks::FILE_UPLOAD,
+    oast::XSS_BLIND,
+    race::RACE_CONDITION,
+];
 
 pub fn is_destructive(id: &str) -> bool {
     DESTRUCTIVE.contains(&id)

@@ -468,3 +468,22 @@ async fn the_openid_provider_document_is_read_once_and_its_weak_options_reported
         r.findings
     );
 }
+
+#[tokio::test]
+async fn a_race_on_a_single_use_action_is_found_and_the_atomic_twin_is_quiet() {
+    let t = [
+        "POST /redeem code=a1",
+        "POST /redeem-safe code=a1",
+        "POST /notes msg=hi",
+    ];
+    let (got, ..) = found(&["active-race-condition"], Strength::Medium, &t).await;
+    assert_eq!(got, want("active-race-condition", "/redeem", "request"));
+    // State-changing, so a default scan never sends the burst.
+    assert!(bosun_active::is_destructive("active-race-condition"));
+    let (got, r, _) = found(&[], Strength::Medium, &t).await;
+    assert!(
+        got.iter().all(|g| g.0 != "active-race-condition"),
+        "{:?}",
+        r.findings
+    );
+}

@@ -10,6 +10,11 @@ Start here:
   certificate authority safely.
 - [The desktop apps and the CLI](desktop-and-cli.md): what each front end is, and the commands.
 
+Coming from another tool:
+
+- [Migrating from Burp and ZAP](../migration.md): concept mapping, importing HAR, Burp XML and API definitions, and
+  what behaves differently.
+
 Running it for a team or in CI:
 
 - [Containers: Docker, Podman, Quadlet](../containers.md), and [HTTPS for the web UI](../ui-tls.md).

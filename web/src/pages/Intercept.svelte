@@ -142,10 +142,10 @@
   </ul>
   <div class="pane">
     <div class="toolbar actions">
-      <button class="primary" aria-label="Forward" aria-keyshortcuts="F" disabled={!current || !canEdit} onclick={() => decide('forward')}>Forward <kbd>F</kbd></button>
-      <button aria-label="Drop" aria-keyshortcuts="D" disabled={!current || !canEdit} onclick={() => decide('drop')}>Drop <kbd>D</kbd></button>
+      <button class="primary" aria-keyshortcuts="F" disabled={!current || !canEdit} onclick={() => decide('forward')}>Forward <kbd aria-hidden="true">F</kbd></button>
+      <button aria-keyshortcuts="D" disabled={!current || !canEdit} onclick={() => decide('drop')}>Drop <kbd aria-hidden="true">D</kbd></button>
       <span class="spacer"></span>
-      <button aria-label="Forward all ({queue.length})" aria-keyshortcuts="Shift+F" disabled={!queue.length || !canEdit} onclick={forwardAll}>Forward all ({queue.length}) <kbd>Shift+F</kbd></button>
+      <button aria-keyshortcuts="Shift+F" disabled={!queue.length || !canEdit} onclick={forwardAll}>Forward all ({queue.length}) <kbd aria-hidden="true">Shift+F</kbd></button>
     </div>
     {#if current}
       {#key current.id}

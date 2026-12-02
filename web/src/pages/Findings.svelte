@@ -96,7 +96,7 @@
     {#if report.undecoded}<p class="muted pad">The response could not be decoded ({report.undecoded}), so only its request is shown.</p>{/if}
     {#if report.truncated}<p class="muted pad">Only the first part of a large body was scanned.</p>{/if}
     <table class="grid">
-      <thead><tr><th>Kind</th><th>Value</th><th></th></tr></thead>
+      <thead><tr><th>Kind</th><th>Value</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>
         {#each findings as f, n (n)}
           <tr>
@@ -109,7 +109,7 @@
         {/each}
       </tbody>
     </table>
-    <h3 class="pad">Parameters</h3>
+    <h2 class="pad">Parameters</h2>
     <table class="grid" aria-label="Parameters">
       <thead><tr><th>Where</th><th>Name</th><th>Value</th></tr></thead>
       <tbody>
@@ -126,7 +126,7 @@
 <style>
   .scroll { overflow: auto; flex: 1; }
   .pad { padding: .5rem .75rem; margin: 0; }
-  h3 { font-size: var(--fs-ui); color: var(--text-muted); }
+  h2 { font-size: var(--fs-ui); color: var(--text-muted); }
   .val { font-family: var(--font-mono); font-size: var(--fs-data); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 60rem; }
   .nowrap { white-space: nowrap; }
 </style>

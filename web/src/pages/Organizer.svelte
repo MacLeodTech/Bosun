@@ -92,7 +92,7 @@
 </div>
 <div class="scroll">
   <table class="grid">
-    <thead><tr><th>Status</th><th>Request</th><th>Response</th><th>Note</th><th>Saved</th><th></th></tr></thead>
+    <thead><tr><th>Status</th><th>Request</th><th>Response</th><th>Note</th><th>Saved</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
       {#each shown as i (i.id)}
         <tr>

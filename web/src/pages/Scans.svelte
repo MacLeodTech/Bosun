@@ -326,7 +326,7 @@
   </div>
   {#if schedules.length}
     <table class="grid" aria-label="Schedules" data-testid="schedules">
-      <thead><tr><th>Name</th><th>When</th><th>Targets</th><th>Next run</th><th>Last run</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>When</th><th>Targets</th><th>Next run</th><th>Last run</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>
         {#each schedules as s (s.id)}
           <tr data-testid={`schedule-${s.id}`}>
@@ -396,7 +396,7 @@
     <p class="small muted pad">Two scans run at once and the rest wait here, oldest first. Every request goes through the scope gate, so nothing outside the scope is requested, and is recorded in the history. Findings become issues.</p>
   {:else}
     <table class="grid" aria-label="Scans" data-testid="scans-list">
-      <thead><tr><th>#</th><th>State</th><th>Progress</th><th>Requests</th><th>Findings</th><th></th></tr></thead>
+      <thead><tr><th>#</th><th>State</th><th>Progress</th><th>Requests</th><th>Findings</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>
         {#each scans as s (s.id)}
           <tr class:sel={s.id === selected} data-testid={`scan-${s.id}`}>

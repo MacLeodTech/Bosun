@@ -6,6 +6,7 @@
 pub mod app;
 pub mod codec;
 pub mod cron;
+pub mod crypt;
 pub mod migrate;
 pub(crate) mod pool;
 pub mod project;
@@ -14,6 +15,7 @@ pub mod query;
 pub use app::{ApiToken, AppDb, AuditEntry, Role, Session, SessionInfo, TokenScope, TotpRow, User};
 pub use project::checks::{MAX_CHECKS, StoredCheck};
 pub use project::clientcerts::{ClientCertMeta, ClientCertRow, MAX_CLIENT_CERTS};
+pub use project::encrypt::EncryptionInfo;
 pub use project::intruder::{MAX_ATTACKS, NewAttack, StoredAttack, StoredRow};
 pub use project::issues::{
     Confidence, Evidence, EvidencePart, Issue, IssueFilter, IssueLink, IssueStatus, MAX_ISSUES, NewIssue,
@@ -49,4 +51,8 @@ pub enum StoreError {
     Locked(String),
     #[error("{0}")]
     Conflict(String),
+    #[error("this project is encrypted and locked: unlock it with its passphrase first")]
+    ProjectLocked,
+    #[error("wrong passphrase")]
+    WrongPassphrase,
 }

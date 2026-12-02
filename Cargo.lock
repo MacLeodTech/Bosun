@@ -1101,11 +1101,15 @@ dependencies = [
 name = "bosun-store"
 version = "0.2.0"
 dependencies = [
+ "argon2",
  "bosun-model",
  "brotli",
+ "chacha20poly1305",
  "criterion",
  "flate2",
+ "hmac 0.13.0",
  "proptest",
+ "rand 0.10.4",
  "rusqlite",
  "serde",
  "serde_json",

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { isTyping } from './lib/typing';
   import { onMount } from 'svelte';
-  import { api } from './lib/api';
+  import { api, onLockedDo } from './lib/api';
   import { session } from './lib/session.svelte';
   import TotpPanel from './components/TotpPanel.svelte';
   import { theme } from './lib/theme.svelte';
@@ -24,6 +24,8 @@
   import ShortcutsHelp from './components/ShortcutsHelp.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
   import Toasts from './components/Toasts.svelte';
+  import EncryptionPanel from './components/EncryptionPanel.svelte';
+  import type { EncryptionInfo } from './lib/types';
 
   /** Show a panel and record it in the address, so a link or a reload opens the same one. */
   function go(p: string) {
@@ -47,6 +49,7 @@
     try {
       const l = await api.get<{ current: { name?: string | null; temporary: boolean } }>('/projects');
       shell.project = l.current.temporary ? 'temporary project' : (l.current.name ?? '');
+      shell.encryption = await api.get<EncryptionInfo>('/encryption');
     } catch {
       // Not signed in yet.
     }
@@ -109,6 +112,10 @@
       followHash();
       window.addEventListener('hashchange', followHash);
     }
+    // A request refused with 423 means the open project is locked: show the unlock bar.
+    onLockedDo(() => {
+      shell.encryption = { ...(shell.encryption ?? {}), encrypted: true, locked: true };
+    });
     const off = session.on((e) => {
       if (e.type === 'reload') {
         api.get<{ requests: boolean; responses: boolean }>('/intercept').then((s: { requests: boolean; responses: boolean }) => (shell.held = (s.requests ? 1 : 0) + (s.responses ? 1 : 0)));
@@ -117,6 +124,7 @@
         historyView.reset();
         shell.project = e.temporary ? 'temporary project' : (e.name ?? '');
         shell.held = 0;
+        void loadProject();
       } else if (e.type === 'intercept_state') shell.held = (e.requests ? 1 : 0) + (e.responses ? 1 : 0);
       else if (e.type === 'recorder_failed') shell.lost = { n: (shell.lost?.n ?? 0) + e.lost, error: e.error };
     });
@@ -175,6 +183,7 @@
         <button onclick={() => (shell.lost = null)}>Dismiss</button>
       </div>
     {/if}
+    <EncryptionPanel compact />
     <main>
       <Dock />
       <!-- Inside <main> so the menu is in a landmark; it is position: fixed, so it still opens at the pointer. -->

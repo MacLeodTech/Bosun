@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::crypt::{self, ProjectKey};
 use crate::pool::Db;
 use crate::{StoreError, codec, migrate};
 
@@ -160,6 +161,7 @@ pub struct OrganizerItem {
 
 pub mod checks;
 pub mod clientcerts;
+pub mod encrypt;
 pub mod intruder;
 pub mod issues;
 pub mod maprules;
@@ -234,6 +236,18 @@ pub struct Project {
     next_id: AtomicI64,
     /// Held for as long as the project is open; the OS releases it if we die.
     _lock: Option<std::fs::File>,
+    /// Whether the project is encrypted, and whether its key is in memory (WP-29, `project/encrypt.rs`).
+    crypt: std::sync::RwLock<Crypt>,
+}
+
+/// The encryption state of an open project.
+#[derive(Debug, Clone)]
+pub(crate) enum Crypt {
+    /// Nothing is encrypted.
+    Plain,
+    /// Encrypted, and the key is not in memory: bodies, headers and payloads cannot be read or written.
+    Locked,
+    Unlocked(std::sync::Arc<crate::crypt::ProjectKey>),
 }
 
 /// The project file's history. Never edit an entry that has shipped; add a new one at the end.
@@ -587,6 +601,23 @@ const MIGRATIONS: &[migrate::Migration] = &[
             ALTER TABLE scan_schedules ADD COLUMN cron TEXT;
         "#,
     },
+    migrate::Migration {
+        version: 18,
+        rebuild: false,
+        what: "encrypted projects: the project key, wrapped by a key made from a passphrase (one row, when encrypted)",
+        sql: r#"
+            CREATE TABLE encryption (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                salt BLOB NOT NULL,
+                m_kib INTEGER NOT NULL,
+                t INTEGER NOT NULL,
+                p INTEGER NOT NULL,
+                wrapped BLOB NOT NULL,
+                created_ms INTEGER NOT NULL,
+                changed_ms INTEGER NOT NULL
+            );
+        "#,
+    },
 ];
 
 /// The schema objects in a database as (type, name, sql), ignoring SQLite's own bookkeeping tables.
@@ -868,10 +899,16 @@ impl Project {
             [],
         )?;
         let max: Option<i64> = conn.query_row("SELECT max(id) FROM flows", [], |r| r.get(0))?;
+        let encrypted: i64 = conn.query_row("SELECT count(*) FROM encryption", [], |r| r.get(0))?;
         Ok(Self {
             db: Db::new(conn, path, harden),
             next_id: AtomicI64::new(max.unwrap_or(0) + 1),
             _lock: lock,
+            crypt: std::sync::RwLock::new(if encrypted > 0 {
+                Crypt::Locked
+            } else {
+                Crypt::Plain
+            }),
         })
     }
 
@@ -884,10 +921,25 @@ impl Project {
     pub fn write_batch(&self, flows: &[NewFlow], ws: &[NewWsMessage]) -> Result<(), StoreError> {
         // Hash, compress and index before taking the writer, so a batch of large bodies does not hold up
         // anything else for the time that takes. Only the inserts run under the write lock.
-        let prepared = flows.iter().map(prepare_flow).collect::<Result<Vec<_>, _>>()?;
+        //
+        // The encryption state is held (shared) until the batch is committed, so a project cannot be switched
+        // between plain and encrypted, or re-keyed, between the sealing and the insert.
+        let crypt = self.crypt_read();
+        let key = Self::write_key(&crypt)?;
+        let key = key.as_deref();
+        let prepared = flows
+            .iter()
+            .map(|f| prepare_flow(f, key))
+            .collect::<Result<Vec<_>, _>>()?;
         let ws_payloads = ws
             .iter()
-            .map(|m| zstd::encode_all(&m.payload[..], 1).map_err(StoreError::Compress))
+            .map(|m| {
+                let z = zstd::encode_all(&m.payload[..], 1).map_err(StoreError::Compress)?;
+                match key {
+                    Some(k) => k.seal(&ws_aad(m.flow_id, m.time_ms, m.opcode, ws_dir(m.direction)), &z),
+                    None => Ok(z),
+                }
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let mut conn = self.db.write();
         let tx = conn.transaction()?;
@@ -956,10 +1008,13 @@ impl Project {
                     orig_resp_head,
                 ],
             )?;
-            tx.execute(
-                "INSERT INTO flow_text (rowid, body) VALUES (?1, ?2)",
-                params![f.id, p.text],
-            )?;
+            // An encrypted project keeps no search text (it would be the bodies in the clear).
+            if key.is_none() {
+                tx.execute(
+                    "INSERT INTO flow_text (rowid, body) VALUES (?1, ?2)",
+                    params![f.id, p.text],
+                )?;
+            }
         }
         for (m, payload) in ws.iter().zip(&ws_payloads) {
             tx.execute(
@@ -1107,6 +1162,8 @@ impl Project {
     }
 
     pub fn get_flow(&self, id: FlowId) -> Result<Option<FlowDetail>, StoreError> {
+        let key = self.read_key()?;
+        let key = key.as_deref();
         let conn = self.db.read()?;
         let sql = format!("SELECT {SUMMARY_COLS}, {MSG_COLS}, resp_truncated FROM flows WHERE id = ?1");
         let row = conn
@@ -1117,12 +1174,13 @@ impl Project {
         let Some((summary, [req, orig_req, resp, orig_resp], truncated)) = row else {
             return Ok(None);
         };
-        let get = |m: Option<MsgRef>| m.map(|m| get_message(&conn, &m)).transpose();
+        let get = |m: Option<MsgRef>| m.map(|m| get_message(&conn, &m, key)).transpose();
         Ok(Some(FlowDetail {
             summary,
             request: get_message(
                 &conn,
                 &req.ok_or_else(|| StoreError::Untrusted("a flow has no request".into()))?,
+                key,
             )?,
             original_request: get(orig_req)?,
             response: get(resp)?,
@@ -1326,6 +1384,7 @@ impl Project {
         after: Option<i64>,
         limit: u32,
     ) -> Result<Vec<WsMessage>, StoreError> {
+        let key = self.read_key()?;
         let conn = self.db.read()?;
         let mut stmt = conn.prepare(
             "SELECT id, flow_id, time_ms, direction, opcode, payload, truncated FROM ws_messages
@@ -1355,7 +1414,14 @@ impl Project {
                     Direction::ClientToServer
                 },
                 opcode,
-                payload: bounded_decode(&payload, MAX_WS_PAYLOAD, None)?,
+                payload: match &key {
+                    Some(k) => bounded_decode(
+                        &k.open(&ws_aad(flow_id, time_ms, opcode, dir), &payload)?,
+                        MAX_WS_PAYLOAD,
+                        None,
+                    )?,
+                    None => bounded_decode(&payload, MAX_WS_PAYLOAD, None)?,
+                },
                 truncated,
             });
         }
@@ -1501,11 +1567,22 @@ struct PreparedBlob {
     data: Vec<u8>,
 }
 
-fn prepare_blob(data: &[u8]) -> Result<PreparedBlob, StoreError> {
+/// In an encrypted project the body is named by a keyed hash and its compressed bytes are sealed, bound to that
+/// name; `size` stays the plaintext size (it is also what the flow table records).
+fn prepare_blob(data: &[u8], key: Option<&ProjectKey>) -> Result<PreparedBlob, StoreError> {
+    let z = zstd::encode_all(data, 3).map_err(StoreError::Compress)?;
+    let (hash, data_out) = match key {
+        Some(k) => {
+            let hash = k.name(data);
+            let sealed = k.seal(&crypt::aad_blob(&hash), &z)?;
+            (hash, sealed)
+        }
+        None => (Sha256::digest(data).to_vec(), z),
+    };
     Ok(PreparedBlob {
-        hash: Sha256::digest(data).to_vec(),
+        hash,
         size: data.len() as i64,
-        data: zstd::encode_all(data, 3).map_err(StoreError::Compress)?,
+        data: data_out,
     })
 }
 
@@ -1525,12 +1602,29 @@ struct PreparedMsg {
     body: PreparedBlob,
 }
 
-fn prepare_msg(data: &[u8]) -> Result<PreparedMsg, StoreError> {
+fn prepare_msg(
+    data: &[u8],
+    key: Option<&ProjectKey>,
+    flow: FlowId,
+    slot: u8,
+) -> Result<PreparedMsg, StoreError> {
     let (head, body) = data.split_at(split_at(data));
+    let head = zstd::encode_all(head, 3).map_err(StoreError::Compress)?;
     Ok(PreparedMsg {
-        head: zstd::encode_all(head, 3).map_err(StoreError::Compress)?,
-        body: prepare_blob(body)?,
+        head: match key {
+            Some(k) => k.seal(&crypt::aad_head(flow, slot), &head)?,
+            None => head,
+        },
+        body: prepare_blob(body, key)?,
     })
+}
+
+fn ws_dir(d: Direction) -> i64 {
+    matches!(d, Direction::ServerToClient) as i64
+}
+
+fn ws_aad(flow: FlowId, time_ms: i64, opcode: u8, dir: i64) -> Vec<u8> {
+    crypt::aad_ws(flow, time_ms, opcode, dir)
 }
 
 /// Where a message's head ends. The same rule [`Message::head`] applies to messages stored whole.
@@ -1549,7 +1643,7 @@ struct PreparedFlow {
     text: String,
 }
 
-fn prepare_flow(f: &NewFlow) -> Result<PreparedFlow, StoreError> {
+fn prepare_flow(f: &NewFlow, key: Option<&ProjectKey>) -> Result<PreparedFlow, StoreError> {
     let parsed_resp = f.response.as_deref().and_then(|r| RawResponse::parse(r).ok());
     let mime = parsed_resp.as_ref().and_then(|r| {
         r.header("content-type").map(|v| {
@@ -1562,12 +1656,28 @@ fn prepare_flow(f: &NewFlow) -> Result<PreparedFlow, StoreError> {
         })
     });
     Ok(PreparedFlow {
-        req: prepare_msg(&f.request)?,
-        orig_req: f.original_request.as_deref().map(prepare_msg).transpose()?,
-        resp: f.response.as_deref().map(prepare_msg).transpose()?,
-        orig_resp: f.original_response.as_deref().map(prepare_msg).transpose()?,
+        req: prepare_msg(&f.request, key, f.id, 0)?,
+        orig_req: f
+            .original_request
+            .as_deref()
+            .map(|d| prepare_msg(d, key, f.id, 1))
+            .transpose()?,
+        resp: f
+            .response
+            .as_deref()
+            .map(|d| prepare_msg(d, key, f.id, 2))
+            .transpose()?,
+        orig_resp: f
+            .original_response
+            .as_deref()
+            .map(|d| prepare_msg(d, key, f.id, 3))
+            .transpose()?,
         mime,
-        text: index_text(f, parsed_resp.as_ref()),
+        text: if key.is_some() {
+            String::new()
+        } else {
+            index_text(f, parsed_resp.as_ref())
+        },
     })
 }
 
@@ -1582,16 +1692,35 @@ type MsgCols = (Option<Vec<u8>>, Option<Vec<u8>>);
 struct MsgRef {
     blob: Vec<u8>,
     head: Option<Vec<u8>>,
+    /// Which flow and which of its four messages this is: what a sealed head is bound to.
+    flow: FlowId,
+    slot: u8,
+}
+
+/// A stored head, opened (in an encrypted project) and decompressed.
+fn decode_head(m: &MsgRef, h: &[u8], key: Option<&ProjectKey>) -> Result<Vec<u8>, StoreError> {
+    match key {
+        Some(k) => bounded_decode(
+            &k.open(&crypt::aad_head(m.flow, m.slot), h)?,
+            MAX_HEAD as u64,
+            None,
+        ),
+        None => bounded_decode(h, MAX_HEAD as u64, None),
+    }
 }
 
 /// Read the four messages' columns, in request, original request, response, original response order.
 fn msg_refs(r: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<[Option<MsgRef>; 4]> {
+    // Every query that reads these starts with the flow's id (SUMMARY_COLS).
+    let flow: FlowId = r.get(0)?;
     let one = |i: usize| -> rusqlite::Result<Option<MsgRef>> {
         let blob: Option<Vec<u8>> = r.get(at + 2 * i)?;
         match blob {
             Some(blob) => Ok(Some(MsgRef {
                 blob,
                 head: r.get(at + 2 * i + 1)?,
+                flow,
+                slot: i as u8,
             })),
             None => Ok(None),
         }
@@ -1599,18 +1728,22 @@ fn msg_refs(r: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<[Option<MsgRef
     Ok([one(0)?, one(1)?, one(2)?, one(3)?])
 }
 
-fn get_message(conn: &Connection, m: &MsgRef) -> Result<Vec<u8>, StoreError> {
+fn get_message(conn: &Connection, m: &MsgRef, key: Option<&ProjectKey>) -> Result<Vec<u8>, StoreError> {
     let (size, data): (i64, Vec<u8>) =
         conn.query_row("SELECT size, data FROM blobs WHERE hash = ?1", [&m.blob], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?;
     let size = u64::try_from(size).map_err(|_| StoreError::Untrusted("negative blob size".into()))?;
     let mut out = match &m.head {
-        Some(h) => bounded_decode(h, MAX_HEAD as u64, None)?,
+        Some(h) => decode_head(m, h, key)?,
         None => Vec::new(),
     };
+    let z = match key {
+        Some(k) => k.open(&crypt::aad_blob(&m.blob), &data)?,
+        None => data,
+    };
     out.extend(bounded_decode(
-        &data,
+        &z,
         MAX_BLOB.saturating_sub(out.len() as u64),
         Some(size),
     )?);
@@ -1624,11 +1757,12 @@ const MAX_HEAD: usize = 256 * 1024;
 
 /// Which of a flow's stored messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub enum Which {
-    Request,
-    OriginalRequest,
-    Response,
-    OriginalResponse,
+    Request = 0,
+    OriginalRequest = 1,
+    Response = 2,
+    OriginalResponse = 3,
 }
 
 /// One stored message, opened for reading. Nothing is loaded until it is read, and reading goes through SQLite's
@@ -1640,6 +1774,9 @@ pub struct Message<'a> {
     head: Option<Vec<u8>>,
     /// Bytes in the whole message (head and body), as recorded.
     pub size: u64,
+    /// The project key, in an encrypted project, and the body's name (what its sealed bytes are bound to).
+    key: Option<std::sync::Arc<ProjectKey>>,
+    hash: Vec<u8>,
 }
 
 impl Message<'_> {
@@ -1649,7 +1786,20 @@ impl Message<'_> {
         let blob = self
             .conn
             .blob_open(rusqlite::MAIN_DB, "blobs", "data", self.rowid, true)?;
-        let dec = zstd::stream::read::Decoder::new(blob).map_err(StoreError::Compress)?;
+        let stored: Box<dyn Read + '_> = match &self.key {
+            None => Box::new(blob),
+            Some(k) => {
+                // A sealed body is opened whole (it is one record); what is held is its compressed size.
+                let mut sealed = Vec::new();
+                blob.take(MAX_BLOB + crypt::OVERHEAD as u64 + 1)
+                    .read_to_end(&mut sealed)
+                    .map_err(StoreError::Compress)?;
+                Box::new(std::io::Cursor::new(
+                    k.open(&crypt::aad_blob(&self.hash), &sealed)?,
+                ))
+            }
+        };
+        let dec = zstd::stream::read::Decoder::new(stored).map_err(StoreError::Compress)?;
         let head = self.head.as_deref().unwrap_or_default();
         Ok(std::io::Cursor::new(head).chain(SizeChecked {
             inner: dec,
@@ -1755,6 +1905,7 @@ impl Project {
         which: Which,
         f: impl FnOnce(Option<&Message<'_>>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
+        let key = self.read_key()?;
         let conn = self.db.read()?;
         let (blob, head) = match which {
             Which::Request => ("req_blob", "req_head"),
@@ -1772,12 +1923,23 @@ impl Project {
         let Some((Some(hash), head)) = found else {
             return f(None);
         };
-        let msg = open_message(&conn, &MsgRef { blob: hash, head })?;
+        let slot = which as u8;
+        let msg = open_message(
+            &conn,
+            &MsgRef {
+                blob: hash,
+                head,
+                flow: id,
+                slot,
+            },
+            key,
+        )?;
         f(Some(&msg))
     }
 
     /// Summary, header blocks and sizes of one flow, without reading any body.
     pub fn flow_meta(&self, id: FlowId) -> Result<Option<FlowMeta>, StoreError> {
+        let key = self.read_key()?;
         let conn = self.db.read()?;
         let sql = format!("SELECT {SUMMARY_COLS}, {MSG_COLS}, resp_truncated FROM flows WHERE id = ?1");
         let row = conn
@@ -1789,7 +1951,7 @@ impl Project {
             return Ok(None);
         };
         let part = |m: MsgRef| -> Result<PartInfo, StoreError> {
-            let m = open_message(&conn, &m)?;
+            let m = open_message(&conn, &m, key.clone())?;
             let head = m.head()?;
             Ok(PartInfo {
                 total_len: m.size,
@@ -1809,7 +1971,11 @@ impl Project {
     }
 }
 
-fn open_message<'a>(conn: &'a Connection, m: &MsgRef) -> Result<Message<'a>, StoreError> {
+fn open_message<'a>(
+    conn: &'a Connection,
+    m: &MsgRef,
+    key: Option<std::sync::Arc<ProjectKey>>,
+) -> Result<Message<'a>, StoreError> {
     let (rowid, size): (i64, i64) =
         conn.query_row("SELECT id, size FROM blobs WHERE hash = ?1", [&m.blob], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -1817,7 +1983,7 @@ fn open_message<'a>(conn: &'a Connection, m: &MsgRef) -> Result<Message<'a>, Sto
     let head = m
         .head
         .as_deref()
-        .map(|h| bounded_decode(h, MAX_HEAD as u64, None))
+        .map(|h| decode_head(m, h, key.as_deref()))
         .transpose()?;
     let size = u64::try_from(size)
         .ok()
@@ -1829,6 +1995,8 @@ fn open_message<'a>(conn: &'a Connection, m: &MsgRef) -> Result<Message<'a>, Sto
         rowid,
         head,
         size,
+        key,
+        hash: m.blob.clone(),
     })
 }
 

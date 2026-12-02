@@ -219,7 +219,11 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   a respelled payload is held to the same limits. The finding says the probes were respelled and how. A page that
   shrugs the condition off is never respelled. Testbed: `-waf-case`, `-waf-space` and `-waf-strip` after any
   `/sqli/blind/<db>` name.
-- Left: a stacked-free SQL Server time technique, a UI e2e test.
+- SQL Server time technique (names the DBMS only): `WAITFOR DELAY '0:0:2'` against `'0:0:0'` after the original
+  value (no `;`; in a quoted value the query's own closing quote ends the literal). `safe` allows that one fixed form
+  only (once, at most 2 seconds, nothing after it). Respelled with the tamper transforms like the other probes.
+  Testbed: `/sqli/time/mssql` (and `-safe`, `-waf-*`). E2E: the Scans panel test for the opt-in, the confirmation
+  and the finding (`e2e/tests/ui.spec.ts`).
 
 ## Accessibility: axe-core scan (WP-73, 2026-12-02)
 

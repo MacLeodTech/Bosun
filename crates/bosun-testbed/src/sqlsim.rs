@@ -7,7 +7,8 @@
 //! - `GET /sqli/error/{mysql,pg,mssql}?id=`: the error message of the DBMS, with the extracted text in it;
 //! - `GET /sqli/blind/{mysql,pg,mssql,sqlite,oracle}?id=`: `User: alice` when the condition is true, `No such user` otherwise
 //!   (errors are hidden, as in a blind injection);
-//! - `GET /sqli/time/{mysql,pg}?id=`: the same page, after the sleep the condition asks for;
+//! - `GET /sqli/time/{mysql,pg,mssql}?id=`: the same page, after the sleep the condition asks for (SQL Server: a
+//!   `WAITFOR DELAY '0:0:N'` after the id, which it reads as a second statement);
 //! - each with a `-safe` twin that treats the id as a number and ignores anything after it;
 //! - `-waf-case`, `-waf-space` and `-waf-strip` after the name (`/sqli/blind/mysql-waf-case`): the same endpoint behind
 //!   a filter that answers 403 to the exact words `AND` or `and`, to any space, or that removes `AND` once, so only a
@@ -169,6 +170,19 @@ fn sleep_of(db: Db, c: &str) -> Option<u64> {
         _ => None,
     }
     .map(|n: u64| n.min(5))
+}
+
+/// SQL Server's `WAITFOR DELAY '0:0:N'` after the id (`1 WAITFOR DELAY '0:0:2'`, or `1' WAITFOR DELAY '0:0:2` where
+/// the query's own quote closes the literal): the seconds. Nothing may follow it, as in a statement of its own.
+fn waitfor_of(id: &str) -> Option<u64> {
+    let rest = id.trim_start_matches(|c: char| c.is_ascii_digit());
+    if rest.len() == id.len() {
+        return None;
+    }
+    let rest = rest.strip_prefix('\'').unwrap_or(rest);
+    let n = rest.strip_prefix(" WAITFOR DELAY '0:0:")?;
+    let n = n.strip_suffix('\'').unwrap_or(n);
+    n.parse::<u64>().ok().map(|n| n.min(5))
 }
 
 fn error_page(msg: &str) -> Reply {
@@ -334,7 +348,11 @@ pub fn route(rq: &Rq<'_>) -> Option<Reply> {
         }
         "time" => {
             let mut r = html("Item 1");
-            if let Some(n) = condition(&id).and_then(|c| sleep_of(db, c)) {
+            let secs = match db {
+                Db::Mssql => waitfor_of(&id),
+                _ => condition(&id).and_then(|c| sleep_of(db, c)),
+            };
+            if let Some(n) = secs {
                 r.delay = Duration::from_secs(n);
             }
             r

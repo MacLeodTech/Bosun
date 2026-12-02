@@ -2129,6 +2129,30 @@ test('oast: a scan with out-of-band checks finds the blind SSRF, and removing th
   await expect(sc.getByLabel('Out-of-band checks')).not.toBeChecked();
 });
 
+test('scans: the SQL injection fingerprint is opt-in, needs the targets confirmed, and reports a proof only', async () => {
+  await layoutMenu('Reset layout');
+  await page.getByRole('navigation').getByRole('button', { name: 'Scans' }).click();
+  const sc = page.getByRole('tabpanel', { name: 'Scans', exact: true });
+  await sc.getByLabel('URLs to scan').fill(`${TESTBED}/sqli/error/mssql?id=1`);
+  const start = sc.getByTestId('scans-start');
+  await sc.getByText('Checks (all that are not destructive)').click();
+  // Not named: no confirmation asked for, and the scan can start.
+  await expect(sc.getByTestId('confirm-intrusive')).toHaveCount(0);
+  await expect(start).toBeEnabled();
+  // Named: the confirmation appears and the scan cannot start until it is ticked.
+  await sc.getByLabel('active-sqli-fingerprint', { exact: false }).check();
+  await expect(sc.getByTestId('confirm-intrusive')).toBeVisible();
+  await expect(start).toBeDisabled();
+  await sc.getByLabel('Confirm the SQL injection fingerprint targets').check();
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(sc.getByTestId('scans-list').getByTestId('scan-state').first()).toContainText('Done', { timeout: 60_000 });
+  const found = sc.getByTestId('scans-findings');
+  await expect(found).toContainText('active-sqli-fingerprint');
+  // The payload column shows the proof: SQL Server's own conversion error, carrying only the version expression.
+  await expect(found).toContainText('CONVERT(INT');
+});
+
 /// Where a real browser for the Spider comes from: BOSUN_BROWSER, else the Chromium Playwright installed (global
 /// setup hands it to the engine; an empty value means there is none, and the test that needs one is skipped).
 const BROWSER = process.env.BOSUN_E2E_BROWSER ?? '';

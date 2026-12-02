@@ -38,6 +38,8 @@
 //! - The logged-in area (see `auth.rs`): `POST /login`, `/app`, `/app/orders/{id}` (IDOR; `/app/orders-safe/{id}`),
 //!   `/app/admin/users` (no role check; `/app/admin-safe/users`), `/api/token` and `/api/me` (bearer).
 //!
+//! SQL injection fingerprint targets (WP-83, see `sqlsim.rs`): `/sqli/error/{mysql,pg,mssql}`, `/sqli/blind/{mysql,pg,mssql,sqlite}` and `/sqli/time/{mysql,pg}`, each with a `-safe` twin. They hold no tables.
+//!
 //! Safe twins (the scanner must stay quiet): `GET /greet?name=` escapes, `GET /safe?id=` never errors, and
 //! `/user-safe`, `/report-safe`, `/notes`, `/render-safe`, `/ping-safe`, `/download-safe`, `/go-safe`, `/lang-safe`,
 //! `/api/profile-safe` (allow list), `/api/public` (`*` without credentials) and `/reset-safe`.
@@ -52,6 +54,7 @@ mod oast;
 mod smuggle;
 pub use h2::{Downgrade, start_secure, start_secure_with};
 pub use smuggle::{Framing, framing_addr, start_desync, start_framing};
+mod sqlsim;
 
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
 pub use jwtkeys::{RS256_TOKEN, RSA_N, RSA_PUBLIC_PEM};
@@ -616,6 +619,7 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
         }
         _ => auth::route(rq, st)
             .or_else(|| extra::route(rq, st))
+            .or_else(|| sqlsim::route(rq))
             .or_else(|| bodies::route(rq))
             .or_else(|| found::route(rq))
             .unwrap_or_else(|| Reply::new(404, "text/html", "not found")),

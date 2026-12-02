@@ -20,6 +20,7 @@ mod bodies;
 mod cache;
 mod checks;
 mod extra;
+mod fingerprint;
 mod oast;
 mod oauth;
 mod points;
@@ -39,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
 pub use bodies::Layer;
+pub use fingerprint::SQLI_FINGERPRINT;
 pub use oast::{
     CMDI_OAST, DNS_REBINDING_OAST, JWT_JKU_OAST, OastOptions, SQLI_OAST, SSRF_OAST, XSS_BLIND, XXE_OAST,
     is_oast_check,
@@ -62,6 +64,10 @@ pub const CHECKS: &[(&str, &str)] = &[
     (
         checks::SQLI_TIME,
         "SQL injection, time based: a sleep in the injected condition delays the answer, a sleep of zero does not",
+    ),
+    (
+        fingerprint::SQLI_FINGERPRINT,
+        "SQL injection fingerprint (intrusive, opt-in, proof only; needs each target confirmed): confirms an injection by error, boolean-blind or time-based technique and reads only the DBMS type, its version, the current database name and the current user. It never reads tables, rows, credentials or files and never sends stacked or destructive statements. It sends many requests (up to a few hundred per insertion point for the boolean technique) and, for the time-based technique, makes the server sleep",
     ),
     (
         checks::XSS_STORED,
@@ -201,6 +207,14 @@ pub fn is_destructive(id: &str) -> bool {
     DESTRUCTIVE.contains(&id)
 }
 
+/// Intrusive checks: opt-in checks that need more than a switch. They also need each target confirmed in
+/// [`Options::fingerprint_confirmed`] (WP-83); a target that is not confirmed is never probed by them.
+pub const INTRUSIVE: &[&str] = &[fingerprint::SQLI_FINGERPRINT];
+
+pub fn is_intrusive(id: &str) -> bool {
+    INTRUSIVE.contains(&id)
+}
+
 /// Checks that are not destructive but still leave something behind in the target, so they too run only when named.
 /// Prototype pollution sets a property on every object of a running server; it is inert and random-named but stays
 /// until the server restarts, and a bad merge can break other requests. Decision (WP-55): off by default.
@@ -213,6 +227,7 @@ pub const OPT_IN: &[&str] = &[
     smuggle::REQUEST_SMUGGLING,
     DOM_XSS,
     CLIENT_SIDE_DESYNC,
+    fingerprint::SQLI_FINGERPRINT,
 ];
 
 /// Client-side desync, found through the browser like [`DOM_XSS`].
@@ -272,6 +287,9 @@ pub struct Options {
     pub max_body: usize,
     /// The OAST session for the out-of-band checks; without one they do not run (and naming one is an error).
     pub oast: Option<OastOptions>,
+    /// The `host:port` of the targets the user confirmed for the SQL injection fingerprint check (WP-83). The check
+    /// refuses any other target, and naming it with none confirmed is an error.
+    pub fingerprint_confirmed: Vec<String>,
 }
 
 impl Default for Options {
@@ -287,6 +305,7 @@ impl Default for Options {
             timeout_secs: 20,
             max_body: 2 << 20,
             oast: None,
+            fingerprint_confirmed: Vec::new(),
         }
     }
 }
@@ -308,6 +327,14 @@ impl Options {
         }
         if self.oast.is_none() && self.checks.iter().any(|c| oast::is_oast_check(c)) {
             return bad("the out-of-band checks need an OAST server");
+        }
+        if self.checks.iter().any(|c| c == fingerprint::SQLI_FINGERPRINT)
+            && !self
+                .fingerprint_confirmed
+                .iter()
+                .any(|t| fingerprint::valid_target(t))
+        {
+            return bad("the SQL injection fingerprint check needs each target confirmed (`host:port`)");
         }
         if self.headers.iter().any(|(k, v)| !points::clean_header(k, v)) {
             return bad("headers must be `Name: value` on a single line");
@@ -442,6 +469,9 @@ pub struct Report {
     /// Why polling the OAST server failed, when it did (probes sent stay unproven).
     #[serde(default)]
     pub oast_error: Option<String>,
+    /// `host:port` of targets an intrusive check skipped because the user had not confirmed them.
+    #[serde(default)]
+    pub unconfirmed: Vec<String>,
 }
 
 /// State shared by the units of one scan.
@@ -457,6 +487,8 @@ pub(crate) struct Shared {
     findings: Mutex<Vec<Finding>>,
     /// `host:port` of the https targets the TLS check has been run for.
     tls_done: Mutex<HashSet<String>>,
+    /// `host:port` of the targets the fingerprint check refused for want of a confirmation.
+    unconfirmed: Mutex<HashSet<String>>,
     /// `host:port` of the targets the DNS rebinding check has measured.
     rebind_done: Mutex<HashSet<String>>,
     /// `host:port` of the targets the request smuggling check has been run for.
@@ -881,6 +913,7 @@ pub async fn scan_with_session(
         tls_done: Mutex::default(),
         rebind_done: Mutex::default(),
         smuggle_done: Mutex::default(),
+        unconfirmed: Mutex::default(),
         session,
         session_error: Mutex::default(),
         pending: Mutex::default(),
@@ -922,6 +955,14 @@ pub async fn scan_with_session(
         .cloned()
         .collect();
     refused.sort();
+    let mut unconfirmed: Vec<String> = shared
+        .unconfirmed
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .cloned()
+        .collect();
+    unconfirmed.sort();
     let findings = shared
         .findings
         .lock()
@@ -933,6 +974,7 @@ pub async fn scan_with_session(
         units_total: total,
         units_done: done,
         refused,
+        unconfirmed,
         truncated: shared.capped.load(Ordering::SeqCst) && done < total,
         stopped: ctl.is_stopped(),
         oast_error,

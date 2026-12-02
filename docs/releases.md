@@ -92,7 +92,25 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   as the back end is left waiting for bytes it takes from the next request. The scan engine sends these with
   `Shared::send_h2_framed`, which writes the h2 request exactly as built. Testbed: `start_secure_with(Downgrade::{None,
   Te, Cl})`, an HTTP/2 side that behaves like a front end passing that header to a back end that reads it.
-- Left in WP-63: client-side desync (needs the browser) and DOM XSS through the browser.
+- WP-63 is complete.
+
+## SQL injection fingerprint, proof only (WP-83, 2026-12-02)
+
+- Owner's decision: exploitation stops at proof. `active-sqli-fingerprint` confirms a SQL injection and names the
+  DBMS, its version, the current database and the current user, and nothing more: no table, row, credential or file
+  is read, and no stacked, `UNION`, comment, write or file statement is sent. Payloads come from a fixed list, and each
+  is checked against a deny list before it is sent (a failing payload ends the check for that insertion point).
+- Techniques: error-based (MySQL, PostgreSQL, SQL Server), boolean blind (those and SQLite; at most 24 characters of
+  the version and 32 of each name, read by comparison) and time based (MySQL, PostgreSQL; names the DBMS only).
+- Intrusive and opt-in: it runs only when named, needs each target confirmed (`host:port`, `confirm_fingerprint` in the
+  scan request, `Options::fingerprint_confirmed` in the engine; an unconfirmed target is not contacted and is listed in
+  the report's `unconfirmed`), cannot be scheduled, and its start is audited with the confirmed targets. Every
+  request goes through `Gate::check`, with a pause of its own before each probe on top of the scan's delay.
+  `/scan/checks` gains `opt_in` and `intrusive`; the Scans panel warns and asks for the confirmation.
+- Testbed: `/sqli/error/{mysql,pg,mssql}`, `/sqli/blind/{mysql,pg,mssql,sqlite}`, `/sqli/time/{mysql,pg}` and a
+  `-safe` twin of each (no tables behind them). Tests: `bosun-active/tests/sqli_fingerprint.rs`, unit tests in
+  `fingerprint.rs`, `bosun-api/tests/scan.rs`.
+- Left: tamper transforms for filters, Oracle, a UI e2e test.
 
 ## Advanced checks, first part: web cache poisoning (WP-63, 2026-12-01)
 

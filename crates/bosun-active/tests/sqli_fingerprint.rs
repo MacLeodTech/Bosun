@@ -1,0 +1,296 @@
+#![allow(clippy::unwrap_used)]
+//! WP-83: the SQL injection fingerprint. Proof only: it names the DBMS, its version, the current database and the
+//! current user, and reads nothing else. Each technique against a planted testbed target per DBMS style, the safe
+//! twins, the opt-in and per-target confirmation, and what the check sends.
+
+use std::sync::Arc;
+
+use bosun_active::{Control, Finding, Options, Report, SQLI_FINGERPRINT, ScanError, Strength, Target, scan};
+use bosun_http::Engine;
+use bosun_proxy::budget::MemoryBudget;
+use bosun_scope::{Gate, RuleSpec, Scope, ScopeSpec};
+
+fn engine(port: u16) -> Engine {
+    let scope = Scope::compile(ScopeSpec {
+        include: vec![RuleSpec {
+            scheme: None,
+            host: "127.0.0.1".into(),
+            port: Some(port),
+            path: None,
+            allow_private: true,
+        }],
+        exclude: vec![],
+    })
+    .unwrap();
+    Engine::new(Gate::new(scope), MemoryBudget::new(64 << 20))
+}
+
+fn get(url: String) -> Target {
+    Target {
+        method: None,
+        url,
+        headers: vec![],
+        body: None,
+        content_type: None,
+    }
+}
+
+struct Run {
+    report: Report,
+    hits: Vec<String>,
+}
+
+async fn run(paths: &[&str], confirm: impl FnOnce(u16) -> Vec<String>) -> Result<Run, ScanError> {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    let opts = Options {
+        checks: vec![SQLI_FINGERPRINT.into()],
+        strength: Strength::Low,
+        concurrency: 4,
+        fingerprint_confirmed: confirm(port),
+        ..Options::default()
+    };
+    let targets: Vec<_> = paths
+        .iter()
+        .map(|p| get(format!("http://127.0.0.1:{port}{p}")))
+        .collect();
+    let report = scan(&engine(port), &opts, &targets, Arc::new(()), &Control::new()).await?;
+    Ok(Run {
+        report,
+        hits: tb.hits(),
+    })
+}
+
+async fn confirmed(paths: &[&str]) -> Run {
+    run(paths, |p| vec![format!("127.0.0.1:{p}")]).await.unwrap()
+}
+
+fn assert_values(f: &Finding, dbms: &str, version: &str, db: Option<&str>, user: Option<&str>) {
+    assert!(f.detail.contains(dbms), "{}", f.detail);
+    assert!(f.detail.contains(&format!("Version: {version}.")), "{}", f.detail);
+    match db {
+        Some(d) => assert!(
+            f.detail.contains(&format!("Current database: {d}.")),
+            "{}",
+            f.detail
+        ),
+        None => assert!(!f.detail.contains("Current database"), "{}", f.detail),
+    }
+    match user {
+        Some(u) => assert!(f.detail.contains(&format!("Current user: {u}.")), "{}", f.detail),
+        None => assert!(!f.detail.contains("Current user"), "{}", f.detail),
+    }
+    assert_eq!(f.cwe, vec![89]);
+    assert!(f.detail.contains("Exploitation stops here"));
+}
+
+fn by<'a>(r: &'a Run, p: &str) -> &'a Finding {
+    r.report.findings.iter().find(|f| f.url.contains(p)).unwrap()
+}
+
+#[tokio::test]
+async fn error_based_names_the_dbms_version_database_and_user() {
+    let r = confirmed(&[
+        "/sqli/error/mysql?id=1",
+        "/sqli/error/pg?id=1",
+        "/sqli/error/mssql?id=1",
+    ])
+    .await;
+    assert_eq!(r.report.findings.len(), 3, "{:?}", r.report.findings);
+    for f in &r.report.findings {
+        assert!(f.detail.contains("error-based"));
+        assert_eq!(f.point, "query:id");
+    }
+    assert_values(
+        by(&r, "/sqli/error/mysql"),
+        "MySQL",
+        "8.0.36-0ubuntu0.22.04.1",
+        Some("shopdb"),
+        Some("app@localhost"),
+    );
+    assert_values(
+        by(&r, "/sqli/error/pg"),
+        "PostgreSQL",
+        "PostgreSQL 15.4 on x86_64-pc-linux-gnu",
+        Some("shopdb"),
+        Some("app_rw"),
+    );
+    assert_values(
+        by(&r, "/sqli/error/mssql"),
+        "Microsoft SQL Server",
+        "Microsoft SQL Server 2019 (RTM) - 15.0.2000.5",
+        Some("ShopDB"),
+        Some("shop_app"),
+    );
+}
+
+#[tokio::test]
+async fn boolean_blind_reads_the_same_three_values_one_character_at_a_time() {
+    let r = confirmed(&[
+        "/sqli/blind/mysql?id=1",
+        "/sqli/blind/pg?id=1",
+        "/sqli/blind/mssql?id=1",
+        "/sqli/blind/sqlite?id=1",
+    ])
+    .await;
+    assert_eq!(r.report.findings.len(), 4, "{:?}", r.report.findings);
+    assert_values(
+        by(&r, "/mysql"),
+        "MySQL",
+        "8.0.36-0ubuntu0.22.04.1",
+        Some("shopdb"),
+        Some("app@localhost"),
+    );
+    // Versions are cut at 24 characters.
+    assert_values(
+        by(&r, "/pg"),
+        "PostgreSQL",
+        "PostgreSQL 15.4 on x86_6",
+        Some("shopdb"),
+        Some("app_rw"),
+    );
+    assert_values(
+        by(&r, "/mssql"),
+        "Microsoft SQL Server",
+        "Microsoft SQL Server 201",
+        Some("ShopDB"),
+        Some("shop_app"),
+    );
+    assert_values(by(&r, "/sqlite"), "SQLite", "3.45.1", None, None);
+    assert!(by(&r, "/sqlite").detail.contains("boolean-blind"));
+    // Bounded: a few hundred requests per target at most.
+    assert!(r.report.requests < 4 * 700, "{}", r.report.requests);
+}
+
+#[tokio::test]
+async fn time_based_names_the_dbms_and_nothing_else() {
+    let r = confirmed(&["/sqli/time/mysql?id=1", "/sqli/time/pg?id=1"]).await;
+    assert_eq!(r.report.findings.len(), 2, "{:?}", r.report.findings);
+    for f in &r.report.findings {
+        assert!(f.detail.contains("time-based"), "{}", f.detail);
+        assert!(
+            !f.detail.contains("Version:") && !f.detail.contains("Current"),
+            "{}",
+            f.detail
+        );
+    }
+    assert!(by(&r, "/time/mysql").detail.contains("MySQL"));
+    assert!(by(&r, "/time/pg").detail.contains("PostgreSQL"));
+}
+
+#[tokio::test]
+async fn the_safe_twins_stay_quiet() {
+    let r = confirmed(&[
+        "/sqli/error/mysql-safe?id=1",
+        "/sqli/error/pg-safe?id=1",
+        "/sqli/error/mssql-safe?id=1",
+        "/sqli/blind/mysql-safe?id=1",
+        "/sqli/blind/pg-safe?id=1",
+        "/sqli/blind/mssql-safe?id=1",
+        "/sqli/blind/sqlite-safe?id=1",
+        "/sqli/time/mysql-safe?id=1",
+        "/sqli/time/pg-safe?id=1",
+        "/safe?id=1",
+    ])
+    .await;
+    assert!(r.report.findings.is_empty(), "{:?}", r.report.findings);
+}
+
+#[tokio::test]
+async fn it_runs_only_when_named() {
+    assert!(bosun_active::is_opt_in(SQLI_FINGERPRINT));
+    assert!(bosun_active::is_intrusive(SQLI_FINGERPRINT));
+    assert!(!bosun_active::is_destructive(SQLI_FINGERPRINT));
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    // Not named (the default set): the check does not run, even with the target confirmed.
+    let opts = Options {
+        fingerprint_confirmed: vec![format!("127.0.0.1:{port}")],
+        ..Options::default()
+    };
+    let t = get(format!("http://127.0.0.1:{port}/sqli/error/mysql?id=1"));
+    let r = scan(&engine(port), &opts, &[t], Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    assert!(r.findings.iter().all(|f| f.check != SQLI_FINGERPRINT));
+    assert!(r.unconfirmed.is_empty());
+}
+
+#[tokio::test]
+async fn an_unconfirmed_target_is_refused() {
+    // Named with nothing confirmed, or nothing that is `host:port`: refused before any request.
+    let e = run(&["/sqli/error/mysql?id=1"], |_| vec![]).await.err().unwrap();
+    assert!(e.to_string().contains("confirmed"), "{e}");
+    let e = run(&["/sqli/error/mysql?id=1"], |_| vec!["not a target".into()])
+        .await
+        .err()
+        .unwrap();
+    assert!(e.to_string().contains("confirmed"), "{e}");
+
+    // Named, but the confirmation is for another target: nothing is sent to this one, and it is listed.
+    let r = run(&["/sqli/error/mysql?id=1"], |p| {
+        vec![format!("127.0.0.1:{}", p + 1)]
+    })
+    .await
+    .unwrap();
+    assert!(r.report.findings.is_empty());
+    assert_eq!(r.report.requests, 0);
+    assert_eq!(r.report.unconfirmed.len(), 1);
+    assert!(r.hits.is_empty(), "{:?}", r.hits);
+}
+
+#[tokio::test]
+async fn out_of_scope_targets_are_never_contacted() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let other = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let (p, q) = (tb.addr.port(), other.addr.port());
+    let opts = Options {
+        checks: vec![SQLI_FINGERPRINT.into()],
+        fingerprint_confirmed: vec![format!("127.0.0.1:{p}"), format!("127.0.0.1:{q}")],
+        ..Options::default()
+    };
+    let t = get(format!("http://127.0.0.1:{q}/sqli/error/mysql?id=1"));
+    let r = scan(&engine(p), &opts, &[t], Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    assert!(r.findings.is_empty());
+    assert_eq!(r.refused.len(), 1);
+    assert!(other.hits().is_empty());
+}
+
+#[tokio::test]
+async fn it_sends_nothing_beyond_the_fingerprint() {
+    let r = confirmed(&[
+        "/sqli/error/mysql?id=1",
+        "/sqli/error/pg?id=1",
+        "/sqli/error/mssql?id=1",
+        "/sqli/blind/sqlite?id=1",
+        "/sqli/time/pg?id=1",
+    ])
+    .await;
+    assert!(!r.hits.is_empty());
+    for h in &r.hits {
+        let low = h.to_ascii_lowercase();
+        for never in [
+            "%3b",
+            ";",
+            "union",
+            "information_schema",
+            "--",
+            "/*",
+            "insert",
+            "update",
+            "delete",
+            "drop",
+            "waitfor",
+            "load_file",
+            "outfile",
+            "password",
+            "sqlite_master",
+            "xp_",
+        ] {
+            assert!(!low.contains(never), "{never} in {h}");
+        }
+        assert!(low.starts_with("get /sqli/"), "{h}");
+    }
+}

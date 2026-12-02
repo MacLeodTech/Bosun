@@ -30,8 +30,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   WP-85 tracker export, WP-53 crawler, WP-55 leftovers), 3 (interactsh against a real server, e2e fixes), 4 (browser
   crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
   `seccomp-browser` CI jobs). What each left is in its index row.
-- **Not built yet, in rough order of value:** WP-63 (advanced checks), WP-46 (`legacy-tls`; needs
-  an OpenSSL dependency approved), WP-83 (needs the owner's call on how far exploitation goes), WP-29 (encrypted
+- **Not built yet, in rough order of value:** WP-46 and WP-58 (vendored `legacy-tls` and the Let's Encrypt staging run), WP-83 (done as proof only; tamper transforms left), WP-29 (encrypted
   projects), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
   WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
 - **Waiting on the owner (blocks work):** approve `@axe-core/playwright` (WP-73); approve a dependency or an
@@ -106,8 +105,7 @@ Work goes in batches of work packages that touch different files, run in paralle
   3. **Screen-reader pass** (NVDA, VoiceOver or Orca) on the dock, tabs, menus and table: needs a person.
   4. **Desktop pop-out and shortcuts.** Pop-out windows work in the browser only; the page cannot tell it is in the
      desktop shell. `Alt+1..9` and `Ctrl+Alt+I` replace `Ctrl+1..9` and `Ctrl+Shift+I`, which browsers reserve.
-- **Decisions waiting for the owner:** WP-78 (WireGuard or per-OS local capture), WP-83 (how far SQL injection
-  exploitation goes) and WP-86 (AI assistance: scope and cost). Also whether to keep a separate WinUI 3 app (WP-18)
+- **Decisions waiting for the owner:** WP-78 (WireGuard or per-OS local capture) and WP-86 (AI assistance: scope and cost). Also whether to keep a separate WinUI 3 app (WP-18)
   now that the Tauri build works on Windows.
 - **Decided (2026-11-23):** the product keeps the name Bosun. Published artefacts use distinct names: the crates.io
   crate is `bosun-dast` (the installed binary stays `bosun`), and any npm package goes under the `@macleodtech` scope.
@@ -247,7 +245,7 @@ valid in the "Depends on" column.
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
 | [x] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri, OIDC document, a race check (h2 single-packet), H2.TE and H2.CL downgrade smuggling, the TLS+h2 testbed, DOM XSS and client-side desync through the browser; all done on `batch-6`, leftovers listed in the WP-63 section) | 8 | L | WP-40, WP-53, WP-54 |
-| [ ] | WP-83 | SQL injection exploitation helper (opt-in) | 8 | L | WP-55 |
+| [~] | WP-83 | SQL injection exploitation helper (opt-in; proof only: fingerprint by error, boolean and time techniques done; left: tamper transforms) | 8 | L | WP-55 |
 | [x] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, cron-style times, notifications to configured destinations, CLI and Scans panel) | 8 | M | WP-51, WP-57 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
 | [ ] | WP-64 | Teams: OIDC, per-project permissions, collaboration | 9 | L | WP-30, WP-16, WP-17 |
@@ -749,12 +747,28 @@ fuzz target; ones that send traffic go through the gate.
 
 #### WP-83 SQL injection exploitation helper (opt-in) · Phase 8 · L
 
-- **Do:**
-  - Beyond detection (WP-55): confirm the injection type, identify the database, and apply tamper transforms for
-    filters. Data extraction is limited to what the user confirms for each target.
-  - Marked destructive-class: off by default, a confirmation per target, an audit entry, the gate and rate limit.
-  - Ask the owner how far extraction should go before starting.
-- **Done when:** tests against the testbed's vulnerable endpoints; an unconfirmed target is refused.
+- **Decided (owner): exploitation stops at proof.** The helper confirms an injection and fingerprints the database
+  harmlessly: DBMS type and version, the current database name and the current user. It does not dump tables, rows,
+  credentials or files, and it never sends stacked or destructive statements. This is a limit of the design, not a
+  setting: payloads come from a fixed list and each is checked against a deny list before it is sent
+  (`bosun-active/src/fingerprint.rs`, `safe`).
+- **Done:** check `active-sqli-fingerprint` (CWE-89, high; certain for error-based, firm for the others):
+  error-based (MySQL, PostgreSQL, SQL Server: all three values come back in the error), boolean blind (MySQL,
+  PostgreSQL, SQL Server, SQLite: an always-true and an always-false condition, twice, then a DBMS probe, then each
+  value one character at a time by comparison, at most 24 characters of the version and 32 of a name) and time based
+  (MySQL, PostgreSQL: names the DBMS only; SQL Server's delay needs a stacked statement, so it is not used).
+  Intrusive and opt-in: off unless named (`bosun_active::OPT_IN`, `INTRUSIVE`), it needs each target confirmed
+  (`Options::fingerprint_confirmed`, the API's `confirm_fingerprint`, `host:port`), an unconfirmed target gets no
+  request and is listed in `Report::unconfirmed`, naming the check with no confirmed target is a 400, and it cannot be
+  scheduled. The start of such a scan is audited with the confirmed targets. Every request goes through
+  `Gate::check` (`Shared::send`) with the scan's delay and request cap, and the check adds a 15 ms pause before each
+  probe. `/scan/checks` reports `opt_in` and `intrusive`; the Scans panel warns and asks for the confirmation.
+  Testbed: `/sqli/error/{mysql,pg,mssql}`, `/sqli/blind/{mysql,pg,mssql,sqlite}`, `/sqli/time/{mysql,pg}`, each with
+  a `-safe` twin (`crates/bosun-testbed/src/sqlsim.rs`; no tables). Tests: `bosun-active/tests/sqli_fingerprint.rs`,
+  the unit tests in `fingerprint.rs`, `bosun-api/tests/scan.rs`.
+- **Left:** tamper transforms for filters (WAF bypass encodings of the probes; they change the probe's spelling only,
+  so they fit the same proof-only limit), Oracle, a stacked-free SQL Server time technique, and a UI e2e test.
+- **Done when:** tests against the testbed's vulnerable endpoints; an unconfirmed target is refused. Both covered.
 
 #### WP-84 Scheduled scans and scan diff · Phase 8 · M
 
@@ -901,7 +915,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
   context menu actions, UI panels in a sandboxed iframe → **WP-62**
 - [x] Advanced checks: request smuggling (CL.TE, TE.CL, H2 downgrade, client-side desync), web cache poisoning and
   deception, DOM XSS through browser instrumentation, race conditions, OAuth/OIDC misconfiguration → **WP-63**
-- [ ] Opt-in SQL injection exploitation helper → **WP-83**
+- [x] Opt-in SQL injection fingerprint, proof only (DBMS, version, database, user) → **WP-83**; [ ] tamper transforms for filters → **WP-83**
 
 ### M8 Teams, containers, engines and the TUI
 

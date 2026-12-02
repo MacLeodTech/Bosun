@@ -4297,6 +4297,10 @@ export interface components {
             /** @description Saves data in the target application: off unless named in `checks`. */
             destructive: boolean;
             id: string;
+            /** @description Intrusive: needs each target confirmed in `confirm_fingerprint` (the SQL injection fingerprint). */
+            intrusive: boolean;
+            /** @description Off unless named in `checks` (destructive checks, prototype pollution and the intrusive checks). */
+            opt_in: boolean;
         };
         ScanChecks: {
             checks: components["schemas"]["ScanCheck"][];
@@ -4348,13 +4352,19 @@ export interface components {
             scans: components["schemas"]["ScanInfo"][];
         };
         ScanStartBody: {
-            /** @description Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target) and the opt-in prototype pollution run only when named. */
+            /** @description Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target), the opt-in prototype pollution and the intrusive SQL injection fingerprint run only when named. */
             checks?: string[];
             /**
              * Format: int32
              * @description Units of work in flight at once (1 to 32, default 4).
              */
             concurrency?: number | null;
+            /**
+             * @description The targets (`host:port`) the user confirms for `active-sqli-fingerprint`, the intrusive SQL injection
+             *     fingerprint (WP-83). The check is off unless named in `checks`, needs at least one, and never probes a target
+             *     that is not listed. It only proves the injection and reads the DBMS, version, database name and user.
+             */
+            confirm_fingerprint?: string[];
             /**
              * Format: int64
              * @description The least time between two request starts in one unit, milliseconds (at most 60000).

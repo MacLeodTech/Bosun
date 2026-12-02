@@ -841,6 +841,25 @@ internet sent to that server.
   probe: if the server connects to or looks up that name (it routes by the Host header), the callback is reported
   as `active-dns-rebinding-oast` too (`certain` on HTTP), and that is the only case where the OAST server adds
   certainty. Nothing is resolved from the scanner's side, and no rebinding domain is used.
+- **SQL injection exploitation stops at proof (WP-83, owner's decision).** `active-sqli-fingerprint` confirms an
+  injection and reads three values: the DBMS version, the current database name and the current user. It does not
+  read tables, rows, credentials or files, and sends no stacked statement (`;`), `UNION`, comment, write, file or
+  command. This is a property of the code and not a setting: every payload is built from a fixed list of
+  expressions and checked against a deny list (`fingerprint::safe`) before it is sent, and a payload that fails
+  the check is not sent. A test records every request the check makes against the testbed and looks for the
+  forbidden words. Data extraction beyond this, a data dump or an OS shell, is out of scope for Bosun; adding any of
+  it is a change to this model and needs the owner's decision again. The check is intrusive, which is a class of its
+  own next to destructive: it saves nothing, but it sends up to a few hundred requests per insertion point (boolean
+  blind reads a value one character at a time), makes the server sleep (time based) and makes the database raise
+  errors (error based), which can fill its logs or trip an intrusion alarm. So it is off unless named
+  (`bosun_active::OPT_IN` and `INTRUSIVE`); it needs each target confirmed in the scan request
+  (`confirm_fingerprint`, `host:port`) and refuses any other, naming it with none confirmed is a 400; a schedule
+  cannot carry it, so a person confirms every run; the start of the scan is audited (`scan.start`) with the
+  confirmed targets. Every request goes through `Gate::check` as source `scanner`, so the scope, the kill switch and
+  the per-host rate limit apply, and the check adds a pause of its own before each probe and counts against the
+  request cap. The fingerprint (database and user names, version) is a finding's text: it is stored in the project
+  like any finding. A page that merely echoes the payload is not taken for an
+  answer (the value must not contain the expression's own text).
 - **Blind XSS stores data.** `active-xss-blind` saves markup that loads a script from the OAST host in whatever the
   application stores, and a reviewer's browser may load it later; it is on the destructive list, so it runs only
   when named. A callback proves something loaded the script source, not that it ran, so it is a `firm` finding.

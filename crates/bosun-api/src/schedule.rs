@@ -312,6 +312,13 @@ pub async fn add(State(st): State<AppState>, caller: Caller, Json(b): Json<Sched
         }
     };
     let mut scan = b.scan;
+    // An intrusive check needs a person to confirm the targets for this run; a schedule would repeat it unattended.
+    if scan.checks.iter().any(|c| bosun_active::is_intrusive(c)) {
+        return Err(reject(
+            StatusCode::BAD_REQUEST,
+            "an intrusive check (the SQL injection fingerprint) cannot be scheduled: start it as a scan and confirm the targets",
+        ));
+    }
     // Checked now, so a mistake is a 400 and not a failed run in the night.
     build(&scan)?;
     if let Some(s) = &scan.session {
@@ -431,6 +438,11 @@ async fn fire(st: &AppState, s: &Schedule, now: i64) -> Result<u64, Skip> {
     let Some(body) = open(st, s) else {
         return Err(Skip::Unusable("the schedule's request could not be read".into()));
     };
+    if body.checks.iter().any(|c| bosun_active::is_intrusive(c)) {
+        return Err(Skip::Unusable(
+            "an intrusive check cannot run from a schedule".into(),
+        ));
+    }
     if build(&body).is_err() {
         return Err(Skip::Unusable(
             "the schedule's request no longer passes the checks".into(),

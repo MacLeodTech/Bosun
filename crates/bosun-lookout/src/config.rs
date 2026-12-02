@@ -79,6 +79,72 @@ impl Default for Limits {
     }
 }
 
+/// Certificates from an ACME CA for the HTTPS listener (see [`crate::acme`]). The certificate is the wildcard
+/// `*.<domain>`, validated with DNS-01 that Lookout answers itself, so the zone must be delegated to this server.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AcmeCfg {
+    /// The CA's directory URL, for example `https://acme-v02.api.letsencrypt.org/directory`. Must be `https` (plain
+    /// `http` only to a loopback address). There is deliberately no default: pick staging or production yourself.
+    pub directory: String,
+    /// Where the account key, the certificate and its key, and the audit log live. Created `0700`; give the
+    /// container a writable volume here.
+    pub state_dir: PathBuf,
+    /// You accept the CA's terms of service. Required: Lookout will not agree on your behalf.
+    pub terms_agreed: bool,
+    /// A contact for the account, `mailto:you@example.com`. Optional.
+    pub contact: Option<String>,
+    /// Extra root certificate(s), PEM, to trust for the directory (a private CA). The Mozilla roots are always
+    /// trusted.
+    pub ca_pem: Option<PathBuf>,
+    /// Renew when this many seconds of validity are left (default 30 days).
+    pub renew_before_secs: u64,
+    /// After a failure, wait this long, doubling each time up to six hours; also the least time between two
+    /// attempts (default 5 minutes).
+    pub retry_base_secs: u64,
+    /// How long to wait between polls of the CA when it names no `Retry-After` (default 1000).
+    pub poll_wait_ms: u64,
+}
+
+impl Default for AcmeCfg {
+    fn default() -> Self {
+        Self {
+            directory: String::new(),
+            state_dir: PathBuf::new(),
+            terms_agreed: false,
+            contact: None,
+            ca_pem: None,
+            renew_before_secs: 30 * 24 * 3600,
+            retry_base_secs: 300,
+            poll_wait_ms: 1000,
+        }
+    }
+}
+
+impl AcmeCfg {
+    fn validate(&self) -> Result<(), String> {
+        if self.directory.is_empty() {
+            return Err("`[acme]` needs a `directory` URL".into());
+        }
+        crate::acme::http::check_url(&self.directory).map_err(|e| format!("`acme.directory`: {e:#}"))?;
+        if self.state_dir.as_os_str().is_empty() {
+            return Err("`[acme]` needs a `state_dir`".into());
+        }
+        if !self.terms_agreed {
+            return Err("set `acme.terms_agreed = true` once you have read the CA's terms of service".into());
+        }
+        if let Some(c) = &self.contact
+            && (!c.starts_with("mailto:") || c.len() > 254 || !c.chars().all(|ch| ch.is_ascii_graphic()))
+        {
+            return Err("`acme.contact` must look like mailto:you@example.com".into());
+        }
+        if self.renew_before_secs == 0 || self.retry_base_secs == 0 || self.poll_wait_ms == 0 {
+            return Err("`acme` times must be greater than zero".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
@@ -91,11 +157,12 @@ pub struct Config {
     /// DNS over UDP and TCP on the same address. `None` turns the listener off.
     pub dns_listen: Option<SocketAddr>,
     pub http_listen: Option<SocketAddr>,
-    /// HTTPS needs `tls_cert` and `tls_key` (PEM, for example from an ACME client run next to Lookout; the files
-    /// are read at start-up). ACME inside Lookout is not built yet.
+    /// HTTPS needs a certificate: either `tls_cert` and `tls_key` (PEM files, read at start-up) or `[acme]`.
     pub https_listen: Option<SocketAddr>,
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
+    /// Get the HTTPS certificate from an ACME CA instead of files.
+    pub acme: Option<AcmeCfg>,
     pub smtp_listen: Option<SocketAddr>,
     /// The polling API. Not a callback listener; put a TLS reverse proxy in front of it or keep it on loopback.
     pub api_listen: SocketAddr,
@@ -116,6 +183,7 @@ impl Default for Config {
             https_listen: None,
             tls_cert: None,
             tls_key: None,
+            acme: None,
             smtp_listen: Some(any(2525)),
             api_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 8090)),
             clients: Vec::new(),
@@ -174,8 +242,26 @@ impl Config {
                 ));
             }
         }
-        if self.https_listen.is_some() && (self.tls_cert.is_none() || self.tls_key.is_none()) {
-            return Err("`https_listen` needs `tls_cert` and `tls_key`".into());
+        match &self.acme {
+            Some(a) => {
+                a.validate()?;
+                if self.tls_cert.is_some() || self.tls_key.is_some() {
+                    return Err("use either `[acme]` or `tls_cert` and `tls_key`, not both".into());
+                }
+                if self.https_listen.is_none() {
+                    return Err("`[acme]` needs `https_listen`: the certificate is for that listener".into());
+                }
+                if self.dns_listen.is_none() {
+                    return Err(
+                        "`[acme]` needs `dns_listen`: DNS-01 is answered by Lookout's own DNS server".into(),
+                    );
+                }
+            }
+            None => {
+                if self.https_listen.is_some() && (self.tls_cert.is_none() || self.tls_key.is_none()) {
+                    return Err("`https_listen` needs `tls_cert` and `tls_key`, or `[acme]`".into());
+                }
+            }
         }
         let l = &self.limits;
         if l.session_ttl_secs == 0
@@ -231,6 +317,53 @@ mod tests {
             "cd".repeat(32)
         );
         assert!(Config::parse(&dup).is_err());
+    }
+
+    fn with_acme(extra: &str) -> String {
+        // Top-level keys first, then the tables.
+        format!(
+            "https_listen = \"0.0.0.0:8443\"\n{}\n[acme]\ndirectory = \"https://ca.example/dir\"\nstate_dir = \"/var/lib/lookout\"\nterms_agreed = true\n{extra}",
+            good()
+        )
+    }
+
+    #[test]
+    fn acme_config_loads_with_defaults() {
+        let c = Config::parse(&with_acme("")).unwrap();
+        let a = c.acme.unwrap();
+        assert_eq!(a.renew_before_secs, 30 * 24 * 3600);
+        assert_eq!(a.retry_base_secs, 300);
+        assert!(a.contact.is_none());
+    }
+
+    #[test]
+    fn acme_config_mistakes_are_refused() {
+        // Replacing a line of the valid config, one at a time.
+        let ok = with_acme("");
+        for (from, to) in [
+            ("terms_agreed = true", "terms_agreed = false"),
+            ("https://ca.example/dir", "http://ca.example/dir"),
+            ("https://ca.example/dir", ""),
+            ("state_dir = \"/var/lib/lookout\"", "state_dir = \"\""),
+            ("https_listen = \"0.0.0.0:8443\"\n", ""),
+        ] {
+            assert!(Config::parse(&ok.replace(from, to)).is_err(), "{from} -> {to}");
+        }
+        assert!(Config::parse(&with_acme("contact = \"me@example.com\"")).is_err());
+        assert!(Config::parse(&with_acme("renew_before_secs = 0")).is_err());
+        assert!(Config::parse(&with_acme("surprise = 1")).is_err());
+        assert!(Config::parse(&with_acme("contact = \"mailto:me@example.com\"")).is_ok());
+        // A loopback CA may use plain http (a CA next to Lookout).
+        assert!(Config::parse(&ok.replace("https://ca.example/dir", "http://127.0.0.1:14000/dir")).is_ok());
+        // Not both a certificate file and ACME; and not ACME without the DNS server that answers DNS-01.
+        let both = ok.replace(
+            "https_listen",
+            "tls_cert = \"/c\"\ntls_key = \"/k\"\nhttps_listen",
+        );
+        assert!(Config::parse(&both).is_err());
+        let mut no_dns = Config::parse(&ok).unwrap();
+        no_dns.dns_listen = None;
+        assert!(no_dns.validate().is_err());
     }
 
     #[test]

@@ -45,6 +45,7 @@
 //! `/user-safe`, `/report-safe`, `/notes`, `/render-safe`, `/ping-safe`, `/download-safe`, `/go-safe`, `/lang-safe`,
 //! `/api/profile-safe` (allow list), `/api/public` (`*` without credentials) and `/reset-safe`.
 
+mod acme;
 mod auth;
 mod bodies;
 mod extra;
@@ -59,6 +60,7 @@ pub use h2::{Downgrade, start_secure, start_secure_with};
 pub use smuggle::{Framing, framing_addr, start_desync, start_framing};
 mod sqlsim;
 
+pub use acme::{AcmeMock, AcmeOptions, AcmeStats, start_acme};
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};
 pub use jwtkeys::{RS256_TOKEN, RSA_N, RSA_PUBLIC_PEM};
 #[cfg(feature = "legacy-tls")]

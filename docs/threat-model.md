@@ -761,7 +761,7 @@ parties it could be used against.
 **Trust boundaries.** Every callback listener (DNS on UDP and TCP, HTTP, HTTPS, SMTP) is open to the whole internet
 and trusts nothing it receives. The polling API is open to anyone who can reach it but answers only to a valid
 client key. Lookout shares no code, files or credentials with the engine, and it has no access to project data:
-the crate depends on no other Bosun crate, it has no data directory, and the engine pushes nothing to it. The
+the crate depends on no other Bosun crate, it has no data directory (only the optional ACME state directory, see "TLS from ACME"), and the engine pushes nothing to it. The
 only thing a client learns from Lookout is its own interactions, and the only thing Lookout learns from a client is
 a request for a token.
 
@@ -799,7 +799,7 @@ a request for a token.
   Per-source limiting applies to UDP as well.
 - *Use as a mail relay.* SMTP recipients must be under the zone, everything else gets 550. A message is never
   delivered, forwarded or bounced: it is recorded or dropped. There is no STARTTLS and no authentication, no
-  outbound connection of any kind.
+  outbound connection of any kind (but for the ACME client, when `[acme]` is on).
 - *Hostile content in recorded fields.* Headers, bodies, DNS names and mail are attacker-chosen. They are stored as
   lossy UTF-8 text with caps, returned as JSON strings and never interpreted. DNS names show non-printable bytes as
   `?`. The client (WP-59) must treat them as it treats target content: show them as text, never as markup, and never
@@ -810,10 +810,56 @@ a request for a token.
   `bosun_lookout::smtp::Session::feed` (bytes in arbitrary pieces) have property tests and the `lookout_dns` and
   `lookout_smtp` fuzz targets, which also assert the no-amplification and size bounds. The HTTP side is hyper's
   parser with a 32 KiB buffer limit; Lookout reads no more than the body cap.
-- *TLS.* HTTPS uses a certificate and key from files the operator provides (for example from an ACME client run next
-  to Lookout). It is read at start-up, so a renewed certificate needs a restart. ACME inside Lookout is not built
-  yet. The key file must be readable only by Lookout; the container runs as nonroot with a read-only root and no
-  capabilities, and the image holds no secrets.
+- *TLS from files.* HTTPS can use a certificate and key from files the operator provides. They are read at
+  start-up, so a renewed certificate needs a restart. The key file must be readable only by Lookout; the container
+  runs as nonroot with a read-only root and no capabilities, and the image holds no secrets.
+- *TLS from ACME* (`[acme]`, `crates/bosun-lookout/src/acme/`). Lookout gets the wildcard certificate for its zone
+  from a CA the operator names, with an in-house RFC 8555 client. This adds the only outbound connections Lookout
+  makes, a state directory, and a few seconds of one extra DNS answer. What follows is what it protects and how.
+  - *Secrets.* The account key and the certificate key live in the state directory only: created `0700`, files
+    `0600`, written to a temporary name and renamed, so a crash leaves the old file or the new one. They are never
+    logged, never in an audit entry, and `Debug` of the key types prints nothing. The certificate key is generated
+    fresh for every certificate (P-256), and is never the account key. The config holds no key and no secret. A
+    stolen state directory lets the thief impersonate `*.<domain>` until the certificate expires and act as the
+    account at the CA (deactivate the account at the CA to cut that off): treat the volume as a private key, and
+    mount it nowhere else. Lookout has no vault by design (it shares nothing with the engine), so owner-only files
+    in a volume it alone mounts are its secret store, as the client keys' hashes are for the API.
+  - *Audit.* Every account and certificate change appends a JSON line to `<state_dir>/audit.log` (mode 0600; also
+    logged under the `audit` target): `acme.account.key_created`, `acme.account.registered`,
+    `acme.certificate.loaded`, `acme.certificate.issued` (names, serial, expiry, whether a renewal) and
+    `acme.certificate.failed` (a cleaned, shortened reason). Lookout does not change its configuration while it runs,
+    so a config change is a restart, and the log shows what was loaded. A certificate is persisted, then recorded,
+    and only then served: if the audit log cannot be written the certificate is not used (and nothing is ordered
+    when the account-key entry cannot be written).
+  - *A hostile or compromised CA, or a network attacker between Lookout and the CA.* The CA's directory is
+    operator-chosen and fetched over HTTPS against the Mozilla roots (plus a PEM the operator may add for a private
+    CA); plain `http` is accepted only to a loopback address. Every URL the directory or an order names must pass
+    the same rule, with no user information; redirects are never followed; responses are capped at 256 KiB;
+    every request has a 30 second deadline and an issuance 5 minutes. The CA learns Lookout's public name and
+    address, which it must anyway. A CA can issue a wrong certificate for the name (that is what a CA is): the
+    client checks that the chain parses, names `*.<domain>`, has not expired and matches the key it generated,
+    nothing more. Trust is chosen by choosing the directory.
+  - *Mis-issuance by the zone's own answers.* The validation value is published at `_acme-challenge.<domain>` only
+    while an order's challenge is pending, then removed (also on every failure and timeout). It is the SHA-256 of
+    the token and the account key thumbprint, so it reveals nothing. The challenge token is checked to be
+    base64url before use. Lookout orders only the one wildcard identifier, and refuses an authorization that is not
+    for that wildcard.
+  - *DNS amplification.* While a challenge is pending, a TXT query for exactly `_acme-challenge.<domain>` gets one
+    extra 56-byte record (the TXT value). The factor stays under 3 for that single name, over UDP, for a few
+    seconds, and the per-source limit and the TCP path apply as before. The `lookout_dns` fuzz target asserts the
+    bound with a value set.
+  - *Hammering the CA or failing open.* One task issues; after a failure it waits 5 minutes (configurable),
+    doubling up to 6 hours; two attempts are never closer than the base wait, even when a certificate is due
+    again at once. Until a certificate exists, TLS handshakes fail (HTTP, DNS, SMTP and the API are unaffected).
+    A renewal that fails leaves the old certificate in use until it expires. The listener switches to a new
+    certificate for new connections with no restart.
+  - *A bad or stale state directory.* A stored certificate is used only if it passes the same checks as a new one;
+    otherwise it is ignored and a new one ordered. The directory must be writable by Lookout alone; a looser
+    existing directory is set back to `0700`.
+  - *Tests.* A mock CA (`bosun_testbed::start_acme`) checks every request's JWS signature, nonce, `url` and
+    `kid`/`jwk`, and the CSR's names, and validates DNS-01 by querying Lookout's DNS; tests cover issuance, reuse
+    after a restart, renewal, nonce retry, a refused order, a failed validation, file modes, secrets absent from
+    audit and trace-level logs, and the audit-failure case. The client was not run against a real CA yet.
 - *A hostile DNS zone setup.* Lookout trusts its configuration. Delegating a zone to it (NS records and glue at the
   registrar) is the operator's job; pointing the zone at the wrong machine only loses interactions.
 - *Not covered.* Lookout does not hide itself: a target that scans the internet can find the server and learn what a

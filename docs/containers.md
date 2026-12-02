@@ -75,7 +75,8 @@ podman run ... --secret bosun_data_key,type=mount,target=bosun_data_key \
 
 Lookout is a separate image, `ghcr.io/macleodtech/bosun-lookout` (recipe: `docker/lookout.Dockerfile`; the release
 workflow does not publish it yet, so build it with `docker build -f docker/lookout.Dockerfile -t bosun-lookout .`).
-Run it on a public machine, not next to the engine. It keeps nothing on disk: no volume, only a read-only config.
+Run it on a public machine, not next to the engine. It keeps nothing on disk apart from a read-only config, unless
+you turn on ACME for the HTTPS certificate: then it needs one small volume for the certificate state (below).
 
 1. Make a client key: `docker run --rm bosun-lookout keygen me`. Give the key to the client; the `[[client]]` block it
    prints goes in the config.
@@ -87,8 +88,18 @@ Run it on a public machine, not next to the engine. It keeps nothing on disk: no
 Inside the container the listeners use unprivileged ports (DNS 5353, HTTP 8080, HTTPS 8443, SMTP 2525, API 8090) and
 the compose file and the Quadlet unit publish them as 53, 80, 443 and 25. Rootless Docker and Podman cannot bind
 those host ports unless `net.ipv4.ip_unprivileged_port_start` is lowered (or a firewall redirects them). The
-polling API is published on `127.0.0.1` only: put a TLS reverse proxy in front for remote clients. For HTTPS,
-mount a certificate and key for `*.oast.example.com` and set `https_listen`, `tls_cert` and `tls_key`.
+polling API is published on `127.0.0.1` only: put a TLS reverse proxy in front for remote clients.
+
+For HTTPS, either mount a certificate and key for `*.oast.example.com` and set `https_listen`, `tls_cert` and
+`tls_key` (read at start-up), or let Lookout get the certificate itself. For that, publish `443:8443`, set
+`https_listen`, add an `[acme]` table (see `docker/lookout.toml.example`: `directory`, `state_dir`, and
+`terms_agreed = true`) and mount a writable volume at `state_dir` (`/var/lib/lookout` in the image, owned by the
+nonroot user; the compose file and the Quadlet unit have the line, commented out). Lookout orders the wildcard
+certificate with DNS-01, which it answers with its own DNS server, so the zone must already be delegated to it. It
+renews 30 days before expiry and switches certificates without a restart. Try the CA's staging directory first. The
+volume holds the account key, the certificate key, the certificate and `audit.log` (one JSON line per account or
+certificate change), all mode 0600: back it up like any private key, and do not mount it anywhere else. If the volume
+is lost Lookout simply orders again (mind the CA's rate limits).
 `docs/threat-model.md` has Lookout's threat model, including its limits and rate limits.
 
 ## Checking the image

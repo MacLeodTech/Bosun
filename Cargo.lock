@@ -945,6 +945,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "bytes",
  "clap",
  "http-body-util",
@@ -954,17 +955,22 @@ dependencies = [
  "rand 0.10.4",
  "rcgen",
  "reqwest 0.12.28",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "subtle",
+ "tempfile",
+ "time",
  "tokio",
  "tokio-rustls",
  "toml 1.2.3+spec-1.1.0",
  "tower",
  "tracing",
  "tracing-subscriber",
+ "webpki-roots 1.0.12",
+ "x509-parser",
 ]
 
 [[package]]
@@ -1114,14 +1120,21 @@ name = "bosun-testbed"
 version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
+ "bosun-lookout",
  "hmac 0.13.0",
  "openssl",
  "rcgen",
+ "reqwest 0.12.28",
+ "ring",
  "rustls",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
+ "time",
  "tokio",
  "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

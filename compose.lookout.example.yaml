@@ -14,11 +14,13 @@ services:
       - "53:5353/tcp"
       - "80:8080"               # HTTP callbacks
       - "25:2525"               # SMTP callbacks
-      # - "443:8443"            # HTTPS callbacks (needs tls_cert and tls_key in the config)
+      # - "443:8443"            # HTTPS callbacks (needs `[acme]` or tls_cert and tls_key in the config)
       - "127.0.0.1:8090:8090"   # polling API: loopback only; put a TLS reverse proxy in front for remote clients
     volumes:
       - ./lookout.toml:/etc/lookout/lookout.toml:ro
       # - ./tls:/etc/lookout/tls:ro
+      # ACME state (account key, certificate, audit log); with `[acme]` and `state_dir = "/var/lib/lookout"`:
+      # - lookout-state:/var/lib/lookout
     healthcheck:
       test: ["CMD", "/usr/local/bin/bosun-lookout", "healthcheck"]
       interval: 30s
@@ -28,3 +30,6 @@ services:
       - no-new-privileges:true
     mem_limit: 256m
     pids_limit: 256
+
+# volumes:
+#   lookout-state:

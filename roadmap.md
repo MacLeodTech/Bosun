@@ -33,8 +33,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 - **Not built yet, in rough order of value:** WP-46 and WP-58 (vendored `legacy-tls` and the Let's Encrypt staging run), WP-83 (done as proof only; tamper transforms left), WP-29 (encrypted
   projects), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
   WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
-- **Waiting on the owner (blocks work):** approve `@axe-core/playwright` (WP-73); approve a dependency or an
-  in-house client for ACME (WP-58); create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
+- **Waiting on the owner (blocks work):** approve `@axe-core/playwright` (WP-73); create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
   where the docs site is published (WP-70); say whether minisign-format feed signatures are wanted (needs a BLAKE2b
   dependency); the decisions listed under "Decisions waiting for the owner" below.
 
@@ -238,7 +237,7 @@ valid in the "Depends on" column.
 | [~] | WP-55 | Core active checks (rest: out-of-band variants via WP-59 including wider XXE coverage. Done: JWT key confusion and `jwk` injection, GraphQL depth and cost limits) | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix (rest: recorded browser logins, token refresh calls) | 6 | M | WP-54, WP-68 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP (rest: run it and publish the numbers; ground truth for four of the five targets; DVWA and WebGoat logins; crAPI; the harness is untested against live containers) | 6 | M | WP-55 |
-| [~] | WP-58 | Lookout, the OAST server (rest: ACME, release publishing of the image, a real-VM run; see the details) | 7 | L | WP-23, WP-24 |
+| [~] | WP-58 | Lookout, the OAST server (ACME done with an in-house client; rest: release publishing of the image, a real-VM run, NS/SOA answers; see the details) | 7 | L | WP-23, WP-24 |
 | [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; done also: JWT `jku`/`x5u`; done also: Repeater/Intruder payloads on one shared project session, interactsh client behind a trait; interactsh crypto done (`rsa`, `aes`, `rand_core` approved); done also: `bosun oast` CLI group and the DNS rebinding probe; interactsh run against a real server done (v1.4.1) and in CI (`interactsh-live` job)) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
 | [x] | WP-85 | Issue tracker export (settings form, push button, `bosun issue push`, kept links, bearer and OAuth-refresh authentication, atomic push) | 7 | S | WP-49, WP-51 |
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
@@ -511,8 +510,14 @@ Open packages only; finished ones are in `docs/releases.md`.
     property tests, `docker/lookout.Dockerfile`, `docker/lookout.toml.example`, `compose.lookout.example.yaml`,
     `deploy/podman/lookout.container`, a CI image job with a smoke test, `docs/containers.md`, and a Lookout section
     in `docs/threat-model.md`.
-  - **Left:** ACME (HTTPS certificates are provided as files and read at start-up; ACME needs a client crate that is
-    not in `Cargo.lock`, so it needs the owner's approval to add one, or an in-house DNS-01/HTTP-01 client); publishing
+  - **Done (ACME, 2026-12-02, branch `wp-58-acme`):** an in-house RFC 8555 client in `crates/bosun-lookout/src/acme/`
+    (no new crate in `Cargo.lock`; why in `docs/releases.md`). `[acme]` in the config orders the wildcard
+    `*.<domain>` with DNS-01 answered by Lookout's own DNS server, serves it from the first moment it exists, and
+    renews it (30 days before expiry by default) without a restart, with back-off after failures. State directory
+    with the account key, certificate key and an audit log, all mode 0600. A mock CA (`bosun_testbed::start_acme`,
+    strict about JWS, nonces and the CSR) and tests in `crates/bosun-testbed/tests/acme_lookout.rs`.
+  - **Left:** a run against a real CA (Let's Encrypt staging) on a real delegated zone; a certificate for the zone
+    apex (HTTP-01 and TLS-ALPN-01 are not needed: the certificate is a wildcard); publishing
     the image from `release.yml`; running the container and the Quadlet unit on a real host with a delegated zone;
     NS, SOA and glue answers for the apex (only A, AAAA and empty answers today, so delegation depends on resolvers
     tolerating that; add before relying on it publicly); a `bosun-client` or interactsh-compatible surface is WP-59;
@@ -886,7 +891,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
 
 ### M6 OAST server and API imports
 
-- [~] **Lookout** (built; ACME and image publishing left, see WP-58): a separate, self-hostable OAST server binary and image with DNS, HTTP/HTTPS (ACME) and SMTP
+- [~] **Lookout** (built, ACME done; image publishing and a real-host run left, see WP-58): a separate, self-hostable OAST server binary and image with DNS, HTTP/HTTPS (ACME) and SMTP
   listeners, per-payload correlation IDs, a polling API with per-client keys, automatic expiry of interactions,
   and no access to project data → **WP-58**
 - [ ] Client side: Lookout or interactsh-compatible servers, and an OAST payload generator in Repeater and Intruder →

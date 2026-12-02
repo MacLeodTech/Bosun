@@ -4489,6 +4489,11 @@ export interface components {
             /** @description Follow redirects (HTTP/1.1 only), recording each hop. */
             follow_redirects?: boolean;
             host: string;
+            /**
+             * @description Use the OpenSSL stack for this send (SSLv3, TLS 1.0 and 1.1, weak ciphers), for very old servers. HTTP/1.1
+             *     only. It needs a build with the `legacy-tls` feature; without it the send fails with a TLS error that says so.
+             */
+            legacy_tls?: boolean;
             mode?: components["schemas"]["Mode"];
             /** Format: int32 */
             port: number;

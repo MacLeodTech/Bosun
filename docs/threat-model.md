@@ -122,7 +122,12 @@ This document says what is protected, from whom, and how. Code comments refer ba
   anyone on the path can read or alter that traffic (this is the point of testing such a target, and the operator
   picks the host); certificate checking still follows `verify_tls`. It never serves the UI or the proxy listeners,
   and does not touch the proxy's browser-facing upstream client. OpenSSL is a C library: patches come from the
-  operating system, so a `legacy-tls` build should be kept on a patched system.
+  operating system, so a `legacy-tls` build should be kept on a patched system. The `legacy-tls-vendored` variant
+  links a private OpenSSL built from source with SSLv3, RC4, 3DES and the legacy provider: it reaches older servers,
+  and the library is not patched by the operating system but only when `openssl-src` is updated and Bosun rebuilt,
+  so it is never part of the published binaries or images, and a build that uses it needs that update routine.
+  `deny.toml` allows `openssl-src` only as a dependency of `openssl-sys`, `bosun-http` and `bosun-testbed`. The
+  Repeater's "Legacy TLS" checkbox (`legacy_tls` on the send) is per send, behind the same gate and scope checks.
 - *Hostile HTML in the UI.* The UI's CSP forbids inline script and inline style and allows nothing but its own
   origin. Responses are shown as text; the "render" view is an iframe with an empty `sandbox` attribute (no
   scripts, opaque origin) whose `srcdoc` also inherits the UI's CSP. Syntax colour is drawn from a tokeniser's

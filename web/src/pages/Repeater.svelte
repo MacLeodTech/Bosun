@@ -17,7 +17,7 @@
   interface Tab {
     kind: 'http' | 'ws'; frames: WsFrame[]; listenMs: number;
     id: number; scheme: 'http' | 'https'; host: string; port: number; protocol: 'http1' | 'h2';
-    request: string; mode: TextMode; updateLength: boolean; verifyTls: boolean; follow: boolean;
+    request: string; mode: TextMode; updateLength: boolean; verifyTls: boolean; legacyTls: boolean; follow: boolean;
     count: number; sendMode: Mode; history: Sent[]; shown: number;
   }
 
@@ -39,7 +39,7 @@
   function blank(): Tab {
     return {
       id: next++, kind: 'http', frames: [], listenMs: 1500, scheme: 'https', host: '', port: 443, protocol: 'http1',
-      request: 'GET / HTTP/1.1\r\nHost: \r\n\r\n', mode: 'utf8', updateLength: false, verifyTls: false,
+      request: 'GET / HTTP/1.1\r\nHost: \r\n\r\n', mode: 'utf8', updateLength: false, verifyTls: false, legacyTls: false,
       follow: false, count: 1, sendMode: 'sequential', history: [], shown: 0,
     };
   }
@@ -164,7 +164,7 @@
       const body: RepeaterSendBody = {
         scheme: t.scheme, host: t.host.trim(), port: t.port, request: bytesToB64(requestBytes(t)),
         protocol: t.protocol, update_content_length: t.updateLength, verify_tls: t.verifyTls,
-        follow_redirects: t.follow, count: t.count, mode: t.sendMode,
+        follow_redirects: t.follow, legacy_tls: t.legacyTls, count: t.count, mode: t.sendMode,
       };
       const reply = await api.post<RepeaterSendReply>('/repeater/send', body);
       t.history = [...t.history, { at: Date.now(), results: reply.results, text: reply.results.map(respText) }].slice(-30);
@@ -229,6 +229,7 @@
     <label><input type="checkbox" bind:checked={tab.updateLength} /> Update Content-Length</label>
     <label><input type="checkbox" bind:checked={tab.verifyTls} /> Verify certificate</label>
     <label><input type="checkbox" bind:checked={tab.follow} disabled={tab.protocol === 'h2'} /> Follow redirects</label>
+    <label title="Old servers (SSLv3, TLS 1.0 and 1.1, weak ciphers) through OpenSSL; needs a build with the legacy-tls feature. HTTP/1.1 only."><input type="checkbox" bind:checked={tab.legacyTls} disabled={tab.protocol === 'h2'} /> Legacy TLS</label>
     <span class="spacer"></span>
     <label>Send <input class="count" type="number" min="1" max="100" bind:value={tab.count} aria-label="Count" /> time(s)</label>
     <select bind:value={tab.sendMode} aria-label="Mode">

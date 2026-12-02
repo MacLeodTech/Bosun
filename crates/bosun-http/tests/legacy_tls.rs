@@ -183,4 +183,56 @@ mod with_openssl {
         let ex = engine().send(&target(addr), &raw, &legacy()).await.unwrap();
         assert_eq!(ex.status, Some(200), "{:?}", ex.error);
     }
+
+    /// Servers that need the vendored OpenSSL: the system library cannot even build their contexts.
+    #[cfg(feature = "legacy-tls-vendored")]
+    mod vendored {
+        use super::*;
+
+        async fn reached(kind: LegacyKind, version: &str, cipher: &str) {
+            let addr = start_legacy_tls(kind).unwrap();
+            let e = engine();
+            let r = e.send(&target(addr), REQ, &SendOptions::default()).await;
+            assert!(matches!(r, Err(SendError::Tls(..))), "{kind:?}: {r:?}");
+            let ex = e.send(&target(addr), REQ, &legacy()).await.unwrap();
+            assert_eq!(ex.status, Some(200), "{kind:?}: {:?}", ex.error);
+            let tls = ex.tls.clone().unwrap();
+            assert_eq!(tls.version, version);
+            assert_eq!(tls.cipher, cipher);
+            assert!(
+                body(&ex).ends_with(&format!("ok {version} {cipher}")),
+                "{}",
+                body(&ex)
+            );
+        }
+
+        #[tokio::test]
+        async fn sslv3_is_reached() {
+            reached(LegacyKind::Ssl3, "SSLv3", "AES128-SHA").await;
+        }
+
+        #[tokio::test]
+        async fn rc4_is_reached() {
+            reached(LegacyKind::Rc4, "TLSv1", "RC4-SHA").await;
+        }
+
+        #[tokio::test]
+        async fn triple_des_is_reached() {
+            reached(LegacyKind::Des3, "TLSv1", "DES-CBC3-SHA").await;
+        }
+
+        #[tokio::test]
+        async fn the_twin_still_refuses_old_protocols_to_a_legacy_client() {
+            // The twin offers TLS 1.2+ with strong suites only, so the legacy client lands on the modern ones.
+            let addr = start_legacy_tls(LegacyKind::Modern).unwrap();
+            let ex = engine().send(&target(addr), REQ, &legacy()).await.unwrap();
+            let tls = ex.tls.unwrap();
+            assert_eq!(tls.version, "TLSv1.3");
+            assert!(
+                !tls.cipher.contains("RC4") && !tls.cipher.contains("DES"),
+                "{}",
+                tls.cipher
+            );
+        }
+    }
 }

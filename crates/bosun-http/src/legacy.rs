@@ -209,10 +209,37 @@ mod imp {
         }
     }
 
+    /// With the vendored build, OpenSSL 3 keeps RC4 in its legacy provider (compiled in statically). Loading any
+    /// provider by name turns off the implicit default one, so both are loaded, once, and kept for the process.
+    #[cfg(feature = "legacy-tls-vendored")]
+    fn load_providers() -> Result<(), String> {
+        use std::sync::OnceLock;
+        static LOADED: OnceLock<Result<Vec<openssl::provider::Provider>, String>> = OnceLock::new();
+        LOADED
+            .get_or_init(|| {
+                ["default", "legacy"]
+                    .into_iter()
+                    .map(|n| {
+                        openssl::provider::Provider::load(None, n).map_err(|e| format!("{n} provider: {e}"))
+                    })
+                    .collect()
+            })
+            .as_ref()
+            .map(|_| ())
+            .map_err(Clone::clone)
+    }
+
     /// A client session that accepts every protocol and cipher OpenSSL can still be made to speak.
     fn ssl_for(server_name: &str, verify: bool) -> Result<Ssl, String> {
+        #[cfg(feature = "legacy-tls-vendored")]
+        load_providers()?;
         let mut b = SslConnector::builder(SslMethod::tls_client()).map_err(|e| e.to_string())?;
-        // No floor: SSLv3 and TLS 1.0/1.1 are allowed when the library was built with them.
+        // No floor: TLS 1.0/1.1 are allowed when the library was built with them. SSLv3 has to be asked for by
+        // name, and only the vendored build has it (the system library would refuse the call).
+        #[cfg(feature = "legacy-tls-vendored")]
+        b.set_min_proto_version(Some(openssl::ssl::SslVersion::SSL3))
+            .map_err(|e| e.to_string())?;
+        #[cfg(not(feature = "legacy-tls-vendored"))]
         b.set_min_proto_version(None).map_err(|e| e.to_string())?;
         b.set_max_proto_version(None).map_err(|e| e.to_string())?;
         // Security level 0 puts back the short keys, SHA-1 signatures and weak suites that are off by default;
@@ -220,6 +247,8 @@ mod imp {
         b.set_cipher_list("ALL:COMPLEMENTOFALL:@SECLEVEL=0")
             .map_err(|e| e.to_string())?;
         b.set_options(SslOptions::ALLOW_UNSAFE_LEGACY_RENEGOTIATION);
+        #[cfg(feature = "legacy-tls-vendored")]
+        b.clear_options(SslOptions::NO_SSLV3);
         if verify {
             b.set_default_verify_paths().map_err(|e| e.to_string())?;
             b.set_verify(SslVerifyMode::PEER);

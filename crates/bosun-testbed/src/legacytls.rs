@@ -23,6 +23,15 @@ pub enum LegacyKind {
     Tls11,
     /// TLS 1.2 with the NULL cipher (`NULL-SHA256`: no encryption at all) as the only suite.
     NullCipher,
+    /// SSLv3 only (`AES128-SHA`). Needs the vendored OpenSSL.
+    #[cfg(feature = "legacy-tls-vendored")]
+    Ssl3,
+    /// TLS 1.0 with RC4 (`RC4-SHA`) as the only suite. Needs the vendored OpenSSL.
+    #[cfg(feature = "legacy-tls-vendored")]
+    Rc4,
+    /// TLS 1.0 with 3DES (`DES-CBC3-SHA`) as the only suite. Needs the vendored OpenSSL.
+    #[cfg(feature = "legacy-tls-vendored")]
+    Des3,
     /// The safe twin: TLS 1.2 and 1.3, strong suites only.
     Modern,
 }
@@ -46,10 +55,28 @@ fn cert() -> Result<(X509, PKey<Private>), openssl::error::ErrorStack> {
     Ok((b.build(), key))
 }
 
+/// RC4 is in OpenSSL 3's legacy provider (built in statically by the vendored build); loading a provider by name
+/// turns the implicit default one off, so both are loaded, once, for the process.
+#[cfg(feature = "legacy-tls-vendored")]
+fn load_providers() {
+    use std::sync::OnceLock;
+    static LOADED: OnceLock<Vec<openssl::provider::Provider>> = OnceLock::new();
+    LOADED.get_or_init(|| {
+        ["default", "legacy"]
+            .into_iter()
+            .filter_map(|n| openssl::provider::Provider::load(None, n).ok())
+            .collect()
+    });
+}
+
 fn context(kind: LegacyKind) -> Result<SslContext, openssl::error::ErrorStack> {
+    #[cfg(feature = "legacy-tls-vendored")]
+    load_providers();
     let (cert, key) = cert()?;
     let mut b = SslContext::builder(SslMethod::tls_server())?;
     b.set_certificate(&cert)?;
+    #[cfg(feature = "legacy-tls-vendored")]
+    b.clear_options(openssl::ssl::SslOptions::NO_SSLV3);
     b.set_private_key(&key)?;
     match kind {
         LegacyKind::Tls10 => {
@@ -66,6 +93,24 @@ fn context(kind: LegacyKind) -> Result<SslContext, openssl::error::ErrorStack> {
             b.set_min_proto_version(Some(SslVersion::TLS1_2))?;
             b.set_max_proto_version(Some(SslVersion::TLS1_2))?;
             b.set_cipher_list("NULL-SHA256:@SECLEVEL=0")?;
+        }
+        #[cfg(feature = "legacy-tls-vendored")]
+        LegacyKind::Ssl3 => {
+            b.set_min_proto_version(Some(SslVersion::SSL3))?;
+            b.set_max_proto_version(Some(SslVersion::SSL3))?;
+            b.set_cipher_list("AES128-SHA:@SECLEVEL=0")?;
+        }
+        #[cfg(feature = "legacy-tls-vendored")]
+        LegacyKind::Rc4 => {
+            b.set_min_proto_version(Some(SslVersion::TLS1))?;
+            b.set_max_proto_version(Some(SslVersion::TLS1))?;
+            b.set_cipher_list("RC4-SHA:@SECLEVEL=0")?;
+        }
+        #[cfg(feature = "legacy-tls-vendored")]
+        LegacyKind::Des3 => {
+            b.set_min_proto_version(Some(SslVersion::TLS1))?;
+            b.set_max_proto_version(Some(SslVersion::TLS1))?;
+            b.set_cipher_list("DES-CBC3-SHA:@SECLEVEL=0")?;
         }
         LegacyKind::Modern => {
             b.set_min_proto_version(Some(SslVersion::TLS1_2))?;

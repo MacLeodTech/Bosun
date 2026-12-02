@@ -71,6 +71,42 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   `cargo deny --all-features` as well, `deny.toml` allows `openssl-sys` only as a dependency of `openssl`, and a step
   fails if `cargo tree -i openssl-sys` finds anything in the default build.
 
+### Vendored `legacy-tls-vendored` (WP-46, second part, 2026-12-02)
+
+- **What it is.** `legacy-tls-vendored` (`bosun-http`, forwarded by `bosun-api` and `bosun`; `bosun-testbed` has the
+  same name) implies `legacy-tls` and links a private OpenSSL 3.6 built from source by `openssl-sys` (`openssl/vendored`),
+  so SSLv3, RC4 and 3DES can be reached, which the Debian and Ubuntu system build lacks. Needs `perl` and a C
+  toolchain; not `libssl-dev`. The default build and the system-linked `legacy-tls` are unchanged
+  (`cargo tree -p bosun -i openssl-sys` still finds nothing by default).
+- **How the build options are set.** `openssl-src` 300.6.1 has no way to pass Configure flags from outside; it has Cargo
+  features, and its `ssl3` (`enable-ssl3 enable-ssl3-method`), `weak-crypto` (`enable-weak-ssl-ciphers`, `enable-md2`,
+  `enable-rc5`) and `legacy` (builds the legacy provider) are what is needed. `openssl-sys` uses `openssl-src` as a
+  *build* dependency, and with resolver 2 a normal dependency does not share features with it, so `bosun-http` and
+  `bosun-testbed` list `openssl-src` under `[build-dependencies]` (optional, behind the feature, with those three
+  features) although no build script uses it. `Cargo.lock` gains only two edges, no package: `openssl-src` was
+  already locked as an optional dependency of `openssl-sys`. `deny.toml` bans `openssl-src` except as a dependency of
+  `openssl-sys`, `bosun-http` and `bosun-testbed`; its licence (MIT or Apache-2.0) was already allowed.
+- **Two things OpenSSL 3 needed beyond the flags.** RC4 is in the legacy provider, not the default one (`RC4-SHA`
+  gave "no cipher match"): the legacy provider is built in statically (it is, with `no-module`), and both `default`
+  and `legacy` are loaded once per process (loading a provider by name turns the implicit default off). SSLv3 is off
+  unless asked for: the client sets the minimum protocol to SSLv3 and clears `SSL_OP_NO_SSLV3`, as does the test
+  server. 3DES (`DES-CBC3-SHA`) worked with `weak-crypto` at `SECLEVEL=0` in the default provider.
+- **Testbed.** `LegacyKind::{Ssl3, Rc4, Des3}` (each only with `legacy-tls-vendored`): SSLv3 with `AES128-SHA`,
+  TLS 1.0 with `RC4-SHA`, TLS 1.0 with `DES-CBC3-SHA`. `Modern` is the safe twin for all of them.
+- **Tests** (`crates/bosun-http/tests/legacy_tls.rs`, module `vendored`): each of the three is refused by rustls and
+  reached by the legacy stack with the version and cipher recorded (`SSLv3`/`AES128-SHA`, `TLSv1`/`RC4-SHA`,
+  `TLSv1`/`DES-CBC3-SHA`); the twin gives a legacy client TLS 1.3 and no weak suite. All 13 tests of the file pass
+  with the feature.
+- **CI.** A separate job `legacy-tls-vendored` installs perl and build-essential, runs clippy and the tests with
+  the feature (the OpenSSL compile makes it slow, so it is a job of its own); the `deny --all-features` step covers
+  the graph.
+- **Repeater.** `SendBody` gained `legacy_tls` (default false; refused with HTTP/2) and the Repeater has a "Legacy TLS"
+  checkbox for HTTP tabs, which sets `SendOptions::legacy_tls`. `docs/openapi.json` and `web/src/lib/api-types.ts`
+  were regenerated.
+- **Maintenance cost.** The OpenSSL in the binary is a private copy: a fix reaches it with `cargo update -p openssl-src`
+  and a rebuild, not through the operating system. Do not use this feature in a build you hand to others without a
+  plan for that.
+
 ## Advanced checks, client-side desync (WP-63, 2026-12-02)
 
 - `active-client-side-desync` (CWE-444; opt in, so only when named, and only on a server with a browser): for each

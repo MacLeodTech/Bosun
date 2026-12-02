@@ -73,6 +73,10 @@ pub struct SendBody {
     /// Follow redirects (HTTP/1.1 only), recording each hop.
     #[serde(default)]
     pub follow_redirects: bool,
+    /// Use the OpenSSL stack for this send (SSLv3, TLS 1.0 and 1.1, weak ciphers), for very old servers. HTTP/1.1
+    /// only. It needs a build with the `legacy-tls` feature; without it the send fails with a TLS error that says so.
+    #[serde(default)]
+    pub legacy_tls: bool,
     /// How many times to send it (1 to 100).
     #[serde(default = "one")]
     pub count: u32,
@@ -218,6 +222,12 @@ pub async fn send(State(st): State<AppState>, caller: Caller, Json(b): Json<Send
             "redirects are followed over HTTP/1.1 only",
         ));
     }
+    if b.legacy_tls && b.protocol == Protocol::H2 {
+        return Err(reject(
+            StatusCode::BAD_REQUEST,
+            "legacy TLS is used over HTTP/1.1 only",
+        ));
+    }
     if b.host.is_empty() || b.host.len() > 255 || b.port == 0 {
         return Err(reject(StatusCode::BAD_REQUEST, "that target is not valid"));
     }
@@ -262,6 +272,7 @@ pub async fn send(State(st): State<AppState>, caller: Caller, Json(b): Json<Send
         source: FlowSource::Repeater,
         update_content_length: b.update_content_length,
         verify_tls: b.verify_tls,
+        legacy_tls: b.legacy_tls,
         // Sequential sends on one connection show how a server treats a connection that is reused.
         reuse: b.mode == Mode::Sequential && b.count > 1,
         ..SendOptions::default()

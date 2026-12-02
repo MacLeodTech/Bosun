@@ -20,6 +20,7 @@ Reference:
 
 - [The API: rules and conventions](../api.md) and the [generated API reference](../api-reference.md).
 - [Architecture](../architecture.md) and the [threat model](../threat-model.md).
+- [Scanner benchmarks](../benchmarks.md) (method and results) and [Testing](../testing.md).
 
 Pages for writing checks (WP-50) and plugins (WP-62) are added when those features ship. This site is built from the
 `docs/` directory of the repository; to fix a page, edit the Markdown there.

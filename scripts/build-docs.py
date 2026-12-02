@@ -40,6 +40,8 @@ NAV = [
         (None, "api-reference", "API reference (generated)"),
         ("architecture.md", "architecture", None),
         ("threat-model.md", "threat-model", None),
+        ("benchmarks.md", "benchmarks", None),
+        ("testing.md", "testing", None),
     ]),
 ]
 

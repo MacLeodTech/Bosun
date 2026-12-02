@@ -9,6 +9,20 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Scheduled scans and scan diff (WP-84, 2026-12-01)
+
+- Migration 16 adds `scan_schedules` (the scan request sealed with the data key, interval, next and last run) and
+  `scan_runs` (the findings of each finished scan, the last 200). A timer in the server starts due schedules through
+  the normal scan queue; a schedule never has two scans in flight; a server that was off runs a due schedule once; an
+  unusable one is switched off and audited. `POST/GET /scan/schedules`, `PUT/DELETE /scan/schedules/{id}`,
+  `POST /scan/schedules/{id}/run`, `GET /scan/runs`, `GET /scan/diff?from&to` and `GET /scan/schedules/{id}/diff`
+  (tester to change, audited). `bosun schedule` (add, list, on, off, remove, run, runs, diff; a diff exits 1 on new
+  findings) and a Schedules section in the Scans panel with a run comparison.
+- Tests: store (due times, no catch-up, reopen the file, run cap), `crates/bosun-api/tests/schedule.rs` (a schedule
+  and its timer, new/fixed/unchanged between runs, audit entries, an unusable request), the interval parser, and an
+  e2e test of the panel.
+- Left: notifications (to destinations the user configures; none exist yet), and a schedule's cron-style times.
+
 ## CI: live interactsh, browser seccomp, tracker settings (2026-12-01)
 
 - `interactsh-live` builds interactsh-server v1.4.1 and runs `interactsh_live.rs` against it.

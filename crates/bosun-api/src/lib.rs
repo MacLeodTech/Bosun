@@ -30,6 +30,7 @@ pub mod openapi;
 pub mod projects;
 pub mod repeater;
 pub mod scan;
+pub mod schedule;
 pub mod security;
 pub mod sequencer;
 pub mod sessionspec;
@@ -560,6 +561,15 @@ pub fn router(st: AppState) -> Router {
         .route("/scan/scans/{id}/stop", post(scan::stop))
         .route("/scan/scans/{id}/pause", post(scan::pause))
         .route("/scan/scans/{id}/resume", post(scan::resume))
+        .route("/scan/schedules", get(schedule::list).post(schedule::add))
+        .route(
+            "/scan/schedules/{id}",
+            put(schedule::set_enabled).delete(schedule::remove),
+        )
+        .route("/scan/schedules/{id}/run", post(schedule::run_now))
+        .route("/scan/schedules/{id}/diff", get(schedule::diff_schedule))
+        .route("/scan/runs", get(schedule::runs))
+        .route("/scan/diff", get(schedule::diff_runs))
         .route("/intruder/plan", post(intruder::plan))
         .route("/intruder/wordlists", get(intruder::wordlists))
         .route("/intruder/attacks", get(intruder::list).post(intruder::start))
@@ -613,6 +623,7 @@ pub fn router(st: AppState) -> Router {
 /// Serve the API until `shutdown` resolves.
 pub async fn serve(st: AppState, listener: TcpListener, shutdown: impl std::future::Future<Output = ()>) {
     scan::restore(&st).await;
+    let _timer = AbortOnDrop(schedule::spawn_timer(st.clone()));
     let app = router(st.clone());
     let ui_tls = st.inner.ui_tls.clone();
     // SIGHUP re-reads configured certificate files.

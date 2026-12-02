@@ -71,14 +71,16 @@ struct Inner {
     last_event: Option<std::time::Instant>,
 }
 
-struct Job {
-    id: u64,
+pub(crate) struct Job {
+    pub(crate) id: u64,
     /// The project whose queue holds this scan's row.
     project: Arc<Project>,
     /// The request, until the scan starts.
     spec: Mutex<Option<ScanStartBody>>,
     targets: usize,
     created_ms: i64,
+    /// The schedule that started it (WP-84), if any.
+    schedule: Option<i64>,
     ctl: Control,
     inner: Mutex<Inner>,
 }
@@ -200,7 +202,7 @@ fn header_pair(h: &str) -> Result<(String, String), Response> {
     Ok((k.trim().to_string(), v.trim().to_string()))
 }
 
-fn build(b: &ScanStartBody) -> Result<(Options, Vec<Target>), Response> {
+pub(crate) fn build(b: &ScanStartBody) -> Result<(Options, Vec<Target>), Response> {
     let bad = |m: &str| reject(StatusCode::BAD_REQUEST, m);
     if b.targets.is_empty() || b.targets.len() > MAX_TARGETS {
         return Err(bad("give 1 to 2000 targets"));
@@ -375,6 +377,13 @@ fn shown(f: &Finding) -> ScanFinding {
         detail: f.detail.clone(),
         flow_id: f.flow_id,
     }
+}
+
+/// A scan this schedule started is still waiting or running.
+pub(crate) fn schedule_running(st: &AppState, schedule: i64) -> bool {
+    lock(&st.inner.scans.jobs)
+        .iter()
+        .any(|j| j.schedule == Some(schedule) && live(j))
 }
 
 /// What makes two findings one issue.
@@ -625,6 +634,8 @@ async fn run(
         let _ = tokio::task::spawn_blocking(move || p.scan_commit(&[], &stored)).await;
     }
     remove_row(&job).await;
+    // Before the scan counts as ended, so whoever sees it done finds its run.
+    record_run(&job).await;
     let ev = {
         let mut g = lock(&job.inner);
         g.done = true;
@@ -632,6 +643,23 @@ async fn run(
     };
     st.inner.events.send(ev);
     pump(&st);
+}
+
+/// Keeps the findings of a scan that ran, so it can be compared with another run after a restart.
+async fn record_run(job: &Arc<Job>) {
+    let (state, findings) = {
+        let g = lock(&job.inner);
+        let state = if g.error.is_some() {
+            "failed"
+        } else if g.stopped {
+            "stopped"
+        } else {
+            "done"
+        };
+        (state, crate::schedule::findings_json(&g.findings))
+    };
+    let (p, id, sched) = (job.project.clone(), job.id as i64, job.schedule);
+    let _ = tokio::task::spawn_blocking(move || p.scan_run_add(id, sched, now_ms(), state, &findings)).await;
 }
 
 fn evict(jobs: &mut Vec<Arc<Job>>) {
@@ -653,71 +681,10 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
         crate::sessionspec::build(&st, s).await?;
     }
     let with_session = b.session.is_some();
-    let b_oast = match &b.oast {
-        Some(o) => {
-            let p = st.project();
-            let cur = tokio::task::spawn_blocking(move || {
-                p.setting::<crate::oast::OastSettings>(crate::oast::SETTING_OAST)
-            })
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .flatten();
-            if let (Some(u), Some(k)) = (&o.api_url, o.vault_key) {
-                let want = crate::oast::OastSettings {
-                    backend: crate::oast::BackendKind::Lookout,
-                    api_url: u.clone(),
-                    vault_key: Some(k),
-                    domain: None,
-                    wait_secs: cur.as_ref().and_then(|c| c.wait_secs),
-                };
-                if cur.as_ref() != Some(&want) {
-                    crate::oast::set_settings(&st, &caller, want).await?;
-                }
-            } else if cur.is_none() {
-                return Err(reject(
-                    StatusCode::BAD_REQUEST,
-                    "no OAST server is set for this project: give oast.api_url and oast.vault_key",
-                ));
-            }
-            ", out-of-band checks through the project's OAST session".to_string()
-        }
-        None => String::new(),
-    };
-    let body = serde_json::to_vec(&b)
-        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not queue the scan"))?;
-    let (p, key) = (st.project(), st.inner.data_key.clone());
-    let row = {
-        let p = p.clone();
-        tokio::task::spawn_blocking(move || {
-            p.scan_queue_add(now_ms(), |id| {
-                key.seal(&purpose(id as u64), &body)
-                    .map_err(|e| bosun_store::StoreError::Locked(e.to_string()))
-            })
-        })
-        .await
-        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not queue the scan"))?
-    };
-    let id = match row {
-        Ok(id) => id as u64,
-        Err(bosun_store::StoreError::Conflict(m)) => return Err(reject(StatusCode::TOO_MANY_REQUESTS, &m)),
-        Err(e) => return Err(reject(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())),
-    };
+    let b_oast = apply_oast(&st, &caller, &b).await?;
     let n_targets = targets.len();
-    let job = Arc::new(Job {
-        id,
-        project: p,
-        targets: n_targets,
-        created_ms: now_ms(),
-        ctl: Control::new(),
-        spec: Mutex::new(Some(b)),
-        inner: Mutex::new(Inner::default()),
-    });
-    {
-        let mut jobs = lock(&st.inner.scans.jobs);
-        jobs.push(job.clone());
-        evict(&mut jobs);
-    }
+    let job = enqueue(&st, b, None).await?;
+    let id = job.id;
     caller
         .audit(
             &st,
@@ -737,12 +704,95 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
             ),
         )
         .await;
+    Ok(Json(info(&job)).into_response())
+}
+
+/// A scan that asks for out-of-band checks: sets the project's OAST server when the request names one. Returns the
+/// words the audit entry adds. Used when a scan is started or a schedule is made, never when a schedule fires.
+pub(crate) async fn apply_oast(
+    st: &AppState,
+    caller: &Caller,
+    b: &ScanStartBody,
+) -> Result<String, Response> {
+    let Some(o) = &b.oast else {
+        return Ok(String::new());
+    };
+    let p = st.project();
+    let cur = tokio::task::spawn_blocking(move || {
+        p.setting::<crate::oast::OastSettings>(crate::oast::SETTING_OAST)
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .flatten();
+    if let (Some(u), Some(k)) = (&o.api_url, o.vault_key) {
+        let want = crate::oast::OastSettings {
+            backend: crate::oast::BackendKind::Lookout,
+            api_url: u.clone(),
+            vault_key: Some(k),
+            domain: None,
+            wait_secs: cur.as_ref().and_then(|c| c.wait_secs),
+        };
+        if cur.as_ref() != Some(&want) {
+            crate::oast::set_settings(st, caller, want).await?;
+        }
+    } else if cur.is_none() {
+        return Err(reject(
+            StatusCode::BAD_REQUEST,
+            "no OAST server is set for this project: give oast.api_url and oast.vault_key",
+        ));
+    }
+    Ok(", out-of-band checks through the project's OAST session".to_string())
+}
+
+/// Seals the request into the project's queue and adds the scan to the list. The caller has checked the request
+/// (`build`) and audits. `schedule` is the schedule that fired it.
+pub(crate) async fn enqueue(
+    st: &AppState,
+    b: ScanStartBody,
+    schedule: Option<i64>,
+) -> Result<Arc<Job>, Response> {
+    let n_targets = b.targets.len();
+    let body = serde_json::to_vec(&b)
+        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not queue the scan"))?;
+    let (p, key) = (st.project(), st.inner.data_key.clone());
+    let row = {
+        let p = p.clone();
+        tokio::task::spawn_blocking(move || {
+            p.scan_queue_add(now_ms(), |id| {
+                key.seal(&purpose(id as u64), &body)
+                    .map_err(|e| bosun_store::StoreError::Locked(e.to_string()))
+            })
+        })
+        .await
+        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not queue the scan"))?
+    };
+    let id = match row {
+        Ok(id) => id as u64,
+        Err(bosun_store::StoreError::Conflict(m)) => return Err(reject(StatusCode::TOO_MANY_REQUESTS, &m)),
+        Err(e) => return Err(reject(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())),
+    };
+    let job = Arc::new(Job {
+        id,
+        project: p,
+        targets: n_targets,
+        created_ms: now_ms(),
+        schedule,
+        ctl: Control::new(),
+        spec: Mutex::new(Some(b)),
+        inner: Mutex::new(Inner::default()),
+    });
+    {
+        let mut jobs = lock(&st.inner.scans.jobs);
+        jobs.push(job.clone());
+        evict(&mut jobs);
+    }
     st.inner.events.send(ProxyEvent::ScanStarted {
         id,
         targets: n_targets as u64,
     });
-    pump(&st);
-    Ok(Json(info(&job)).into_response())
+    pump(st);
+    Ok(job)
 }
 
 /// Brings back the scans a project's queue holds: waiting ones are queued again, one that was running when the
@@ -768,6 +818,7 @@ pub async fn restore(st: &AppState) {
             project: p.clone(),
             targets: spec.as_ref().map_or(0, |b| b.targets.len()),
             created_ms: row.created_ms,
+            schedule: None,
             ctl: Control::new(),
             spec: Mutex::new(None),
             inner: Mutex::new(Inner::default()),

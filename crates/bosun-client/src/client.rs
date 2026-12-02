@@ -1015,6 +1015,75 @@ impl Client {
             .await
     }
 
+    /// The scan schedules (`schedules`: id, name, `every_secs`, `enabled`, `next_ms`, `last_ms`, `targets`, `running`).
+    pub async fn schedule_list(&self) -> Result<serde_json::Value> {
+        self.json(self.req(Method::GET, "/scan/schedules")).await
+    }
+
+    /// Run a scan every `every_secs` (300 to 2592000). `scan` is the `ScanStartBody` of `scan_start`.
+    pub async fn schedule_add(
+        &self,
+        name: &str,
+        every_secs: u64,
+        scan: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::POST, "/scan/schedules")
+                .json(&json!({ "name": name, "every_secs": every_secs, "scan": scan })),
+        )
+        .await
+    }
+
+    /// Switch a schedule on or off.
+    pub async fn schedule_enable(&self, id: i64, enabled: bool) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::PUT, &format!("/scan/schedules/{id}"))
+                .json(&json!({ "enabled": enabled })),
+        )
+        .await
+    }
+
+    /// Remove a schedule (its runs stay).
+    pub async fn schedule_remove(&self, id: i64) -> Result<()> {
+        self.unit(self.req(Method::DELETE, &format!("/scan/schedules/{id}")))
+            .await
+    }
+
+    /// Start a schedule's scan now. Returns `scan_id`.
+    pub async fn schedule_run(&self, id: i64) -> Result<serde_json::Value> {
+        self.json(self.req(Method::POST, &format!("/scan/schedules/{id}/run")))
+            .await
+    }
+
+    /// A schedule's last two runs compared (`new`, `fixed`, `unchanged`, `complete`).
+    pub async fn schedule_diff(&self, id: i64) -> Result<serde_json::Value> {
+        self.json(self.req(Method::GET, &format!("/scan/schedules/{id}/diff")))
+            .await
+    }
+
+    /// Finished scans, newest first; `schedule` narrows to one schedule's.
+    pub async fn scan_runs(&self, schedule: Option<i64>, limit: Option<u32>) -> Result<serde_json::Value> {
+        let mut q = Vec::new();
+        if let Some(s) = schedule {
+            q.push(format!("schedule={s}"));
+        }
+        if let Some(l) = limit {
+            q.push(format!("limit={l}"));
+        }
+        let path = if q.is_empty() {
+            "/scan/runs".to_string()
+        } else {
+            format!("/scan/runs?{}", q.join("&"))
+        };
+        self.json(self.req(Method::GET, &path)).await
+    }
+
+    /// Two runs compared by check, URL and insertion point.
+    pub async fn scan_diff(&self, from: i64, to: i64) -> Result<serde_json::Value> {
+        self.json(self.req(Method::GET, &format!("/scan/diff?from={from}&to={to}")))
+            .await
+    }
+
     /// The kill switch for all tool traffic. Returns the new state.
     pub async fn set_stopped(&self, stopped: bool) -> Result<bool> {
         #[derive(serde::Deserialize)]

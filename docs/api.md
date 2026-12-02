@@ -60,6 +60,22 @@ secret. `POST /vault`, `PATCH /vault/{id}` (rename, re-kind, replace the secret)
 role and are audited by name (`vault.create`, `vault.update`, `vault.delete`). Other features refer to an entry by its
 id. 400 (bad name, kind or secret), 404, 409 (name taken, or 500 entries).
 
+## Scheduled scans and run comparison
+
+`POST /scan/schedules` (tester) takes `name`, `every_secs` (300 to 2592000) and `scan` (the body of `POST /scan/scans`) and
+runs that scan every interval, the first time one interval from now. The request is checked when the schedule is made and
+sealed in the project file. A schedule never starts a second scan while its last one is still running; `POST
+/scan/schedules/{id}/run` starts one now (409 while one is running). `PUT /scan/schedules/{id}` with `{"enabled": false}`
+switches it off, `DELETE` removes it (its runs stay), `GET /scan/schedules` lists them. A scan whose `oast` names a server
+sets the project's OAST server when the schedule is made; a run uses the project's settings.
+
+Every finished scan, by hand or scheduled, is kept as a run (`GET /scan/runs`, newest first, the last 200;
+`?schedule=ID` narrows it). `GET /scan/diff?from=RUN&to=RUN` sorts the findings into `new` (only in `to`), `fixed` (only
+in `from`) and `unchanged`, matching by check, URL and insertion point. `complete` is false when either run was stopped or
+failed, because a run that saw less makes findings look fixed. `GET /scan/schedules/{id}/diff` compares a schedule's last
+two runs. From the command line: `bosun schedule add NAME --every 6h --scan scan.json`, `list`, `on`, `off`, `remove`,
+`run`, `runs` and `diff` (exit code 1 when something is new, so a pipeline can fail on a regression).
+
 ## Signed-in scans and crawls
 
 `POST /scan/scans` and `POST /crawl/crawls` take an optional `session`: `login` (`url`, `method` default `POST`, `headers`,

@@ -243,6 +243,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: OastCmd,
     },
+    /// Scans on a schedule, and the comparison of two runs.
+    Schedule {
+        #[command(subcommand)]
+        cmd: ScheduleCmd,
+    },
     /// The Repeater: send a request again.
     Repeater {
         #[command(subcommand)]
@@ -531,6 +536,91 @@ enum IssueCmd {
         /// Keep secrets (cookies, tokens, passwords) in the issue text.
         #[arg(long)]
         no_redact: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ScheduleCmd {
+    /// List the schedules, with the next run and whether a scan is running.
+    List {
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a scan every so often (Tester role; audited). The first run is one interval from now.
+    Add {
+        /// A label.
+        name: String,
+        /// Time between runs, such as 30m, 6h or 1d (5 minutes to 30 days).
+        #[arg(long)]
+        every: String,
+        /// A file with the scan request: the JSON of `POST /scan/scans` (targets, checks, strength, session, ...).
+        #[arg(long)]
+        scan: PathBuf,
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Switch a schedule on.
+    On {
+        id: i64,
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Switch a schedule off.
+    Off {
+        id: i64,
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a schedule; its past runs stay.
+    Remove {
+        id: i64,
+        #[command(flatten)]
+        conn: Conn,
+    },
+    /// Start a schedule's scan now.
+    Run {
+        id: i64,
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Finished scans, newest first (by hand or scheduled).
+    Runs {
+        /// Only this schedule's runs.
+        #[arg(long)]
+        schedule: Option<i64>,
+        #[arg(long)]
+        limit: Option<u32>,
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare two runs (ids from `runs`), or with only --schedule a schedule's last two runs: what is new, fixed
+    /// and unchanged. Exits 1 when something is new, so a pipeline can fail on a regression.
+    Diff {
+        /// The earlier run.
+        #[arg(long, requires = "to", conflicts_with = "schedule")]
+        from: Option<i64>,
+        /// The later run.
+        #[arg(long, requires = "from")]
+        to: Option<i64>,
+        /// Compare this schedule's last two runs.
+        #[arg(long)]
+        schedule: Option<i64>,
+        #[command(flatten)]
+        conn: Conn,
         #[arg(long)]
         json: bool,
     },
@@ -1296,6 +1386,57 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 id,
                 &tracker,
                 !no_redact,
+                json,
+            ));
+        }
+        Cmd::Schedule { cmd } => {
+            let (conn, json, op) = match cmd {
+                ScheduleCmd::List { conn, json } => (conn, json, client_cmd::ScheduleOp::List),
+                ScheduleCmd::Add {
+                    name,
+                    every,
+                    scan,
+                    conn,
+                    json,
+                } => {
+                    let every = client_cmd::parse_interval(&every)?;
+                    let text = std::fs::read_to_string(&scan)
+                        .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", scan.display()))?;
+                    let scan: serde_json::Value = serde_json::from_str(&text)
+                        .map_err(|e| anyhow::anyhow!("{} is not JSON: {e}", scan.display()))?;
+                    (conn, json, client_cmd::ScheduleOp::Add(name, every, scan))
+                }
+                ScheduleCmd::On { id, conn, json } => (conn, json, client_cmd::ScheduleOp::Enable(id, true)),
+                ScheduleCmd::Off { id, conn, json } => {
+                    (conn, json, client_cmd::ScheduleOp::Enable(id, false))
+                }
+                ScheduleCmd::Remove { id, conn } => (conn, false, client_cmd::ScheduleOp::Remove(id)),
+                ScheduleCmd::Run { id, conn, json } => (conn, json, client_cmd::ScheduleOp::Run(id)),
+                ScheduleCmd::Runs {
+                    schedule,
+                    limit,
+                    conn,
+                    json,
+                } => (conn, json, client_cmd::ScheduleOp::Runs(schedule, limit)),
+                ScheduleCmd::Diff {
+                    from,
+                    to,
+                    schedule,
+                    conn,
+                    json,
+                } => {
+                    let by = match (from, to, schedule) {
+                        (Some(f), Some(t), None) => client_cmd::DiffBy::Runs(f, t),
+                        (None, None, Some(s)) => client_cmd::DiffBy::Schedule(s),
+                        _ => anyhow::bail!("give --from and --to, or --schedule"),
+                    };
+                    (conn, json, client_cmd::ScheduleOp::Diff(by))
+                }
+            };
+            return tokio::runtime::Runtime::new()?.block_on(client_cmd::schedule(
+                conn.server.as_deref(),
+                conn.profile.as_deref(),
+                op,
                 json,
             ));
         }

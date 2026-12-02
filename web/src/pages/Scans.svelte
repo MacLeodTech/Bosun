@@ -15,6 +15,9 @@
   type Check = components['schemas']['ScanCheck'];
   type OastStatus = components['schemas']['OastStatus'];
   type Callback = components['schemas']['OastCallback'];
+  type Schedule = components['schemas']['ScheduleInfo'];
+  type Run = components['schemas']['RunInfo'];
+  type Diff = components['schemas']['Diff'];
 
   const canSend = $derived(session.can('tester'));
   const LABELS: Record<Info['state'], string> = { queued: 'Waiting', running: 'Running', paused: 'Paused', done: 'Done', stopped: 'Stopped', failed: 'Failed' };
@@ -40,6 +43,16 @@
   let selected = $state<number | null>(null);
   let detail = $state<Detail | null>(null);
   let timer: ReturnType<typeof setInterval> | undefined;
+  let schedules = $state<Schedule[]>([]);
+  let runs = $state<Run[]>([]);
+  let schedName = $state('');
+  let everyMins = $state(1440);
+  let diffFrom = $state('');
+  let diffTo = $state('');
+  let diff = $state<Diff | null>(null);
+  // Open at first sight when there are schedules; after that it is the person's to open and close.
+  let schedOpen = $state(false);
+  let schedSeen = false;
 
   const fail = (e: unknown) => { error = e instanceof Error ? e.message : String(e); };
   const live = (s: Info) => s.state === 'queued' || s.state === 'running' || s.state === 'paused';
@@ -48,6 +61,7 @@
   async function refresh() {
     try {
       scans = (await api.get<{ scans: Info[] }>('/scan/scans')).scans;
+      await refreshSchedules();
       if (selected !== null) detail = await api.get<Detail>(`/scan/scans/${selected}`).catch(() => null);
     } catch (e) {
       fail(e);
@@ -77,26 +91,62 @@
     }
   });
 
+  // What a scan (or a schedule) is asked to do, from the form.
+  function scanBody() {
+    const targets = urls.split('\n').map((l) => l.trim()).filter((l) => l.length > 7).map((url) => ({ url }));
+    return {
+      targets,
+      strength,
+      max_requests: maxRequests,
+      checks: named,
+      // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
+      session: signIn ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
+      // Out-of-band checks: the Lookout server's API address and the vault entry holding its key.
+      oast: useOast && oast?.settings ? { wait_secs: oastWait } : undefined,
+    };
+  }
+
   async function start() {
     error = '';
     try {
-      const targets = urls.split('\n').map((l) => l.trim()).filter((l) => l.length > 7).map((url) => ({ url }));
-      const i = await api.post<Info>('/scan/scans', {
-        targets,
-        strength,
-        max_requests: maxRequests,
-        checks: named,
-        // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
-        session: signIn ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
-        // Out-of-band checks: the Lookout server's API address and the vault entry holding its key.
-        oast: useOast && oast?.settings ? { wait_secs: oastWait } : undefined,
-      });
+      const i = await api.post<Info>('/scan/scans', scanBody());
       selected = i.id;
       await refresh();
     } catch (e) {
       fail(e);
     }
   }
+
+  async function refreshSchedules() {
+    schedules = (await api.get<{ schedules: Schedule[] }>('/scan/schedules')).schedules;
+    runs = (await api.get<{ runs: Run[] }>('/scan/runs?limit=50')).runs;
+    if (!schedSeen) { schedSeen = true; schedOpen = schedules.length > 0; }
+  }
+  async function addSchedule() {
+    error = '';
+    try {
+      await api.post('/scan/schedules', { name: schedName.trim(), every_secs: Math.round(everyMins) * 60, scan: scanBody() });
+      schedName = '';
+      await refreshSchedules();
+    } catch (e) { fail(e); }
+  }
+  async function scheduleDo(s: Schedule, what: 'on' | 'off' | 'run' | 'remove') {
+    error = '';
+    try {
+      if (what === 'run') await api.post(`/scan/schedules/${s.id}/run`);
+      else if (what === 'remove') await api.del(`/scan/schedules/${s.id}`);
+      else await api.put(`/scan/schedules/${s.id}`, { enabled: what === 'on' });
+      await refresh();
+    } catch (e) { fail(e); }
+  }
+  async function compare() {
+    error = '';
+    try { diff = await api.get<Diff>(`/scan/diff?from=${diffFrom}&to=${diffTo}`); } catch (e) { diff = null; fail(e); }
+  }
+  const diffRows = $derived(
+    diff ? [...diff.new.map((f) => ({ label: 'new', f })), ...diff.fixed.map((f) => ({ label: 'fixed', f })), ...diff.unchanged.map((f) => ({ label: 'unchanged', f }))] : [],
+  );
+  const when = (ms: number | null | undefined) => (ms ? new Date(ms).toLocaleString() : 'never');
 
   // The project's one OAST session: the same server serves scans, Repeater (`{{oast}}`) and Intruder (an OAST payload set).
   async function refreshOast() {
@@ -210,6 +260,67 @@
     {/each}
   </details>
 {/if}
+<details class="small pad" data-testid="schedules-panel" bind:open={schedOpen}>
+  <summary>Schedules ({schedules.length}) and runs ({runs.length})</summary>
+  <p class="muted">Run the scan in the form above every so often. A schedule never starts a scan while its last one is still running. Every finished scan, scheduled or not, is kept as a run that can be compared with another.</p>
+  <div class="toolbar">
+    <input aria-label="Schedule name" placeholder="Name" bind:value={schedName} />
+    <label class="small">Every (minutes) <input class="num" type="number" min="5" max="43200" aria-label="Minutes between runs" bind:value={everyMins} /></label>
+    <button disabled={!canSend || !schedName.trim() || urls.trim().length < 8} onclick={addSchedule}>Schedule this scan</button>
+  </div>
+  {#if schedules.length}
+    <table class="grid" aria-label="Schedules" data-testid="schedules">
+      <thead><tr><th>Name</th><th>Every</th><th>Targets</th><th>Next run</th><th>Last run</th><th></th></tr></thead>
+      <tbody>
+        {#each schedules as s (s.id)}
+          <tr data-testid={`schedule-${s.id}`}>
+            <td>{s.name}{#if !s.enabled} <span class="muted">(off)</span>{/if}{#if s.running} <span class="muted">(running)</span>{/if}</td>
+            <td class="tnum">{s.every_secs / 60} min</td>
+            <td class="tnum">{s.targets}</td>
+            <td class="tnum">{s.enabled ? when(s.next_ms) : '-'}</td>
+            <td class="tnum">{when(s.last_ms)}</td>
+            <td>
+              <button disabled={!canSend || s.running} onclick={() => scheduleDo(s, 'run')}>Run now</button>
+              <button disabled={!canSend} onclick={() => scheduleDo(s, s.enabled ? 'off' : 'on')}>{s.enabled ? 'Switch off' : 'Switch on'}</button>
+              <button disabled={!canSend} onclick={() => scheduleDo(s, 'remove')}>Remove</button>
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+  {#if runs.length > 1}
+    <div class="toolbar">
+      <label class="small">Compare
+        <select aria-label="Earlier run" bind:value={diffFrom}>
+          <option value="">earlier run…</option>
+          {#each runs as r (r.id)}<option value={String(r.id)}>run {r.id}: scan {r.scan_id}, {when(r.created_ms)}, {r.findings} findings</option>{/each}
+        </select>
+      </label>
+      <label class="small">with
+        <select aria-label="Later run" bind:value={diffTo}>
+          <option value="">later run…</option>
+          {#each runs as r (r.id)}<option value={String(r.id)}>run {r.id}: scan {r.scan_id}, {when(r.created_ms)}, {r.findings} findings</option>{/each}
+        </select>
+      </label>
+      <button disabled={!diffFrom || !diffTo} onclick={compare}>Compare</button>
+    </div>
+  {/if}
+  {#if diff}
+    <div data-testid="scan-diff">
+      <h4>Run {diff.from.id} to run {diff.to.id}: {diff.new.length} new, {diff.fixed.length} fixed, {diff.unchanged.length} unchanged</h4>
+      {#if !diff.complete}<p class="small bad">A run was stopped or failed, so a finding that looks fixed may only be unvisited.</p>{/if}
+      <table class="grid" aria-label="Differences">
+        <thead><tr><th>Change</th><th>Severity</th><th>Check</th><th>URL</th><th>Point</th></tr></thead>
+        <tbody>
+          {#each diffRows as r, i (i)}
+            <tr><td>{r.label}</td><td>{r.f.severity}</td><td class="mono">{r.f.check}</td><td class="mono">{r.f.url}</td><td class="mono">{r.f.point}</td></tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {/if}
+</details>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <div class="body">

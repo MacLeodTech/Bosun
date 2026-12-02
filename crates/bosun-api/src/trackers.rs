@@ -162,17 +162,18 @@ pub struct Config {
 }
 
 /// A destination's base URL, parsed.
-struct Base {
-    scheme: Scheme,
-    host: String,
-    port: u16,
+pub(crate) struct Base {
+    pub(crate) scheme: Scheme,
+    pub(crate) host: String,
+    pub(crate) port: u16,
     /// The path prefix without a trailing slash (empty for none).
-    path: String,
+    pub(crate) path: String,
     /// The URL as text, without a trailing slash.
-    text: String,
+    #[allow(dead_code)]
+    pub(crate) text: String,
 }
 
-fn parse_base(raw: &str) -> Result<Base, String> {
+pub(crate) fn parse_base(raw: &str) -> Result<Base, String> {
     let u = url::Url::parse(raw.trim()).map_err(|e| format!("not a URL: {e}"))?;
     let scheme = match u.scheme() {
         "https" => Scheme::Https,
@@ -459,14 +460,14 @@ fn authorization(cfg: &Config, tracker: Tracker, auth: AuthKind, secret: &str) -
 }
 
 /// One request to a tracker or a token endpoint.
-struct Req<'a> {
-    method: &'a str,
+pub(crate) struct Req<'a> {
+    pub(crate) method: &'a str,
     /// Path and nothing else; the base's prefix is already in it.
-    path: String,
-    content_type: &'a str,
-    authorization: Option<String>,
-    github_version: bool,
-    body: Vec<u8>,
+    pub(crate) path: String,
+    pub(crate) content_type: &'a str,
+    pub(crate) authorization: Option<String>,
+    pub(crate) github_version: bool,
+    pub(crate) body: Vec<u8>,
 }
 
 /// Send one request through the raw engine with the gate restricted to the allow list. Everything else about the
@@ -479,6 +480,17 @@ async fn transmit(
     r: Req<'_>,
 ) -> Result<(u16, Vec<u8>), (StatusCode, String)> {
     let scope = cfg.scope().map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
+    transmit_scoped(st, scope, base, r).await
+}
+
+/// [`transmit`] with the allow list given as a scope: the issue trackers' and the notification destinations' both
+/// come through here, so the gate view, the timeouts and the answer cap are the same.
+pub(crate) async fn transmit_scoped(
+    st: &AppState,
+    scope: Scope,
+    base: &Base,
+    r: Req<'_>,
+) -> Result<(u16, Vec<u8>), (StatusCode, String)> {
     let path = if r.path.is_empty() {
         "/".to_string()
     } else {
@@ -532,7 +544,7 @@ async fn transmit(
         .map_err(|e| match &e {
             SendError::Refused(e) => (
                 StatusCode::FORBIDDEN,
-                format!("refused by the gate (the host must be on the trackers allow list): {e}"),
+                format!("refused by the gate (the host must be on the allow list): {e}"),
             ),
             e => (StatusCode::BAD_GATEWAY, e.to_string()),
         })?;

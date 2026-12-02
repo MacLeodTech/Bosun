@@ -579,6 +579,14 @@ const MIGRATIONS: &[migrate::Migration] = &[
             CREATE INDEX scan_runs_schedule ON scan_runs(schedule_id);
         "#,
     },
+    migrate::Migration {
+        version: 17,
+        rebuild: false,
+        what: "cron-style times for scan schedules (UTC; NULL means every_secs applies)",
+        sql: r#"
+            ALTER TABLE scan_schedules ADD COLUMN cron TEXT;
+        "#,
+    },
 ];
 
 /// The schema objects in a database as (type, name, sql), ignoring SQLite's own bookkeeping tables.

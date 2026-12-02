@@ -550,16 +550,34 @@ enum ScheduleCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Run a scan every so often (Tester role; audited). The first run is one interval from now.
+    /// Run a scan every so often or at cron times (Tester role; audited). The first run is one interval from now.
     Add {
         /// A label.
         name: String,
         /// Time between runs, such as 30m, 6h or 1d (5 minutes to 30 days).
+        #[arg(long, required_unless_present = "cron", conflicts_with = "cron")]
+        every: Option<String>,
+        /// Or cron times in UTC: "minute hour day-of-month month day-of-week", such as "0 3 * * *" or "@daily"
+        /// (at least 5 minutes apart).
         #[arg(long)]
-        every: String,
+        cron: Option<String>,
         /// A file with the scan request: the JSON of `POST /scan/scans` (targets, checks, strength, session, ...).
         #[arg(long)]
         scan: PathBuf,
+        #[command(flatten)]
+        conn: Conn,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The destinations told when a scheduled scan ends (Admin role): list them, replace them from a JSON file
+    /// (`{"destinations": [{"name", "url", "format", "when", "vault_id", "allow_private"}]}`), or send a test message.
+    Notify {
+        /// Replace the destinations with this file's.
+        #[arg(long, conflicts_with = "test")]
+        set: Option<PathBuf>,
+        /// Send a test message to the destination with this name.
+        #[arg(long)]
+        test: Option<String>,
         #[command(flatten)]
         conn: Conn,
         #[arg(long)]
@@ -1392,19 +1410,44 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Schedule { cmd } => {
             let (conn, json, op) = match cmd {
                 ScheduleCmd::List { conn, json } => (conn, json, client_cmd::ScheduleOp::List),
+                ScheduleCmd::Notify {
+                    set,
+                    test,
+                    conn,
+                    json,
+                } => {
+                    let op = match (set, test) {
+                        (Some(f), _) => {
+                            let text = std::fs::read_to_string(&f)
+                                .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", f.display()))?;
+                            client_cmd::NotifyOp::Set(
+                                serde_json::from_str(&text)
+                                    .map_err(|e| anyhow::anyhow!("{} is not JSON: {e}", f.display()))?,
+                            )
+                        }
+                        (None, Some(n)) => client_cmd::NotifyOp::Test(n),
+                        (None, None) => client_cmd::NotifyOp::List,
+                    };
+                    (conn, json, client_cmd::ScheduleOp::Notify(op))
+                }
                 ScheduleCmd::Add {
                     name,
                     every,
+                    cron,
                     scan,
                     conn,
                     json,
                 } => {
-                    let every = client_cmd::parse_interval(&every)?;
+                    let when = match (every, cron) {
+                        (Some(e), None) => client_cmd::When::Every(client_cmd::parse_interval(&e)?),
+                        (None, Some(c)) => client_cmd::When::Cron(c),
+                        _ => anyhow::bail!("give --every or --cron"),
+                    };
                     let text = std::fs::read_to_string(&scan)
                         .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", scan.display()))?;
                     let scan: serde_json::Value = serde_json::from_str(&text)
                         .map_err(|e| anyhow::anyhow!("{} is not JSON: {e}", scan.display()))?;
-                    (conn, json, client_cmd::ScheduleOp::Add(name, every, scan))
+                    (conn, json, client_cmd::ScheduleOp::Add(name, when, scan))
                 }
                 ScheduleCmd::On { id, conn, json } => (conn, json, client_cmd::ScheduleOp::Enable(id, true)),
                 ScheduleCmd::Off { id, conn, json } => {

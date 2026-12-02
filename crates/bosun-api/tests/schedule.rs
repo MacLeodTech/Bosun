@@ -300,7 +300,7 @@ async fn a_schedule_whose_request_no_longer_works_is_switched_off_and_audited() 
     // Damage the stored request (as a restored file from another key would be).
     s.project.schedule_remove(id).unwrap();
     s.project
-        .schedule_add("broken", 300, 0, |_| Ok(b"junk".to_vec()))
+        .schedule_add("broken", 300, None, 0, |_| Ok(b"junk".to_vec()))
         .unwrap();
     let started = bosun_api::schedule::tick(&s.state, bosun_model::now_ms()).await;
     assert!(started.is_empty());

@@ -25,13 +25,12 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ### Starting point for the next session
 
-- **Branch:** `main` holds everything through batch 5 (PR #58, merged 2026-12-01). Phase 6 and batches 1 to 4 are
-  merged. Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts (checked 2026-12-01) and are waiting for the owner to say they can go. Batch 5 (PR #58, merged) added WP-84 and the first WP-63 check. Batch 6 (`batch-6`, 7 commits plus uncommitted DOM XSS and client-side desync work, not pushed, no PR) completes WP-63: see its section. **Resume with: commit the DOM XSS and client-side desync work on `batch-6` (when the owner says), ask the owner to push and open the PR, then pick the next work package (WP-46, WP-64 ...).**
+- **Branch:** `main` holds everything through batch 6 (PR #59, merged 2026-12-02). `batch-7` combines the finished work of WP-84, WP-83, WP-46, WP-58 and WP-73 (not pushed, no PR). Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts and are waiting for the owner to say they can go. **Resume with: the owner reviews `batch-7`, then the vendored `legacy-tls-vendored` feature (SSLv3, RC4, 3DES), the WP-58 Let's Encrypt staging run, and the next work package.**
 - **Batches so far:** 1 (WP-54/56 queue, WP-82, WP-58 Lookout crate, WP-72 harness, WP-70 first pages), 2 (WP-59 OAST,
   WP-85 tracker export, WP-53 crawler, WP-55 leftovers), 3 (interactsh against a real server, e2e fixes), 4 (browser
   crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
   `seccomp-browser` CI jobs). What each left is in its index row.
-- **Not built yet, in rough order of value:** WP-84 notifications, WP-63 (advanced checks), WP-46 (`legacy-tls`; needs
+- **Not built yet, in rough order of value:** WP-63 (advanced checks), WP-46 (`legacy-tls`; needs
   an OpenSSL dependency approved), WP-83 (needs the owner's call on how far exploitation goes), WP-29 (encrypted
   projects), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
   WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
@@ -249,7 +248,7 @@ valid in the "Depends on" column.
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
 | [x] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri, OIDC document, a race check (h2 single-packet), H2.TE and H2.CL downgrade smuggling, the TLS+h2 testbed, DOM XSS and client-side desync through the browser; all done on `batch-6`, leftovers listed in the WP-63 section) | 8 | L | WP-40, WP-53, WP-54 |
 | [ ] | WP-83 | SQL injection exploitation helper (opt-in) | 8 | L | WP-55 |
-| [~] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, CLI and Scans panel done; left: notifications to configured destinations, cron-style times) | 8 | M | WP-51, WP-57 |
+| [x] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, cron-style times, notifications to configured destinations, CLI and Scans panel) | 8 | M | WP-51, WP-57 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
 | [ ] | WP-64 | Teams: OIDC, per-project permissions, collaboration | 9 | L | WP-30, WP-16, WP-17 |
 | [ ] | WP-65 | In-container browser over CDP screencast | 9 | L | WP-53, WP-24 |
@@ -762,6 +761,8 @@ fuzz target; ones that send traffic go through the gate.
 - **Do:** recurring scans from a project or saved scan config (server mode), a comparison of two runs (new, fixed and
   unchanged findings), and notifications only to destinations the user configured.
 - **Done when:** a scheduled run produces a diff in a test; the schedule survives a restart.
+- **Status:** done. Schedules run every N seconds or at UTC cron times; `PUT /notifications` (admin) sets webhook
+  destinations that are told, through a gate restricted to exactly those hosts, when a scheduled scan ends.
 
 #### WP-85 Issue tracker export · Phase 7 · S
 
@@ -876,7 +877,7 @@ the phase plan above sets the order. Tick an item here when its package lands.
   threshold, SARIF output → **WP-57**
 - [ ] An in-repo `testbed` crate with known vulnerabilities, so scanner tests in CI are deterministic → **WP-54**
 - [x] Content and parameter discovery (forced browsing) → **WP-81**
-- [ ] Scheduled scans and a diff between two runs → **WP-84**
+- [x] Scheduled scans and a diff between two runs → **WP-84**
 
 ### M6 OAST server and API imports
 

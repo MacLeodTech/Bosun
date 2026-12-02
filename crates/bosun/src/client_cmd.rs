@@ -722,12 +722,27 @@ pub async fn issue_push(
 /// What `bosun schedule` asks of the engine.
 pub enum ScheduleOp {
     List,
-    Add(String, u64, Value),
+    /// Name, seconds between runs or a cron expression, scan request.
+    Add(String, When, Value),
+    Notify(NotifyOp),
     Enable(i64, bool),
     Remove(i64),
     Run(i64),
     Runs(Option<i64>, Option<u32>),
     Diff(DiffBy),
+}
+
+/// When a schedule runs.
+pub enum When {
+    Every(u64),
+    Cron(String),
+}
+
+/// What `bosun schedule notify` does.
+pub enum NotifyOp {
+    List,
+    Set(Value),
+    Test(String),
 }
 
 pub enum DiffBy {
@@ -775,7 +790,39 @@ pub async fn schedule(
     let c = client(&url, token)?;
     let (v, kind) = match op {
         ScheduleOp::List => (c.schedule_list().await?, "list"),
-        ScheduleOp::Add(n, e, scan) => (c.schedule_add(&n, e, &scan).await?, "one"),
+        ScheduleOp::Add(n, When::Every(e), scan) => (c.schedule_add(&n, e, &scan).await?, "one"),
+        ScheduleOp::Add(n, When::Cron(x), scan) => (c.schedule_add_cron(&n, &x, &scan).await?, "one"),
+        ScheduleOp::Notify(op) => {
+            let v = match op {
+                NotifyOp::List => c.notifications().await?,
+                NotifyOp::Set(cfg) => c.put_notifications(&cfg).await?,
+                NotifyOp::Test(name) => c.notifications_test(&name).await?,
+            };
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else if let Some(d) = v["destinations"].as_array() {
+                // The URL is not printed: it can hold a secret and a terminal is often shared or logged.
+                for d in d {
+                    println!(
+                        "{} ({}, {}{})",
+                        d["name"].as_str().unwrap_or(""),
+                        d["format"].as_str().unwrap_or("json"),
+                        d["when"].as_str().unwrap_or("new_findings"),
+                        if d["allow_private"].as_bool().unwrap_or(false) {
+                            ", private allowed"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+                if d.is_empty() {
+                    println!("no destinations");
+                }
+            } else {
+                println!("delivered (HTTP {})", v["status"].as_u64().unwrap_or(0));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         ScheduleOp::Enable(id, on) => (c.schedule_enable(id, on).await?, "one"),
         ScheduleOp::Remove(id) => {
             c.schedule_remove(id).await?;
@@ -851,10 +898,13 @@ pub async fn schedule(
 
 fn schedule_line(s: &Value) -> String {
     format!(
-        "{} {:?} every {} s, {}{}, {} targets, next {} ms",
+        "{} {:?} {}, {}{}, {} targets, next {} ms",
         s["id"].as_i64().unwrap_or(0),
         s["name"].as_str().unwrap_or(""),
-        s["every_secs"].as_u64().unwrap_or(0),
+        match s["cron"].as_str() {
+            Some(c) => format!("at cron {c:?} UTC"),
+            None => format!("every {} s", s["every_secs"].as_u64().unwrap_or(0)),
+        },
         if s["enabled"].as_bool().unwrap_or(false) {
             "on"
         } else {

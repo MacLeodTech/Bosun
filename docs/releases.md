@@ -117,7 +117,27 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
 - Tests: store (due times, no catch-up, reopen the file, run cap), `crates/bosun-api/tests/schedule.rs` (a schedule
   and its timer, new/fixed/unchanged between runs, audit entries, an unusable request), the interval parser, and an
   e2e test of the panel.
-- Left: notifications (to destinations the user configures; none exist yet), and a schedule's cron-style times.
+- Left: nothing in WP-84 (the notifications and cron times landed in the next entry).
+
+## Notifications and cron schedules (WP-84, 2026-12-02)
+
+- **Cron times.** Migration 17 adds `scan_schedules.cron`. `POST /scan/schedules` takes `every_secs` or `cron` (exactly
+  one): five fields in UTC (lists, ranges, steps, month and weekday names, `@hourly`/`@daily`/`@weekly`/`@monthly`),
+  runs at least 5 minutes apart, an expression that never matches (31 February) refused. The parser is in
+  `bosun_store::cron` (no dependency; fuzz target `cron_expr`, added to the CI matrix). The next run is the next clock
+  time after the tick (no catch-up), also when a schedule is switched on again. `bosun schedule add --cron`.
+- **Notifications.** `GET/PUT /notifications` (admin, audited as `notifications.update`) and `POST /notifications/test`
+  (admin, audited). Up to 10 webhook destinations (`json` or `slack` body, `new_findings` or `every_run`, optional
+  vault bearer credential, `allow_private`). When a scan a schedule started ends, each wanting destination gets one
+  POST through the raw engine with a gate restricted to the configured hosts; every send and failure is audited
+  (`notify.send`, `notify.fail`) with host and name, never the URL path or credential. `bosun schedule notify`
+  (list, `--set FILE`, `--test NAME`), client methods `notifications`, `put_notifications`, `notifications_test`, and a
+  Notifications section (admin) in the Schedules panel of the Scans page.
+- Tests: `bosun_store::cron` unit and property tests, `crates/bosun-api/tests/notify.rs` (admin-only, validation, gate
+  refusal of a name that resolves to loopback, bearer from the vault, baseline/new/every-run delivery, a dead
+  destination audited, manual scans silent, cron schedules), message rendering unit tests.
+- Notes: a webhook URL may not carry a query (put a secret in the path or the vault bearer credential); the first run
+  of a schedule counts all findings as new.
 
 ## CI: live interactsh, browser seccomp, tracker settings (2026-12-01)
 

@@ -50,7 +50,7 @@ mod h2;
 mod jwtkeys;
 mod oast;
 mod smuggle;
-pub use h2::start_secure;
+pub use h2::{Downgrade, start_secure, start_secure_with};
 pub use smuggle::{Framing, framing_addr, start_framing};
 
 pub use extra::{STRONG_SECRET, TlsKind, jwt_hs256, jwt_hs256_kid, start_tls};

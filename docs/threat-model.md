@@ -685,8 +685,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
   headers, sent outside the scan's login), so no visitor can be handed a planted or private page, and a public page is
   never reported. The OAuth check sends a `redirect_uri` on `.invalid` names and reads the `Location`; redirects are never followed, so no code or token goes anywhere. The OIDC check reads one public document per host. The race check changes state (it sends the same POST, PUT, PATCH or DELETE 12 times at once and once more), so it is in the destructive list and runs only when named. Request smuggling is timing only and opt in: a `POST` with `Content-Length` and `Transfer-Encoding`
   that disagree is left unanswered for 4 seconds, twice, between ordinary requests; nothing is smuggled, but a back-end
-  connection left waiting can take the first byte of another user's request, which is why TE.CL needs high strength and
-  the check needs naming. A line break
+  connection left waiting can take the first byte of another user's request, which is why TE.CL (and H2.CL, its HTTP/2 form) need high strength and
+  the check needs naming. On an https target that negotiates h2 it sends HTTP/2 requests with a `transfer-encoding` or a mismatched `content-length` the same way (a compliant server rejects them at once). A line break
   is sent only in query, form and path values, never in a cookie or request header. The check that saves data in
   the target (stored XSS and file upload, flagged `destructive` in `/scan/checks`) is off unless a scan names it in
   `checks`, and so is prototype pollution (not destructive, but its inert property cannot be removed without restarting

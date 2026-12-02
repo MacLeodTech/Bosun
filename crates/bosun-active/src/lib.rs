@@ -161,7 +161,7 @@ pub const CHECKS: &[(&str, &str)] = &[
     ),
     (
         smuggle::REQUEST_SMUGGLING,
-        "HTTP request smuggling (CL.TE, and TE.CL at high strength): a request whose Content-Length and Transfer-Encoding disagree makes the server wait for body bytes that never come, twice, while a plain request is answered at once. Timing only, nothing is smuggled; off unless named",
+        "HTTP request smuggling (CL.TE, and TE.CL at high strength; on https targets that negotiate h2, H2.TE, and H2.CL at high strength): a request whose framing headers disagree with its body makes the server wait for bytes that never come, twice, while a plain request is answered at once. Timing only, nothing is smuggled; off unless named",
     ),
     (
         oauth::OAUTH_REDIRECT_URI,
@@ -676,10 +676,31 @@ impl Shared {
     /// target is not https, does not negotiate h2, the request cannot be written in HTTP/2, or the scan must stop
     /// or has no requests left for all `n`. Counts as `n` requests and goes through the gate.
     pub(crate) async fn send_h2_burst(&self, req: &Req, raw: Vec<u8>, n: usize) -> Option<Vec<Answer>> {
+        let one = bosun_http::h2::H2Request::from_http1(&raw, "https").ok()?;
+        self.send_h2_many(req, vec![one; n], None).await
+    }
+
+    /// One HTTP/2 request written exactly as given (its `content-length` or `transfer-encoding` may lie), given
+    /// up on after `wait`. No answer in time is `None`; the caller measures the time to tell it from a refusal.
+    pub(crate) async fn send_h2_framed(
+        &self,
+        req: &Req,
+        one: bosun_http::h2::H2Request,
+        wait: Duration,
+    ) -> Option<Answer> {
+        self.send_h2_many(req, vec![one], Some(wait)).await?.pop()
+    }
+
+    async fn send_h2_many(
+        &self,
+        req: &Req,
+        reqs: Vec<bosun_http::h2::H2Request>,
+        wait: Option<Duration>,
+    ) -> Option<Vec<Answer>> {
         if req.scheme != bosun_model::Scheme::Https || self.ctl.is_stopped() {
             return None;
         }
-        let one = bosun_http::h2::H2Request::from_http1(&raw, "https").ok()?;
+        let n = reqs.len();
         let n64 = n as u64;
         if self.requests.fetch_add(n64, Ordering::SeqCst) + n64 > self.opts.max_requests {
             self.requests.fetch_sub(n64, Ordering::SeqCst);
@@ -691,14 +712,13 @@ impl Shared {
             update_content_length: false,
             verify_tls: self.opts.verify_tls,
             connect_timeout: Duration::from_secs(self.opts.timeout_secs.min(15)),
-            idle_timeout: Duration::from_secs(self.opts.timeout_secs),
-            total_timeout: Duration::from_secs(self.opts.timeout_secs),
+            idle_timeout: wait.unwrap_or(Duration::from_secs(self.opts.timeout_secs)),
+            total_timeout: wait.unwrap_or(Duration::from_secs(self.opts.timeout_secs)),
             max_response: self.opts.max_body,
             reuse: false,
         };
         let target = Origin::new(req.scheme, &req.host, req.port);
         let sent_at = Instant::now();
-        let reqs = vec![one; n];
         match self.engine.send_h2_batch(&target, &reqs, &send).await {
             Ok(exs) => exs.iter().map(|ex| self.answer_of(ex, sent_at)).collect(),
             Err(e) => {

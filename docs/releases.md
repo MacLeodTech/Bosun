@@ -47,8 +47,13 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   asks for it and HTTP/1.1 otherwise. Its h2 side is a small hand-written server (settings and ping acknowledged,
   each stream answered as its own task, so one slow answer does not hold up the rest) that reads only the literal
   header encoding the scanner's client writes. Tests in `bosun-active/tests/secure_testbed.rs`.
-- Left in WP-63: H2 downgrade and client-side desync smuggling (the secure testbed is there for them; they need the
-  scan engine to send HTTP/2 requests and a front end that downgrades) and DOM XSS through the browser.
+- `active-request-smuggling` now also covers HTTP/2 downgrade on an https target that negotiates h2 (same two-hang
+  timing rule, ordinary h2 requests before and after): H2.TE (a `transfer-encoding: chunked` header with a chunked body
+  that never ends) at medium strength and up, H2.CL (a `content-length` longer than the body) at high strength only,
+  as the back end is left waiting for bytes it takes from the next request. The scan engine sends these with
+  `Shared::send_h2_framed`, which writes the h2 request exactly as built. Testbed: `start_secure_with(Downgrade::{None,
+  Te, Cl})`, an HTTP/2 side that behaves like a front end passing that header to a back end that reads it.
+- Left in WP-63: client-side desync (needs the browser) and DOM XSS through the browser.
 
 ## Advanced checks, first part: web cache poisoning (WP-63, 2026-12-01)
 

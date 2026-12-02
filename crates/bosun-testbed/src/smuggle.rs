@@ -46,7 +46,7 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 
 /// Where the chunked body in `b` ends: the offset after the last chunk, `None` if it is incomplete, `Err` if a
 /// chunk size is not hex.
-fn chunked_end(b: &[u8]) -> Result<Option<usize>, ()> {
+pub(crate) fn chunked_end(b: &[u8]) -> Result<Option<usize>, ()> {
     let mut at = 0;
     loop {
         let Some(nl) = find(&b[at..], b"\r\n") else {

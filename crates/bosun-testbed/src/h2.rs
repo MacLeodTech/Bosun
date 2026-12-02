@@ -103,8 +103,50 @@ fn decode(mut b: &[u8]) -> Option<Vec<(String, String)>> {
     Some(out)
 }
 
+/// What a front end that downgrades HTTP/2 to HTTP/1.1 lets through to a back end that reads the framing headers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Downgrade {
+    /// Nothing: requests are answered as they are (HTTP/2 framing only).
+    None,
+    /// `transfer-encoding: chunked` is passed to the back end, which reads the body as chunks: a body that is not
+    /// a whole chunked message is waited for. A bad chunk size is a `400`.
+    Te,
+    /// A `content-length` is passed to the back end, which waits for that many bytes.
+    Cl,
+}
+
+enum Verdict {
+    Answer,
+    Hang,
+    Bad,
+}
+
+fn verdict(mode: Downgrade, headers: &[(String, String)], body: &[u8]) -> Verdict {
+    let get = |n: &str| headers.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
+    match mode {
+        Downgrade::Te if get("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) => {
+            match crate::smuggle::chunked_end(body) {
+                Ok(Some(_)) => Verdict::Answer,
+                Ok(None) => Verdict::Hang,
+                Err(()) => Verdict::Bad,
+            }
+        }
+        Downgrade::Cl => match get("content-length").and_then(|v| v.parse::<usize>().ok()) {
+            Some(n) if body.len() < n => Verdict::Hang,
+            _ => Verdict::Answer,
+        },
+        _ => Verdict::Answer,
+    }
+}
+
 /// Start the secure testbed on a free loopback port.
 pub async fn start_secure() -> std::io::Result<Testbed> {
+    start_secure_with(Downgrade::None).await
+}
+
+/// [`start_secure`], with the HTTP/2 side behaving like a front end that downgrades requests to a back end of the
+/// given kind. HTTP/1.1 requests are not affected.
+pub async fn start_secure_with(mode: Downgrade) -> std::io::Result<Testbed> {
     let l = TcpListener::bind("127.0.0.1:0").await?;
     let addr = l.local_addr()?;
     let mut cfg = crate::extra::server_config(crate::extra::TlsKind::SelfSigned)?;
@@ -120,7 +162,7 @@ pub async fn start_secure() -> std::io::Result<Testbed> {
             tokio::spawn(async move {
                 let Ok(t) = a.accept(s).await else { return };
                 if t.get_ref().1.alpn_protocol() == Some(b"h2") {
-                    serve(t, log, st).await;
+                    serve(t, log, st, mode).await;
                 } else {
                     crate::conn(t, log, None, st).await;
                 }
@@ -139,7 +181,7 @@ struct Stream {
     answered: bool,
 }
 
-async fn serve<S>(io: S, log: Arc<Mutex<Vec<String>>>, st: Arc<State>)
+async fn serve<S>(io: S, log: Arc<Mutex<Vec<String>>>, st: Arc<State>, mode: Downgrade)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
@@ -215,7 +257,22 @@ where
             {
                 s.answered = true;
                 let body = std::mem::take(&mut s.body);
-                tokio::spawn(answer(wr.clone(), f.stream, h, body, log.clone(), st.clone()));
+                match verdict(mode, &h, &body) {
+                    // The back end is waiting for bytes that will not come: the stream is never answered.
+                    Verdict::Hang => {}
+                    v => {
+                        let bad = matches!(v, Verdict::Bad);
+                        tokio::spawn(answer(
+                            wr.clone(),
+                            f.stream,
+                            h,
+                            body,
+                            log.clone(),
+                            st.clone(),
+                            bad,
+                        ));
+                    }
+                }
             }
         }
     }
@@ -228,6 +285,7 @@ async fn answer<W: tokio::io::AsyncWrite + Unpin>(
     body: Vec<u8>,
     log: Arc<Mutex<Vec<String>>>,
     st: Arc<State>,
+    bad: bool,
 ) {
     let get = |n: &str| {
         h.iter()
@@ -247,7 +305,11 @@ async fn answer<W: tokio::io::AsyncWrite + Unpin>(
         headers: &headers,
         body: &text,
     };
-    let r = route(&rq, &st, None);
+    let r = if bad {
+        crate::Reply::new(400, "text/plain", "bad chunk")
+    } else {
+        route(&rq, &st, None)
+    };
     if !r.delay.is_zero() {
         tokio::time::sleep(r.delay).await;
     }

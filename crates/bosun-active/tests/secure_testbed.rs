@@ -106,3 +106,51 @@ async fn the_race_check_sends_its_copies_in_one_http2_write_and_the_atomic_twin_
     // 12 copies and the one after for /redeem; the atomic twin has one winner, so no request after the burst.
     assert_eq!(r.requests, 25);
 }
+
+async fn downgrade(
+    mode: bosun_testbed::Downgrade,
+    strength: bosun_active::Strength,
+) -> Vec<bosun_active::Finding> {
+    use bosun_active::{Control, Options, Target as Scan, scan};
+    let tb = bosun_testbed::start_secure_with(mode).await.unwrap();
+    let t = Scan {
+        method: None,
+        url: format!("https://127.0.0.1:{}/", tb.addr.port()),
+        headers: vec![],
+        body: None,
+        content_type: None,
+    };
+    let opts = Options {
+        checks: vec!["active-request-smuggling".into()],
+        strength,
+        verify_tls: false,
+        timeout_secs: 10,
+        ..Options::default()
+    };
+    scan(
+        &engine(tb.addr.port()),
+        &opts,
+        &[t],
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap()
+    .findings
+}
+
+#[tokio::test]
+async fn http2_downgrade_smuggling_is_found_by_timing_and_a_server_that_does_not_downgrade_is_quiet() {
+    use bosun_active::Strength;
+    use bosun_testbed::Downgrade;
+    let f = downgrade(Downgrade::Te, Strength::Medium).await;
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].detail.contains("H2.TE"), "{}", f[0].detail);
+    assert_eq!(f[0].cwe, vec![444]);
+    // H2.CL leaves the back end waiting for bytes, so it is tried at high strength only.
+    assert!(downgrade(Downgrade::Cl, Strength::Medium).await.is_empty());
+    let f = downgrade(Downgrade::Cl, Strength::High).await;
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].detail.contains("H2.CL"), "{}", f[0].detail);
+    assert!(downgrade(Downgrade::None, Strength::High).await.is_empty());
+}

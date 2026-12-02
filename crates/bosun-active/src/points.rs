@@ -619,6 +619,20 @@ impl Req {
         out.into_bytes()
     }
 
+    /// A `POST` of `body` to this request's path over HTTP/2 with exactly the headers given (plus nothing else):
+    /// its `content-length` and `transfer-encoding` are the caller's, so they may disagree with the body.
+    pub fn h2_probe(&self, headers: &[(&str, &str)], body: &[u8]) -> bosun_http::h2::H2Request {
+        let mut r = bosun_http::h2::H2Request::new(
+            "POST",
+            "https",
+            &self.authority,
+            if self.path.is_empty() { "/" } else { &self.path },
+            headers,
+        );
+        r.body = body.to_vec();
+        r
+    }
+
     /// `:port` as written in the target's authority, or nothing when it had no port.
     pub fn port_suffix(&self) -> String {
         match self.authority.rsplit_once(':') {

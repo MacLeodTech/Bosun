@@ -628,6 +628,24 @@ impl Client {
             .await
     }
 
+    /// The firewall rules or proxy settings that send this machine's traffic to an invisible listener, as text
+    /// (`CapturePlan`). `os` is `linux`, `macos` or `windows`; the rest are optional (`listener`, `run_as`, `ports`
+    /// as `80,443`). Nothing is run or changed.
+    pub async fn capture_plan(
+        &self,
+        os: &str,
+        listener: Option<&str>,
+        run_as: Option<&str>,
+        ports: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        let mut q: Vec<(&str, &str)> = vec![("os", os)];
+        q.extend(listener.map(|v| ("listener", v)));
+        q.extend(run_as.map(|v| ("run_as", v)));
+        q.extend(ports.map(|v| ("ports", v)));
+        self.json(self.req(Method::GET, "/proxy/capture-plan").query(&q))
+            .await
+    }
+
     /// The live proxy settings and the names of the settings that need a restart.
     pub async fn proxy_config(&self) -> Result<serde_json::Value> {
         self.json(self.req(Method::GET, "/proxy/config")).await

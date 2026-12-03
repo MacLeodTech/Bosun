@@ -500,6 +500,7 @@ pub fn router(st: AppState) -> Router {
             "/proxy/config",
             get(listeners::get_config).put(listeners::put_config),
         )
+        .route("/proxy/capture-plan", get(listeners::capture_plan))
         .route("/tools/stop", put(h::set_stopped))
         .route("/ca", get(h::ca_info))
         .route("/ca/cert.pem", get(h::ca_pem))

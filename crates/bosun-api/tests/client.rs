@@ -1042,6 +1042,7 @@ fn the_client_covers_every_documented_operation() {
         ("delete", "/proxy/listeners/{id}", "remove_listener"),
         ("get", "/proxy/config", "proxy_config"),
         ("put", "/proxy/config", "put_proxy_config"),
+        ("get", "/proxy/capture-plan", "capture_plan"),
         ("put", "/tools/stop", "set_stopped"),
         ("post", "/decoder/apply", "decoder_apply"),
         ("post", "/decoder/smart", "decoder_smart"),
@@ -1176,6 +1177,60 @@ async fn a_login_ticket_signs_in_once_and_sets_up_a_local_admin() {
         actions.contains(&"login.ticket.failed") && actions.contains(&"setup"),
         "{actions:?}"
     );
+}
+
+/// The capture plan is text only: a viewer may read it, it says when no invisible listener exists, and hostile
+/// input is refused (the output is shell text).
+#[tokio::test]
+async fn capture_plan_is_text_and_refuses_hostile_input() {
+    use serde_json::json;
+    let s = stack(true).await;
+    let c = admin(&s).await;
+
+    let p = c.capture_plan("linux", None, None, None).await.unwrap();
+    assert!(p["setup"].as_str().unwrap().contains("table inet bosun_capture"));
+    assert!(
+        p["notes"][0]
+            .as_str()
+            .unwrap()
+            .contains("No invisible loopback listener")
+    );
+    assert_eq!(
+        c.capture_plan("windows", None, None, None).await.unwrap()["os"],
+        "windows"
+    );
+
+    let added = c
+        .add_listener(&json!({"addr": "127.0.0.1:0", "invisible": true}))
+        .await
+        .unwrap();
+    let addr = added["addr"].as_str().unwrap().to_string();
+    let p = c
+        .capture_plan("macos", None, Some("svc"), Some("443"))
+        .await
+        .unwrap();
+    assert_eq!(p["listener"], addr);
+    assert!(p["setup"].as_str().unwrap().contains("user != svc"));
+    assert!(!p["notes"][0].as_str().unwrap().contains("No invisible"));
+
+    for (os, l, u, ports) in [
+        ("linux", None, Some("bosun; rm -rf /"), None),
+        ("linux", Some("0.0.0.0:8081"), None, None),
+        ("linux", None, None, Some("0")),
+        ("beos", None, None, None),
+    ] {
+        assert_eq!(
+            c.capture_plan(os, l, u, ports).await.unwrap_err().status(),
+            Some(400)
+        );
+    }
+
+    c.create_user("vera", "another long password", Role::Viewer)
+        .await
+        .unwrap();
+    let v = Client::new(url(&s)).unwrap();
+    v.login("vera", "another long password").await.unwrap();
+    assert!(v.capture_plan("linux", None, None, None).await.is_ok());
 }
 
 /// Listeners are added, changed and removed while the engine runs, each with its own options, and the live

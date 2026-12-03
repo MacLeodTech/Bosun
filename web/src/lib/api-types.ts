@@ -1625,6 +1625,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/proxy/capture-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The firewall rules (Linux nftables, macOS pf) or system proxy settings (Windows) that send this machine's own traffic to an invisible listener, as text to review and run; nothing is run or changed. The notes say when no invisible listener is configured. Needs the viewer role or above. */
+        get: operations["proxy_capture_plan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/proxy/config": {
         parameters: {
             query?: never;
@@ -2675,6 +2692,18 @@ export interface components {
             source: components["schemas"]["TokenSource"];
             update_content_length?: boolean;
             verify_tls?: boolean;
+        };
+        /** @description The generated plan. All of it is text for a person to read and run. */
+        CapturePlan: {
+            listener: string;
+            /** @description What the plan does not do, and what to check. */
+            notes: string[];
+            os: components["schemas"]["TargetOs"];
+            ports: number[];
+            /** @description Commands that turn capture on (run as root, or as the user for Windows' per-user settings). */
+            setup: string;
+            /** @description Commands that turn it off again. */
+            teardown: string;
         };
         /** @description What to keep from the login answer. */
         CaptureSpec: {
@@ -4926,6 +4955,8 @@ export interface components {
             /** @description A limit was hit: there were more endpoints or parameters than are listed. */
             truncated: boolean;
         };
+        /** @enum {string} */
+        TargetOs: "linux" | "macos" | "windows";
         /** @description A recognised term, for showing as a chip: where it is in the query and what it says. */
         TermSpan: {
             end: number;
@@ -11609,6 +11640,62 @@ export interface operations {
             };
             /** @description No such item */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    proxy_capture_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `linux`, `macos` or `windows`. */
+                os: string;
+                /** @description The listener to send traffic to (`127.0.0.1:8081`); default: the first invisible loopback listener. */
+                listener: string | null;
+                /** @description The user Bosun runs as, exempt from capture (default `bosun`; unused for Windows). */
+                run_as: string | null;
+                /** @description Comma-separated destination ports (default `80,443`; at most 16). */
+                ports: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapturePlan"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

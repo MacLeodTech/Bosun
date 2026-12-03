@@ -7899,6 +7899,104 @@
         }
       }
     },
+    "/proxy/capture-plan": {
+      "get": {
+        "tags": [
+          "proxy"
+        ],
+        "description": "The firewall rules (Linux nftables, macOS pf) or system proxy settings (Windows) that send this machine's own traffic to an invisible listener, as text to review and run; nothing is run or changed. The notes say when no invisible listener is configured. Needs the viewer role or above.",
+        "operationId": "proxy_capture_plan",
+        "parameters": [
+          {
+            "name": "os",
+            "in": "path",
+            "description": "`linux`, `macos` or `windows`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "listener",
+            "in": "path",
+            "description": "The listener to send traffic to (`127.0.0.1:8081`); default: the first invisible loopback listener.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "run_as",
+            "in": "path",
+            "description": "The user Bosun runs as, exempt from capture (default `bosun`; unused for Windows).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "ports",
+            "in": "path",
+            "description": "Comma-separated destination ports (default `80,443`; at most 16).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapturePlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/proxy/config": {
       "get": {
         "tags": [
@@ -12631,6 +12729,49 @@
           },
           "verify_tls": {
             "type": "boolean"
+          }
+        }
+      },
+      "CapturePlan": {
+        "type": "object",
+        "description": "The generated plan. All of it is text for a person to read and run.",
+        "required": [
+          "os",
+          "listener",
+          "ports",
+          "setup",
+          "teardown",
+          "notes"
+        ],
+        "properties": {
+          "listener": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the plan does not do, and what to check."
+          },
+          "os": {
+            "$ref": "#/components/schemas/TargetOs"
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "setup": {
+            "type": "string",
+            "description": "Commands that turn capture on (run as root, or as the user for Windows' per-user settings)."
+          },
+          "teardown": {
+            "type": "string",
+            "description": "Commands that turn it off again."
           }
         }
       },
@@ -19562,6 +19703,14 @@
             "description": "A limit was hit: there were more endpoints or parameters than are listed."
           }
         }
+      },
+      "TargetOs": {
+        "type": "string",
+        "enum": [
+          "linux",
+          "macos",
+          "windows"
+        ]
       },
       "TermSpan": {
         "type": "object",

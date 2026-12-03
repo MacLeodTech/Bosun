@@ -255,7 +255,7 @@ valid in the "Depends on" column.
 | [ ] | WP-67 | `bosun-tui` | 9 | L | WP-14 |
 | [x] | WP-71 | Migration guide from Burp and ZAP (`docs/migration.md`; revisit when import gains more formats) | 9 | S | WP-60 |
 | [ ] | WP-74 | HTTP/3 | 9 | L | WP-40 |
-| [~] | WP-78 | Proxy modes (reverse listener and TLS key log done; left: per-OS local capture, guided phone setup, a UI form for reverse listeners, key log for the tool engine; WireGuard not planned) | 9 | L | WP-32 |
+| [~] | WP-78 | Proxy modes (reverse listener, TLS key log and per-OS local capture plans done; left: guided phone setup, a UI form for reverse listeners, key log for the tool engine; WireGuard not planned) | 9 | L | WP-32 |
 | [ ] | WP-86 | Optional AI assistance | 9 | L | WP-49, WP-62 |
 
 ---
@@ -757,6 +757,7 @@ fuzz target; ones that send traffic go through the gate.
     warning because the file exposes traffic secrets.
   - WireGuard or local capture mode and guided setup for phones and emulators, on top of the transparent proxying already in (WP-31).
   - Decided (2026-12-02): per-OS local capture first; WireGuard is not planned.
+  - Done (2026-12-03): generated per-OS capture plans (nftables, pf, Windows proxy settings; see `docs/releases.md`).
   - The first pull request may be reverse mode and the key log alone; they can be pulled into an earlier phase.
 - **Done when:** a test client through each mode is recorded and the scope gate still applies; the key log decrypts a
   captured session in a test; the threat model covers the new listener and the key file.

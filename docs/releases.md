@@ -117,6 +117,23 @@ Owner decisions (2026-12-02): passphrase-only key wrapping, and no body search i
   quoted errors true), `docs/site/reverse-proxy.md`, and `docs/site/plugins.md` (a design stub, marked as not
   available). `scripts/build-docs.py` NAV has them.
 
+## WP-78 part: per-OS local capture plans (2026-12-03)
+
+- **Decided by the owner:** per-OS local capture first, no WireGuard. Built on the transparent proxying of WP-31.
+- `bosun_proxy::capture` only generates text and never runs anything: Linux nftables in its own table
+  (`inet bosun_capture`, one-command teardown, `skuid` exemption for Bosun's own user so traffic does not loop), macOS
+  pf (`rdr` on `lo0` plus `route-to lo0` in an anchor, user exemption), and Windows as an explicit proxy only
+  (`netsh winhttp` and the per-user Internet Settings; transparent capture would need a WFP driver, not planned).
+- Strict validation, since the output is shell text: loopback listener with a port, 1 to 16 ports, exempt user
+  `^[_a-z][a-z0-9_-]{0,31}$`. Regression tests with hostile input such as `bosun; rm -rf /`.
+- Offline CLI `bosun capture print --os ... --listener ... --run-as USER [--ports 80,443]` and
+  `GET /proxy/capture-plan` (viewer; notes when no invisible listener is configured), with a client method,
+  OpenAPI entry and regenerated `api-types.ts`. Threat model: "Local capture plans".
+- Not tested: the generated rules against a live nftables or pf (needs root; `pfctl` and macOS were not available).
+  On macOS the listener cannot yet read the original destination (no `SO_ORIGINAL_DST`; pf's `DIOCNATLOOK` is not
+  implemented), so it relies on SNI or Host.
+- Left in WP-78: reverse-proxy mode, the TLS key log, phone and emulator guidance, a UI form for listeners.
+
 ## Lookout: ACME certificates (WP-58, 2026-12-02)
 
 - `[acme]` in Lookout's config (`directory`, `state_dir`, `terms_agreed`, optional `contact`, `ca_pem`,

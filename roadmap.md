@@ -102,7 +102,7 @@ Work goes in batches of work packages that touch different files, run in paralle
   3. **Screen-reader pass** (NVDA, VoiceOver or Orca) on the dock, tabs, menus and table: needs a person.
   4. **Desktop pop-out and shortcuts.** Pop-out windows work in the browser only; the page cannot tell it is in the
      desktop shell. `Alt+1..9` and `Ctrl+Alt+I` replace `Ctrl+1..9` and `Ctrl+Shift+I`, which browsers reserve.
-- **Batch 9 (branch `batch-9`, not pushed):** WP-70 publishing workflow, WP-71 migration guide, WP-83 leftovers, WP-78 reverse mode and key log, WP-29 encrypted projects. Owner steps: enable Pages (Settings > Pages > Source: GitHub Actions); decide the WP-29 points (passphrase-only wrapping instead of the data key; body search off in encrypted projects; metadata stays plaintext); note WP-83 now allows exactly one `WAITFOR DELAY '0:0:N'` (N up to 2) past the old no-stacked-statement rule.
+- **Batch 9 (PR #63):** WP-70 publishing workflow, WP-71 migration guide, WP-83 leftovers and stage 0, WP-78 reverse mode and key log, WP-29 encrypted projects. Owner decisions (2026-12-02): WP-29 keeps passphrase-only key wrapping and no body search inside encrypted projects; WP-83 keeps the narrowed `WAITFOR DELAY '0:0:N'` rule (N up to 2); build caching starts with the dev-profile change only (sccache and mold wait). Owner step left: enable Pages (Settings > Pages > Source: GitHub Actions).
 - **Decided (owner, 2026-12-02):**
   - Feed and release signing stays as it is (cosign for releases, the existing key for the advisory feed); no minisign-format signatures, so no BLAKE2b dependency.
   - The docs site is published on GitHub Pages (WP-70). The repo is public, so Pages is available on the free plan; the publish workflow is still to write.

@@ -204,6 +204,41 @@ jobs:
           test -x /usr/bin/bosun && test -x /usr/bin/bosun-desktop
           bosun --version
           BOSUN_DATA_DIR="$(mktemp -d)" timeout 180 xvfb-run -a bosun-desktop
+      # The same proof on macOS and Windows: open the dmg or run the installer, start the installed app, and have it
+      # ask the engine (through the ticket sign-in in its webview) who it is. These two steps have not had a first
+      # run yet, so they report without failing the release (continue-on-error); remove that once they are green.
+      - name: Smoke test (open the dmg, start the app)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        env:
+          BOSUN_DESKTOP_SMOKE: "1"
+        run: |
+          set -euo pipefail
+          mnt="$RUNNER_TEMP/dmg"; mkdir -p "$mnt"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" out/bosun-desktop-*.dmg
+          cp -R "$mnt"/*.app "$RUNNER_TEMP/"
+          hdiutil detach "$mnt"
+          app="$(find "$RUNNER_TEMP" -maxdepth 1 -name '*.app' | head -n1)"
+          ls "$app/Contents/MacOS"
+          test -x "$app/Contents/MacOS/bosun" && test -x "$app/Contents/MacOS/bosun-desktop"
+          "$app/Contents/MacOS/bosun" --version
+          BOSUN_DATA_DIR="$(mktemp -d)" perl -e 'alarm 180; exec @ARGV' "$app/Contents/MacOS/bosun-desktop"
+      - name: Smoke test (run the installer, start the app)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        env:
+          BOSUN_DESKTOP_SMOKE: "1"
+        run: |
+          set -euo pipefail
+          setup="$(find out -name '*-setup.exe' | head -n1)"
+          "$setup" /S
+          exe="$(find "$LOCALAPPDATA" "/c/Program Files" -iname bosun-desktop.exe 2>/dev/null | head -n1)"
+          test -n "$exe"
+          dir="$(dirname "$exe")"
+          ls "$dir"
+          test -f "$dir/bosun.exe"
+          "$dir/bosun.exe" --version
+          BOSUN_DATA_DIR="$(mktemp -d)" timeout 180 "$exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: desktop-${{ matrix.target }}

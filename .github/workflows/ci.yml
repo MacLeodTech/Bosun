@@ -367,9 +367,10 @@ jobs:
       - name: Check the output
         run: |
           set -euo pipefail
-          for f in index install proxy-and-ca desktop-and-cli containers api-reference; do test -s "docs-site/$f.html"; done
+          for f in index overview install first-session tools proxy-and-ca desktop-and-cli containers api-reference; do test -s "docs-site/$f.html"; done
+          test -s docs-site/search-index.json
           grep -q 'POST' docs-site/api-reference.html
-          ! grep -lE '<script|style=' docs-site/*.html
+          ! grep -lP '<script(?![^>]*\bsrc=)|<style|style=' docs-site/*.html
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: docs-site

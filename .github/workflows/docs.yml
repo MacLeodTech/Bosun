@@ -10,7 +10,7 @@ name: docs
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "roadmap.md", "scripts/build-docs.py", ".github/workflows/docs.yml"]
+    paths: ["docs/**", "roadmap.md", "scripts/build-docs.py", "scripts/site/**", "assets/bosun_branding.jpg", ".github/workflows/docs.yml"]
   workflow_dispatch:
 
 permissions:
@@ -34,8 +34,9 @@ jobs:
       - name: Check the output
         run: |
           set -euo pipefail
-          for f in index install proxy-and-ca desktop-and-cli containers api-reference; do test -s "docs-site/$f.html"; done
-          ! grep -lE '<script|style=' docs-site/*.html
+          for f in index overview install first-session tools proxy-and-ca desktop-and-cli containers api-reference; do test -s "docs-site/$f.html"; done
+          test -s docs-site/search-index.json
+          ! grep -lP '<script(?![^>]*\bsrc=)|<style|style=' docs-site/*.html
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
         with:
           path: docs-site

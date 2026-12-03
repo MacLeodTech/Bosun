@@ -3,43 +3,51 @@
 
     python3 scripts/build-docs.py [OUT_DIR]
 
-Pages are Markdown files in docs/ (the new ones live in docs/site/). NAV below is the table of contents. The API
-reference is generated from docs/openapi.json. The build fails on a missing page, a link to a page that is not
-there, or a link to a repository file that does not exist, so the site cannot drift quietly.
+Pages are Markdown files in docs/ (the newer ones live in docs/site/). NAV below is the table of contents and the reading
+order. The landing page is built here (landing() below); its look is scripts/site/style.css, and scripts/site/site.js adds
+search, copy buttons and the theme toggle. The API reference is generated from docs/openapi.json. The build fails on a
+missing page, a link to a page that is not there, a link to a repository file that does not exist, or a landing-page
+link to nowhere, so the site cannot drift quietly. The output has no inline script and no style attributes.
 """
 import html
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
-REPO_URL = "https://github.com/MacLeodTech/Bosun/blob/main/"
+ASSETS = Path(__file__).resolve().parent / "site"
+REPO = "https://github.com/MacLeodTech/Bosun/"
+REPO_URL = REPO + "blob/main/"
+SITE_URL = "https://macleodtech.github.io/Bosun/"
+# Bump with each release; shown on the landing page.
+RELEASE = ("v0.2.0", "2026-11-28")
 
 # (section, [(source file relative to docs/ or None for the generated API page, output name, title override)])
+# The order is the reading order: the sidebar and the previous/next links both follow it.
 NAV = [
-    ("Get started", [
-        ("site/index.md", "index", None),
+    ("Start here", [
+        ("site/overview.md", "overview", None),
         ("site/install.md", "install", None),
+        ("site/first-session.md", "first-session", None),
+        ("site/tools.md", "tools", None),
         ("site/proxy-and-ca.md", "proxy-and-ca", None),
+    ]),
+    ("Guides", [
+        ("query-language.md", "query-language", None),
+        ("login-flows.md", "login-flows", None),
+        ("migration.md", "migration", "Migrating from Burp and ZAP"),
         ("site/desktop-and-cli.md", "desktop-and-cli", None),
+        ("site/writing-checks.md", "writing-checks", None),
     ]),
     ("Run it", [
         ("containers.md", "containers", "Containers: Docker, Podman, Quadlet"),
         ("ui-tls.md", "ui-tls", None),
         ("site/reverse-proxy.md", "reverse-proxy", "Behind a reverse proxy"),
-        ("releases-verify.md", "releases-verify", None),
         ("ci.md", "ci-scan", "Scanning from CI"),
-    ]),
-    ("Use it", [
-        ("query-language.md", "query-language", None),
-        ("login-flows.md", "login-flows", None),
-        ("migration.md", "migration", "Migrating from Burp and ZAP"),
-        ("site/writing-checks.md", "writing-checks", None),
-    ]),
-    ("Planned", [
-        ("site/plugins.md", "plugins", "Plugins (planned design)"),
+        ("releases-verify.md", "releases-verify", None),
     ]),
     ("Reference", [
         ("api.md", "api", "The API: rules and conventions"),
@@ -49,27 +57,12 @@ NAV = [
         ("benchmarks.md", "benchmarks", None),
         ("testing.md", "testing", None),
     ]),
+    ("Project", [
+        ("releases.md", "releases", "Release notes"),
+        ("desktop-updates.md", "desktop-updates", "Desktop updates (design)"),
+        ("site/plugins.md", "plugins", "Plugins (planned design)"),
+    ]),
 ]
-
-CSS = """
-:root{color-scheme:light dark;--bg:#fff;--fg:#1b1f24;--mut:#57606a;--line:#d0d7de;--acc:#0b5cad;--code:#f3f5f7}
-@media(prefers-color-scheme:dark){:root{--bg:#14181d;--fg:#e4e8ec;--mut:#9aa5b1;--line:#2d343c;--acc:#6cb2f5;--code:#1d232a}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,sans-serif;display:flex;min-height:100vh}
-nav{width:17rem;flex:none;padding:1.5rem 1rem;border-right:1px solid var(--line);position:sticky;top:0;align-self:flex-start;max-height:100vh;overflow:auto}
-nav .brand{font-weight:700;font-size:1.2rem;display:block;margin-bottom:1rem}
-nav h2{font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin:1.2rem 0 .3rem;border:0}
-nav a{display:block;padding:.15rem 0;text-decoration:none}nav a[aria-current=page]{font-weight:700}
-main{max-width:56rem;padding:2rem 2.5rem;min-width:0;flex:1}
-a{color:var(--acc)}h1,h2,h3,h4{line-height:1.25}h2{border-bottom:1px solid var(--line);padding-bottom:.2rem;margin-top:2rem}
-code{background:var(--code);padding:.1em .3em;border-radius:3px;font-size:.9em}
-pre{background:var(--code);padding:.8rem 1rem;overflow:auto;border-radius:6px}pre code{padding:0;background:none}
-table{border-collapse:collapse;display:block;overflow:auto}th,td{border:1px solid var(--line);padding:.3rem .6rem;text-align:left;vertical-align:top}
-blockquote{margin:1rem 0;padding:.1rem 1rem;border-left:4px solid var(--line);color:var(--mut)}
-.op{border:1px solid var(--line);border-radius:6px;padding:.2rem 1rem 1rem;margin:1rem 0}
-.op h4{margin:.8rem 0 .3rem}.m{display:inline-block;min-width:4.5rem;font-weight:700;font-family:monospace}
-.foot{margin-top:3rem;color:var(--mut);font-size:.85rem}
-@media(max-width:800px){body{display:block}nav{width:auto;position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line)}main{padding:1rem}}
-"""
 
 PAGES = {}  # docs-relative source path -> output name
 TITLES = {}
@@ -172,24 +165,32 @@ def render_list(lines, i, src):
 def render_md(text, src):
     """A small Markdown renderer: headings, paragraphs, lists, fences, tables, quotes, inline code/links/emphasis."""
     lines = text.split("\n")
-    out, i, title = [], 0, None
+    out, i, title, heads = [], 0, None, []
     while i < len(lines):
         line = lines[i]
         if line.startswith("```"):
+            fence = line[3:].strip()
             i += 1
             buf = []
             while i < len(lines) and not lines[i].startswith("```"):
                 buf.append(lines[i])
                 i += 1
             i += 1
-            out.append("<pre><code>" + html.escape("\n".join(buf)) + "</code></pre>")
+            lang = f' data-lang="{html.escape(fence)}"' if fence else ""
+            out.append(f"<pre{lang}><code>" + html.escape("\n".join(buf)) + "</code></pre>")
         elif not line.strip():
             i += 1
         elif m := re.match(r"^(#{1,4})\s+(.*)$", line):
             n, t = len(m.group(1)), m.group(2)
             if n == 1 and title is None:
                 title = re.sub(r"[`*]", "", t)
-            out.append(f'<h{n} id="{slug(t)}">{inline(t, src)}</h{n}>')
+            if n == 1:
+                out.append(f'<h1 id="{slug(t)}">{inline(t, src)}</h1>')
+            else:
+                if n in (2, 3):
+                    heads.append((n, slug(t), re.sub(r"[`*]", "", t)))
+                out.append(f'<h{n} id="{slug(t)}">{inline(t, src)}<a class="anchor" href="#{slug(t)}" '
+                           f'aria-label="Link to this section">#</a></h{n}>')
             i += 1
         elif line.startswith("|") and i + 1 < len(lines) and re.match(r"^\|?\s*:?-+", lines[i + 1]):
             head = split_row(line)
@@ -201,7 +202,7 @@ def render_md(text, src):
             t = "<table><thead><tr>" + "".join(f"<th>{inline(c, src)}</th>" for c in head) + "</tr></thead><tbody>"
             for r in rows:
                 t += "<tr>" + "".join(f"<td>{inline(c, src)}</td>" for c in r) + "</tr>"
-            out.append(t + "</tbody></table>")
+            out.append('<div class="table-wrap">' + t + "</tbody></table></div>")
         elif LIST_RE.match(line):
             h, i = render_list(lines, i, src)
             out.append(h)
@@ -210,7 +211,13 @@ def render_md(text, src):
             while i < len(lines) and lines[i].startswith(">"):
                 buf.append(lines[i][1:].strip())
                 i += 1
-            out.append("<blockquote><p>" + inline(" ".join(buf), src) + "</p></blockquote>")
+            text = " ".join(buf)
+            kind = ""
+            if re.match(r"\*\*(Warning|Caution|Danger)\b", text):
+                kind = ' class="callout warn"'
+            elif re.match(r"\*\*(Note|Tip|Important|Use|Only)\b", text):
+                kind = ' class="callout"'
+            out.append(f"<blockquote{kind}><p>" + inline(text, src) + "</p></blockquote>")
         else:
             buf = []
             while i < len(lines) and lines[i].strip() and not lines[i].startswith(("```", "#", "|", ">")) \
@@ -220,7 +227,7 @@ def render_md(text, src):
             if not buf:
                 buf, i = [line.strip()], i + 1
             out.append("<p>" + inline(" ".join(buf), src) + "</p>")
-    return "\n".join(out), title
+    return "\n".join(out), title, heads
 
 
 # ---- API reference, generated from docs/openapi.json ----
@@ -308,44 +315,270 @@ def build_api_reference(spec):
             out.append("</tbody></table>")
         else:
             out.append(f"<p>{type_of(s)}</p>")
-    return "\n".join(out), "API reference"
+    heads = [(2, "groups", "Groups")] + [(2, f"tag-{slug(t)}", t) for t in sorted(by_tag)] + [(2, "schemas", "Schemas")]
+    return "\n".join(out), "API reference", heads
 
 
-def layout(title, body, current):
-    nav = ['<a class="brand" href="index.html">Bosun docs</a>']
-    for section, items in NAV:
-        nav.append(f"<h2>{html.escape(section)}</h2>")
-        for _, out_name, _ in items:
-            cur = ' aria-current="page"' if out_name == current else ""
-            nav.append(f'<a href="{out_name}.html"{cur}>{html.escape(TITLES[out_name])}</a>')
-    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
-            f'content="width=device-width,initial-scale=1"><title>{html.escape(title)} - Bosun docs</title>'
-            f'<link rel="stylesheet" href="style.css"></head><body><nav aria-label="Documentation">{"".join(nav)}</nav>'
-            f'<main>{body}<p class="foot">Licensed Apache-2.0. Built from the repository\'s docs/ directory.</p>'
-            "</main></body></html>")
+
+
+# ---- page furniture ----
+
+MARK = ('<svg class="mark" viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke-width="3.6" stroke-linecap="round" '
+        'stroke-linejoin="round"><circle cx="32" cy="13" r="4.5" stroke="#e8743a"/><path d="M32 17.5V50M22 26h20" stroke="currentColor"/>'
+        '<path d="M12 38c2 11 11 16 20 16s18-5 20-16M12 38l-4 6M12 38l7 2M52 38l4 6M52 38l-7 2" stroke="#e8743a"/>'
+        '<circle cx="22" cy="26" r="3" fill="#35c2dc" stroke="none"/><circle cx="42" cy="26" r="3" fill="#35c2dc" stroke="none"/></svg>')
+ICON_SEARCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>'
+ICON_MOON = '<svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13.5A8.5 8.5 0 1 1 10.5 3a7 7 0 0 0 10.5 10.5z"/></svg>'
+ICON_SUN = ('<svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/>'
+            '<path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>')
+ICON_MENU = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
+
+ORDER = [n for _, items in NAV for _, n, _ in items]
+
+
+def head(title, desc, current_is_home=False):
+    full = "Bosun: a free, fast web security proxy and scanner" if current_is_home else f"{title} - Bosun docs"
+    d = html.escape(desc, quote=True)
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="site-root" content="">'
+            f'<title>{html.escape(full)}</title><meta name="description" content="{d}">'
+            f'<meta property="og:title" content="{html.escape(full, quote=True)}"><meta property="og:description" content="{d}">'
+            f'<meta property="og:type" content="website"><meta property="og:image" content="{SITE_URL}brand.jpg">'
+            '<meta name="twitter:card" content="summary_large_image">'
+            '<link rel="icon" type="image/svg+xml" href="favicon.svg"><link rel="stylesheet" href="style.css">'
+            '<script src="theme.js"></script></head>')
+
+
+def header(current):
+    def a(label, href, key=None):
+        cur = ' aria-current="page"' if key and key == current else ""
+        ext = ' rel="noopener"' if href.startswith("http") else ""
+        return f'<a href="{href}"{cur}{ext}>{label}</a>'
+    return ('<a class="skip" href="#content">Skip to the content</a>'
+            '<header class="top"><label class="menu-btn btn-ico" for="nav-toggle" aria-label="Menu">' + ICON_MENU + '</label>'
+            f'<a class="brand" href="index.html">{MARK}Bosun <small>docs</small></a><span class="grow"></span>'
+            '<nav class="links" aria-label="Site">'
+            + a("Docs", "overview.html", "docs") + a("Releases", REPO + "releases") + a("Roadmap", REPO_URL + "roadmap.md")
+            + a("GitHub", REPO) + '</nav>'
+            f'<button type="button" class="search-open" data-search-open aria-label="Search the docs">{ICON_SEARCH}<span>Search</span><kbd>/</kbd></button>'
+            f'<button type="button" class="btn-ico" id="theme-toggle" aria-label="Switch between light and dark">{ICON_MOON}{ICON_SUN}</button></header>')
+
+
+SEARCH_DIALOG = ('<dialog id="search" aria-label="Search the docs"><input type="search" placeholder="Search the docs" '
+                 'aria-label="Search the docs" autocomplete="off"><ul></ul>'
+                 '<p class="hint">Up and down to choose, Enter to open, Esc to close.</p></dialog>')
+
+
+def footer():
+    return ('<footer class="foot">Bosun is licensed Apache-2.0. Use it only on systems you are allowed to test. '
+            f'<a href="{REPO}">Source on GitHub</a> &middot; built from the <code>docs/</code> directory of the repository.</footer>'
+            '<script src="site.js" defer></script>')
+
+
+def doc_page(title, body, current, heads, section, src):
+    side = []
+    for sec, items in NAV:
+        side.append(f"<h2>{html.escape(sec)}</h2>")
+        for _, n, _ in items:
+            cur = ' aria-current="page"' if n == current else ""
+            side.append(f'<a href="{n}.html"{cur}>{html.escape(TITLES[n])}</a>')
+    toc = ""
+    if len(heads) >= 3:
+        toc = ('<aside class="toc" aria-label="On this page"><h2>On this page</h2>'
+               + "".join(f'<a class="l{lv}" href="#{i}">{html.escape(t)}</a>' for lv, i, t in heads) + "</aside>")
+    pos = ORDER.index(current)
+    pager = '<nav class="pager" aria-label="Previous and next page">'
+    pager += (f'<a class="prev" href="{ORDER[pos - 1]}.html"><small>Previous</small>{html.escape(TITLES[ORDER[pos - 1]])}</a>'
+              if pos > 0 else "<span></span>")
+    if pos + 1 < len(ORDER):
+        pager += f'<a class="next" href="{ORDER[pos + 1]}.html"><small>Next</small>{html.escape(TITLES[ORDER[pos + 1]])}</a>'
+    pager += "</nav>"
+    edit = (f'<p class="edit"><a href="{REPO}edit/main/docs/{src}">Edit this page on GitHub</a>. Found something wrong or '
+            f'unclear? <a href="{REPO}issues/new">Open an issue</a>.</p>' if src else
+            f'<p class="edit">Generated from <a href="{REPO_URL}docs/openapi.json">docs/openapi.json</a>.</p>')
+    m = re.search(r"<p>(.*?)</p>", body, re.S)
+    desc = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", m.group(1)))).strip() if m else "Bosun documentation"
+    desc = desc if len(desc) <= 170 else desc[:167].rsplit(" ", 1)[0] + "..."
+    return (head(title, desc) + '<body><input type="checkbox" id="nav-toggle" aria-hidden="true" tabindex="-1">' + header("docs")
+            + '<div class="shell"><nav class="side" aria-label="Documentation">' + "".join(side) + "</nav>"
+            f'<main id="content"><article><div class="crumb">{html.escape(section)}</div>{body}{edit}{pager}</article></main>{toc}</div>'
+            + footer() + SEARCH_DIALOG + "</body></html>")
+
+
+# ---- the landing page ----
+
+def diagram():
+    def box(x, y, w, h, title, sub, hl=False):
+        cls = "hl" if hl else "box"
+        return (f'<rect class="{cls}" x="{x}" y="{y}" width="{w}" height="{h}" rx="12"/>'
+                f'<text x="{x + w / 2}" y="{y + 31}" text-anchor="middle">{title}</text>'
+                f'<text class="s" x="{x + w / 2}" y="{y + 52}" text-anchor="middle">{sub}</text>')
+
+    def arrow(x1, y1, x2, y2):
+        return f'<path class="ln" d="M{x1} {y1}L{x2} {y2}" marker-end="url(#ah)"/>'
+    return ('<svg viewBox="0 0 960 272" role="img" aria-label="How Bosun fits together: a browser sends traffic through the '
+            'Bosun proxy to the target; the proxy records into the project; the web UI, desktop app and CLI use the API">'
+            '<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">'
+            '<path class="arr" d="M0 0L10 5L0 10z"/></marker></defs>'
+            + box(20, 30, 190, 74, "Browser or device", "uses the proxy")
+            + box(310, 30, 220, 74, "Bosun proxy", "127.0.0.1:8080", True)
+            + box(640, 30, 220, 74, "The target", "only what is in scope")
+            + arrow(210, 67, 308, 67) + arrow(530, 67, 638, 67)
+            + box(310, 180, 220, 74, "Project and tools", "history, scope, Repeater, scanner")
+            + arrow(420, 104, 420, 178)
+            + box(600, 180, 170, 74, "API and web UI", "127.0.0.1:8090", True)
+            + arrow(530, 217, 598, 217)
+            + box(810, 180, 130, 74, "You", "web, desktop, CLI")
+            + arrow(810, 217, 772, 217) + "</svg>")
+
+
+FEATURES = [
+    ("Intercepting proxy", "HTTP/1.1, HTTP/2, WebSockets and HTTPS through a per-install CA. Hold a request, edit it as raw text, forward or drop it.", "proxy-and-ca"),
+    ("History you can search", "Every message kept, with full-text search and a typed query language. Stays fast with millions of rows.", "query-language"),
+    ("Repeater and Decoder", "Send requests byte for byte, diff the responses, and chain encoders, decoders and hashes.", "tools#probe-by-hand"),
+    ("Intruder and discovery", "Attack marked positions with payload lists, and find hidden paths with wordlists.", "tools#automate"),
+    ("Scanner and your own checks", "Passive checks on every message, active checks you opt into, and custom checks written in YAML.", "writing-checks"),
+    ("Out-of-band testing", "Catch blind callbacks with Bosun's self-hostable Lookout server or an interactsh server.", "tools#automate"),
+    ("A browser that just works", "Launch a browser with its own profile, already using the proxy and trusting the CA. Nothing to install on your system.", "first-session"),
+    ("Bring your history", "Import HAR, Burp XML, OpenAPI, GraphQL and Postman, and keep working.", "migration"),
+]
+PATHS = [
+    ("New to this", "I want to try it", "A ten-minute walkthrough from install to your first replayed request.", "first-session"),
+    ("Burp or ZAP user", "I know the other tools", "What you know, mapped to where it lives in Bosun, and what behaves differently.", "migration"),
+    ("Labs and teams", "I want to run it on a server", "Docker, Podman, TLS for the UI, and running behind a reverse proxy.", "containers"),
+    ("Pipelines", "I want it in CI", "Crawl and scan from a pipeline, fail the build on a severity, write SARIF.", "ci-scan"),
+    ("Extending", "I want my own checks", "Write passive checks in YAML. Plugins are planned, not built yet.", "writing-checks"),
+    ("Integrating", "I want to script it", "Every front end uses the same authenticated API, and it is all documented.", "api-reference"),
+]
+SAFE = [
+    ("Loopback first", "Everything listens on 127.0.0.1 until you change it, and the proxy never acts as an open proxy."),
+    ("Scope gate", "Every request an active tool sends is checked against your scope, with a global stop switch."),
+    ("Accounts always", "The UI needs a login even on localhost, and resists CSRF, DNS rebinding and hostile pages."),
+    ("Target content stays out", "What a target sends is never rendered in the UI's own origin."),
+    ("Secrets sealed", "The CA key and stored secrets are encrypted at rest. Changes to scope, rules and accounts are audited."),
+    ("No unsafe code", "The workspace forbids unsafe Rust, and fuzzing and property tests run in CI."),
+]
+
+
+def landing():
+    def page_link(target):
+        return target.split("#")[0] + ".html" + ("#" + target.split("#")[1] if "#" in target else "")
+    feats = "".join(f'<a class="card" href="{page_link(t)}"><h3>{html.escape(h)}</h3><p>{html.escape(p)}</p></a>'
+                    for h, p, t in FEATURES)
+    paths = "".join(f'<a class="card" href="{page_link(t)}"><span class="tag">{html.escape(tag)}</span><h3>{html.escape(h)}</h3>'
+                    f'<p>{html.escape(p)}</p><span class="go">Go &rarr;</span></a>' for tag, h, p, t in PATHS)
+    safe = "".join(f"<li><strong>{html.escape(h)}</strong>{html.escape(p)}</li>" for h, p in SAFE)
+    ways = (
+        '<a class="card" href="install.html#a-release-binary"><span class="tag">Release binary</span><h3>Download and run</h3>'
+        '<p>An archive per platform on GitHub, with checksums and signatures. No system libraries needed.</p>'
+        '<pre><code>./bosun serve</code></pre></a>'
+        '<a class="card" href="install.html#docker"><span class="tag">Container</span><h3>Docker or Podman</h3>'
+        '<p>A signed image for amd64 and arm64, read-only, with every capability dropped.</p>'
+        '<pre><code>docker compose -f compose.example.yaml up -d</code></pre></a>'
+        '<a class="card" href="install.html#from-source"><span class="tag">From source</span><h3>Build it yourself</h3>'
+        '<p>The toolchain is pinned, so the build matches what CI builds.</p>'
+        '<pre><code>cargo build --release -p bosun</code></pre></a>')
+    term = ('<div class="term" aria-label="Starting Bosun"><div class="bar"><i></i><i></i><i></i></div><pre><code>'
+            '<span class="p">$</span> bosun serve\n<span class="c"># prints a one-time setup link: open it and create\n# the admin account</span>\n\n'
+            '<span class="p">$</span> bosun doctor\n<span class="c"># permissions, keys, CA trust, what is exposed</span>\n\n'
+            '<span class="p">$</span> bosun scan <span class="o">https://staging.example.test</span> \\\n    --fail-on high\n'
+            '<span class="c"># the same engine, from CI</span></code></pre></div>')
+    body = header("") + (
+        '<main id="content">'
+        '<section class="hero"><div class="inner"><div>' + MARK
+        + '<h1>Find the weak spots <span>before the weather does.</span></h1>'
+        '<p class="lede">Bosun is a free, fast, low-memory intercepting proxy and web security scanner, written in Rust. '
+        'One engine, driven from a web UI, a desktop app or the command line.</p>'
+        '<div class="cta"><a class="btn primary" href="install.html">Install Bosun</a>'
+        '<a class="btn" href="first-session.html">Your first session</a><a class="btn" href="overview.html">What is Bosun?</a></div>'
+        f'<ul class="badges"><li>{RELEASE[0]} released {RELEASE[1]}</li><li>Apache-2.0</li><li>Linux, macOS, Windows</li>'
+        '<li>Rust, no unsafe code</li></ul></div>' + term + '</div></section>'
+        '<section class="band"><h2>What you can do with it</h2><p class="sub">The ground that Burp Suite Professional and OWASP ZAP '
+        'cover for one tester, in a single tool that you can run on a laptop, a server or in a pipeline.</p>'
+        f'<div class="grid">{feats}</div></section>'
+        '<section class="band"><h2>Where do you want to start?</h2><p class="sub">The documentation is arranged by what you are '
+        'trying to do. Pick the one that sounds like you.</p>'
+        f'<div class="grid paths">{paths}</div></section>'
+        '<section class="band"><h2>How it fits together</h2><p class="sub">The engine does the work. The proxy sits between '
+        'your browser and the target; the web UI, the desktop app and the CLI are all clients of the same authenticated API, '
+        'so none of them can do what another cannot.</p>'
+        f'<div class="diagram">{diagram()}</div></section>'
+        '<section class="band"><h2>Safe by default</h2><p class="sub">A security tool is a target too. The defaults assume '
+        'hostile content and a shared machine, and the threat model says what is and is not covered.</p>'
+        f'<ul class="safe">{safe}</ul><p><a href="threat-model.html">Read the threat model &rarr;</a></p></section>'
+        '<section class="band"><h2>Three ways in</h2><p class="sub">All three run the same engine. The first run prints a '
+        'one-time setup code that you use to create the admin account.</p>'
+        f'<div class="grid">{ways}</div>'
+        f'<p class="sub">Bosun is young. {RELEASE[0]} ships the engine, the web UI, the CLI and the container images; the desktop '
+        f'installers and the in-app browser download are not in it yet. The <a href="{REPO_URL}roadmap.md">roadmap</a> lists what is '
+        'next.</p></section>'
+        '<section class="final"><div class="box"><h2>Ready when you are</h2>'
+        '<p>Use it on systems you own or have written permission to test.</p><div class="cta">'
+        '<a class="btn primary" href="install.html">Install Bosun</a>'
+        f'<a class="btn" href="{REPO}">Star it on GitHub</a><a class="btn" href="migration.html">Coming from Burp or ZAP</a></div></div></section>'
+        '</main>')
+    desc = ("A free, fast, low-memory intercepting proxy and web security scanner written in Rust, for homelabbers, hobbyists "
+            "and individual security testers.")
+    return head("Bosun", desc, True) + '<body class="home">' + body + footer() + SEARCH_DIALOG + "</body></html>"
+
+
+# ---- search index ----
+
+def sections(name, title, body, cap):
+    """One entry per heading: the page, the heading, its anchor and the text under it."""
+    parts = re.split(r'(<h[1-4] id="[^"]+">.*?</h[1-4]>)', body, flags=re.S)
+    out, cur = [], {"p": title, "h": title, "u": name + ".html", "a": "", "t": ""}
+    for part in parts:
+        m = re.match(r'<h([1-4]) id="([^"]+)">(.*?)</h[1-4]>', part, re.S)
+        if m:
+            out.append(cur)
+            text = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r'<a class="anchor".*?</a>', "", m.group(3))))
+            cur = {"p": title, "h": text, "u": name + ".html", "a": "" if m.group(1) == "1" else m.group(2), "t": ""}
+        else:
+            t = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", part))).strip()
+            cur["t"] = (cur["t"] + " " + t).strip()[:cap]
+    out.append(cur)
+    return [e for e in out if e["h"]]
+
+
+def check_landing_links(page, names):
+    for href in re.findall(r'href="([^"#:]+)\.html(?:#[^"]*)?"', page):
+        if href not in names:
+            fail(f"the landing page links to a page that does not exist: {href}.html")
 
 
 def main():
     out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs-site"
-    for _, items in NAV:
+    for sec, items in NAV:
         for src, out_name, _ in items:
             if src:
                 if not (DOCS / src).is_file():
                     fail(f"missing source page docs/{src}")
                 PAGES[src] = out_name
     PAGES["api-reference.md"] = "api-reference"  # generated, has no source file
-    rendered = {}
+    rendered, index = {}, []
     spec = json.loads((DOCS / "openapi.json").read_text())
-    for _, items in NAV:
+    for sec, items in NAV:
         for src, out_name, override in items:
-            body, title = render_md((DOCS / src).read_text(), src) if src else build_api_reference(spec)
+            body, title, heads = render_md((DOCS / src).read_text(), src) if src else build_api_reference(spec)
             TITLES[out_name] = override or title or out_name
-            rendered[out_name] = (TITLES[out_name], body)
+            rendered[out_name] = (TITLES[out_name], body, heads, sec, src)
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "style.css").write_text(CSS.strip() + "\n")
-    for out_name, (title, body) in rendered.items():
-        (out_dir / f"{out_name}.html").write_text(layout(title, body, out_name))
-    print(f"build-docs: wrote {len(rendered)} pages to {out_dir}")
+    for f in ("style.css", "site.js", "theme.js", "favicon.svg"):
+        shutil.copyfile(ASSETS / f, out_dir / f)
+    shutil.copyfile(ROOT / "assets" / "bosun_branding.jpg", out_dir / "brand.jpg")
+    for out_name, (title, body, heads, sec, src) in rendered.items():
+        (out_dir / f"{out_name}.html").write_text(doc_page(title, body, out_name, heads, sec, src))
+        cap = 150 if out_name == "api-reference" else 400 if out_name == "releases" else 1500
+        index += sections(out_name, title, body, cap)
+    home = landing()
+    check_landing_links(home, set(rendered) | {"index"})
+    (out_dir / "index.html").write_text(home)
+    index.insert(0, {"p": "Bosun", "h": "Bosun", "u": "index.html", "a": "",
+                     "t": "A free, fast, low-memory intercepting proxy and web security scanner written in Rust."})
+    (out_dir / "search-index.json").write_text(json.dumps(index, separators=(",", ":")))
+    (out_dir / ".nojekyll").write_text("")
+    print(f"build-docs: wrote {len(rendered) + 1} pages and a search index of {len(index)} entries to {out_dir}")
 
 
 if __name__ == "__main__":

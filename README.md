@@ -10,10 +10,10 @@ hobbyists and individual security testers.
 > The bosun is the ship's officer who inspects the hull and rigging and reports what is wrong before the
 > weather finds it. Bosun does that for web applications.
 
-**Status: early (Phase 3 in progress; no tagged release yet).** The proxy, history, intercept, match-and-replace,
-scope, site map, CA, accounts, the web UI, the Repeater, the Decoder and Comparer and the first engagement helpers
-work. Intruder, Sequencer, the scanner and the OAST server are next; see [roadmap.md](roadmap.md). What has landed
-is in [docs/releases.md](docs/releases.md).
+**Status: early. v0.3.0 was released on 2026-12-03** (CLI, web UI, Docker and Podman images, desktop installers
+for Linux, macOS and Windows, and binaries for Linux, macOS and Windows; the installers are not signed yet). The documentation
+site covers installing, a first session and every tool: start at [docs/site/overview.md](docs/site/overview.md).
+What is left is in [roadmap.md](roadmap.md) and what has landed is in [docs/releases.md](docs/releases.md).
 
 ## What works today
 
@@ -98,7 +98,7 @@ cargo build --release -p bosun
 
 The first run prints a link with a one-time setup code. Open it to create the admin account. Then:
 
-- point a browser at the proxy, `127.0.0.1:8080`, or use **Settings → Open browser**;
+- point a browser at the proxy, `127.0.0.1:8080`, or use **Open browser** in the top bar;
 - for your own browser, download the CA from `http://bosun/` (through the proxy) and import it **into a
   separate browser profile only**.
 
@@ -164,7 +164,7 @@ See [docs/testing.md](docs/testing.md) for the details.
 | `bosun user add NAME [--role viewer\|tester\|admin]`, `user passwd NAME`, `user totp-reset NAME`, `user list` | Accounts (password on stdin) |
 | `bosun user role NAME ROLE`, `user delete NAME [--yes]`, `user sessions NAME [--revoke]`, `user list --json` | More account administration |
 | `bosun token create USER --name N [--scope read\|full] [--expires-days D]`, `token list [USER]`, `token revoke ID` | API tokens (`--json` on create and list) |
-| `bosun project list\|create\|rename\|delete\|export\|import\|backup` | Projects in the data directory; refuses (exit 3) while a running Bosun has the project |
+| `bosun project list\|create\|rename\|delete\|export\|import\|backup\|decrypt` | Projects in the data directory; refuses (exit 3) while a running Bosun has the project |
 | `bosun audit [-n N] [--action P] [--user U] [--json]` | The audit log |
 | `bosun serve --no-ui`, `bosun completions SHELL`, `bosun man --out DIR` | Record without the UI; shell completions; man pages |
 | `bosun example-config` | An annotated configuration file |

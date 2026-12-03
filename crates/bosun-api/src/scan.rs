@@ -539,6 +539,72 @@ fn done_event(id: u64, g: &Inner) -> ProxyEvent {
     }
 }
 
+/// The DBMS a technology points to, for the fingerprint check's probe order (a hint only: the check still tries the
+/// others). Products are the names `bosun_checks::components` reads from banners, cookies and generator tags.
+pub(crate) fn dbms_for_product(product: &str) -> Option<&'static str> {
+    match product {
+        "iis" | "asp.net" | "asp.net-mvc" | "asp" => Some("mssql"),
+        "php" | "wordpress" | "laravel" | "codeigniter" | "drupal" | "joomla" | "phpmyadmin" => Some("mysql"),
+        "django" | "rails" => Some("postgres"),
+        _ => None,
+    }
+}
+
+/// How many recorded flows of a target are read for its technology.
+const HINT_FLOWS: u32 = 20;
+
+/// For each confirmed target, the DBMS its recorded responses point to (WP-82's technology fingerprint, read from the
+/// project's history; nothing is sent). The most frequent hint wins, ties go to the first seen.
+async fn dbms_hints(st: &AppState, confirmed: &[String]) -> Vec<(String, String)> {
+    let p = st.project();
+    let confirmed = confirmed.to_vec();
+    tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        for t in &confirmed {
+            let Some((host, port)) = t.rsplit_once(':') else {
+                continue;
+            };
+            let Ok(port) = port.parse::<u16>() else { continue };
+            let filter = bosun_store::FlowFilter {
+                host: Some(host.to_string()),
+                limit: Some(HINT_FLOWS * 4),
+                ..Default::default()
+            };
+            let Ok(flows) = p.list_flows(&filter) else {
+                continue;
+            };
+            let mut votes: Vec<(&'static str, u32)> = Vec::new();
+            for f in flows
+                .iter()
+                .filter(|f| f.port == port && f.host.eq_ignore_ascii_case(host))
+                .take(HINT_FLOWS as usize)
+            {
+                let Ok(Some(d)) = p.get_flow(f.id) else { continue };
+                for c in bosun_checks::components::fingerprint(&d) {
+                    if let Some(h) = dbms_for_product(&c.product) {
+                        match votes.iter_mut().find(|(n, _)| *n == h) {
+                            Some(v) => v.1 += 1,
+                            None => votes.push((h, 1)),
+                        }
+                    }
+                }
+            }
+            let mut best: Option<(&str, u32)> = None;
+            for (n, c) in votes {
+                if best.is_none_or(|(_, b)| c > b) {
+                    best = Some((n, c));
+                }
+            }
+            if let Some((n, _)) = best {
+                out.push((t.clone(), n.to_string()));
+            }
+        }
+        out
+    })
+    .await
+    .unwrap_or_default()
+}
+
 type Prepared = (Options, Vec<Target>, Option<Arc<bosun_auth::Session>>);
 
 async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
@@ -554,6 +620,9 @@ async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
         None => None,
     };
     let mut opts = opts;
+    if opts.checks.iter().any(|c| bosun_active::is_intrusive(c)) {
+        opts.dbms_hints = dbms_hints(st, &opts.fingerprint_confirmed).await;
+    }
     if let Some(spec) = &b.oast {
         let view = crate::oast::view(st, "scan")
             .await
@@ -1024,4 +1093,21 @@ pub async fn resume(State(st): State<AppState>, caller: Caller, Path(id): Path<u
         caller.audit(&st, "scan.resume", &format!("scan {id}")).await;
     }
     Ok(Json(ScanControlReply { changed }).into_response())
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::dbms_for_product;
+
+    #[test]
+    fn technologies_point_to_a_dbms_only_where_the_pairing_is_usual() {
+        assert_eq!(dbms_for_product("iis"), Some("mssql"));
+        assert_eq!(dbms_for_product("asp.net"), Some("mssql"));
+        assert_eq!(dbms_for_product("php"), Some("mysql"));
+        assert_eq!(dbms_for_product("django"), Some("postgres"));
+        // Web servers and generic runtimes say nothing about the database.
+        for p in ["nginx", "apache", "express", "java-servlet", "openresty", ""] {
+            assert_eq!(dbms_for_product(p), None, "{p}");
+        }
+    }
 }

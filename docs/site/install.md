@@ -87,8 +87,10 @@ cargo build --release -p bosun
    without a terminal, set `BOSUN_ADMIN_USER` and `BOSUN_ADMIN_PASSWORD_FILE` instead; see
    [Containers](../containers.md).
 2. Create the admin account. Turning on a second factor is offered in the account settings.
-3. Use **Settings, Open browser**. It starts Chromium or Chrome with its own profile, already using the proxy and
-   trusting Bosun's CA, so nothing needs installing. To use your own browser or a device, see
+3. Use **Open browser** in the top bar. It starts Chromium or Chrome with its own profile, already using the proxy and
+   trusting Bosun's CA, so nothing needs installing. The Browser row on the same page shows which browser is used;
+   with none installed, an admin can download Chrome for Testing there (or run `bosun install-browser`), and it
+   offers an update when a newer one is pinned in this version of Bosun. To use your own browser or a device, see
    [Configuring the proxy and installing the CA](proxy-and-ca.md).
 4. Add the site you are allowed to test to the scope (**Target**). Active tools send only to in-scope targets.
 5. Browse the site. Requests appear in the history; send one to the Repeater, or set up interception.

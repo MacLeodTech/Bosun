@@ -2,12 +2,57 @@
 
 What has been delivered, moved here from `roadmap.md` once it landed. `roadmap.md` lists only what is still to do.
 
+**v0.3.0 was released on 2026-12-03.** It adds the desktop app and its installers (WP-19, WP-22; unsigned), the Chrome
+for Testing download (WP-21), per-OS local capture plans and the reverse proxy mode (WP-78), encrypted projects
+(WP-29), the SQL injection DBMS hints (WP-83), the new docs site (WP-70) and platform checks on macOS and Windows
+runners. Fixes: the proxy no longer sends a `Host` header on an HTTP/2 upstream request, which made Google-hosted
+targets unreachable; Open browser is in the top bar and starts with address-bar search suggestions off; the account,
+proxy and encryption minimum length is 8 characters (was 12); the startup banner has no stray blank line.
+
 **v0.2.0 was released on 2026-11-28** (rc.1 the same day). It ships the CLI, the Docker and Podman images and binaries for
 Linux, macOS and Windows on x86_64 and aarch64, with a CycloneDX SBOM, `SHA256SUMS` and keyless cosign signatures. It
 went out without the desktop shell (WP-19), the docs site (WP-70) and the browser download (WP-21); the roadmap lists
 them as carried over. Everything below is on `main`. Work packages (WP-nn) keep their numbers, so the roadmap's "Depends on" column still refers to them.
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
+
+## Encrypted projects: sealed fields, decrypt and an unlock e2e (WP-29 leftovers, 2026-12-03)
+
+Owner decisions (2026-12-02): passphrase-only key wrapping, and no body search inside encrypted projects. Batch 9
+(PR #63) sealed bodies, header blocks and WebSocket payloads; this closes the rest.
+
+- **Sealed fields.** An encrypted project now also seals, one value at a time as a `BPE1` record bound to
+  `field:<table.column>:<row>`: `flows` query string (new column `flows.path_q`; `path` holds the path only),
+  `note` and `error`; `issues` path, detail and evidence; `intruder_attacks` request and config; `intruder_results`
+  payloads, matches and extracts; `organizer.note`; `scan_runs.findings`; `oast_callbacks` remote and summary;
+  `map_rules.spec`; and the settings `repeater_tabs`, `saved_filters` and `proto_schema`. Host, port, scheme, method,
+  path, status, sizes, times, mime, tags and scope stay in the clear for indexes, filters and the site map (recorded as
+  known leaks in `docs/threat-model.md`). Code: `crates/bosun-store/src/project/seal.rs` (the cell type and the
+  rules), `FIELDS` and `reseal_fields` in `project/encrypt.rs`, and each reader and writer.
+- **Rules.** In an unlocked encrypted project a plain non-empty value where a sealed one belongs is refused as
+  untrusted; in a plain project a sealed value is refused. A sealed value copied to another row fails to open.
+  Issues are bound to their fingerprint; flow deletion still clears evidence to a plain `[]`, read as empty.
+- **Settings checked.** `scope`, `match_replace`, `intercept` and `intercept_response_filter` are read when the
+  project is opened (before an unlock is possible), so they stay plain, as do tracker, notification, OAST and advisory
+  settings. Map rules were also read at start-up and on a project switch; the loader now treats a locked project as
+  having none, and unlock (and decrypt) loads them.
+- **Migration 19.** `flows.path_q` and `encryption.sealed_fields`. A project encrypted by batch 9 has the mark at 0
+  and has its fields sealed (and the file compacted) the first time it is unlocked, rotated or decrypted.
+- **Decrypt.** `Project::disable_encryption`, `POST /encryption/decrypt` (admin, passphrase, works on a locked
+  project, audited as `project.decrypt` and `project.decrypt_failed`), `bosun_client::Client::decrypt_project`,
+  `bosun project decrypt NAME` (passphrase on stdin; offline, refused with exit 3 while a running Bosun has the
+  project) and a "Turn encryption off" button in Settings. It re-seals everything to plain text in one transaction,
+  rebuilds the search index, deletes the wrapped key and compacts the file.
+- **Behaviour in an encrypted project.** `note:` and the issues text filter on detail or path match nothing, `path:`
+  matches the path without its query string, and Intruder payload filters match nothing (the SQL guards against a
+  blob so it does not error). A locked project returns a locked error from every reader of a sealed field.
+- **Tests.** Store: fields seal and read back, no plaintext on disk, locked reads, swapped and planted values,
+  plain-project refusal, rotation, decrypt (locked, wrong passphrase, search back, no `BPE1` left, re-encrypt) and the
+  upgrade on unlock. API: sealed fields through the API and decrypt (`crates/bosun-api/tests/encryption.rs`). CLI:
+  `decrypt_turns_encryption_off_with_the_passphrase_from_stdin`. UI: a Playwright test for turn on, lock, wrong
+  passphrase, unlock and turn off.
+- **Left.** Nothing in the brief. Not sealed on purpose: see the threat model. An OAST callback arriving while the
+  project is locked cannot be stored.
 
 ## SQL injection fingerprint: stage 0, hints and a request budget (WP-83 follow-up, 2026-12-02)
 
@@ -62,6 +107,84 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
 - **Left in WP-78:** per-OS local capture, WireGuard (later), guided phone and emulator setup, a UI form for adding a
   reverse listener (the Settings table shows and preserves one), key logging for the Repeater and scanner engine, and
   an upstream path prefix.
+
+## Browser row, updates and layout check (WP-21), and docs pages (WP-70) (2026-12-03)
+
+- `GET /api/v1/browser` (tester) returns the source (`configured`, `bundled`, `downloaded`, `system`, `per_user`,
+  `packaged`, `path`), the path, the version of a downloaded browser, the pinned Chrome for Testing version and
+  whether it is newer. Only a downloaded browser is ever reported as outdated. `POST /api/v1/browser/install`
+  (admin, audited) starts the pinned download in the background; the settings page has a Browser row with Download
+  and Update buttons and shows progress and the last error. The bosun-api crate gets the installer through a trait
+  (`BrowserInstaller`), implemented by `bosun::provision::Installer`.
+- After unpacking, `provision::check_layout` checks the executable's path per platform (and the execute bit on Unix)
+  before the old browser is replaced. Tests use synthetic archives for linux64, mac-arm64, mac-x64 and win64, and
+  check that the launcher's search finds what the layout check demands. Not run: a real download on macOS or
+  Windows, and the Download button end to end.
+- Docs: `docs/site/writing-checks.md` (with `crates/bosun-checks/tests/docs_examples.rs` keeping its examples and
+  quoted errors true), `docs/site/reverse-proxy.md`, and `docs/site/plugins.md` (a design stub, marked as not
+  available). `scripts/build-docs.py` NAV has them.
+
+## WP-78 part: per-OS local capture plans (2026-12-03)
+
+- **Decided by the owner:** per-OS local capture first, no WireGuard. Built on the transparent proxying of WP-31.
+- `bosun_proxy::capture` only generates text and never runs anything: Linux nftables in its own table
+  (`inet bosun_capture`, one-command teardown, `skuid` exemption for Bosun's own user so traffic does not loop), macOS
+  pf (`rdr` on `lo0` plus `route-to lo0` in an anchor, user exemption), and Windows as an explicit proxy only
+  (`netsh winhttp` and the per-user Internet Settings; transparent capture would need a WFP driver, not planned).
+- Strict validation, since the output is shell text: loopback listener with a port, 1 to 16 ports, exempt user
+  `^[_a-z][a-z0-9_-]{0,31}$`. Regression tests with hostile input such as `bosun; rm -rf /`.
+- Offline CLI `bosun capture print --os ... --listener ... --run-as USER [--ports 80,443]` and
+  `GET /proxy/capture-plan` (viewer; notes when no invisible listener is configured), with a client method,
+  OpenAPI entry and regenerated `api-types.ts`. Threat model: "Local capture plans".
+- Not tested: the generated rules against a live nftables or pf (needs root; `pfctl` and macOS were not available).
+  On macOS the listener cannot yet read the original destination (no `SO_ORIGINAL_DST`; pf's `DIOCNATLOOK` is not
+  implemented), so it relies on SNI or Host.
+- Left in WP-78: reverse-proxy mode, the TLS key log, phone and emulator guidance, a UI form for listeners.
+
+## Desktop: shell on the child-process model, and packaging (WP-19 and WP-22, 2026-12-03)
+
+**WP-19: Tauri shell on the child-process model.**
+
+- **Why:** macOS and Linux keep Tauri, but it should behave like the Windows app. `crates/bosun-desktop` ran the
+  engine in-process.
+- **Do:** spawn `bosun serve --embedded` and sign in with the ticket; keep the no-IPC rule and the navigation filter;
+  allow one running instance (focus the existing window); update `docs/architecture.md`.
+- **Done when:** the desktop CI job builds on Linux and macOS, and a smoke test launches the app headless where possible.
+- **Done (2026-12-03, `wp-19-22-desktop`):** `bosun-desktop` no longer links the engine. It finds `bosun`
+  (`BOSUN_BIN`, else next to itself, else `PATH`), runs it with `--data-dir <dir> serve --embedded` and
+  `BOSUN_KEYCHAIN_DEFAULT=1` (new: `Config::load` reads it; the shell used to set the field after loading), reads the
+  handshake and keeps the stdin pipe, so the engine ends with the shell however the shell ends. It signs in by
+  evaluating one synchronous `POST /api/v1/auth/ticket` on the engine's own `/healthz` page (no script there) inside the
+  webview, so the session cookie lands in the webview's jar from the engine's `Set-Cookie`, HttpOnly. The first plan,
+  `WebviewWindow::set_cookie`, hung on Linux when a D-Bus session existed (wry waits in `gtk::main_iteration` for a
+  callback) and cost 30 s without one, so it was dropped. The window stays hidden until the UI has loaded. If the
+  engine exits, the shell quits and leaves the reason in `<data>/desktop-error.txt`. One instance per data
+  directory: an advisory lock on `desktop.lock` plus a loopback focus socket (`desktop.port`); no dependency.
+  Tests: `cargo test -p bosun-desktop` (handshake parsing; the real binary starts and ends when its stdin closes;
+  a missing binary explains itself; two instances and a stray byte on the focus socket) and a headless smoke run
+  (`BOSUN_DESKTOP_SMOKE=1`: after the UI loads, `/auth/me` asked from inside the webview must answer 200), both in the
+  CI desktop job under `xvfb-run`. Run locally on Linux with and without a D-Bus session; a second launch exits 0 at
+  once and killing the shell leaves no engine behind. No IPC, same navigation filter. `docs/architecture.md` and the
+  threat model say how it works.
+- **Not done / not run:** the macOS and Windows shells (macOS CI is paused; the release workflow builds them but runs
+  no smoke test); `set_cookie`-free sign-in is only run with WebKitGTK; a session lasts 12 hours (`session_hours`)
+  and the ticket is single-use, so an app left open longer shows the sign-in page until it is restarted.
+- **Dependencies:** none added. `bosun` and `tokio` left the shell's `Cargo.toml`; it takes `serde_json` and `tracing`
+  (both already in `Cargo.lock`) to read the handshake and log.
+
+**WP-22: Desktop packaging and updates (part).** Open items stay in `roadmap.md`.
+
+- Linux AppImage, deb and rpm, macOS dmg and a Windows NSIS setup are built by the `desktop` job in `release.yml` from
+  `tauri.conf.json` plus the merge config `tauri.bundle.conf.json` (adds the sidecar), named
+  `bosun-desktop-<version>-<target>.<ext>`, checksummed and cosign-signed with the rest. `mainBinaryName` is
+  `bosun-desktop` so the deb's `/usr/bin/bosun` is the engine (the CLI) and not clashing with the app. Unsigned by the OS
+  schemes; the macOS bundle is ad-hoc signed so Apple silicon starts it. The deb is installed and started headless in the
+  job. **Not yet run:** the job needs `cargo install tauri-cli` (pinned) and has not executed anywhere.
+- winget: `packaging/winget` (three template files, `@VERSION@`, `@URL@`, `@SHA256@`) and `scripts/winget-manifest.sh
+  <version> <setup.exe> <out-dir>` fill them. To publish: after a release, download its `-setup.exe`, run the script,
+  `winget validate <out-dir>`, copy the three files to `manifests/m/MacLeodTech/Bosun/<version>/` in a fork of
+  `microsoft/winget-pkgs` and open a pull request. Not submitted.
+- Design for signed auto-update, off by default under a managed-environment policy: `docs/desktop-updates.md`. Not built.
 
 ## Lookout: ACME certificates (WP-58, 2026-12-02)
 
@@ -278,6 +401,19 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   only (once, at most 2 seconds, nothing after it). Respelled with the tamper transforms like the other probes.
   Testbed: `/sqli/time/mssql` (and `-safe`, `-waf-*`). E2E: the Scans panel test for the opt-in, the confirmation
   and the finding (`e2e/tests/ui.spec.ts`).
+
+- DBMS hint (2026-12-03): the scan API reads the technology fingerprint (WP-82) of recorded flows for each confirmed
+  target and passes `Options::dbms_hints` to the check, which then tries that DBMS first (IIS and ASP.NET: SQL Server;
+  PHP and its common applications: MySQL; Django and Rails: PostgreSQL). It reorders the probes only; none is skipped,
+  so a wrong hint costs requests, not results. `bosun-active` still does not depend on `bosun-checks`. Testbed:
+  SQL Server error-based 5 to 3 requests, PostgreSQL 4 to 3, Oracle blind 322 to 318.
+- Trial on real applications (2026-12-03, local containers from `bench/compose.yaml`, removed afterwards): DVWA (security
+  low, signed in) and Juice Shop, 17 targets, `bosun-active/tests/trial_real_apps.rs` (ignored by default). The first run
+  gave 4 false positives, all on Juice Shop: an error page that quotes the URL (percent-encoded, or with its punctuation
+  dropped) was read as a PostgreSQL version. Fixed with regression tests; the rerun gave 0 false positives, found DVWA's
+  3 injectable pages and none of Juice Shop's 2 (they need a comment, which the deny list forbids). The check sent 2,103
+  requests against 1,515 for all default checks together on the same targets. One run on one machine.
+- Left: a stacked-free SQL Server time technique, a UI e2e test.
 
 ## Accessibility: axe-core scan (WP-73, 2026-12-02)
 

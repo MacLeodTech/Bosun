@@ -72,6 +72,11 @@ export interface EncryptionInfo {
 }
 export interface ProjectList { current: CurrentProject; projects: ProjectInfo[]; recent: string[] }
 
+export interface BrowserInfo {
+  source?: string | null; path?: string | null; version?: string | null; pinned_version?: string | null;
+  pinned_newer: boolean; can_install: boolean; download_bytes?: number | null; installing: boolean; install_error?: string | null;
+}
+
 // The shapes above are written by hand for the UI; these checks fail the build if the generated description of
 // the API (api-types.ts, from docs/openapi.json) stops agreeing with them.
 type Schemas = components['schemas'];
@@ -87,6 +92,7 @@ agree<Same<CurrentProject, Schemas['CurrentProject']>>();
 agree<Same<keyof ProjectInfo, keyof Schemas['ProjectInfo']>>();
 agree<Same<keyof ProjectList, keyof Schemas['ProjectList']>>();
 agree<Same<keyof EncryptionInfo, keyof Schemas['EncryptionInfo']>>();
+agree<Same<keyof BrowserInfo, keyof Schemas['BrowserInfo']>>();
 
 export type RepeaterSendResult = components['schemas']['SendResult'];
 export type RepeaterSendBody = components['schemas']['SendBody'];

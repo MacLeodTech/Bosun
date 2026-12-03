@@ -426,6 +426,21 @@ pub struct CaInfo {
     pub permitted_domains: Vec<String>,
 }
 
+/// Which browser the server would use, and the Chrome for Testing it can download.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct BrowserInfo {
+    /// `configured`, `bundled`, `downloaded`, `system`, `per_user`, `packaged` or `path`; none when nothing was found.
+    pub source: Option<String>,
+    pub path: Option<String>,
+    pub version: Option<String>,
+    pub pinned_version: Option<String>,
+    pub pinned_newer: bool,
+    pub can_install: bool,
+    pub download_bytes: Option<u64>,
+    pub installing: bool,
+    pub install_error: Option<String>,
+}
+
 /// One message on the event stream, without its sequence number (see [`crate::Sequenced`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

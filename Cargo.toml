@@ -57,7 +57,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
@@ -85,7 +85,6 @@ bosun-import = { path = "crates/bosun-import" }
 bosun-api = { path = "crates/bosun-api" }
 bosun-client = { path = "crates/bosun-client" }
 bosun-oast = { path = "crates/bosun-oast" }
-bosun = { path = "crates/bosun" }
 
 anyhow = "1"
 thiserror = "2"

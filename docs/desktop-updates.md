@@ -1,0 +1,113 @@
+# Design: signed auto-update for the desktop app
+
+Status: a design, not built (WP-22). Nothing in the app checks for updates today. This page records what would be
+built, so the owner can decide, and so the missing pieces (a dependency, a signing key) are named.
+
+## Goals and non-goals
+
+- A person who installed the desktop app can learn that a release exists and install it without a trip to GitHub.
+- An update is only ever installed if it was signed by the project. A compromised download host, a hijacked
+  network path or a poisoned CDN must not be able to run code on a tester's machine. This is a security tool used
+  next to hostile targets; its updater is high-value attack surface.
+- Off by default wherever an administrator manages the machine, and always switchable off.
+- Not goals: updating the engine without the shell (they ship in one bundle and are one version), delta updates,
+  background installs without the user's say-so, updating a package-manager install (winget, deb, rpm: those update
+  through their own tool).
+
+## What gets updated, and by whom
+
+| Install | Updated by | Updater in the app |
+|---|---|---|
+| Windows NSIS setup (and winget) | The app's updater, or `winget upgrade` | On for the setup install; hidden when installed by winget |
+| macOS dmg | The app's updater | On |
+| Linux AppImage | The app's updater (replaces the file) | On |
+| Linux deb or rpm | `apt`, `dnf` | Never: the package manager owns the files |
+
+The shell can tell which install it is from its own path (inside `/usr/bin` means a package; `APPIMAGE` set means an
+AppImage). Everything else treats it as self-managed.
+
+## The feed
+
+A static JSON file, `bosun-desktop-update.json`, attached to each GitHub release and also served from the stable
+URL `https://github.com/MacLeodTech/Bosun/releases/latest/download/bosun-desktop-update.json`:
+
+```json
+{ "version": "0.3.0", "pub_date": "2026-12-20T10:00:00Z", "notes": "...",
+  "platforms": { "linux-x86_64": { "url": ".../bosun-desktop-v0.3.0-x86_64-unknown-linux-gnu.AppImage", "signature": "<minisign signature>" }, "...": {} } }
+```
+
+This is the format Tauri's updater plugin reads, which is the reason for choosing it (see "The one dependency").
+
+## Signing
+
+Two independent layers; the app checks the first, a person can check the second:
+
+1. **The update signature (checked by the app).** Each updatable file is signed with an Ed25519 key (minisign
+   format, as Tauri's updater uses). The public key is compiled into the app; the private key lives only in a GitHub
+   Actions secret for the release job, the same arrangement as `ADVISORY_SIGNING_KEY` for the advisory feed. A file
+   whose signature does not verify against the compiled-in key is deleted and never run.
+2. **Cosign (checked by people).** Every release file already carries a keyless cosign bundle
+   (`docs/releases-verify.md`). The app does not verify it (it would pull in a Sigstore client), but the feed itself
+   is also listed in `SHA256SUMS` and signed, so an auditor can compare.
+
+Key rotation: the app trusts a list of up to two public keys, so a new key ships in one release and the old one
+signs the release after it. A lost or leaked key means a manual reinstall for everyone; the key is therefore kept
+offline-backed and only used by the release workflow. Downgrades are refused: the app only offers a version higher
+than its own.
+
+OS code signing (Authenticode, Apple notarisation) is separate and still waits for the owner's accounts (WP-22). The
+update signature does not replace it: it protects the update channel, while OS signing is what keeps SmartScreen and
+Gatekeeper quiet.
+
+## Policy: off by default under a managed environment
+
+Settings, in order of precedence (the first that exists wins):
+
+1. **Machine policy.** Windows registry `HKLM\Software\Policies\Bosun\AutoUpdate` (DWORD, 0 or 1); macOS
+   configuration profile key `AutoUpdate` in `dev.bosun.desktop`; Linux `/etc/bosun/policy.toml` (`auto_update =
+   false`). When present the user cannot change it, and the settings page shows it as managed.
+2. **Managed-environment detection.** If no policy value exists but the machine looks managed (a domain-joined or
+   MDM-enrolled Windows or macOS machine; `/etc/bosun/policy.toml` exists at all on Linux), updates are off.
+3. **User setting**, in the app's settings: "Check for updates" (default on for self-managed installs, off for the
+   rest, as above). It only ever checks and tells; installing always needs a click.
+
+With updates off the app makes no request to GitHub at all. Checking sends only a plain GET to the feed URL (the
+version goes in the user agent and nothing else; no identifier, no telemetry).
+
+## Where the code runs, and the security rules
+
+The shell has no Tauri IPC (`docs/threat-model.md`), and an updater must not change that. So:
+
+- The check and the download run in the shell's Rust process, never in the webview. The UI gets a read-only
+  "update available" hint over the existing authenticated API (`GET /api/v1/desktop/update`, viewer role, served by
+  the engine from a file the shell writes), and a "restart to update" action that is a request to the shell on its
+  loopback focus socket, not an IPC command.
+- Only the compiled-in feed URL and the file URLs under it are contacted; the same navigation filter rule applies:
+  no URL from the feed is ever shown in, or opened by, the webview.
+- The installer runs only after the user confirms and after verification; the verified file is written to a
+  private directory under the data directory (0700) and never executed from a world-writable location.
+- Every check, download, verification failure and install is audited.
+
+## The one dependency
+
+The signature check and the replace-and-restart steps are the part to buy rather than write. The standard answer is
+`tauri-plugin-updater` (Apache-2.0 or MIT, maintained with Tauri), which adds the plugin, its signature crate
+(`minisign-verify`) and a download client. **This needs the owner's approval** (the rule: ask before adding a
+dependency), so nothing has been added. The alternative is to write the verification ourselves with `ring`, which is
+already in the tree (Ed25519 is a few lines), and to hand-write the per-OS install step; that is more code in the
+most sensitive path, so the plugin is the recommendation. Either way the plugin's own IPC commands stay off: the
+window's capability set remains empty and the shell calls the Rust API directly.
+
+Building bundles also needs `tauri-cli` (`cargo install tauri-cli`), a build tool and not part of the app. The
+release workflow already uses it for the installers (pinned in `release.yml`); updates would additionally have it
+write the `.sig` files.
+
+## Work to do when approved
+
+1. Owner: approve `tauri-plugin-updater`; generate the update key pair; store the private key as a release secret.
+2. Release workflow: sign each updatable bundle, build and publish `bosun-desktop-update.json`.
+3. Shell: policy reading (registry, profile, file), install-kind detection, the check, the verified download.
+4. Engine and UI: the read-only hint endpoint, a settings row, the restart action.
+5. Tests: a feed with a bad signature, a lower version, a truncated file and a wrong platform are all refused, with a
+   local server; policy precedence is unit tested per platform.
+6. Threat model: a "Desktop updates" section.

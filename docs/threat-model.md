@@ -51,7 +51,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   (`metrics_listen`, off by default) has no authentication and shows only counters; bind it to an internal interface.
 - *DNS rebinding.* A hostile page rebinds its own name to 127.0.0.1 and becomes "same origin" with the UI. The
   Host header must be a known name (loopback names plus `api.hosts`); anything else gets 421.
-- *Guessing passwords.* argon2id hashes, a 12-character minimum, the same work for unknown users as for wrong
+- *Guessing passwords.* argon2id hashes, an 8-character minimum, the same work for unknown users as for wrong
   passwords. Attempts are counted *before* hashing. Each (address, username) pair gets three free tries, then
   waits 1 s, 2 s, 4 s and so on up to 60 s; one address gets 30 attempts per 15 minutes in total. Nobody is
   locked out by someone else's guesses, because the delay is per pair. At most `api.max_password_hashes` (default
@@ -97,6 +97,20 @@ This document says what is protected, from whom, and how. Code comments refer ba
   the first attempt that matches (and by expiry), is refused from any non-loopback peer, and goes through the same
   per-address attempt limits as passwords. Both outcomes are audited. A page in the user's browser cannot use one: it
   never sees it, and the Origin and Host rules still apply to the request.
+- *The desktop shell (a window and a child process).* The shell starts the engine as a child process, so the engine and
+  the window are separate trust domains: a crash or hang in one does not take the other's memory with it, and the shell
+  links no engine code. What it is trusted with: the ticket (read from the child's stdout pipe, which only it holds,
+  and exchanged once over loopback; the shell refuses to send it to a non-loopback address) and the session cookie
+  (held in the webview's cookie store, `HttpOnly`, `SameSite=Strict`; the UI's script never sees it). The ticket is
+  not passed to the webview in a URL, script or event. The engine ends when its stdin closes, so a killed or crashed
+  shell leaves no engine running; a hung shell does, until it is killed. The window has an empty capability set and no
+  commands, and `on_navigation` allows only the engine's origin, as before. The engine binary is found next to the
+  shell, so whoever can write that directory can run code as the user; installers put both in an admin-owned
+  directory, and `BOSUN_BIN` is the user's own environment. One instance per data directory: the focus socket is on
+  loopback and accepts only the word `focus`, which can do no more than raise the window. If the OS keychain cannot be
+  used, the engine reports the error and exits (the shell then writes it to `desktop-error.txt`) rather than falling
+  back to a plaintext key file on its own. The shell is not signed on any OS yet (see docs/releases.md, WP-22), so installers are verified with the
+  cosign bundles and checksums on the release.
 
 ### Tampering
 
@@ -301,17 +315,33 @@ This document says what is protected, from whom, and how. Code comments refer ba
   (which hold `Cookie`, `Authorization` and `Set-Cookie`) and every WebSocket payload. Each record's associated data
   names what and where it is (the body's keyed hash, or the flow and slot, or the message's flow, time, opcode and
   direction), so a record moved to another place fails to open, as does any changed byte; both are errors, never
-  garbled content. Bodies are named by an HMAC-SHA-256 of their content under the project key, not a bare hash, so a
+  garbled content. *Sealed fields:* the text columns that can carry captured secrets are sealed one value at a time
+  in the same format, bound to their table, column and row (`field:<table.column>:<row>`), so a value copied to
+  another cell fails to open. They are: a flow's query string and fragment (moved into `flows.path_q`, so `flows.path`
+  holds the path only), note and error; an issue's path, detail and evidence (bound to its fingerprint); an Intruder
+  attack's request and configuration and each result's payloads, matches and extracts; Organizer notes; the findings
+  of scheduled scans; an OAST callback's remote address and summary; Map Local/Remote rule specs; and the settings
+  `repeater_tabs` (raw requests with cookies), `saved_filters` and `proto_schema`. A plain text value where a sealed
+  one belongs, in an unlocked encrypted project, is refused as untrusted, and so is a sealed value in a plain
+  project. An issue whose flow was deleted has its evidence set to a plain `[]`, which says nothing and is read as
+  it is. A project encrypted before the fields were sealed has them sealed the first time it is unlocked (a mark on
+  the `encryption` row records it). Bodies are named by an HMAC-SHA-256 of their content under the project key, not a bare hash, so a
   known file's hash cannot be used to find it in a project (identical bodies are still stored once). The search index
   is dropped and not kept (it was the text of every body and header block), so body search finds nothing in an
-  encrypted project; the URL search on host and path still works. Turning it on converts everything in one
+  encrypted project; the search on host and path (without its query string) still works. For the same reason
+  the history terms `note:` and the issue text filter on detail and path find nothing in an encrypted project, and a
+  `path:` term matches the path without its query string. Turning it on converts everything in one
   transaction, then checkpoints the log and runs `VACUUM`, so the old pages are not left in the file (`secure_delete`
   also zeroes freed pages; a flash drive may still keep old copies of blocks, which only disk encryption covers).
-  *What is not sealed, and is still readable in a copy:* the flow table's columns (host, port, method, path with its
-  query string, status, sizes, times, MIME type, tags, notes, errors), the sizes of bodies, and the other tables:
-  issues and their evidence snippets, Repeater tabs and other settings, intruder and scan results, OAST callbacks.
-  A path or query string that carries a token is therefore visible; sealing those columns is future work. The
-  credential vault is sealed with the install's data key as before (not with the project key), so a copy of the file
+  *What is not sealed, and is still readable in a copy (known leaks):* the host, port and scheme of every flow, issue,
+  attack and probe (indexes, filters and the site map need them, so a copy shows which sites were tested and when);
+  the method, path without its query string, `base_path`, status, sizes of requests, responses and bodies, times,
+  MIME type, tags and scope flag of every flow; counters, states, titles, rules, severities and fingerprints of
+  issues; attack and schedule names, kinds and timings; the Intruder results' own error text and statuses; OAST
+  probe tags and labels and callback names (a DNS name with the tag); the scope, match-and-replace, intercept and
+  response-filter settings (read before the project can be unlocked), tracker and notification destinations, the
+  OAST backend settings and the advisory feed and trust keys; custom check YAML. A path segment that carries a token
+  (`/reset/<token>`) is therefore visible; only the query string and fragment are sealed. The credential vault is sealed with the install's data key as before (not with the project key), so a copy of the file
   carries those secrets as ciphertext that is only useful with that install's data key. *Locked and unlocked:* a
   project that is opened from disk, imported or copied starts locked. Locked, every API route that reads or writes
   content answers 423 (a gate in front of the router; sign-in, project management and the encryption routes stay
@@ -325,10 +355,16 @@ This document says what is protected, from whom, and how. Code comments refer ba
   renaming the bodies, in one transaction; an old copy of the file still opens with the old key and passphrase, so a
   leaked copy stays readable. Limits: the key is in the engine's memory while unlocked (anything running as the same
   OS user, or a memory dump, can read it; it is zeroed on drop but swap and core files are not controlled); a
-  passphrase is only as strong as it is chosen (12 characters minimum, and Argon2id makes guessing a stolen file slow,
-  not impossible); a file whose `encryption` row is deleted looks like a plain project and would record new traffic in
-  the clear, though it cannot open the old sealed records; and there is no "decrypt this project"
-  operation yet. Fields other features seal themselves (the vault, queued and scheduled scan requests) stay sealed
+  passphrase is only as strong as it is chosen (8 characters minimum, and Argon2id makes guessing a stolen file slow,
+  not impossible); and a file whose `encryption` row is deleted looks like a plain project and would record new
+  traffic in the clear, though it cannot open the old sealed records. *Turning encryption off* (`/encryption/decrypt`,
+  `bosun project decrypt NAME` with the passphrase on stdin) needs the passphrase (it works on a locked project, and a
+  wrong one is audited as `project.decrypt_failed` after the same one-second wait), re-seals every record to plain
+  text in one transaction, rebuilds the search index, deletes the wrapped key and compacts the file; it is admin-only
+  and audited as `project.decrypt`. The unlocked window is the same as for any unlocked project, and afterwards a copy
+  of the file holds everything in the clear. While the project is locked its Map rules are not loaded (they are
+  sealed), so the proxy applies none until it is unlocked; an OAST callback that arrives while it is locked cannot be
+  stored. Fields other features seal themselves (the vault, queued and scheduled scan requests) stay sealed
   with the data key, not the project key.
 - *The CA key at rest.* Sealed with ChaCha20-Poly1305 under a 32-byte data key that lives apart from it:
   `BOSUN_DATA_KEY`, a mounted secret file, or `data.key` (0600). Files and directories are created 0600/0700, and
@@ -704,7 +740,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   bucket only, follows no redirect, is cut off at the pinned size, and is deleted without unpacking when the hash
   differs. It is a request Bosun makes for itself, so it does not pass the scope gate. Unpacking is capped at 20,000
   entries and 2 GiB, refuses names that leave the directory, and happens in a new directory that replaces the old
-  browser only on success. *Recording.* Each request the browser made and was allowed to make is stored as a `crawler`
+  browser only on success, and only after the unpacked archive has an executable file at the platform's expected path. The settings page's Download and Update buttons run the same install through `POST /api/v1/browser/install`: admin only, one at a time, audited as `browser.install`, with the same pinned URL and hash (the request carries no URL or version, so the caller cannot choose what is downloaded). `GET /api/v1/browser` (tester) shows the browser's path and version. *Recording.* Each request the browser made and was allowed to make is stored as a `crawler`
   flow, built from the DevTools `Network` events (method, URL, headers as DevTools reports them, status, size, and
   the decoded body of text responses, up to 256 KiB each and 8 MiB per page load; binary bodies are never kept).
   What the target sends in those events is untrusted: every list and string is capped (2,000 exchanges per page,
@@ -790,7 +826,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
   same secrets as the file and are not deleted automatically: remove them after checking the upgrade.
 - `unsafe` code is forbidden in every crate.
 - Containers run as nonroot on a distroless base, read-only root, all capabilities dropped.
-- The desktop window exposes no Tauri IPC commands and may only navigate to the engine's own origin.
+- The desktop window exposes no Tauri IPC commands and may only navigate to the engine's own origin; the engine runs
+  as a child process that ends when the shell does.
 
 ## Lookout (the OAST server, WP-58)
 
@@ -975,6 +1012,10 @@ internet sent to that server.
   by default, `Options::fingerprint_budget`, 1 to 1000) that counts every request; spent before the proof, the check
   stops and records an inconclusive `info` note. It bounds the load a single parameter can cause while the check looks
   for an injection; the reads after a proof are bounded by their length limits instead.
+  answer (the value, percent-decoded, must not repeat the expression's own text, even with its punctuation dropped:
+  Juice Shop's error page quotes the URL that way). The scan API passes a DBMS hint, read from the technology
+  fingerprints in the project's stored flows (no request is sent for it), only to reorder the probes: it adds no
+  payload and removes no check.
 - **Blind XSS stores data.** `active-xss-blind` saves markup that loads a script from the OAST host in whatever the
   application stores, and a reviewer's browser may load it later; it is on the destructive list, so it runs only
   when named. A callback proves something loaded the script source, not that it ran, so it is a `firm` finding.
@@ -1059,6 +1100,27 @@ Bosun can write: with a packet capture it decrypts every session it covers, cred
   only; deleting the file is the clean-up.
 - *Residual.* Anyone with read access to the file (including root, or a backup tool that copies the data directory
   if the file is placed there) can decrypt captures. Keep it outside the data directory and outside backups.
+## Local capture plans (WP-78)
+
+`bosun_proxy::capture`, `bosun capture print` and `GET /proxy/capture-plan` generate the firewall rules (Linux
+nftables, macOS pf) or system proxy settings (Windows) that send this machine's own traffic to an invisible listener.
+
+- **Text only.** Nothing runs a command, opens a firewall or needs root; the owner reads the plan and runs it. The API
+  needs the viewer role, changes nothing and writes no audit entry because no state changes.
+- **The output is shell text, so input is parsed, not pasted.** The listener must be a loopback address with a
+  non-zero port; ports are `u16`, 1 to 16 distinct values, never the listener's own; the exempt user must match
+  `^[_a-z][a-z0-9_-]{0,31}$` and the OS is one of three names. The text is built from the parsed values only. A
+  regression test feeds `bosun; rm -rf /`, quotes, newlines and command substitutions to the planner and the API.
+- **No loops.** The rules exempt the user Bosun runs as, so the proxy's own upstream connections are not captured and
+  sent back to it, and they never touch loopback destinations. If Bosun runs as another user, or the exemption is
+  edited out, traffic loops until the connection limit stops it.
+- **Own table, one-command teardown.** Linux rules live in the table `inet bosun_capture` (`nft delete table`
+  removes them); macOS rules live in the anchor `bosun_capture` (`pfctl -a bosun_capture -F all`). Neither survives a
+  reboot. While active, all of the user's captured traffic passes through the proxy and is recorded, and the clients
+  must trust the Bosun CA: do not leave it on, and mind that scope still decides what is sent on by tools.
+- **Windows is an explicit proxy only.** Applications that ignore the system proxy are not captured, and none is
+  exempt; transparent capture would need a WFP driver, which is not planned.
+- **Not tested against a live firewall.** The generated rules need root (and macOS for pf); tests check the text.
 
 ## Out of scope
 

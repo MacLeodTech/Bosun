@@ -43,6 +43,21 @@ test('first run: the setup code creates the admin account', async () => {
   expect(page.url()).not.toContain('setup=');
 });
 
+test('Open browser is in the top bar and starts the browser without a trip to Settings', async () => {
+  // The launch is stubbed: the point is where the button is and what it asks for, not a real Chromium.
+  let launches = 0;
+  await page.route('**/api/v1/browser/launch', async (route) => {
+    launches++;
+    await route.fulfill({ status: 204 });
+  });
+  const button = page.getByRole('banner').getByRole('button', { name: 'Open browser' });
+  await expect(button).toBeVisible();
+  await button.click();
+  await expect(page.getByText('Browser started.')).toBeVisible();
+  expect(launches).toBe(1);
+  await page.unroute('**/api/v1/browser/launch');
+});
+
 test('sign out, a wrong password is refused, the right one signs in', async () => {
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByLabel('Username').fill(USER);
@@ -2212,5 +2227,102 @@ test('spider: with no browser on the machine the real-browser crawl says so', as
   } finally {
     await ctx.close();
     await bare.stop();
+  }
+});
+
+test('encryption: a locked project shows the unlock bar, a wrong passphrase is refused, and encryption can be turned off again', async ({
+  browser,
+}) => {
+  // Its own engine and project, so locking one does not disturb the tests above.
+  const eng = await startEngine({ proxyPort: BARE_PROXY_PORT, uiPort: BARE_UI_PORT, logName: 'bosun-server-encryption.log' });
+  const ctx = await browser.newContext();
+  const PASS = 'a long enough passphrase';
+  try {
+    const p = await ctx.newPage();
+    await p.goto(`http://127.0.0.1:${BARE_UI_PORT}/#setup=${eng.setupCode}`);
+    await p.getByLabel('Username').fill(USER);
+    await p.getByLabel('Password', { exact: true }).fill(PASSWORD);
+    await p.getByLabel('Confirm password').fill(PASSWORD);
+    await p.getByRole('button', { name: 'Create admin' }).click();
+    await expect(p.getByText(`${USER} (admin)`)).toBeVisible();
+    await p.getByRole('navigation').getByRole('button', { name: 'Projects' }).click();
+    const panel = p.getByRole('tabpanel', { name: 'Projects', exact: true });
+    p.on('dialog', (d) => void d.accept());
+
+    // Turn it on: the two passphrases must agree, and the panel then offers lock, key replacement and turning it off.
+    await panel.getByLabel('New passphrase').fill(PASS);
+    await panel.getByLabel('Repeat the passphrase').fill('another long passphrase');
+    await panel.getByRole('button', { name: 'Encrypt this project' }).click();
+    await expect(panel.getByText('The two passphrases differ.')).toBeVisible();
+    await panel.getByLabel('Repeat the passphrase').fill(PASS);
+    await panel.getByRole('button', { name: 'Encrypt this project' }).click();
+    await expect(panel.getByText('Encrypted.', { exact: true })).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Turn encryption off' })).toBeVisible();
+
+    // Lock: the bar appears; a wrong passphrase leaves it locked, the right one removes the bar.
+    await panel.getByRole('button', { name: 'Lock now' }).click();
+    const bar = p.getByRole('alert').filter({ hasText: 'This project is encrypted and locked.' });
+    await expect(bar).toBeVisible();
+    await bar.getByLabel('Project passphrase').fill('not the passphrase!');
+    await bar.getByRole('button', { name: 'Unlock' }).click();
+    await expect(bar.getByText(/passphrase/i).last()).toBeVisible();
+    await expect(bar).toBeVisible();
+    await bar.getByLabel('Project passphrase').fill(PASS);
+    await bar.getByRole('button', { name: 'Unlock' }).click();
+    await expect(bar).toHaveCount(0);
+
+    // Turn it off with the passphrase: the panel offers to encrypt again.
+    await panel.getByLabel('Project passphrase').fill(PASS);
+    await panel.getByRole('button', { name: 'Turn encryption off' }).click();
+    await expect(panel.getByText(/Decrypted\./)).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Encrypt this project' })).toBeVisible();
+  } finally {
+    await ctx.close();
+    await eng.stop();
+  }
+});
+
+test('settings: the browser row shows which browser is used and offers an update only for a downloaded one', async ({ browser }) => {
+  // The main engine was started with an explicit browser (when this machine has one): it is shown as such, and a
+  // newer Chrome for Testing is not offered, because the user chose that browser.
+  await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
+  const row = page.getByTestId('browser-row');
+  if (process.env.BOSUN_E2E_BROWSER) {
+    await expect(row).toContainText('set in the configuration');
+    await expect(row).toContainText(process.env.BOSUN_E2E_BROWSER);
+    await expect(page.getByTestId('browser-update')).toHaveCount(0);
+    await expect(row.getByRole('button', { name: /Chrome for Testing/ })).toHaveCount(0);
+  }
+
+  // A second engine whose data directory holds an old download (a file named like the unpacked browser and a
+  // VERSION file; nothing is run). The pinned version is newer, so the row says so and offers the update. The
+  // button is not pressed: it would fetch about 200 MB from Google.
+  const dl = await startEngine({ proxyPort: BARE_PROXY_PORT, uiPort: BARE_UI_PORT, logName: 'bosun-server-download.log', env: {} });
+  fs.mkdirSync(path.join(dl.dataDir, 'browser'), { recursive: true });
+  fs.writeFileSync(path.join(dl.dataDir, 'browser', 'chrome'), '');
+  fs.writeFileSync(path.join(dl.dataDir, 'browser', 'chrome.exe'), '');
+  fs.writeFileSync(path.join(dl.dataDir, 'browser', 'VERSION'), '100.0.0.1\n');
+  const ctx = await browser.newContext();
+  try {
+    const p = await ctx.newPage();
+    await p.goto(`http://127.0.0.1:${BARE_UI_PORT}/#setup=${dl.setupCode}`);
+    await p.getByLabel('Username').fill(USER);
+    await p.getByLabel('Password', { exact: true }).fill(PASSWORD);
+    await p.getByLabel('Confirm password').fill(PASSWORD);
+    await p.getByRole('button', { name: 'Create admin' }).click();
+    await expect(p.getByText(`${USER} (admin)`)).toBeVisible();
+    await p.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
+    const r = p.getByTestId('browser-row');
+    await expect(r).toContainText('downloaded by Bosun');
+    await expect(r).toContainText('Chrome for Testing 100.0.0.1');
+    await expect(p.getByTestId('browser-update')).toContainText('A newer Chrome for Testing is available: 158.');
+    await expect(r.getByRole('button', { name: /^Update Chrome for Testing 158\./ })).toBeEnabled();
+    // The browser API agrees with what the page shows, and a non-admin could not start the download (see the
+    // client tests); here the admin's request is only looked at.
+    const info = await p.evaluate(async () => (await fetch('/api/v1/browser', { credentials: 'same-origin' })).json());
+    expect(info).toMatchObject({ source: 'downloaded', version: '100.0.0.1', pinned_newer: true, can_install: true });
+  } finally {
+    await ctx.close();
+    await dl.stop();
   }
 });

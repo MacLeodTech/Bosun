@@ -62,7 +62,7 @@ id. 400 (bad name, kind or secret), 404, 409 (name taken, or 500 entries).
 
 ## Encrypted projects
 
-`POST /encryption/enable` (admin; body `{"passphrase"}`, 12 to 1024 characters) encrypts the open project: bodies,
+`POST /encryption/enable` (admin; body `{"passphrase"}`, 8 to 1024 characters) encrypts the open project: bodies,
 header blocks and WebSocket payloads are sealed under a new project key, which is wrapped by an Argon2id key made from
 the passphrase (64 MiB, 3 passes). The search text is dropped, so search inside bodies finds nothing. `GET /encryption`
 (viewer) says whether the project is encrypted and locked, never a key. A project opened from disk, or a copy, starts

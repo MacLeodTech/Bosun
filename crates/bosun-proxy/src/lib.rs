@@ -7,6 +7,7 @@
 
 pub mod body;
 pub mod budget;
+pub mod capture;
 pub mod clientcert;
 pub mod config;
 pub mod events;

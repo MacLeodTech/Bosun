@@ -628,6 +628,24 @@ impl Client {
             .await
     }
 
+    /// The firewall rules or proxy settings that send this machine's traffic to an invisible listener, as text
+    /// (`CapturePlan`). `os` is `linux`, `macos` or `windows`; the rest are optional (`listener`, `run_as`, `ports`
+    /// as `80,443`). Nothing is run or changed.
+    pub async fn capture_plan(
+        &self,
+        os: &str,
+        listener: Option<&str>,
+        run_as: Option<&str>,
+        ports: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        let mut q: Vec<(&str, &str)> = vec![("os", os)];
+        q.extend(listener.map(|v| ("listener", v)));
+        q.extend(run_as.map(|v| ("run_as", v)));
+        q.extend(ports.map(|v| ("ports", v)));
+        self.json(self.req(Method::GET, "/proxy/capture-plan").query(&q))
+            .await
+    }
+
     /// The live proxy settings and the names of the settings that need a restart.
     pub async fn proxy_config(&self) -> Result<serde_json::Value> {
         self.json(self.req(Method::GET, "/proxy/config")).await
@@ -1126,6 +1144,18 @@ impl Client {
             .await?)
     }
 
+    /// Which browser the server would use, and whether a newer Chrome for Testing can be downloaded.
+    pub async fn browser_info(&self) -> Result<BrowserInfo> {
+        self.json(self.req(Method::GET, "/browser")).await
+    }
+
+    /// Start downloading the pinned Chrome for Testing on the server (admin). Returns at once; poll [`Self::browser_info`].
+    pub async fn install_browser(&self) -> Result<()> {
+        self.check(self.req(Method::POST, "/browser/install").send().await?)
+            .await?;
+        Ok(())
+    }
+
     /// Start a browser set up for the proxy. Returns the browser's name.
     pub async fn launch_browser(&self) -> Result<String> {
         #[derive(serde::Deserialize)]
@@ -1363,7 +1393,7 @@ impl Client {
         self.json(self.req(Method::GET, "/encryption")).await
     }
 
-    /// Encrypt the open project (admin). The passphrase is at least 12 characters.
+    /// Encrypt the open project (admin). The passphrase is at least 8 characters.
     pub async fn enable_encryption(&self, passphrase: &str) -> Result<EncryptionInfo> {
         self.json(
             self.req(Method::POST, "/encryption/enable")
@@ -1399,6 +1429,16 @@ impl Client {
     pub async fn rotate_project_key(&self, passphrase: &str) -> Result<EncryptionInfo> {
         self.json(
             self.req(Method::POST, "/encryption/rotate")
+                .json(&json!({ "passphrase": passphrase })),
+        )
+        .await
+    }
+
+    /// Turn encryption off: everything is stored as plain text again (admin; needs the passphrase, works on a
+    /// locked project).
+    pub async fn decrypt_project(&self, passphrase: &str) -> Result<EncryptionInfo> {
+        self.json(
+            self.req(Method::POST, "/encryption/decrypt")
                 .json(&json!({ "passphrase": passphrase })),
         )
         .await

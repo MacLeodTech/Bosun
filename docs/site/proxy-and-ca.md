@@ -58,8 +58,10 @@ for your install. The CA is never shared between installs, and its key is encryp
 
 **Anyone who holds the CA key can impersonate any site to a browser that trusts the CA.** So:
 
-- The easiest and safest way is **Settings, Open browser**. The launched browser trusts the CA by pinning its
+- The easiest and safest way is **Open browser** in the top bar. The launched browser trusts the CA by pinning its
   public key and only for that profile. The CA is not installed anywhere.
+  Chrome shows a bar there, "You are using an unsupported command-line flag: --ignore-certificate-errors-spki-list".
+  That is expected: the flag is how it trusts only Bosun's CA. Use that profile for testing only.
 - For your own browser, install the CA into a **separate profile only**, never into your everyday browser or the
   operating system's store.
 - For a phone, a VM or anything else you must install a CA on, first replace the CA with one that is limited to the

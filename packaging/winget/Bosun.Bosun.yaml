@@ -1,0 +1,6 @@
+# winget manifest template (version file). Fill it with scripts/winget-manifest.sh; see docs/releases.md.
+PackageIdentifier: MacLeodTech.Bosun
+PackageVersion: "@VERSION@"
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.9.0

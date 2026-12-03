@@ -14,13 +14,19 @@ reach it from another machine, put TLS in front of it: [HTTPS for the web UI](..
 with a single-use ticket and shows the same UI in a native window. The data key is kept in the operating system's
 keychain by default.
 
-Status: there is no packaged installer or release download yet; packaging and updates are tracked as WP-22 in the
-[roadmap](../../roadmap.md). Build it yourself:
+Releases carry unsigned installers: `bosun-desktop-<version>-<target>` with `.AppImage`, `.deb` and `.rpm` for Linux,
+`.dmg` for macOS and `-setup.exe` for Windows. They are not code-signed yet, so Windows SmartScreen and macOS
+Gatekeeper warn on first start; check the download against `SHA256SUMS` and its cosign bundle
+([Verifying a release](../releases-verify.md)). Only one window runs at a time (a second launch brings it forward).
+There is no automatic update yet; signing and updates are tracked as WP-22 in the [roadmap](../../roadmap.md).
+Build it yourself:
 
 ```sh
 npm --prefix web ci && npm --prefix web run build
-cargo build --release -p bosun-desktop
+cargo build --release -p bosun -p bosun-desktop
 ```
+
+The app starts the `bosun` binary next to it (or `BOSUN_BIN`), so build both.
 
 It is not a default workspace member because it needs the platform webview: WebKitGTK 4.1 on Linux (Debian and
 Ubuntu packages `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev`;
@@ -38,7 +44,7 @@ completions come from `bosun completions SHELL` and man pages from `bosun man --
 | `bosun doctor` | Check the install: permissions, keys, CA trust, exposure |
 | `bosun ca export`, `ca info`, `ca rotate` | The CA certificate, its fingerprints and expiry; replace it |
 | `bosun user ...`, `bosun token ...` | Accounts, roles and API tokens |
-| `bosun project list`, `create`, `rename`, `delete`, `export`, `import`, `backup` | Projects in the data directory (refused while a running Bosun has the project) |
+| `bosun project list`, `create`, `rename`, `delete`, `export`, `import`, `backup`, `decrypt` | Projects in the data directory (refused while a running Bosun has the project) |
 | `bosun audit` | The audit log |
 | `bosun login --server URL`, `bosun status` | Sign in to an engine and keep an API token in a profile |
 | `bosun repeater send TARGET [FILE]` | Send a raw request through the Repeater |

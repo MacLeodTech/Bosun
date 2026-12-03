@@ -3,7 +3,7 @@
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::Project;
+use super::{Project, seal};
 use crate::StoreError;
 
 /// Issues kept in a project. Past this, new kinds of issue are dropped (counts of existing ones still grow), so
@@ -173,33 +173,69 @@ pub struct IssueFilter {
 }
 
 const COLS: &str = "id, rule, title, severity, confidence, status, flow_id, scheme, host, port, path, detail, \
-                    evidence, remediation, cwe, owasp, count, first_seen_ms, last_seen_ms";
+                    evidence, remediation, cwe, owasp, count, first_seen_ms, last_seen_ms, fingerprint";
 
-fn issue_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Issue> {
+/// An issue as the row holds it: the path, detail and evidence are sealed in an encrypted project and not opened
+/// yet. The row's fingerprint is what they are bound to.
+struct RawIssue {
+    issue: Issue,
+    fingerprint: String,
+    path: seal::Cell,
+    detail: seal::Cell,
+    evidence: seal::Cell,
+}
+
+impl RawIssue {
+    fn open(self, key: Option<&crate::crypt::ProjectKey>) -> Result<Issue, StoreError> {
+        let mut i = self.issue;
+        let fp = &self.fingerprint;
+        i.path = seal::open_text(key, &seal::aad("issues.path", fp), self.path)?;
+        i.detail = seal::open_text(key, &seal::aad("issues.detail", fp), self.detail)?;
+        // Deleting a flow clears its issues' evidence to a plain `[]`, which says nothing and is read as it is.
+        let evidence = match self.evidence {
+            seal::Cell::Text(t) if t == "[]" => t,
+            c => seal::open_text(key, &seal::aad("issues.evidence", fp), c)?,
+        };
+        i.evidence = serde_json::from_str(&evidence).map_err(StoreError::Json)?;
+        Ok(i)
+    }
+}
+
+fn open_issues(raw: Vec<RawIssue>, key: Option<&crate::crypt::ProjectKey>) -> Result<Vec<Issue>, StoreError> {
+    raw.into_iter().map(|r| r.open(key)).collect()
+}
+
+fn issue_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawIssue> {
     let bad = |i: usize, what: &str| {
         rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, what.into())
     };
     let text = |i: usize| r.get::<_, String>(i);
-    Ok(Issue {
-        id: r.get(0)?,
-        rule: text(1)?,
-        title: text(2)?,
-        severity: Severity::parse(&text(3)?).ok_or_else(|| bad(3, "severity"))?,
-        confidence: Confidence::parse(&text(4)?).ok_or_else(|| bad(4, "confidence"))?,
-        status: IssueStatus::parse(&text(5)?).ok_or_else(|| bad(5, "status"))?,
-        flow_id: r.get(6)?,
-        scheme: text(7)?,
-        host: text(8)?,
-        port: r.get(9)?,
-        path: text(10)?,
-        detail: text(11)?,
-        evidence: serde_json::from_str(&text(12)?).map_err(|_| bad(12, "evidence"))?,
-        remediation: text(13)?,
-        cwe: serde_json::from_str(&text(14)?).map_err(|_| bad(14, "cwe"))?,
-        owasp: serde_json::from_str(&text(15)?).map_err(|_| bad(15, "owasp"))?,
-        count: r.get(16)?,
-        first_seen_ms: r.get(17)?,
-        last_seen_ms: r.get(18)?,
+    Ok(RawIssue {
+        fingerprint: text(19)?,
+        path: r.get(10)?,
+        detail: r.get(11)?,
+        evidence: r.get(12)?,
+        issue: Issue {
+            id: r.get(0)?,
+            rule: text(1)?,
+            title: text(2)?,
+            severity: Severity::parse(&text(3)?).ok_or_else(|| bad(3, "severity"))?,
+            confidence: Confidence::parse(&text(4)?).ok_or_else(|| bad(4, "confidence"))?,
+            status: IssueStatus::parse(&text(5)?).ok_or_else(|| bad(5, "status"))?,
+            flow_id: r.get(6)?,
+            scheme: text(7)?,
+            host: text(8)?,
+            port: r.get(9)?,
+            path: String::new(),
+            detail: String::new(),
+            evidence: Vec::new(),
+            remediation: text(13)?,
+            cwe: serde_json::from_str(&text(14)?).map_err(|_| bad(14, "cwe"))?,
+            owasp: serde_json::from_str(&text(15)?).map_err(|_| bad(15, "owasp"))?,
+            count: r.get(16)?,
+            first_seen_ms: r.get(17)?,
+            last_seen_ms: r.get(18)?,
+        },
     })
 }
 
@@ -249,6 +285,9 @@ impl Project {
     /// Store what the scanner found in `flows` and mark them read, in one transaction. An issue already there
     /// (same fingerprint) only has its count and last-seen time raised; its status and evidence stay.
     pub fn scan_commit(&self, flows: &[i64], found: &[NewIssue]) -> Result<(), StoreError> {
+        let crypt = self.crypt_read();
+        let key = Self::write_key(&crypt)?;
+        let key = key.as_deref();
         let mut conn = self.db.write();
         let tx = conn.transaction()?;
         {
@@ -270,6 +309,10 @@ impl Project {
                 if have >= MAX_ISSUES {
                     continue;
                 }
+                let fp = &i.fingerprint;
+                let path = seal::seal_text(key, &seal::aad("issues.path", fp), &i.path)?;
+                let detail = seal::seal_text(key, &seal::aad("issues.detail", fp), &i.detail)?;
+                let evidence = seal::seal_text(key, &seal::aad("issues.evidence", fp), &json(&i.evidence)?)?;
                 ins.execute(params![
                     i.fingerprint,
                     i.rule,
@@ -280,9 +323,9 @@ impl Project {
                     i.scheme,
                     i.host,
                     i.port,
-                    i.path,
-                    i.detail,
-                    json(&i.evidence)?,
+                    path,
+                    detail,
+                    evidence,
                     i.remediation,
                     json(&i.cwe)?,
                     json(&i.owasp)?,
@@ -312,6 +355,7 @@ impl Project {
 
     /// Newest first (by last sighting).
     pub fn issues(&self, f: &IssueFilter) -> Result<Vec<Issue>, StoreError> {
+        let key = self.read_key()?;
         let mut sql = format!("SELECT {COLS} FROM issues WHERE 1 = 1");
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
         let mut add = |clause: &str, v: rusqlite::types::Value| {
@@ -360,18 +404,20 @@ impl Project {
         let conn = self.db.read()?;
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args), issue_of)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        open_issues(rows.collect::<Result<_, _>>()?, key.as_deref())
     }
 
     pub fn issue(&self, id: i64) -> Result<Option<Issue>, StoreError> {
+        let key = self.read_key()?;
         let conn = self.db.read()?;
-        Ok(conn
-            .query_row(
-                &format!("SELECT {COLS} FROM issues WHERE id = ?1"),
-                [id],
-                issue_of,
-            )
-            .optional()?)
+        conn.query_row(
+            &format!("SELECT {COLS} FROM issues WHERE id = ?1"),
+            [id],
+            issue_of,
+        )
+        .optional()?
+        .map(|r| r.open(key.as_deref()))
+        .transpose()
     }
 
     /// `false` when there is no such issue.

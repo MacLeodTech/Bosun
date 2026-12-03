@@ -328,6 +328,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/browser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Which browser would be used (its source, path and version), the Chrome for Testing version this server can download, and whether that is newer. Needs the tester role or above. */
+        get: operations["browser_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/browser/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Download or update the pinned Chrome for Testing into the data directory, in the background; poll GET /browser for progress. Needs the admin role. */
+        post: operations["install_browser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/browser/launch": {
         parameters: {
             query?: never;
@@ -657,6 +691,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/encryption/decrypt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Turn encryption off for the open project: every sealed body, header block, payload and field is stored as plain text again, the search text is rebuilt, the wrapped key is deleted and the file is compacted. Needs the passphrase (it works on a locked project too, and a wrong one answers 403 after a delay). Can take a while on a large project. Needs the admin role; audited as `project.decrypt` and `project.decrypt_failed`. */
+        post: operations["decrypt_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/encryption/enable": {
         parameters: {
             query?: never;
@@ -666,7 +717,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Encrypt the open project with a passphrase of at least 12 characters: every stored body, header block and WebSocket payload is sealed with a new project key (wrapped by an Argon2id key made from the passphrase), the search text is dropped and the file is compacted. Metadata (host, path, method, status, sizes, times, tags, notes) and the other tables stay as they are. The project is unlocked afterwards. Needs the admin role; audited as `project.encrypt`. */
+        /** @description Encrypt the open project with a passphrase of at least 8 characters: every stored body, header block and WebSocket payload is sealed with a new project key (wrapped by an Argon2id key made from the passphrase), and so are the query strings, notes and errors of flows, the issues' paths, details and evidence, Intruder requests, configurations and results, Organizer notes, scheduled-scan findings, OAST callback details, map rules and the Repeater tabs, saved filters and protobuf schema. The search text is dropped (there is no body search in an encrypted project) and the file is compacted. Host, port, scheme, method, path without its query string, status, sizes, times, mime, tags and scope stay in the clear (see docs/threat-model.md). The project is unlocked afterwards. Needs the admin role; audited as `project.encrypt`. */
         post: operations["enable_encryption"];
         delete?: never;
         options?: never;
@@ -717,7 +768,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Replace the project key and re-seal every body, header block and WebSocket payload under it (for a key that may have leaked). The passphrase is checked first and stays the same; the project is unlocked afterwards. A copy of the file made before still opens with the old key. Needs the admin role; audited as `project.rotate_key`. */
+        /** @description Replace the project key and re-seal every body, header block, WebSocket payload and sealed field under it (for a key that may have leaked). The passphrase is checked first and stays the same; the project is unlocked afterwards. A copy of the file made before still opens with the old key. Needs the admin role; audited as `project.rotate_key`. */
         post: operations["rotate_project_key"];
         delete?: never;
         options?: never;
@@ -1566,6 +1617,23 @@ export interface paths {
         };
         /** @description Proxy settings and resource counters. Needs the viewer role or above. */
         get: operations["proxy_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/proxy/capture-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The firewall rules (Linux nftables, macOS pf) or system proxy settings (Windows) that send this machine's own traffic to an invisible listener, as text to review and run; nothing is run or changed. The notes say when no invisible listener is configured. Needs the viewer role or above. */
+        get: operations["proxy_capture_plan"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2550,6 +2618,31 @@ export interface components {
             /** @description Load `GET` forms with the values the page gives them (default false). `POST` forms are listed, never sent. */
             submit_get_forms?: boolean;
         };
+        /** @description What `GET /browser` returns: which browser would be used, and whether a newer one can be downloaded. */
+        BrowserInfo: {
+            /** @description The download is available (a build exists and the server can install it). */
+            can_install: boolean;
+            /**
+             * Format: int64
+             * @description Size of the download in bytes.
+             */
+            download_bytes?: number | null;
+            /** @description Why the last download failed. */
+            install_error?: string | null;
+            installing: boolean;
+            path?: string | null;
+            /** @description The pinned version is newer than the downloaded browser (an unknown version counts as older). */
+            pinned_newer: boolean;
+            /** @description The Chrome for Testing version this Bosun can download (none when there is no build for this platform). */
+            pinned_version?: string | null;
+            /**
+             * @description Where the browser was found: `configured`, `bundled`, `downloaded`, `system`, `per_user`, `packaged` or `path`.
+             *     None when no browser was found.
+             */
+            source?: string | null;
+            /** @description The version, known only for a browser Bosun downloaded. */
+            version?: string | null;
+        };
         /**
          * Format: binary
          * @description Not JSON: raw bytes.
@@ -2599,6 +2692,18 @@ export interface components {
             source: components["schemas"]["TokenSource"];
             update_content_length?: boolean;
             verify_tls?: boolean;
+        };
+        /** @description The generated plan. All of it is text for a person to read and run. */
+        CapturePlan: {
+            listener: string;
+            /** @description What the plan does not do, and what to check. */
+            notes: string[];
+            os: components["schemas"]["TargetOs"];
+            ports: number[];
+            /** @description Commands that turn capture on (run as root, or as the user for Windows' per-user settings). */
+            setup: string;
+            /** @description Commands that turn it off again. */
+            teardown: string;
         };
         /** @description What to keep from the login answer. */
         CaptureSpec: {
@@ -2657,7 +2762,7 @@ export interface components {
             tokens: string[];
         };
         ChangePassphrase: {
-            /** @description At least 12 characters. */
+            /** @description At least 8 characters. */
             new_passphrase: string;
             old_passphrase: string;
         };
@@ -3857,7 +3962,7 @@ export interface components {
             total_len: number;
         };
         Passphrase: {
-            /** @description At least 12 characters. */
+            /** @description At least 8 characters. */
             passphrase: string;
         };
         PasswordBody: {
@@ -4777,6 +4882,9 @@ export interface components {
             request: string;
             scheme: components["schemas"]["Scheme"];
         };
+        Started: {
+            started: boolean;
+        };
         Status: {
             name: string;
             setup_required: boolean;
@@ -4847,6 +4955,8 @@ export interface components {
             /** @description A limit was hit: there were more endpoints or parameters than are listed. */
             truncated: boolean;
         };
+        /** @enum {string} */
+        TargetOs: "linux" | "macos" | "windows";
         /** @description A recognised term, for showing as a chip: where it is in the query and what it says. */
         TermSpan: {
             end: number;
@@ -6159,6 +6269,100 @@ export interface operations {
             };
         };
     };
+    browser_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserInfo"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    install_browser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Started"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No build for this platform */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Already running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     launch_browser: {
         parameters: {
             query?: never;
@@ -7461,6 +7665,66 @@ export interface operations {
             };
             /** @description Not allowed */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    decrypt_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Passphrase"];
+            };
+        };
+        responses: {
+            /** @description Decrypted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EncryptionInfo"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Wrong passphrase, or not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The project is not encrypted */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The file's key settings or a sealed record are damaged */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11376,6 +11640,62 @@ export interface operations {
             };
             /** @description No such item */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    proxy_capture_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `linux`, `macos` or `windows`. */
+                os: string;
+                /** @description The listener to send traffic to (`127.0.0.1:8081`); default: the first invisible loopback listener. */
+                listener: string | null;
+                /** @description The user Bosun runs as, exempt from capture (default `bosun`; unused for Windows). */
+                run_as: string | null;
+                /** @description Comma-separated destination ports (default `80,443`; at most 16). */
+                ports: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapturePlan"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

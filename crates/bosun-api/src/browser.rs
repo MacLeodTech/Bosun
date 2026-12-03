@@ -3,11 +3,16 @@
 //! The browser gets its own profile directory (separate from the user's everyday profile), the proxy for every
 //! scheme including loopback, and `--ignore-certificate-errors-spki-list` with our CA's key hash, so it accepts
 //! our certificates without the CA being installed anywhere on the system. Background Google services are
-//! switched off so they don't fill history with noise.
+//! switched off so they don't fill history with noise. The address bar's search suggestions (a request to the search
+//! engine for every keystroke, which also tells it what was typed) are turned off in the profile's own preferences.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
+
+use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::child::clean_command;
 
@@ -23,6 +28,83 @@ pub struct BrowserLauncher {
     /// Start the crawler's browser without its own sandbox (`browser.no_sandbox`): only for containers where the
     /// sandbox cannot start and the container's seccomp profile and user confine the browser instead.
     pub no_sandbox: bool,
+    /// Downloads the pinned Chrome for Testing into `provisioned_dir` (the `bosun` crate provides it; none in tests
+    /// and in the library on its own).
+    pub installer: Option<Arc<dyn BrowserInstaller>>,
+}
+
+/// The Chrome for Testing build this Bosun version knows how to download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedBrowser {
+    pub version: String,
+    pub platform: String,
+    pub size: u64,
+}
+
+/// Where an install is: running, or how the last one ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InstallState {
+    pub running: bool,
+    pub error: Option<String>,
+}
+
+/// What `bosun-api` needs from the code that downloads a browser, which lives in the `bosun` crate.
+pub trait BrowserInstaller: std::fmt::Debug + Send + Sync {
+    /// The pinned build for this machine; none when Chrome for Testing has no build for it.
+    fn pinned(&self) -> Option<PinnedBrowser>;
+    /// Start the download in the background. Fails at once when one is already running or this platform has no build.
+    fn start_install(&self) -> Result<(), String>;
+    fn state(&self) -> InstallState;
+}
+
+/// What `GET /browser` returns: which browser would be used, and whether a newer one can be downloaded.
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+pub struct BrowserInfo {
+    /// Where the browser was found: `configured`, `bundled`, `downloaded`, `system`, `per_user`, `packaged` or `path`.
+    /// None when no browser was found.
+    pub source: Option<String>,
+    pub path: Option<String>,
+    /// The version, known only for a browser Bosun downloaded.
+    pub version: Option<String>,
+    /// The Chrome for Testing version this Bosun can download (none when there is no build for this platform).
+    pub pinned_version: Option<String>,
+    /// The pinned version is newer than the downloaded browser (an unknown version counts as older).
+    pub pinned_newer: bool,
+    /// The download is available (a build exists and the server can install it).
+    pub can_install: bool,
+    /// Size of the download in bytes.
+    pub download_bytes: Option<u64>,
+    pub installing: bool,
+    /// Why the last download failed.
+    pub install_error: Option<String>,
+}
+
+/// True when dotted version `a` is newer than `b`, comparing numeric parts left to right. A part that is not a
+/// number counts as 0.
+pub fn version_newer(a: &str, b: &str) -> bool {
+    let parts = |v: &str| -> Vec<u64> { v.trim().split('.').map(|p| p.parse().unwrap_or(0)).collect() };
+    let (a, b) = (parts(a), parts(b));
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+impl BrowserSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BrowserSource::Configured => "configured",
+            BrowserSource::Bundled => "bundled",
+            BrowserSource::Provisioned => "downloaded",
+            BrowserSource::System => "system",
+            BrowserSource::PerUser => "per_user",
+            BrowserSource::Packaged => "packaged",
+            BrowserSource::Path => "path",
+        }
+    }
 }
 
 /// Browsers installed for one user only (no administrator rights needed): Chrome's and Edge's default on Windows
@@ -163,6 +245,14 @@ fn system_candidates() -> Vec<PathBuf> {
     fixed.iter().map(PathBuf::from).collect()
 }
 
+/// The preferences a new browser profile starts with (see [`BrowserLauncher::seed_preferences`]).
+const SEED_PREFERENCES: &str = r#"{
+  "search": { "suggest_enabled": false },
+  "alternate_error_pages": { "enabled": false },
+  "net": { "network_prediction_options": 2 }
+}
+"#;
+
 impl BrowserLauncher {
     /// Every place a browser is looked for, in the order tried. An explicit setting is the only entry when set.
     pub fn candidates(&self) -> Vec<(BrowserSource, PathBuf)> {
@@ -212,6 +302,39 @@ impl BrowserLauncher {
         })
     }
 
+    /// What the settings page shows (see [`BrowserInfo`]).
+    pub fn info(&self) -> BrowserInfo {
+        let found = self.find_with_source();
+        let version = match (&found, &self.provisioned_dir) {
+            (Some((BrowserSource::Provisioned, _)), Some(d)) => std::fs::read_to_string(d.join("VERSION"))
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
+            _ => None,
+        };
+        let pinned = self.installer.as_ref().and_then(|i| i.pinned());
+        let state = self.installer.as_ref().map(|i| i.state()).unwrap_or_default();
+        // Only a browser Bosun downloaded is replaced by a newer pin; a system or configured one is the user's.
+        let pinned_newer = match (&found, &pinned) {
+            (Some((BrowserSource::Provisioned, _)), Some(p)) => match &version {
+                Some(v) => version_newer(&p.version, v),
+                None => true,
+            },
+            _ => false,
+        };
+        BrowserInfo {
+            source: found.as_ref().map(|(s, _)| s.as_str().to_string()),
+            path: found.as_ref().map(|(_, p)| p.display().to_string()),
+            version,
+            pinned_version: pinned.as_ref().map(|p| p.version.clone()),
+            pinned_newer,
+            can_install: pinned.is_some() && self.provisioned_dir.is_some(),
+            download_bytes: pinned.as_ref().map(|p| p.size),
+            installing: state.running,
+            install_error: state.error,
+        }
+    }
+
     pub fn find(&self) -> Option<PathBuf> {
         self.find_with_source().map(|(_, p)| p)
     }
@@ -245,6 +368,20 @@ impl BrowserLauncher {
         ]
     }
 
+    /// Write the profile's first preferences: the address bar does not ask the search engine for suggestions as the
+    /// user types (each keystroke is a request, and a leak of what was typed), no "navigation error" helper pages
+    /// are fetched, and pages are not prefetched. Only a profile that has none yet is touched, so a change the
+    /// user makes in the browser's own settings stays. Everything stays inside the profile directory.
+    pub fn seed_preferences(&self) -> std::io::Result<()> {
+        let dir = self.profile_dir.join("Default");
+        let file = dir.join("Preferences");
+        if file.exists() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(&file, SEED_PREFERENCES)
+    }
+
     /// Start the browser detached. Returns a short description for the audit log.
     pub fn launch(&self, proxy: SocketAddr, spki: &str) -> Result<String, String> {
         let bin = self.find().ok_or(
@@ -253,6 +390,8 @@ impl BrowserLauncher {
         )?;
         std::fs::create_dir_all(&self.profile_dir)
             .map_err(|e| format!("cannot create the browser profile: {e}"))?;
+        // Not fatal: without it the browser still works, it only sends suggestion requests.
+        let _ = self.seed_preferences();
         // Clean environment: the browser loads hostile pages and must not hold BOSUN_DATA_KEY.
         clean_command(&bin)
             .args(self.args(proxy, spki))
@@ -277,6 +416,7 @@ mod tests {
             provisioned_dir: None,
             profile_dir: "/tmp/p".into(),
             no_sandbox: false,
+            installer: None,
         };
         let a = b.args("0.0.0.0:8080".parse().unwrap(), "abc=");
         assert!(a.contains(&"--proxy-server=http://127.0.0.1:8080".to_string()));
@@ -286,6 +426,28 @@ mod tests {
             a.iter().any(|x| x.starts_with("--user-data-dir=")),
             "the SPKI flag only works with a separate profile"
         );
+    }
+
+    #[test]
+    fn a_new_profile_starts_with_search_suggestions_off_and_an_existing_one_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = BrowserLauncher {
+            explicit: None,
+            bundled_dir: None,
+            provisioned_dir: None,
+            profile_dir: dir.path().join("profile"),
+            no_sandbox: false,
+            installer: None,
+        };
+        b.seed_preferences().unwrap();
+        let file = dir.path().join("profile/Default/Preferences");
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v["search"]["suggest_enabled"], false);
+        assert_eq!(v["alternate_error_pages"]["enabled"], false);
+        // The user turns suggestions back on in the browser; the next launch must not undo it.
+        std::fs::write(&file, r#"{"search":{"suggest_enabled":true}}"#).unwrap();
+        b.seed_preferences().unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("true"));
     }
 
     fn launcher(
@@ -299,6 +461,7 @@ mod tests {
             provisioned_dir: prov,
             profile_dir: "/tmp/p".into(),
             no_sandbox: false,
+            installer: None,
         }
     }
 
@@ -358,5 +521,100 @@ mod tests {
                     && p.ends_with("exports/bin/org.chromium.Chromium"))
             );
         }
+    }
+
+    #[derive(Debug)]
+    struct Fake(Option<PinnedBrowser>, InstallState);
+    impl BrowserInstaller for Fake {
+        fn pinned(&self) -> Option<PinnedBrowser> {
+            self.0.clone()
+        }
+        fn start_install(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn state(&self) -> InstallState {
+            self.1.clone()
+        }
+    }
+
+    fn pin(v: &str) -> Option<PinnedBrowser> {
+        Some(PinnedBrowser {
+            version: v.into(),
+            platform: "linux64".into(),
+            size: 7,
+        })
+    }
+
+    #[test]
+    fn versions_compare_by_number_not_by_text() {
+        assert!(version_newer("158.0.8127.88", "158.0.8127.9"));
+        assert!(version_newer("159.0.0.0", "158.9.9.9"));
+        assert!(!version_newer("158.0.8127.88", "158.0.8127.88"));
+        assert!(!version_newer("158.0", "158.0.0.1"));
+        assert!(version_newer("158.1", "158.0.9"));
+    }
+
+    #[test]
+    fn info_says_a_newer_pin_is_available_only_for_a_downloaded_browser() {
+        if std::env::var_os("BOSUN_BROWSER").is_some() {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        touch(d.path(), "prov/chrome-linux64/chrome");
+        let mut l = launcher(None, None, Some(d.path().join("prov")));
+        l.installer = Some(Arc::new(Fake(pin("158.0.8127.88"), InstallState::default())));
+        // No VERSION file: the download predates version files, so the pin counts as newer.
+        let i = l.info();
+        assert_eq!(i.source.as_deref(), Some("downloaded"));
+        assert!(i.version.is_none() && i.pinned_newer && i.can_install);
+        assert_eq!(i.pinned_version.as_deref(), Some("158.0.8127.88"));
+        std::fs::write(d.path().join("prov/VERSION"), "157.0.1.1\n").unwrap();
+        let i = l.info();
+        assert_eq!(i.version.as_deref(), Some("157.0.1.1"));
+        assert!(i.pinned_newer);
+        std::fs::write(d.path().join("prov/VERSION"), "158.0.8127.88\n").unwrap();
+        assert!(!l.info().pinned_newer);
+        std::fs::write(d.path().join("prov/VERSION"), "159.0.0.1\n").unwrap();
+        assert!(!l.info().pinned_newer, "never offers a downgrade");
+    }
+
+    #[test]
+    fn info_without_a_download_or_an_installer() {
+        if std::env::var_os("BOSUN_BROWSER").is_some() {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let mut l = launcher(None, None, Some(d.path().join("prov")));
+        l.installer = Some(Arc::new(Fake(
+            pin("158.0.8127.88"),
+            InstallState {
+                running: true,
+                error: Some("boom".into()),
+            },
+        )));
+        let i = l.info();
+        if i.source.is_none() {
+            assert!(
+                !i.pinned_newer,
+                "nothing downloaded: offer it, don't call it an update"
+            );
+        }
+        assert!(i.can_install && i.installing);
+        assert_eq!(i.install_error.as_deref(), Some("boom"));
+        l.installer = None;
+        let i = l.info();
+        assert!(!i.can_install && i.pinned_version.is_none() && !i.installing);
+    }
+
+    #[test]
+    fn a_configured_browser_is_reported_and_never_called_outdated() {
+        let d = tempfile::tempdir().unwrap();
+        let p = touch(d.path(), "mine/chrome");
+        let mut l = launcher(Some(p.clone()), None, None);
+        l.installer = Some(Arc::new(Fake(pin("999.0.0.0"), InstallState::default())));
+        let i = l.info();
+        assert_eq!(i.source.as_deref(), Some("configured"));
+        assert_eq!(i.path.as_deref(), Some(p.to_str().unwrap()));
+        assert!(!i.pinned_newer && i.version.is_none());
     }
 }

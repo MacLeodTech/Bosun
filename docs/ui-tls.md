@@ -50,6 +50,9 @@ trusted_proxies = ["127.0.0.1/32"]            # believe X-Forwarded-For / -Proto
 Without `trusted_proxies` every client looks like the proxy's address (sign-in limits then apply to everyone
 together) and the forwarded headers are ignored.
 
+[Behind a reverse proxy](site/reverse-proxy.md) has more: a Caddy and an nginx configuration, container notes and
+what each mistake looks like.
+
 ## Bosun terminates TLS itself
 
 ```toml

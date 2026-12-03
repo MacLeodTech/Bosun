@@ -1,17 +1,21 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
+  import { openBrowser } from '../lib/browser';
   import { session } from '../lib/session.svelte';
   import { fmtTime } from '../lib/bytes';
   import TotpPanel from '../components/TotpPanel.svelte';
   import ProxyListeners from '../components/ProxyListeners.svelte';
   import TrackerSettings from '../components/TrackerSettings.svelte';
-  import type { ApiToken, AuditEntry, Role, SessionInfo, User } from '../lib/types';
+  import type { ApiToken, AuditEntry, BrowserInfo, Role, SessionInfo, User } from '../lib/types';
 
   interface ProxyInfo { listen: string; http2: boolean; invisible: boolean; verify_upstream_tls: boolean; auth_required: boolean; tools_stopped: boolean; tls_passthrough: string[] }
   interface CaInfo { fingerprint_sha256: string; spki_sha256: string; days_left: number; expiring: boolean; permitted_domains: string[] }
 
   let proxy = $state<ProxyInfo | null>(null);
+  let browser = $state<BrowserInfo | null>(null);
+  let browserPoll: ReturnType<typeof setInterval> | undefined;
+  const SOURCES: Record<string, string> = { configured: 'set in the configuration', bundled: 'shipped with Bosun', downloaded: 'downloaded by Bosun', system: 'installed on this system', per_user: 'installed for this user', packaged: 'snap or flatpak', path: 'found on PATH' };
   let ca = $state<CaInfo | null>(null);
   let tokens = $state<ApiToken[]>([]);
   let users = $state<User[]>([]);
@@ -51,7 +55,23 @@
     if (session.can('admin')) [users, audit] = await Promise.all([api.get<User[]>('/users'), api.get<AuditEntry[]>('/audit')]);
   }
 
-  const launch = () => run(async () => { await api.post('/browser/launch'); }, 'Browser started.');
+  async function loadBrowser() {
+    if (!session.can('tester')) return;
+    try {
+      browser = await api.get<BrowserInfo>('/browser');
+    } catch {
+      browser = null;
+    }
+    // While a download runs, look again every few seconds; stop once it ends.
+    if (browser?.installing && !browserPoll) browserPoll = setInterval(loadBrowser, 3000);
+    if (!browser?.installing && browserPoll) {
+      clearInterval(browserPoll);
+      browserPoll = undefined;
+    }
+  }
+  const installBrowser = () => run(async () => { await api.post('/browser/install'); await loadBrowser(); });
+  const mb = (n: number) => `${Math.round(n / 1_000_000)} MB`;
+  const launch = () => { void openBrowser(); };
   const stop = (stopped: boolean) => run(async () => { await api.put('/tools/stop', { stopped }); await load(); });
   const createToken = () =>
     run(async () => {
@@ -98,7 +118,11 @@
   const resetTotp = (id: number) => run(async () => { await api.del(`/users/${id}/totp`); await load(); }, 'Second factor removed; that user was signed out.');
   const delUser = (id: number) => run(async () => { await api.del(`/users/${id}`); await load(); });
 
-  onMount(load);
+  onMount(() => {
+    load();
+    loadBrowser();
+    return () => clearInterval(browserPoll);
+  });
 </script>
 
 <div class="settings">
@@ -125,6 +149,41 @@
       <ProxyListeners />
     {/if}
   </section>
+
+  {#if session.can('tester') && browser}
+    <section data-testid="browser-row">
+      <h2>Browser</h2>
+      {#if browser.source}
+        <p>
+          Used for "Open browser" and the browser crawler: <code>{browser.path}</code>
+          ({SOURCES[browser.source] ?? browser.source}{browser.version ? `, Chrome for Testing ${browser.version}` : ''}).
+        </p>
+      {:else}
+        <p data-testid="browser-none">No Chromium-based browser was found. Install Chromium or Chrome, set <code>browser.path</code>{browser.can_install ? ', or download one below' : ''}.</p>
+      {/if}
+      <p class="small muted" data-testid="browser-infobar-note">
+        The browser Bosun starts shows a bar about an unsupported command-line flag (<code>--ignore-certificate-errors-spki-list</code>).
+        That is expected: the flag is how it trusts only Bosun's CA, in its own profile, with nothing installed on the machine. Do not use that profile for everyday browsing.
+      </p>
+      {#if browser.pinned_newer}
+        <p class="ok" data-testid="browser-update">A newer Chrome for Testing is available: {browser.pinned_version}{browser.version ? ` (you have ${browser.version})` : ''}.</p>
+      {/if}
+      {#if browser.installing}
+        <p role="status" data-testid="browser-installing">Downloading Chrome for Testing {browser.pinned_version}…</p>
+      {/if}
+      {#if browser.install_error}
+        <p class="error" role="alert">The last download failed: {browser.install_error}</p>
+      {/if}
+      {#if browser.can_install && session.can('admin') && !browser.installing && (browser.pinned_newer || !browser.source)}
+        <div class="row">
+          <button class="primary" onclick={installBrowser}>{browser.pinned_newer ? 'Update' : 'Download'} Chrome for Testing {browser.pinned_version}</button>
+          <span class="small muted">About {mb(browser.download_bytes ?? 0)} from Google's Chrome for Testing storage; the file is checked against a SHA-256 built into Bosun before it is unpacked into the data directory.</span>
+        </div>
+      {:else if browser.can_install && !session.can('admin') && (browser.pinned_newer || !browser.source)}
+        <p class="small muted">An admin can download it from this page, or run <code>bosun install-browser</code> on the server.</p>
+      {/if}
+    </section>
+  {/if}
 
   <section>
     <h2>Certificate authority</h2>
@@ -185,7 +244,7 @@
     <h2>Password</h2>
     <form class="row" onsubmit={(e) => { e.preventDefault(); changePw(); }}>
       <input type="password" placeholder="current" aria-label="Current password" bind:value={pw.current} autocomplete="current-password" required />
-      <input type="password" placeholder="new (12+ characters)" aria-label="New password (12 or more characters)" bind:value={pw.next} autocomplete="new-password" minlength="12" required />
+      <input type="password" placeholder="new (8+ characters)" aria-label="New password (8 or more characters)" bind:value={pw.next} autocomplete="new-password" minlength="8" required />
       <label class="small"><input type="checkbox" bind:checked={revokeTokens} /> also revoke my API tokens</label>
       <button>Change</button>
     </form>
@@ -217,7 +276,7 @@
       <label class="small"><input type="checkbox" checked={totpRequired} onchange={(e) => setTotpRequired(e.currentTarget.checked)} /> Require a second factor of every password account</label>
       <form class="row" onsubmit={(e) => { e.preventDefault(); addUser(); }}>
         <input placeholder="username" aria-label="New user name" bind:value={nu.username} required />
-        <input type="password" placeholder="password (12+)" aria-label="New user password (12 or more characters)" bind:value={nu.password} minlength="12" autocomplete="new-password" required />
+        <input type="password" placeholder="password (8+)" aria-label="New user password (8 or more characters)" bind:value={nu.password} minlength="8" autocomplete="new-password" required />
         <select bind:value={nu.role} aria-label="New user role"><option value="viewer">viewer</option><option value="tester">tester</option><option value="admin">admin</option></select>
         <button>Add user</button>
       </form>

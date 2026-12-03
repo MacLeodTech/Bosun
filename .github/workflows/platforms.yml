@@ -1,0 +1,160 @@
+# Checks that need a real macOS or Windows machine and so cannot run in the Linux jobs of ci.yml: the Chrome for
+# Testing download and unpack for each platform, the generated local-capture plans (pf on macOS, the system proxy on
+# Windows) and, on Linux, the nftables plan applied inside a network namespace.
+# Runs on demand (Actions tab > Platform checks > Run workflow, on any branch) and every Sunday. Not on pull requests:
+# macOS minutes cost ten times a Linux minute. Runners: GitHub-hosted only (this repo is public).
+name: platforms
+
+on:
+  schedule:
+    - cron: "23 3 * * 0"   # Sundays, 03:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: 1.100.0
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  engine:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-latest, windows-latest, ubuntu-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - name: Toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build the engine
+        run: cargo build --locked -p bosun
+
+      # The real download from Google's bucket, the pinned size and SHA-256 check, the unpack and the layout check,
+      # then the downloaded browser itself is asked for its version.
+      - name: Chrome for Testing (download, unpack, run)
+        run: |
+          set -euo pipefail
+          data="$RUNNER_TEMP/bosun-data"
+          target/debug/bosun install-browser --yes --data-dir "$data"
+          cat "$data/browser/VERSION"
+          target/debug/bosun doctor --data-dir "$data" | tee doctor.txt || true
+          grep -i 'browser' doctor.txt
+          if grep -qi "no chromium" doctor.txt; then echo "doctor found no browser"; exit 1; fi
+          case "$RUNNER_OS" in
+            Windows)
+              exe="$(find "$data/browser" -name chrome.exe | head -n1)"
+              test -n "$exe"
+              # chrome.exe prints nothing for --version on Windows: read the file's version resource.
+              powershell -NoProfile -Command "(Get-Item '$(cygpath -w "$exe")').VersionInfo.ProductVersion" | tee v.txt;;
+            macOS)
+              exe="$(find "$data/browser" -path '*Contents/MacOS/Google Chrome for Testing' | head -n1)"
+              test -n "$exe"
+              "$exe" --version | tee v.txt;;
+            *)
+              exe="$(find "$data/browser" -name chrome -type f | head -n1)"
+              test -n "$exe"
+              "$exe" --version | tee v.txt;;
+          esac
+          grep -F "$(tr -d '\r\n' < "$data/browser/VERSION")" v.txt
+
+      - name: Capture plan (Linux nftables, applied in a network namespace)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          target/debug/bosun capture print --os linux --listener 127.0.0.1:8081 --run-as nobody --ports 80,443 > plan.txt
+          cat plan.txt
+          sed -n "/<<'EOF'/,/^EOF/p" plan.txt | sed '1d;$d' > rules.nft
+          sudo nft -c -f rules.nft
+          # A private namespace, so the runner's own firewall is never touched.
+          sudo ip netns add cap
+          sudo ip netns exec cap ip link set lo up
+          sudo ip netns exec cap ip addr add 10.99.0.1/32 dev lo
+          mkdir -p cap real
+          echo CAPTURED > cap/index.html
+          echo REAL > real/index.html
+          sudo ip netns exec cap python3 -m http.server 8081 --bind 127.0.0.1 -d "$PWD/cap" >/dev/null 2>&1 &
+          sudo ip netns exec cap python3 -m http.server 80 --bind 10.99.0.1 -d "$PWD/real" >/dev/null 2>&1 &
+          sleep 1
+          sudo ip netns exec cap nft -f rules.nft
+          got_other="$(sudo ip netns exec cap curl -s --max-time 5 http://10.99.0.1/ | head -c 20)"
+          got_exempt="$(sudo ip netns exec cap setpriv --reuid nobody --regid nogroup --clear-groups curl -s --max-time 5 http://10.99.0.1/ | head -c 20)"
+          echo "another user: $got_other / the exempt user: $got_exempt"
+          test "$got_other" = CAPTURED
+          test "$got_exempt" = REAL
+          sudo ip netns exec cap nft delete table inet bosun_capture
+          test "$(sudo ip netns exec cap nft list tables | wc -l)" = 0
+
+      - name: Capture plan (macOS pf)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          user="$(id -un)"
+          target/debug/bosun capture print --os macos --listener 127.0.0.1:8081 --run-as "$user" > plan.txt
+          cat plan.txt
+          sed -n "/<<'EOF'/,/^EOF/p" plan.txt | sed '1d;$d' > rules.pf
+          cat rules.pf
+          # The syntax check pf itself gives (translation rules and filter rules, in one anchor).
+          sudo pfctl -n -a bosun_capture -f rules.pf
+          # Load it for real in an anchor the main ruleset refers to, then take it out again. The runner is a
+          # throw-away VM; the main ruleset is restored from /etc/pf.conf afterwards.
+          printf '%s\n' 'rdr-anchor "bosun_capture"' 'anchor "bosun_capture"' > main.pf
+          sudo pfctl -n -f main.pf
+          sudo pfctl -E || true
+          sudo pfctl -f main.pf
+          sudo pfctl -a bosun_capture -f rules.pf
+          sudo pfctl -a bosun_capture -sr | tee loaded-filter.txt
+          sudo pfctl -a bosun_capture -sn | tee loaded-nat.txt
+          grep -q 'route-to' loaded-filter.txt
+          grep -q 'rdr' loaded-nat.txt
+          sudo pfctl -a bosun_capture -F all
+          test -z "$(sudo pfctl -a bosun_capture -sr)"
+          sudo pfctl -f /etc/pf.conf
+          sudo pfctl -d || true
+
+      - name: Capture plan (Windows system proxy)
+        if: runner.os == 'Windows'
+        run: |
+          set -euo pipefail
+          export MSYS2_ARG_CONV_EXCL='*'
+          target/debug/bosun capture print --os windows --listener 127.0.0.1:8081 > plan.txt
+          cat plan.txt
+          # The commands exactly as the plan prints them (the runner is an administrator, as the plan asks for).
+          sed -n '/^# Set up/,/^# Tear down/p' plan.txt | grep -E '^(netsh|reg) ' | sed 's/$/\r/' > setup.cmd
+          sed -n '/^# Tear down/,/^# Note/p' plan.txt | grep -E '^(netsh|reg) ' | sed 's/$/\r/' > teardown.cmd
+          test "$(wc -l < setup.cmd)" -ge 3 && test "$(wc -l < teardown.cmd)" -ge 2
+          cmd.exe /c "$(cygpath -w "$PWD/setup.cmd")"
+          netsh winhttp show proxy | tee shown.txt
+          grep -F '127.0.0.1:8081' shown.txt
+          reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyEnable | grep -E '0x1'
+          reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyServer | grep -F '127.0.0.1:8081'
+          # An application that honours the system proxy really uses it: WinINet (what browsers and PowerShell use).
+          powershell -NoProfile -Command "[System.Net.WebRequest]::GetSystemWebProxy().GetProxy('http://example.com/').AbsoluteUri" | tee used.txt
+          grep -F '127.0.0.1:8081' used.txt
+          cmd.exe /c "$(cygpath -w "$PWD/teardown.cmd")"
+          netsh winhttp show proxy | tee after.txt
+          grep -i 'direct access' after.txt
+          reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyEnable | grep -E '0x0'

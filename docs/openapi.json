@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "paths": {
     "/advisories": {
@@ -1218,6 +1218,108 @@
           },
           "403": {
             "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/browser": {
+      "get": {
+        "tags": [
+          "proxy"
+        ],
+        "description": "Which browser would be used (its source, path and version), the Chrome for Testing version this server can download, and whether that is newer. Needs the tester role or above.",
+        "operationId": "browser_info",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/browser/install": {
+      "post": {
+        "tags": [
+          "proxy"
+        ],
+        "description": "Download or update the pinned Chrome for Testing into the data directory, in the background; poll GET /browser for progress. Needs the admin role.",
+        "operationId": "install_browser",
+        "responses": {
+          "202": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Started"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No build for this platform",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already running",
             "content": {
               "application/json": {
                 "schema": {
@@ -2771,12 +2873,83 @@
         }
       }
     },
+    "/encryption/decrypt": {
+      "post": {
+        "tags": [
+          "encryption"
+        ],
+        "description": "Turn encryption off for the open project: every sealed body, header block, payload and field is stored as plain text again, the search text is rebuilt, the wrapped key is deleted and the file is compacted. Needs the passphrase (it works on a locked project too, and a wrong one answers 403 after a delay). Can take a while on a large project. Needs the admin role; audited as `project.decrypt` and `project.decrypt_failed`.",
+        "operationId": "decrypt_project",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Passphrase"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Decrypted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EncryptionInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong passphrase, or not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project is not encrypted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The file's key settings or a sealed record are damaged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/encryption/enable": {
       "post": {
         "tags": [
           "encryption"
         ],
-        "description": "Encrypt the open project with a passphrase of at least 12 characters: every stored body, header block and WebSocket payload is sealed with a new project key (wrapped by an Argon2id key made from the passphrase), the search text is dropped and the file is compacted. Metadata (host, path, method, status, sizes, times, tags, notes) and the other tables stay as they are. The project is unlocked afterwards. Needs the admin role; audited as `project.encrypt`.",
+        "description": "Encrypt the open project with a passphrase of at least 8 characters: every stored body, header block and WebSocket payload is sealed with a new project key (wrapped by an Argon2id key made from the passphrase), and so are the query strings, notes and errors of flows, the issues' paths, details and evidence, Intruder requests, configurations and results, Organizer notes, scheduled-scan findings, OAST callback details, map rules and the Repeater tabs, saved filters and protobuf schema. The search text is dropped (there is no body search in an encrypted project) and the file is compacted. Host, port, scheme, method, path without its query string, status, sizes, times, mime, tags and scope stay in the clear (see docs/threat-model.md). The project is unlocked afterwards. Needs the admin role; audited as `project.encrypt`.",
         "operationId": "enable_encryption",
         "requestBody": {
           "content": {
@@ -2979,7 +3152,7 @@
         "tags": [
           "encryption"
         ],
-        "description": "Replace the project key and re-seal every body, header block and WebSocket payload under it (for a key that may have leaked). The passphrase is checked first and stays the same; the project is unlocked afterwards. A copy of the file made before still opens with the old key. Needs the admin role; audited as `project.rotate_key`.",
+        "description": "Replace the project key and re-seal every body, header block, WebSocket payload and sealed field under it (for a key that may have leaked). The passphrase is checked first and stays the same; the project is unlocked afterwards. A copy of the file made before still opens with the old key. Needs the admin role; audited as `project.rotate_key`.",
         "operationId": "rotate_project_key",
         "requestBody": {
           "content": {
@@ -7726,6 +7899,104 @@
         }
       }
     },
+    "/proxy/capture-plan": {
+      "get": {
+        "tags": [
+          "proxy"
+        ],
+        "description": "The firewall rules (Linux nftables, macOS pf) or system proxy settings (Windows) that send this machine's own traffic to an invisible listener, as text to review and run; nothing is run or changed. The notes say when no invisible listener is configured. Needs the viewer role or above.",
+        "operationId": "proxy_capture_plan",
+        "parameters": [
+          {
+            "name": "os",
+            "in": "path",
+            "description": "`linux`, `macos` or `windows`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "listener",
+            "in": "path",
+            "description": "The listener to send traffic to (`127.0.0.1:8081`); default: the first invisible loopback listener.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "run_as",
+            "in": "path",
+            "description": "The user Bosun runs as, exempt from capture (default `bosun`; unused for Windows).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "ports",
+            "in": "path",
+            "description": "Comma-separated destination ports (default `80,443`; at most 16).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapturePlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/proxy/config": {
       "get": {
         "tags": [
@@ -12282,6 +12553,71 @@
           }
         }
       },
+      "BrowserInfo": {
+        "type": "object",
+        "description": "What `GET /browser` returns: which browser would be used, and whether a newer one can be downloaded.",
+        "required": [
+          "pinned_newer",
+          "can_install",
+          "installing"
+        ],
+        "properties": {
+          "can_install": {
+            "type": "boolean",
+            "description": "The download is available (a build exists and the server can install it)."
+          },
+          "download_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Size of the download in bytes.",
+            "minimum": 0
+          },
+          "install_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last download failed."
+          },
+          "installing": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pinned_newer": {
+            "type": "boolean",
+            "description": "The pinned version is newer than the downloaded browser (an unknown version counts as older)."
+          },
+          "pinned_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Chrome for Testing version this Bosun can download (none when there is no build for this platform)."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the browser was found: `configured`, `bundled`, `downloaded`, `system`, `per_user`, `packaged` or `path`.\nNone when no browser was found."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version, known only for a browser Bosun downloaded."
+          }
+        }
+      },
       "Bytes": {
         "type": "string",
         "format": "binary",
@@ -12393,6 +12729,49 @@
           },
           "verify_tls": {
             "type": "boolean"
+          }
+        }
+      },
+      "CapturePlan": {
+        "type": "object",
+        "description": "The generated plan. All of it is text for a person to read and run.",
+        "required": [
+          "os",
+          "listener",
+          "ports",
+          "setup",
+          "teardown",
+          "notes"
+        ],
+        "properties": {
+          "listener": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the plan does not do, and what to check."
+          },
+          "os": {
+            "$ref": "#/components/schemas/TargetOs"
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "setup": {
+            "type": "string",
+            "description": "Commands that turn capture on (run as root, or as the user for Windows' per-user settings)."
+          },
+          "teardown": {
+            "type": "string",
+            "description": "Commands that turn it off again."
           }
         }
       },
@@ -12574,7 +12953,7 @@
         "properties": {
           "new_passphrase": {
             "type": "string",
-            "description": "At least 12 characters."
+            "description": "At least 8 characters."
           },
           "old_passphrase": {
             "type": "string"
@@ -16139,7 +16518,7 @@
         "properties": {
           "passphrase": {
             "type": "string",
-            "description": "At least 12 characters."
+            "description": "At least 8 characters."
           }
         }
       },
@@ -19124,6 +19503,17 @@
           }
         }
       },
+      "Started": {
+        "type": "object",
+        "required": [
+          "started"
+        ],
+        "properties": {
+          "started": {
+            "type": "boolean"
+          }
+        }
+      },
       "Status": {
         "type": "object",
         "required": [
@@ -19313,6 +19703,14 @@
             "description": "A limit was hit: there were more endpoints or parameters than are listed."
           }
         }
+      },
+      "TargetOs": {
+        "type": "string",
+        "enum": [
+          "linux",
+          "macos",
+          "windows"
+        ]
       },
       "TermSpan": {
         "type": "object",

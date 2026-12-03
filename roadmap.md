@@ -2,7 +2,7 @@
 
 The plan for Bosun: a free, Rust-based replacement for Burp Suite Professional and OWASP ZAP, for
 homelabbers, hobbyists and individual security testers. This file holds all planned work. The implementation
-strategy (phases, and work packages WP-01 to WP-87) sets the order; the milestone checklists list the features.
+strategy (phases, and work packages WP-01 to WP-90) sets the order; the milestone checklists list the features.
 Each phase ends with something usable and tested. Tick items off as they land, and add new work here as a work
 package rather than in issues alone.
 
@@ -31,8 +31,8 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
   `seccomp-browser` CI jobs). What each left is in its index row.
 - **Deferred (owner, 2026-12-02):** the live Let's Encrypt staging run of WP-58 / Lookout. The code and tests stay; only the real-world run waits until the owner has a VPS (a home port-forward and a Cloudflare Tunnel were ruled out: delegation needs a public IP answering UDP and TCP port 53, which a tunnel cannot carry). Ordinary OAST use needs no Lookout: the interactsh client works against public servers. Plan when picked up: delegate `oast.haxlabs.xyz` (the records are prepared in the `CloudflareDNS-as-Code` repo, local branch `dns/add-oast-delegation-haxlabs`, not pushed: `NS oast -> ns-oast.haxlabs.xyz.` and a DNS-only `A ns-oast`, whose IP must become the VPS's), run Lookout on the VPS with the staging directory, add NS and SOA answers at the apex first, then switch to the production CA.
-- **Not built yet, in rough order of value:** WP-29 (the rest: metadata columns, decrypt), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
-  WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
+- **Not built yet, in rough order of value:** WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
+  WP-67, WP-74, WP-78, WP-86, and, ahead of those, WP-88 to WP-90 (use without system changes). WP-21 is built apart from a real macOS and Windows download run.
 - **Waiting on the owner (blocks work):** create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
   where the docs site is published (WP-70: decided, GitHub Pages; the repo is public, so the free plan allows it; the publish workflow is still to write); the decisions listed under "Decisions waiting for the owner" below (all five are now decided).
 
@@ -83,12 +83,14 @@ Work goes in batches of work packages that touch different files, run in paralle
   **To add a tool page:** add its id to `web/src/lib/panelids.ts`, an entry in `web/src/lib/panels.ts`, and register
   its commands with `commands.register([...])` (see `builtin.ts`). Do not add a page to `App.svelte`.
   Items left out of PR #25 are under "UI follow-ups" below.
+- **Desktop (2026-12-03, branch `wp-19-22-desktop`, not pushed):** WP-19 is done (see `docs/releases.md`) and WP-22 is
+  done as far as it can go without the owner's accounts and approvals (list under WP-22). Resume with: the owner reads
+  it, approves or refuses `tauri-cli`, then a `workflow_dispatch` test run of `release.yml` shows whether the bundles build.
 - **Released (2026-11-28):** WP-69 and most of WP-24 landed in PRs #47 to #49; `v0.2.0-rc.1` and `v0.2.0` ran the
   workflow end to end. Left of WP-24: run the Podman job and Quadlet unit on a real runner and VM, and check compose
   under `podman compose`.
 - **Next, in order** (see the phase plan below):
-  1. **Carried over from v0.2** (the gate named them, the tag went without them): WP-19 (Tauri shell on the
-     child-process model), WP-70 (docs site: first pages done, publishing left), WP-21 (the browser download is done as `bosun install-browser`; the settings row and updates are left), the macOS test job (Housekeeping), and then WP-22 (packaging) and WP-18 if still wanted. Confirm that the
+  1. **Carried over from v0.2** (the gate named them, the tag went without them): WP-70 (docs site: first pages done, publishing left), WP-21 (built: the CLI download, the settings row and updates; only a real macOS and Windows download run is left), the macOS test job (Housekeeping), and then WP-22 (packaging) and WP-18 if still wanted. Confirm that the
      v0.2 security review (security review 3) was done and recorded; I found no record of it.
   2. **Owner tasks:** look up the pending BOSUN Class 9 filing (serial 98940487); an Apple Developer account; decide
      whether WP-18 (WinUI 3) is still wanted now that Tauri runs on Windows.
@@ -102,7 +104,8 @@ Work goes in batches of work packages that touch different files, run in paralle
   3. **Screen-reader pass** (NVDA, VoiceOver or Orca) on the dock, tabs, menus and table: needs a person.
   4. **Desktop pop-out and shortcuts.** Pop-out windows work in the browser only; the page cannot tell it is in the
      desktop shell. `Alt+1..9` and `Ctrl+Alt+I` replace `Ctrl+1..9` and `Ctrl+Shift+I`, which browsers reserve.
-- **Batch 9 (PR #63):** WP-70 publishing workflow, WP-71 migration guide, WP-83 leftovers and stage 0, WP-78 reverse mode and key log, WP-29 encrypted projects. Owner decisions (2026-12-02): WP-29 keeps passphrase-only key wrapping and no body search inside encrypted projects; WP-83 keeps the narrowed `WAITFOR DELAY '0:0:N'` rule (N up to 2); build caching starts with the dev-profile change only (sccache and mold wait). Owner step left: enable Pages (Settings > Pages > Source: GitHub Actions).
+- **Batch 9 (PR #63), then `wp-29-leftovers` (2026-12-03):** WP-70 publishing workflow, WP-71 migration guide, WP-83 leftovers and stage 0, WP-78 reverse mode and key log, WP-29 encrypted projects (leftovers closed on the branch: sealed text fields, decrypt, e2e). Owner decisions (2026-12-02): WP-29 keeps passphrase-only key wrapping and no body search inside encrypted projects; WP-83 keeps the narrowed `WAITFOR DELAY '0:0:N'` rule (N up to 2); build caching starts with the dev-profile change only (sccache and mold wait). Owner step left: enable Pages (Settings > Pages > Source: GitHub Actions).
+- **Decided (owner, 2026-12-03):** new dependencies approved for WP-61/62 (`wasmtime`), WP-74 (HTTP/3 stack) and the desktop updater (`tauri-plugin-updater`; `tauri-cli` as a build tool). WP-86 proposal: remote and local endpoints both allowed; helpers in the order explain-response, check drafting, test ideas; a per-project call cap in the first slice. Signing accounts (Apple, Windows) are not a concern for now.
 - **Decided (owner, 2026-12-02):**
   - Feed and release signing stays as it is (cosign for releases, the existing key for the advisory feed); no minisign-format signatures, so no BLAKE2b dependency.
   - The docs site is published on GitHub Pages (WP-70). The repo is public, so Pages is available on the free plan; the publish workflow is still to write.
@@ -119,7 +122,7 @@ Work goes in batches of work packages that touch different files, run in paralle
 ## Implementation strategy
 
 All remaining work, from the 2026-11-23 codebase review and from the milestones, is in **work packages WP-01 to
-WP-86**. The phase plan below sets the order. Work package numbers are stable identifiers, not the order. The
+WP-90**. The phase plan below sets the order. Work package numbers are stable identifiers, not the order. The
 milestone sections further down are the feature checklists; every open item there names the package that
 delivers it.
 
@@ -162,6 +165,7 @@ Sizes: **S** is about a session, **M** a few sessions, **L** should be split int
 
 **Phase 7: OAST and imports. Release v0.6.**
 - WP-58, then WP-59; WP-60; WP-85.
+- No-system-change use (owner, 2026-12-03): WP-88 and WP-89, then WP-90. Ahead of the rest of phase 9: they decide how a new user first meets Bosun.
 
 **Phase 8: plugins and advanced checks. Release v0.7.**
 - WP-61, then WP-62; WP-63; WP-83 and WP-84.
@@ -219,20 +223,20 @@ These rules apply to every package:
 
 ### Index (in phase order)
 
-Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-46, WP-47, WP-48, WP-50, WP-57, WP-75, WP-77, WP-81, WP-87) are in `docs/releases.md`; their numbers stay
+Open work packages only. Finished ones (WP-01 to WP-17, WP-19, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-46, WP-47, WP-48, WP-50, WP-57, WP-75, WP-77, WP-81, WP-87) are in `docs/releases.md`; their numbers stay
 valid in the "Depends on" column.
 
 | Status | WP | Title | Phase | Size | Depends on |
 |---|---|---|---|---|---|
 | [x] | WP-41 | Repeater | 3 | L | WP-40, WP-12, WP-13, WP-35 |
 | [~] | WP-24 | Docker and Podman support (rest: run the Podman job and Quadlet unit on real runners and a VM, compose checked under `podman compose`) | 3 | M | WP-23 |
-| [~] | WP-21 | Browser provisioning (search order, locations and the CLI download done; left: the settings page row and updates) | 3 | M | WP-01 |
+| [~] | WP-21 | Browser provisioning (all built; left: a real download and unpack run on macOS and Windows, only Linux was run for real) | 3 | M | WP-01 |
 | [-] | WP-18 | Windows desktop app (WinUI 3): dropped 2026-12-02, Tauri covers Windows | 3 | L | WP-09, WP-13, WP-15 |
-| [ ] | WP-19 | Tauri shell on the child-process model | 3 | M | WP-15 |
-| [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
+| [x] | WP-19 | Tauri shell on the child-process model (done 2026-12-03, see `docs/releases.md`) | 3 | M | WP-15 |
+| [~] | WP-22 | Desktop packaging and updates (Linux/macOS/Windows bundles and the winget template are built unsigned; left: signing, notarisation, MSIX, auto-update, updater: `tauri-plugin-updater` approved 2026-12-03, not started; `tauri-cli` approved 2026-12-03) | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
-| [~] | WP-70 | Docs site (pages, CI build and the GitHub Pages deploy workflow done; left: the owner enables Pages, pages for writing checks and plugins, search) | 3 | M | WP-13 |
-| [~] | WP-29 | Encrypted projects (bodies, header blocks and WebSocket payloads sealed under a passphrase-wrapped key; left: flow metadata and other tables stay plaintext, a decrypt operation, a Playwright test for unlock) | 5 | L | WP-20, WP-27 |
+| [~] | WP-70 | Docs site (pages, the CI build, writing checks and a reverse-proxy walkthrough done, plugins as a marked design stub; rest: publishing with each release, hosting, search, plugin docs when WP-62 ships) | 3 | M | WP-13 |
+| [x] | WP-29 | Encrypted projects (bodies, header blocks, payloads and the text fields that carry secrets sealed under a passphrase-wrapped key; decrypt; see `docs/releases.md`) | 5 | L | WP-20, WP-27 |
 | [~] | WP-73 | Accessibility and keyboard shortcuts (rest: a screen-reader pass) | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
 | [~] | WP-53 | Browser crawler and the `BrowserEngine` trait (rest: a real-browser run on the testbed once it has script-built pages) | 6 | L | WP-01, WP-21, WP-24 |
@@ -246,7 +250,7 @@ valid in the "Depends on" column.
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
 | [x] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri, OIDC document, a race check (h2 single-packet), H2.TE and H2.CL downgrade smuggling, the TLS+h2 testbed, DOM XSS and client-side desync through the browser; all done on `batch-6`, leftovers listed in the WP-63 section) | 8 | L | WP-40, WP-53, WP-54 |
-| [~] | WP-83 | SQL injection exploitation helper (opt-in; proof only: fingerprint by error, boolean and time techniques done; tamper transforms, Oracle, the SQL Server time technique, the UI e2e test, stage 0 differentials, DBMS hint ordering and a per-point request budget done; left: a real-application trial of stage 0, the WP-82 fingerprint as a hint) | 8 | L | WP-55 |
+| [~] | WP-83 | SQL injection exploitation helper (opt-in; proof only: fingerprint by error, boolean and time techniques done; tamper transforms, Oracle, the SQL Server time technique, the UI e2e test, stage 0 differentials, DBMS hint ordering and a per-point request budget done; the WP-82 fingerprint as a DBMS hint (via `Options::dbms_hints`) and a trial against DVWA and Juice Shop done; left: a UI e2e test) | 8 | L | WP-55 |
 | [x] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, cron-style times, notifications to configured destinations, CLI and Scans panel) | 8 | M | WP-51, WP-57 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
 | [ ] | WP-64 | Teams: OIDC, per-project permissions, collaboration | 9 | L | WP-30, WP-16, WP-17 |
@@ -255,8 +259,11 @@ valid in the "Depends on" column.
 | [ ] | WP-67 | `bosun-tui` | 9 | L | WP-14 |
 | [x] | WP-71 | Migration guide from Burp and ZAP (`docs/migration.md`; revisit when import gains more formats) | 9 | S | WP-60 |
 | [ ] | WP-74 | HTTP/3 | 9 | L | WP-40 |
-| [~] | WP-78 | Proxy modes (reverse listener and TLS key log done; left: per-OS local capture, guided phone setup, a UI form for reverse listeners, key log for the tool engine; WireGuard not planned) | 9 | L | WP-32 |
+| [~] | WP-78 | Proxy modes (reverse listener, TLS key log and per-OS local capture plans done; left: guided phone setup, a UI form for reverse listeners, key log for the tool engine; WireGuard not planned) | 9 | L | WP-32 |
 | [ ] | WP-86 | Optional AI assistance | 9 | L | WP-49, WP-62 |
+| [ ] | WP-88 | Portable mode (state beside the binary, nothing installed) | 7 | S | WP-14 |
+| [ ] | WP-89 | `bosun run -- <cmd>`: a child process routed through the proxy, no system change | 7 | M | WP-32, WP-78 |
+| [ ] | WP-90 | Docs lead with the no-system-change ways in; `capture print` is the last resort | 7 | S | WP-88, WP-89 |
 
 ---
 
@@ -292,18 +299,6 @@ Open packages only; finished ones are in `docs/releases.md`.
 - **Done when:** on Windows 10 and 11, the app starts the engine, signs in without a password, shows history live,
   launches the proxied browser, and leaves no engine process behind after a crash or close.
 
-#### WP-19 Tauri shell on the child-process model · Phase 3 · M
-
-- **Why:** macOS and Linux keep Tauri, but it should behave like the Windows app. Today `crates/bosun-desktop` runs
-  the engine in-process.
-- **Do:**
-  - Switch `bosun-desktop` to spawn `bosun serve --embedded` and sign in with the ticket.
-  - Keep the no-IPC rule and the navigation filter.
-  - Allow only one running instance (focus the existing window).
-  - Update `docs/architecture.md`.
-- **Done when:** the desktop CI job builds on Linux and macOS, and a smoke test launches the app headless where
-  possible.
-
 #### WP-21 Browser provisioning · Phase 3 · M
 
 - **Why:** bundling Chrome for Testing makes every installer about 150 MB, and system browser discovery misses
@@ -326,6 +321,20 @@ Open packages only; finished ones are in `docs/releases.md`.
   lists URLs but no SHA-256, so "verify its hash" needs either hashes pinned in our own signed feed (WP-69) or a
   download over HTTPS from `storage.googleapis.com` only with the size and a hash we publish; (2) unpacking the zip
   needs a new dependency (`zip`), which needs your approval; (3) the settings page row.
+- **Done (2026-12-03, `wp-21-70`):** `GET /api/v1/browser` (tester) says which browser would be used (source, path),
+  the version of a downloaded one (from `<data>/browser/VERSION`), the pinned version and whether the pin is newer;
+  a browser the user chose (configured, system, bundled) is never called outdated. The Settings page has a Browser
+  row; an admin can press Download or Update, which runs `POST /api/v1/browser/install` (admin, audited as
+  `browser.install`, one at a time, in the background; the row polls until it ends and shows the error if it
+  failed). After unpacking, `provision::check_layout` requires the executable at the platform's expected path
+  (non-empty, and executable on Unix) before the old browser is replaced; synthetic archives for linux64,
+  mac-arm64, mac-x64 and win64 are accepted and found by the launcher's search, an archive laid out for another
+  platform is refused with the old browser kept. Tests: unit tests in `bosun-api` and `bosun`, the client test
+  `the_browser_row_shows_the_source_and_an_available_update_and_installs_for_admins_only`, and a Playwright test
+  (a seeded old download shows the update offer; the button is not pressed, since it would fetch 200 MB).
+  **Not run:** the download and unpack on macOS and Windows (the layout check is against synthetic zips; the real
+  archives' layout is as the Chrome for Testing documentation describes, with the Linux one confirmed), and the
+  Download button end to end (the install path is tested against a local server, not through the UI).
 - **Replaces:** M1 "Bundle Chrome for Testing with the desktop installers".
 
 #### WP-22 Desktop packaging and updates · Phase 3 · L
@@ -339,6 +348,27 @@ Open packages only; finished ones are in `docs/releases.md`.
 - **Replaces:** Release items "Desktop installers" and "Auto-update for the desktop app".
 - **Decision for the owner:** deferred (2026-11-23). Ship unsigned Windows builds for now. The free option to try later
     is SignPath Foundation, which signs open-source projects at no cost.
+- **Progress (2026-12-03, `wp-19-22-desktop`), everything that needs no owner account:**
+  - `release.yml` has a `desktop` job per target: it takes the engine from the `binaries` job as the sidecar
+    (`crates/bosun-desktop/tauri.bundle.conf.json`, a merge config, so a plain `cargo build -p bosun-desktop` still
+    works) and bundles Linux AppImage, deb and rpm (x86_64 and aarch64), macOS dmg (both architectures, ad-hoc signed,
+    not notarised) and a Windows NSIS setup (x86_64, unsigned). The files are named `bosun-desktop-<ver>-<target>.<ext>`,
+    so the publish job's checksums and cosign bundles cover them. On Linux the job installs the deb and runs the app
+    headless (`BOSUN_DESKTOP_SMOKE`) before it uploads anything.
+  - A winget manifest template (`packaging/winget`, filled by `scripts/winget-manifest.sh`) and the steps in
+    `docs/releases.md`.
+  - The design for signed auto-update, off by default under a managed-environment policy: `docs/desktop-updates.md`.
+  - **None of the bundling has run yet** (`cargo tauri` is not installed on the dev machine; the job is first proven by a
+    `workflow_dispatch` test run of `release.yml`). Windows on ARM is not built.
+- **Needs the owner:**
+  1. **Approve `tauri-cli`** (`cargo install tauri-cli`, a build tool run only in the release job, pinned in `release.yml`
+     as `TAURI_CLI_VERSION`), or tell me to use something else. Nothing of it is in `Cargo.lock`.
+  2. **Approve `tauri-plugin-updater`** (or the in-house `ring` alternative) before any update code is written; see the
+     design. Also an update signing key as a release secret.
+  3. The accounts: an Apple Developer ID and notarisation, a Windows signing route (SignPath Foundation or Azure Trusted
+     Signing), and then MSIX if still wanted.
+- **Left:** code signing and notarisation, MSIX, the updater itself, a Flatpak, the winget submission (needs a released
+  Windows installer and a PR to `microsoft/winget-pkgs`), a macOS and Windows smoke run (only Linux has one).
 
 #### WP-24 Docker and Podman support · Phase 3 · M
 
@@ -388,6 +418,8 @@ Open packages only; finished ones are in `docs/releases.md`.
   - Exporting a project asks for a passphrase (argon2id) to wrap the project key, so it can be shared.
   - No SQLCipher and no OpenSSL.
   - Searchable text stays unencrypted, or there is an option to skip indexing; this is a decision for the owner.
+- **Done** (see `docs/releases.md`): owner decisions were passphrase-only key wrapping and no body search inside
+  encrypted projects.
 - **Replaces:** M8 "Encrypted projects (SQLCipher feature)".
 
 #### WP-30 Multi-user server semantics · Phase 9 · L
@@ -688,8 +720,15 @@ Open packages only; finished ones are in `docs/releases.md`.
   `login-flows`, `api`, `architecture` and `threat-model` pages, and an API reference generated from
   `docs/openapi.json`. The build fails on a missing page or a broken link. The `docs` job in `ci.yml` builds it on a
   GitHub-hosted runner and uploads it as an artifact. Still open: publishing with each release (host, for example
-  GitHub Pages, needs a decision), pages for writing checks (WP-50) and plugins (WP-62), a reverse-proxy walkthrough
-  beyond `ui-tls.md`, search, and a re-read of the new pages against a clean install. The converter is deliberately
+  GitHub Pages, needs a decision), search, and a re-read of the new pages against a clean install.
+- **Progress (2026-12-03, `wp-21-70`):** `docs/site/writing-checks.md` (the YAML check language as it is: passive
+  checks only can be stored and run; the `requests:` section parses but nothing runs it, and the page says so; the
+  Nuclei importer is library-only), with a test that loads every example and checks it against a sample response and
+  checks the error messages it quotes; `docs/site/reverse-proxy.md` (Host, Origin, cookies and forwarded headers,
+  Caddy, nginx, containers, symptoms; the Host and Origin behaviour was checked against a running `bosun serve`
+  with curl, the Caddy and nginx snippets were not run); `docs/site/plugins.md` as a "planned, not available"
+  design stub taken from WP-61 and WP-62 only. Search was not done (it would need a client-side index and script;
+  the pages are few and the browser's find works). No dependency was added. The converter is deliberately
   small; switch to mdBook if the pages outgrow it.
 
 #### WP-71 Migration guide from Burp and ZAP · Phase 9 · S
@@ -719,7 +758,7 @@ Open packages only; finished ones are in `docs/releases.md`.
   reachable.
 
 
-### WP-75 to WP-86: gaps found against other tools
+### WP-75 to WP-90: gaps found against other tools
 
 From `docs/competitive-analysis.md` (2026-11-25), which compares Bosun with Burp, Caido, mitmproxy, Proxyman, ZAP and
 others. Every package here follows the platform contracts above. Packages that decode or parse untrusted input get a
@@ -734,6 +773,7 @@ fuzz target; ones that send traffic go through the gate.
     warning because the file exposes traffic secrets.
   - WireGuard or local capture mode and guided setup for phones and emulators, on top of the transparent proxying already in (WP-31).
   - Decided (2026-12-02): per-OS local capture first; WireGuard is not planned.
+  - Done (2026-12-03): generated per-OS capture plans (nftables, pf, Windows proxy settings; see `docs/releases.md`).
   - The first pull request may be reverse mode and the key log alone; they can be pulled into an earlier phase.
 - **Done when:** a test client through each mode is recorded and the scope gate still applies; the key log decrypts a
   captured session in a test; the threat model covers the new listener and the key file.
@@ -776,6 +816,27 @@ fuzz target; ones that send traffic go through the gate.
   `safe` allows) and tamper transforms: mixed-case keywords, tabs for spaces and a doubled `AND`, tried in that order
   only when an always-true condition gets a different page from the unchanged value. They change spelling only; `safe`
   checks the plain meaning. Testbed `-waf-case`, `-waf-space`, `-waf-strip`.
+- **Done (follow-up, 2026-12-03):** the DBMS hint and a trial against real applications.
+  - Hint: `Options::dbms_hints` (`host:port` to a DBMS name) puts that DBMS first in the error, boolean and time
+    probes; none is skipped, so a wrong or unknown hint changes only the request count, never a result. The scan API
+    derives it (`scan.rs`, `dbms_hints`) from the WP-82 technology fingerprint of up to 20 recorded flows of each
+    confirmed target (nothing is sent; `bosun-active` still does not depend on `bosun-checks`): IIS/ASP.NET to SQL
+    Server, PHP/WordPress/Laravel/CodeIgniter/Drupal/Joomla to MySQL, Django/Rails to PostgreSQL, anything else no
+    hint. Testbed saving: SQL Server error-based 5 to 3 requests, PostgreSQL 4 to 3, Oracle blind 322 to 318. A MySQL
+    hint saves nothing (MySQL is already first).
+  - Trial (2026-12-03, `bosun-active/tests/trial_real_apps.rs`, ignored by default): the check against DVWA
+    (`ghcr.io/digininja/dvwa:latest` with MariaDB 11, security low, signed in) and OWASP Juice Shop (the `bench/compose.yaml` containers,
+    bound to 127.0.0.1, removed afterwards), 17 targets (8 DVWA pages, 9 Juice Shop endpoints), medium strength,
+    concurrency 4. First run: **4 false positives** on Juice Shop, all one cause: its "Unexpected path" error page
+    quotes the URL, percent-encoded or with the punctuation dropped, and `read_error` took the echoed payload for a
+    PostgreSQL version (it only recognised an unencoded echo). Fixed (the candidate is percent-decoded and compared
+    with the expression's letters and digits; regression tests `error_text_is_read_after_the_marker_not_from_an_echo`
+    and the testbed `/sqli/echo/{db}` route). After the fix: **0 false positives** on the 17 targets, DVWA's three
+    injectable pages found (`sqli` and `brute` error-based, `sqli_blind` boolean-blind; MariaDB version, database and
+    user read), **0 of 2** Juice Shop injection points found (product search and login need a closing parenthesis and
+    a comment to neutralise the rest of the statement; comments are on the deny list, so this is a limit of the
+    design, not a bug). Requests: the default checks alone 1,515 for those targets; the fingerprint check alone 2,103
+    (about 1.4 times, and it is opt-in); a MySQL hint changed nothing there. Single run, one machine, not a benchmark.
 - **Left:** a stacked-free SQL Server time technique, and a UI e2e test.
 - **Done when:** tests against the testbed's vulnerable endpoints; an unconfirmed target is refused. Both covered.
 
@@ -816,6 +877,47 @@ fuzz target; ones that send traffic go through the gate.
   - Scope and cost: decided to write the proposal first (`docs/proposals/ai-assistance.md`); no code until the owner accepts it.
 - **Done when:** the threat model covers it; tests show that nothing leaves without configuration and that proposed
   requests are gated.
+
+#### WP-88 Portable mode · Phase 7 · S
+
+- **Why (owner, 2026-12-03):** Bosun should be usable as a bare binary: download it, run it, nothing installed and no
+  administrator rights. Today `bosun.exe` is one file and `serve --data-dir <folder>` keeps all state in that folder,
+  but without the flag state goes to the user's profile (`%APPDATA%\Bosun` on Windows).
+- **Do:** a `--portable` flag, and a marker file next to the executable that has the same effect: the data directory
+  (config, projects, the CA, the downloaded browser, logs) is a folder beside the binary, never the user profile.
+  `bosun doctor` and the start-up line say which mode is active and where state lives. An explicit `--data-dir` wins.
+  A read-only location for the binary gives a clear error that names the flag.
+- **Done when:** tests start the engine from a temporary folder with the marker present and find no file written
+  outside it (including the CA and the browser download); the explicit flag still wins; the docs say what is and is
+  not left behind.
+
+#### WP-89 `bosun run -- <cmd>` · Phase 7 · M
+
+- **Why (owner, 2026-12-03):** for testing an app or API, route its traffic through Bosun for visibility "dynamically
+  and without major system configurations and changes". The only no-change route today is Open browser (its own
+  profile). Command-line tools, language runtimes and desktop apps have no equivalent, and `capture print` changes
+  the system.
+- **Do:** start a child process with the proxy and the CA made visible to it for that process only:
+  `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` (and lower-case forms), plus the CA bundle variables the common
+  runtimes read (`SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`,
+  `AWS_CA_BUNDLE`, and the Java trust-store options). Start or attach to the engine's proxy listener, print what was set,
+  and exit with the child's exit code. Nothing is installed into the system trust store and no system proxy is
+  changed; system-wide CA trust stays a separate, opt-in step. Say plainly what it cannot do: programs that ignore
+  these variables (some native apps, anything with pinned certificates) need `--reverse-upstream` or
+  `capture print`.
+- **Done when:** tests run a child that prints its environment and a child that makes an HTTPS request through the
+  proxy and trusts only the per-run CA; the exit code passes through; the system settings are unchanged
+  afterwards (checked on the platform CI job, `platforms.yml`); the outbound-request rules still apply.
+
+#### WP-90 Docs: lead with the no-system-change ways in · Phase 7 · S
+
+- **Do:** reorder the install and proxy pages so a new user meets, in this order: the bare binary (WP-88), Open
+  browser, `bosun run -- <cmd>` (WP-89), a reverse listener for apps that ignore proxy settings, and only then the
+  per-OS `capture print` plans, labelled as the last resort for apps that ignore proxy variables and flags. Trusting
+  the CA system-wide is described as opt-in, with what it exposes. The README line saying Open browser is unverified
+  on Windows and macOS is replaced by the result of the platform checks once they are done.
+- **Done when:** the docs-site build passes; each way in names what it changes on the machine (nothing, one browser
+  profile, one process, the system).
 
 ---
 
@@ -948,8 +1050,8 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [ ] A release workflow: tagged builds for Linux, macOS and Windows (x86_64 and aarch64), multi-arch images for
   Docker and Podman (**WP-24**), a CycloneDX SBOM, cosign-signed images and artifacts, checksums, release notes;
   delivered by **WP-69**
-- [ ] Desktop installers (MSIX/winget, dmg, AppImage/deb/rpm), code signing and notarisation: **WP-22**
-- [ ] Auto-update for the desktop app, signed, off by default in managed environments: **WP-22**
+- [~] Desktop installers (AppImage/deb/rpm, dmg and an NSIS setup are built unsigned in the release workflow, winget template written; left: MSIX, code signing and notarisation): **WP-22**
+- [ ] Auto-update for the desktop app, signed, off by default in managed environments: **WP-22** (designed in `docs/desktop-updates.md`; needs the owner's approval of a dependency)
 - [~] A docs site (first pages built in CI, not yet published): getting started, CA and browser setup, container deployment behind a reverse proxy, the API
   reference (OpenAPI generated from code with `utoipa`, **WP-13**), writing checks and plugins; delivered by **WP-70**
 - [ ] A migration guide from Burp and ZAP (shortcut equivalents, importing projects and history) → **WP-71**

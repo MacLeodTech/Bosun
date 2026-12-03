@@ -15,8 +15,38 @@ private back door.
 | `bosun-proxy` | The MITM proxy (hyper 1 + rustls): CONNECT, TLS interception with ALPN, h1/h2, WebSockets, upstream proxies, intercept, match and replace, the recorder, the loop guard. |
 | `bosun-api` | axum API, authentication and authorisation, request-level security, the event stream, the embedded web UI, the browser launcher. |
 | `bosun` | The library that assembles an engine from a config (`Engine::start`), and the CLI. |
-| `bosun-desktop` | Tauri 2 shell: runs `Engine` in-process and shows the web UI in a native window. |
+| `bosun-desktop` | Tauri 2 shell: starts `bosun serve --embedded` as a child process, signs in with its one-time ticket and shows the web UI in a native window. Does not link the engine. |
 | `web/` | Svelte 5 + TypeScript UI, built to static files and embedded with `rust-embed`. |
+
+## The desktop app
+
+The shell (`crates/bosun-desktop`) and the engine are two processes, the same arrangement the Windows app will use
+(WP-18). That keeps the engine's crashes, memory and (absent) `unsafe` out of the shell, and means the shell is only a
+window.
+
+1. **Single instance.** The shell takes an advisory lock on `desktop.lock` in the data directory (the OS drops it if
+   the shell crashes, so nothing goes stale) and listens on a loopback socket whose port is in `desktop.port`. A second
+   launch finds the lock held, sends `focus` to that socket and exits; the first brings its window forward.
+2. **Start the engine.** It runs `bosun --data-dir <dir> serve --embedded` with `BOSUN_KEYCHAIN_DEFAULT=1` (a new
+   install keeps its data key in the OS keychain). The binary is `BOSUN_BIN`, else `bosun` next to the shell (where
+   the installers put the sidecar), else `PATH`. The engine listens on loopback with free ports, prints one JSON line
+   (`api_url`, `proxy_addr`, `ca_spki`, `login_ticket`, `version`) and exits when its stdin closes. The shell holds
+   that pipe, so the engine ends with the shell, however the shell ends. If the engine exits on its own, the shell
+   quits and leaves the reason in `desktop-error.txt` in the data directory.
+3. **Sign in.** The shell posts the ticket to `/api/v1/auth/ticket` (plain HTTP on loopback, a few lines over a TCP
+   socket, no HTTP client) and takes the session cookie from the answer. It creates the window hidden on the engine's
+   `/healthz`, puts the cookie into the webview's cookie store (`WebviewWindow::set_cookie`), navigates to `/` and
+   shows the window. The UI then finds its session through `/auth/me` like any browser tab. No password, and the
+   ticket never reaches the webview.
+4. **The window has no IPC** (the capability set is empty and there are no commands) and may only navigate to the
+   engine's own origin.
+5. **Quit.** Closing the app closes the engine's stdin and waits up to ten seconds, then kills it.
+
+Limits: a session lasts `session_hours` (12 by default). The ticket is single-use, so an app left open longer shows
+the sign-in page; quit and start it again.
+
+`BOSUN_DESKTOP_SMOKE=1` makes the shell check, from inside the webview, that `/auth/me` answers 200 and exit
+with 0 or 1. CI runs it on a virtual display (`xvfb-run`).
 
 ## Flow of a proxied request
 

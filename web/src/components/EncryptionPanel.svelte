@@ -54,6 +54,10 @@
     if (!confirm('Encrypt this project? There is no way to open it without the passphrase: if you lose it, the recorded bodies are gone.')) return;
     return run(() => api.post<EncryptionInfo>('/encryption/enable', { passphrase: pass }), 'Encrypted.');
   };
+  const decrypt = () => {
+    if (!confirm('Turn encryption off? Everything recorded is stored as plain text again, so a copy of the project file can be read by anyone. This can take a while on a large project.')) return;
+    return run(() => api.post<EncryptionInfo>('/encryption/decrypt', { passphrase: pass }), 'Decrypted. This project is stored as plain text again.');
+  };
   const change = () => run(() => api.post<EncryptionInfo>('/encryption/passphrase', { old_passphrase: oldPass, new_passphrase: newPass }), 'Passphrase changed.');
   const rotate = () => {
     if (!confirm('Replace the project key and re-seal everything? This can take a while on a large project.')) return;
@@ -81,13 +85,15 @@
   <div class="box">
     {#if !info.encrypted}
       <p class="muted small">
-        Not encrypted. Encrypting seals every recorded body, header block and WebSocket payload with a key that only the passphrase opens, so a
-        copy of the project file holds ciphertext only. Search inside bodies is turned off (the index would be the text), and host, path, status
-        and similar columns stay readable. Proxy recording and the engine's own reads need the project unlocked.
+        Not encrypted. Encrypting seals every recorded body, header block and WebSocket payload, and the text fields that can carry secrets
+        (query strings, notes, issue details, Intruder and scan results, Repeater tabs), with a key that only the passphrase opens, so a copy of
+        the project file holds ciphertext only. Search inside bodies is turned off (the index would be the text). Host, port, method, path
+        without its query string, status, sizes, times and tags stay readable, so the history and the site map still filter. Proxy recording
+        and the engine's own reads need the project unlocked.
       </p>
       {#if admin}
         <div class="row">
-          <input type="password" bind:value={pass} placeholder="Passphrase (12 or more characters)" aria-label="New passphrase" autocomplete="new-password" />
+          <input type="password" bind:value={pass} placeholder="Passphrase (8 or more characters)" aria-label="New passphrase" autocomplete="new-password" />
           <input type="password" bind:value={pass2} placeholder="Repeat" aria-label="Repeat the passphrase" autocomplete="new-password" />
           <button class="primary" onclick={enable} disabled={busy || pass.length < 12 || !pass2}>Encrypt this project</button>
         </div>
@@ -107,10 +113,11 @@
             <button onclick={lock} disabled={busy}>Lock now</button>
           {/if}
           <button onclick={rotate} disabled={busy || !pass} title="Replace the project key and re-seal everything (needs the passphrase above)">Replace key</button>
+          <button onclick={decrypt} disabled={busy || !pass} title="Store everything as plain text again and rebuild the search index (needs the passphrase above)">Turn encryption off</button>
         </div>
         <div class="row">
           <input type="password" bind:value={oldPass} placeholder="Current passphrase" aria-label="Current passphrase" autocomplete="off" />
-          <input type="password" bind:value={newPass} placeholder="New passphrase (12 or more)" aria-label="New passphrase" autocomplete="new-password" />
+          <input type="password" bind:value={newPass} placeholder="New passphrase (8 or more)" aria-label="New passphrase" autocomplete="new-password" />
           <button onclick={change} disabled={busy || !oldPass || newPass.length < 12}>Change passphrase</button>
         </div>
       {/if}

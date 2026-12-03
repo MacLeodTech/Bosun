@@ -60,7 +60,7 @@ use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-pub use browser::BrowserLauncher;
+pub use browser::{BrowserInfo, BrowserInstaller, BrowserLauncher, InstallState, PinnedBrowser};
 
 /// Largest project file the API accepts for import.
 pub const MAX_PROJECT_UPLOAD: u64 = 2 << 30;
@@ -500,9 +500,12 @@ pub fn router(st: AppState) -> Router {
             "/proxy/config",
             get(listeners::get_config).put(listeners::put_config),
         )
+        .route("/proxy/capture-plan", get(listeners::capture_plan))
         .route("/tools/stop", put(h::set_stopped))
         .route("/ca", get(h::ca_info))
         .route("/ca/cert.pem", get(h::ca_pem))
+        .route("/browser", get(h::browser_info))
+        .route("/browser/install", post(h::install_browser))
         .route("/browser/launch", post(h::launch_browser))
         .route("/tokens", get(h::list_tokens).post(h::create_token))
         .route("/tokens/{id}", axum::routing::delete(h::delete_token))
@@ -626,6 +629,7 @@ pub fn router(st: AppState) -> Router {
         .route("/encryption/lock", post(encryption::lock))
         .route("/encryption/passphrase", post(encryption::change_passphrase))
         .route("/encryption/rotate", post(encryption::rotate))
+        .route("/encryption/decrypt", post(encryption::decrypt))
         .route("/events", get(events::events))
         // While an encrypted project is locked, only sign-in, project management and unlocking answer.
         .layer(axum::middleware::from_fn_with_state(st.clone(), encryption::gate));

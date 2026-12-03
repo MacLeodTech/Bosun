@@ -25,7 +25,7 @@ pub const OVERHEAD: usize = MAGIC.len() + NONCE_LEN + TAG_LEN;
 /// Bytes of salt for the passphrase key.
 pub const SALT_LEN: usize = 16;
 /// The shortest passphrase the API accepts.
-pub const MIN_PASSPHRASE: usize = 12;
+pub const MIN_PASSPHRASE: usize = 8;
 
 /// Argon2id cost. Stored beside the wrapped key (and bound into its associated data), so the cost can be raised
 /// later without breaking older projects.

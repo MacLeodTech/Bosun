@@ -163,6 +163,40 @@ enum Route {
     Socks(SocksV5<HttpConnector>),
 }
 
+/// Which `host:port` origins answered the TLS handshake with HTTP/2. The proxy needs this before it sends a request:
+/// over HTTP/2 the host travels in `:authority`, and a `Host` header on top of it is refused by some servers.
+#[derive(Clone, Default)]
+pub struct UpstreamVersions(Arc<Mutex<std::collections::HashMap<(String, u16), bool>>>);
+
+impl UpstreamVersions {
+    fn key(host: &str, port: u16) -> (String, u16) {
+        (
+            host.trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_ascii_lowercase(),
+            port,
+        )
+    }
+
+    /// Whether the last TLS handshake with this origin ended in HTTP/2. `false` when none has happened yet.
+    pub fn is_h2(&self, host: &str, port: u16) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&Self::key(host, port))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    fn set(&self, host: &str, port: u16, h2: bool) {
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if m.len() >= 4096 {
+            m.clear(); // a long scan of many hosts must not grow this without bound
+        }
+        m.insert(Self::key(host, port), h2);
+    }
+}
+
 /// The hyper connector used by the proxy's upstream client.
 #[derive(Clone)]
 pub struct Connector {
@@ -174,6 +208,8 @@ pub struct Connector {
     sni: Arc<std::collections::BTreeMap<String, String>>,
     /// Lower-cased hosts the raw engine reaches with the OpenSSL `legacy-tls` stack.
     legacy: Arc<std::collections::BTreeSet<String>>,
+    /// Where to note which origins ended in HTTP/2 (only when this connector offers it).
+    versions: Option<UpstreamVersions>,
 }
 
 impl std::fmt::Debug for Connector {
@@ -241,7 +277,15 @@ impl Connector {
             guard,
             sni: Arc::default(),
             legacy: Arc::default(),
+            versions: None,
         })
+    }
+
+    /// Note, for every TLS connection this connector opens, whether it ended in HTTP/2.
+    #[must_use]
+    pub fn with_versions(mut self, versions: UpstreamVersions) -> Self {
+        self.versions = Some(versions);
+        self
     }
 
     /// Log the TLS secrets of every connection this connector opens (the TLS handshakes with targets) to `log`.
@@ -380,6 +424,9 @@ impl tower_service::Service<Uri> for Connector {
                 let cfg = this.certs.apply(&bare, this.cfg.clone());
                 let tls = TlsConnector::from(cfg).connect(name, tcp).await?;
                 let h2 = tls.get_ref().1.alpn_protocol() == Some(b"h2");
+                if let Some(v) = &this.versions {
+                    v.set(&host, port, h2);
+                }
                 Conn {
                     io: ConnIo::Tls(Box::new(TokioIo::new(tls))),
                     h2,

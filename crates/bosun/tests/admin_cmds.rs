@@ -153,6 +153,36 @@ fn project_lifecycle_with_audit() {
 }
 
 #[test]
+fn decrypt_turns_encryption_off_with_the_passphrase_from_stdin() {
+    let d = tempfile::tempdir().unwrap();
+    let b = Bosun(d.path());
+    b.ok(&["project", "create", "locked"]);
+    let file = d.path().join("projects").join("locked.bosun");
+    assert!(file.is_file(), "{file:?}");
+    {
+        let p = bosun_store::Project::open(&file).unwrap();
+        p.enable_encryption("correct horse battery", bosun_store::crypt::Kdf::for_tests(), 1)
+            .unwrap();
+    }
+    // A wrong passphrase changes nothing and is audited; so is a missing one.
+    let bad = b.run_in(&["project", "decrypt", "locked"], "not the passphrase\n");
+    assert_eq!(code(&bad), 1, "{}", text(&bad.stderr));
+    assert!(text(&bad.stderr).contains("wrong passphrase"));
+    assert!(bosun_store::Project::open(&file).unwrap().is_encrypted());
+    let none = b.run_in(&["project", "decrypt", "nosuch"], "x\n");
+    assert_eq!(code(&none), 4);
+    let o = b.run_in(&["project", "decrypt", "locked"], "correct horse battery\n");
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(!bosun_store::Project::open(&file).unwrap().is_encrypted());
+    // Again: it is not encrypted any more.
+    let again = b.run_in(&["project", "decrypt", "locked"], "correct horse battery\n");
+    assert_eq!(code(&again), 1);
+    let actions = b.audit_actions();
+    assert!(actions.contains(&"project.decrypt".to_string()));
+    assert!(actions.contains(&"project.decrypt_failed".to_string()));
+}
+
+#[test]
 fn hostile_import_is_refused_and_audited() {
     let d = tempfile::tempdir().unwrap();
     let b = Bosun(d.path());

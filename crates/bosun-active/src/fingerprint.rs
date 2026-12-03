@@ -82,6 +82,18 @@ const ALL: [Dbms; 5] = [
 ];
 
 impl Dbms {
+    /// The name a caller gives as a hint (see [`crate::Options::dbms_hints`]).
+    fn hinted(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "mysql" | "mariadb" => Some(Self::MySql),
+            "postgres" | "postgresql" => Some(Self::Postgres),
+            "mssql" | "sqlserver" => Some(Self::Mssql),
+            "sqlite" => Some(Self::Sqlite),
+            "oracle" => Some(Self::Oracle),
+            _ => None,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::MySql => "MySQL or MariaDB",
@@ -179,6 +191,18 @@ impl Dbms {
         }
         self.sleep_cond(secs).map(|c| ctx.wrap(orig, &c))
     }
+}
+
+/// The DBMS the caller hinted at for this target (from the technology fingerprint, WP-82), if any. It is one weak
+/// hint among the others (headers, cookie names, stage 0): it moves that DBMS up the order and skips nothing, so a
+/// wrong hint costs requests and never a result. An unknown name is ignored.
+fn api_hint(sh: &Shared, req: &Req) -> Option<Dbms> {
+    let key = format!("{}:{}", req.host.to_ascii_lowercase(), req.port);
+    sh.opts
+        .dbms_hints
+        .iter()
+        .find(|(t, _)| t.eq_ignore_ascii_case(&key))
+        .and_then(|(_, h)| Dbms::hinted(h))
 }
 
 /// Oracle's version banner: the one system view this check reads, one row.
@@ -444,7 +468,13 @@ impl<'a> Pt<'a> {
             enforce: AtomicBool::new(true),
             last_flow: AtomicI64::new(0),
             base: Mutex::new(None),
-            hints: Mutex::new(Hints::default()),
+            hints: Mutex::new({
+                let mut h = Hints::default();
+                if let Some(d) = api_hint(sh, req) {
+                    h.weigh(d, 3);
+                }
+                h
+            }),
         }
     }
 
@@ -957,14 +987,52 @@ async fn attempt(p: &Pt<'_>, orig: &str, tamper: Tamper) -> Result<Option<Fp>, S
     Ok(None)
 }
 
+/// `%XX` escapes undone (an echoed URL); anything that is not a valid escape stays as it is.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| char::from(c).to_digit(16);
+        match (
+            b[i],
+            b.get(i + 1).and_then(|c| hex(*c)),
+            b.get(i + 2).and_then(|c| hex(*c)),
+        ) {
+            (b'%', Some(h), Some(l)) => {
+                out.push(u8::try_from(h * 16 + l).unwrap_or(b'%'));
+                i += 3;
+            }
+            (c, ..) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// The text a database error shows for `expr`: after the marker (or the `~` MySQL's XPath error puts first).
 fn read_error(d: Dbms, marker: &str, expr: &str, body: &str) -> Option<String> {
     let end = |c: char| matches!(c, '\'' | '"' | '<' | '&' | '\n' | '\r' | '\\');
-    // A page that echoes the payload shows the expression's own text, not its value: that is not proof.
+    // A page that echoes the payload shows the expression's own text, not its value: that is not proof. The echo may
+    // be percent-encoded (an error page quoting the URL) or have its punctuation dropped, so the candidate is decoded
+    // and compared with the expression's letters and digits only.
+    let squash = |s: &str| {
+        s.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_uppercase()
+    };
+    let own = squash(expr);
+    let echoed = squash(&format!("{expr} AS INT"));
     let take = |rest: &str| {
         let v: String = rest.chars().take_while(|c| !end(*c)).take(120).collect();
+        let v = percent_decode(v.trim());
         let v = v.trim();
-        (!v.is_empty() && !v.to_ascii_uppercase().contains(&expr.to_ascii_uppercase())).then(|| v.to_string())
+        let flat = squash(v);
+        (!v.is_empty() && !flat.contains(&own) && !(flat.len() >= 3 && echoed.contains(&flat)))
+            .then(|| v.to_string())
     };
     if d == Dbms::MySql {
         return body.match_indices("'~").find_map(|(i, _)| take(&body[i + 2..]));
@@ -1304,6 +1372,22 @@ mod tests {
     }
 
     #[test]
+    fn a_caller_hint_moves_one_dbms_up_and_loses_none() {
+        let mut h = Hints::default();
+        assert_eq!(h.order(), ALL.to_vec());
+        h.weigh(Dbms::Mssql, 3);
+        let o = h.order();
+        assert_eq!(o[0], Dbms::Mssql);
+        for d in ALL {
+            assert_eq!(o.iter().filter(|x| **x == d).count(), 1);
+        }
+        // A hint is weak: it narrows nothing, and an unknown name gives none.
+        assert!(h.family.is_empty());
+        assert_eq!(Dbms::hinted("nonsense"), None);
+        assert_eq!(Dbms::hinted("MSSQL"), Some(Dbms::Mssql));
+    }
+
+    #[test]
     fn every_payload_is_safe() {
         for d in ALL {
             for ctx in [false, true].into_iter().flat_map(|q| {
@@ -1407,6 +1491,21 @@ mod tests {
             None
         );
         assert_eq!(read_error(Dbms::Mssql, "bsn1", "@@VERSION", "nothing here"), None);
+        // Found against Juice Shop: its error page quotes the URL, percent-encoded or with the punctuation dropped.
+        let encoded = "Unexpected path: /rest/languages/bsn1%27%7C%7C%28VERSION%28%29%29%29%20AS%20INT";
+        assert_eq!(read_error(Dbms::Postgres, "bsn1", "VERSION()", encoded), None);
+        let stripped = "Error: Unexpected path: /rest/x/bsn1VERSIONASINT";
+        assert_eq!(read_error(Dbms::Postgres, "bsn1", "VERSION()", stripped), None);
+        let user = "bsn1CURRENT_DA";
+        assert_eq!(
+            read_error(Dbms::Postgres, "bsn1", "CURRENT_DATABASE()", user),
+            None
+        );
+        // A real value that was percent-encoded on the way is decoded.
+        assert_eq!(
+            read_error(Dbms::Postgres, "bsn1", "VERSION()", "\"bsn1PostgreSQL%2015.4\"").as_deref(),
+            Some("PostgreSQL 15.4")
+        );
     }
 
     #[test]

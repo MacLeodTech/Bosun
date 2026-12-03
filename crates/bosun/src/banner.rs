@@ -32,7 +32,6 @@ pub fn render(colour: bool) -> String {
         r#"{orange}         _.-._
        .'  _  '.
       /   (_)   \         {white}____   ___  ____  _   _ _   _{orange}
-
      |     |     |       {white}| __ ) / _ \/ ___|| | | | \ | |{orange}
   ---'-----+-----'---    {white}|  _ \| | | \___ \| | | |  \| |{orange}
       \    |    /        {white}| |_) | |_| |___) | |_| | |\  |{orange}
@@ -56,6 +55,24 @@ mod tests {
         let s = render(false);
         assert!(!s.contains('\x1b'));
         assert!(s.contains("Fast Web Security Proxy & Scanner"));
+    }
+
+    /// The wordmark's rows sit directly on top of each other: a blank line inside it splits the first row from
+    /// the rest and breaks the anchor's stem.
+    #[test]
+    fn the_wordmark_has_no_gap_in_it() {
+        let s = render(false);
+        let lines: Vec<&str> = s.lines().collect();
+        let top = lines
+            .iter()
+            .position(|l| l.contains("____   ___  ____  _   _ _   _"))
+            .unwrap();
+        let bottom = lines
+            .iter()
+            .position(|l| l.contains("|____/ \\___/|____/"))
+            .unwrap();
+        assert_eq!(bottom - top, 4);
+        assert!(lines[top..=bottom].iter().all(|l| !l.trim().is_empty()));
     }
 
     #[test]

@@ -7,6 +7,27 @@
 //! and never runs a command. [`safe`] checks every payload against that before it is sent; one that fails is not
 //! sent and ends the check for the insertion point.
 //!
+//! Before the techniques runs stage 0, which needs no errors and no waiting and sends only comparisons of pages
+//! (normalised: long tokens that contain a digit, such as nonces, timestamps and CSRF tokens, are blanked, and
+//! whitespace is folded), each compared twice:
+//! - a lone quote against a balanced pair (a different page for the lone quote means the value sits in a string);
+//! - for a numeric value, `v`, `v-0` and `v+7-7` give one page and a control `v+7` gives another (the value is
+//!   evaluated as a number);
+//! - for a string value, the value split in two and joined with `||` (PostgreSQL, Oracle, SQLite), `+` (SQL Server) or
+//!   an adjacent literal (MySQL): exactly one operator that returns the normal page names the family.
+//!
+//! Stage 0 never reports on its own: it only orders what follows (string or number context first, the likely DBMS
+//! first), so a finding always comes through a technique below and the three reads happen as before. The same
+//! ordering uses the hints the scan already has (the `Server` and `X-Powered-By` headers, cookie names and database
+//! error text on the page; the WP-82 technology fingerprint lives in a crate this one does not depend on, so it is
+//! not used). When stage 0 or an error message names the DBMS, the sleep probes of the others are not sent.
+//!
+//! Each insertion point has a request budget ([`POINT_BUDGET`], [`crate::Options::fingerprint_budget`]). Every
+//! request counts. When it is spent before the injection is proven, the check stops and records an inconclusive
+//! outcome (an `info` finding that says nothing about the parameter). The budget covers finding and proving the
+//! injection; once that is done, the reads of the three values are limited by [`MAX_VERSION`] and [`MAX_NAME`] (a
+//! boolean-blind read takes several requests per character) and are counted but not cut off.
+//!
 //! Three techniques, tried in order (the first that proves the injection wins):
 //! - error based: the three values come back inside a database error message (MySQL, PostgreSQL, SQL Server);
 //! - boolean blind: an always-true and an always-false condition give two different pages (twice), a condition that
@@ -23,12 +44,19 @@
 //! gate, its rate limit, the scan's request cap and delay apply, and the check adds a pause of its own (`PACE`)
 //! before each probe.
 
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use crate::checks::{self, DELAY_SECS, Hit};
+use crate::checks::{self, DELAY, DELAY_SECS, Hit};
 use crate::{Answer, Confidence, Point, Req, Severity, Shared};
 
 pub const SQLI_FINGERPRINT: &str = "active-sqli-fingerprint";
+
+/// The most requests the check sends to one insertion point before it proves the injection (the default of
+/// [`crate::Options::fingerprint_budget`]).
+pub const POINT_BUDGET: usize = 40;
 
 /// The pause before each probe, on top of the scan's delay and the gate's rate limit.
 const PACE: Duration = Duration::from_millis(15);
@@ -250,10 +278,218 @@ impl Ctx {
     }
 }
 
-/// Why the check ended without a verdict: the scan was stopped, a limit was reached, the gate refused, or a payload
-/// failed [`safe`].
-#[derive(Debug)]
-struct Stop;
+/// Why the check ended without a verdict.
+#[derive(Debug, PartialEq, Eq)]
+enum Stop {
+    /// The scan was stopped, a limit was reached, the gate refused, or a payload failed [`safe`].
+    Halt,
+    /// The insertion point's request budget was spent before the injection was proven.
+    Budget,
+}
+
+/// What the check knows about the DBMS and the context before and while it probes: only an order, never a verdict.
+#[derive(Debug, Clone, Default)]
+struct Hints {
+    score: [i32; 5],
+    /// Set when stage 0 or an error message names the family: only these are tried by the error and sleep probes.
+    family: Vec<Dbms>,
+    /// Whether the value sits in quotes, when stage 0 could tell.
+    quoted: Option<bool>,
+    /// What stage 0 saw, for the finding.
+    notes: Vec<String>,
+}
+
+impl Hints {
+    fn idx(d: Dbms) -> usize {
+        ALL.iter().position(|x| *x == d).unwrap_or(0)
+    }
+
+    fn weigh(&mut self, d: Dbms, n: i32) {
+        self.score[Self::idx(d)] += n;
+    }
+
+    /// The family is `ds` (or what is left of the earlier family after intersecting with it).
+    fn firm(&mut self, ds: &[Dbms]) {
+        for d in ds {
+            self.weigh(*d, 10);
+        }
+        if self.family.is_empty() {
+            self.family = ds.to_vec();
+        } else {
+            let both: Vec<Dbms> = self.family.iter().copied().filter(|d| ds.contains(d)).collect();
+            if !both.is_empty() {
+                self.family = both;
+            }
+        }
+    }
+
+    /// All candidates, the likeliest first (ties keep the fixed order).
+    fn order(&self) -> Vec<Dbms> {
+        let mut v = ALL.to_vec();
+        v.sort_by_key(|d| -self.score[Self::idx(*d)]);
+        v
+    }
+
+    /// The candidates the error and sleep probes try: the family when it is known, otherwise all, likeliest first.
+    fn narrow(&self) -> Vec<Dbms> {
+        if self.family.is_empty() {
+            self.order()
+        } else {
+            self.family.clone()
+        }
+    }
+
+    /// From the headers and cookie names of a page. Weak hints: they move a candidate up and nothing more.
+    fn learn_headers(&mut self, headers: &[(String, String)]) {
+        let has = |name: &str, needle: &str| {
+            headers
+                .iter()
+                .any(|(k, v)| k == name && v.to_ascii_lowercase().contains(needle))
+        };
+        let server_or_power = |needle: &str| has("server", needle) || has("x-powered-by", needle);
+        if server_or_power("asp.net")
+            || has("server", "iis")
+            || headers.iter().any(|(k, _)| k == "x-aspnet-version")
+        {
+            self.weigh(Dbms::Mssql, 2);
+        }
+        if server_or_power("php") {
+            self.weigh(Dbms::MySql, 2);
+        }
+        if server_or_power("weblogic") || server_or_power("jboss") || server_or_power("servlet") {
+            self.weigh(Dbms::Oracle, 1);
+        }
+        if server_or_power("django") || server_or_power("gunicorn") || server_or_power("werkzeug") {
+            self.weigh(Dbms::Postgres, 1);
+        }
+        for (_, v) in headers.iter().filter(|(k, _)| k == "set-cookie") {
+            let name = v.split('=').next().unwrap_or("").trim().to_ascii_lowercase();
+            match name.as_str() {
+                "phpsessid" | "laravel_session" => self.weigh(Dbms::MySql, 2),
+                "asp.net_sessionid" | ".aspxauth" => self.weigh(Dbms::Mssql, 2),
+                "jsessionid" => self.weigh(Dbms::Oracle, 1),
+                "csrftoken" | "sessionid" => self.weigh(Dbms::Postgres, 1),
+                _ => {}
+            }
+        }
+    }
+
+    /// From a page the lone quote produced, when the unchanged page does not say the same: one DBMS's own error text.
+    fn learn_error(&mut self, quote: &Answer, base: &Answer) {
+        let (q, b) = (quote.body.to_ascii_lowercase(), base.body.to_ascii_lowercase());
+        let mut found: Vec<Dbms> = Vec::new();
+        for (needle, d) in ERROR_TEXT {
+            if q.contains(needle) && !b.contains(needle) && !found.contains(d) {
+                found.push(*d);
+            }
+        }
+        if let [d] = found[..] {
+            self.firm(&[d]);
+            self.notes
+                .push(format!("the error text of the page named {}", d.name()));
+        }
+    }
+}
+
+/// Text a database error shows, and the DBMS it belongs to.
+const ERROR_TEXT: &[(&str, Dbms)] = &[
+    ("error in your sql syntax", Dbms::MySql),
+    ("mysql", Dbms::MySql),
+    ("mariadb", Dbms::MySql),
+    ("postgres", Dbms::Postgres),
+    ("unterminated quoted string", Dbms::Postgres),
+    ("pg_query", Dbms::Postgres),
+    ("unclosed quotation mark", Dbms::Mssql),
+    ("microsoft sql", Dbms::Mssql),
+    ("odbc sql server", Dbms::Mssql),
+    ("ora-0", Dbms::Oracle),
+    ("ora-1", Dbms::Oracle),
+    ("oracle", Dbms::Oracle),
+    ("sqlite", Dbms::Sqlite),
+];
+
+/// Whether a page reads as a database or application error.
+fn looks_like_error(a: &Answer) -> bool {
+    let b = a.body.to_ascii_lowercase();
+    a.status >= 500
+        || ERROR_TEXT.iter().any(|(n, _)| b.contains(n))
+        || ["syntax error", "unclosed", "unterminated", "quoted string"]
+            .iter()
+            .any(|w| b.contains(w))
+}
+
+/// One insertion point's probing: the way to the target, the request count against the budget, the page of the
+/// unchanged value and what has been learned.
+struct Pt<'a> {
+    sh: &'a Shared,
+    req: &'a Req,
+    point: &'a Point,
+    budget: usize,
+    sent: AtomicUsize,
+    /// Whether the budget still applies (until the injection is proven).
+    enforce: AtomicBool,
+    last_flow: AtomicI64,
+    base: Mutex<Option<Arc<Answer>>>,
+    hints: Mutex<Hints>,
+}
+
+impl<'a> Pt<'a> {
+    fn new(sh: &'a Shared, req: &'a Req, point: &'a Point, budget: usize) -> Self {
+        Self {
+            sh,
+            req,
+            point,
+            budget,
+            sent: AtomicUsize::new(0),
+            enforce: AtomicBool::new(true),
+            last_flow: AtomicI64::new(0),
+            base: Mutex::new(None),
+            hints: Mutex::new(Hints::default()),
+        }
+    }
+
+    fn hints(&self) -> Hints {
+        self.hints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn learn(&self, f: impl FnOnce(&mut Hints)) {
+        f(&mut self
+            .hints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner));
+    }
+
+    /// The injection is proven: the budget no longer cuts the reads of the three values.
+    fn proven(&self) {
+        self.enforce.store(false, Ordering::SeqCst);
+    }
+
+    fn sent(&self) -> usize {
+        self.sent.load(Ordering::SeqCst)
+    }
+
+    /// The page of the unchanged value, fetched once.
+    async fn base(&self, orig: &str) -> Result<Arc<Answer>, Stop> {
+        if let Some(b) = self
+            .base
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+        {
+            return Ok(b);
+        }
+        let b = Arc::new(go(self, orig).await?);
+        self.learn(|h| h.learn_headers(&b.headers));
+        *self
+            .base
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(b.clone());
+        Ok(b)
+    }
+}
 
 /// What was proven.
 struct Fp {
@@ -266,13 +502,15 @@ struct Fp {
     payload: String,
     flow_id: i64,
     certain: bool,
+    /// What stage 0 saw (see [`Hints::notes`]).
+    stage0: Vec<String>,
 }
 
 /// Whether a payload stays inside what this check promises: no stacked statement, comment, `UNION`, write, file or
 /// command, no schema or system tables, and only the one `FROM` the PostgreSQL sleep or Oracle's version banner needs. Checked on every payload
 /// before it is sent.
 pub(crate) fn safe(payload: &str) -> bool {
-    let low = payload.to_ascii_lowercase().replace(['\t', '\n', '\r'], " ");
+    let low = fold(payload);
     const NEVER: &[&str] = &[
         ";",
         "--",
@@ -292,7 +530,6 @@ pub(crate) fn safe(payload: &str) -> bool {
         "dumpfile",
         "load_file",
         "load data",
-        "copy ",
         "information_schema",
         "pg_catalog",
         "pg_read",
@@ -300,7 +537,6 @@ pub(crate) fn safe(payload: &str) -> bool {
         "sysobjects",
         "mysql.",
         "sqlite_master",
-        "into ",
         "password",
         "passwd",
         "shadow",
@@ -313,7 +549,7 @@ pub(crate) fn safe(payload: &str) -> bool {
         "utl_",
         "dbms_",
     ];
-    if NEVER.iter().any(|w| low.contains(w)) {
+    if NEVER.iter().any(|w| low.contains(w)) || ["into", "copy"].iter().any(|w| has_word(&low, w)) {
         return false;
     }
     // The one statement allowed after the original query: `WAITFOR DELAY '0:0:N'` with N a second count up to
@@ -332,9 +568,35 @@ pub(crate) fn safe(payload: &str) -> bool {
             return false;
         }
     }
-    let froms = low.matches(" from ").count();
+    let froms = low
+        .match_indices("from")
+        .filter(|(i, _)| has_word_at(&low, *i, 4))
+        .count();
     froms == 0
         || (froms == 1 && (low.contains("from pg_sleep(") || low.contains("from v$version where rownum=1)")))
+}
+
+/// The payload as a database reads its words: lowercase, and every run of whitespace (ASCII or Unicode, including
+/// `\x0b`, `\x0c` and the non-breaking spaces) or control characters one space, so a check that needs a space cannot
+/// be got round with another kind of blank.
+fn fold(payload: &str) -> String {
+    let blank = |c: char| c.is_whitespace() || c.is_control();
+    let spaced: String = payload.chars().map(|c| if blank(c) { ' ' } else { c }).collect();
+    spaced
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether the `len` bytes of `s` at `i` stand alone as a word (not inside a longer name).
+fn has_word_at(s: &str, i: usize, len: usize) -> bool {
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '@' | '#');
+    !s[..i].chars().next_back().is_some_and(word) && !s[i + len..].chars().next().is_some_and(word)
+}
+
+fn has_word(s: &str, w: &str) -> bool {
+    s.match_indices(w).any(|(i, _)| has_word_at(s, i, w.len()))
 }
 
 /// A confirmed target is written `host:port`.
@@ -347,17 +609,69 @@ pub(crate) fn valid_target(t: &str) -> bool {
     })
 }
 
-/// Probe, pace and read one answer. Never sends a payload that is not [`safe`].
-async fn go(sh: &Shared, req: &Req, point: &Point, payload: &str) -> Result<Answer, Stop> {
+/// Probe, pace and read one answer. Never sends a payload that is not [`safe`], and never more than the budget allows
+/// before the injection is proven.
+async fn go(p: &Pt<'_>, payload: &str) -> Result<Answer, Stop> {
     if !safe(payload) {
-        return Err(Stop);
+        return Err(Stop::Halt);
     }
+    if p.enforce.load(Ordering::SeqCst) && p.sent() >= p.budget {
+        return Err(Stop::Budget);
+    }
+    p.sent.fetch_add(1, Ordering::SeqCst);
     tokio::time::sleep(PACE).await;
-    sh.send(req, req.bytes(Some((point, payload)))).await.ok_or(Stop)
+    let a =
+        p.sh.send(p.req, p.req.bytes(Some((p.point, payload))))
+            .await
+            .ok_or(Stop::Halt)?;
+    p.last_flow.store(a.flow_id, Ordering::SeqCst);
+    Ok(a)
+}
+
+/// A page as it is compared: whitespace folded, and every token that has a digit and six characters or more (a nonce,
+/// a timestamp, a CSRF token, a request id) blanked, so a page that differs only in those is the same page. Digits
+/// joined by `-`, `:` or `.` are one token (`2026-12-02T10:11:12Z`).
+fn scrub(body: &str) -> String {
+    let cs: Vec<char> = body.chars().collect();
+    let mut out = String::with_capacity(body.len());
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        if c.is_alphanumeric() || c == '_' {
+            let start = i;
+            while i < cs.len() {
+                let joined = matches!(cs[i], '-' | ':' | '.')
+                    && i > start
+                    && cs[i - 1].is_ascii_digit()
+                    && cs.get(i + 1).is_some_and(char::is_ascii_digit);
+                if cs[i].is_alphanumeric() || cs[i] == '_' || joined {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            let tok = &cs[start..i];
+            if tok.len() >= 6 && tok.iter().any(char::is_ascii_digit) {
+                out.push('#');
+            } else {
+                out.extend(tok);
+            }
+        } else {
+            if c.is_whitespace() {
+                if !out.ends_with(' ') {
+                    out.push(' ');
+                }
+            } else {
+                out.push(c);
+            }
+            i += 1;
+        }
+    }
+    out
 }
 
 fn same(a: &Answer, b: &Answer) -> bool {
-    a.status == b.status && a.body == b.body
+    a.status == b.status && scrub(&a.body) == scrub(&b.body)
 }
 
 pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
@@ -374,8 +688,36 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
             .insert(key);
         return;
     }
-    let Ok(Some(fp)) = prove(sh, req, point).await else {
-        return;
+    let p = Pt::new(sh, req, point, sh.opts.fingerprint_budget);
+    let fp = match prove(&p).await {
+        Ok(Some(fp)) => fp,
+        Err(Stop::Budget) => {
+            checks::report(
+                sh,
+                req,
+                point,
+                p.last_flow.load(Ordering::SeqCst),
+                Hit {
+                    check: SQLI_FINGERPRINT,
+                    title: "SQL injection fingerprint inconclusive (request budget reached)",
+                    severity: Severity::Info,
+                    confidence: Confidence::Tentative,
+                    payload: String::new(),
+                    detail: format!(
+                        "In {} the check sent its budget of {} requests without proving an injection and stopped. \
+                         This says nothing about whether the parameter is injectable: a page that answers every \
+                         probe alike, or one that varies, uses the budget up. Nothing was read.",
+                        req.label(point),
+                        p.budget
+                    ),
+                    remediation: "Nothing to fix from this note. Test the parameter by hand, or raise the budget for \
+                                  a target that needs more probes.",
+                    cwe: 89,
+                },
+            );
+            return;
+        }
+        _ => return,
     };
     let part = |label: &str, v: &Option<String>| v.as_ref().map(|v| format!(" {label}: {v}."));
     let mut found = format!(
@@ -399,6 +741,12 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
         found.push_str(&format!(
             " A filter turned the plain probes away; the probes were respelled ({}), which changes their spelling only.",
             fp.tamper.name()
+        ));
+    }
+    if !fp.stage0.is_empty() {
+        found.push_str(&format!(
+            " Before the technique, stage 0 compared pages only: {}. It chose the order of what followed and proved nothing by itself.",
+            fp.stage0.join("; ")
         ));
     }
     found.push_str(
@@ -429,22 +777,26 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     );
 }
 
-async fn prove(sh: &Shared, req: &Req, point: &Point) -> Result<Option<Fp>, Stop> {
-    let orig = match req.value(point) {
+async fn prove(p: &Pt<'_>) -> Result<Option<Fp>, Stop> {
+    let orig = match p.req.value(p.point) {
         v if v.is_empty() => "1".to_string(),
         v => v,
     };
-    if let Some(fp) = attempt(sh, req, point, &orig, Tamper::Plain).await? {
+    stage0(p, &orig).await?;
+    if let Some(fp) = attempt(p, &orig, Tamper::Plain).await? {
         return Ok(Some(fp));
     }
     // Only when an always-true condition did not get the page of the unchanged value (a filter's refusal, or a filter
-    // that cuts the keyword out) are the probes respelled; a page that shrugs the condition off is left alone.
-    if !rejected(sh, req, point, &orig).await? {
+    // that cuts the keyword out) are the probes respelled; a page that shrugs the condition off is left alone. The
+    // spelling that gets an always-true condition through is the one used, so the others cost one request each.
+    if !rejected(p, &orig).await? {
         return Ok(None);
     }
+    let base = p.base(&orig).await?;
     for t in Tamper::FILTER_BYPASSES {
-        if let Some(fp) = attempt(sh, req, point, &orig, t).await? {
-            return Ok(Some(fp));
+        let a = go(p, &Ctx::new(false, t).wrap(&orig, "1=1")).await?;
+        if a.status == base.status && same(&a, &base) {
+            return attempt(p, &orig, t).await;
         }
     }
     Ok(None)
@@ -452,33 +804,153 @@ async fn prove(sh: &Shared, req: &Req, point: &Point) -> Result<Option<Fp>, Stop
 
 /// Whether a plain always-true condition got a different status or page from the unchanged value. A page that only
 /// repeats the condition back is not a refusal.
-async fn rejected(sh: &Shared, req: &Req, point: &Point, orig: &str) -> Result<bool, Stop> {
-    let base = go(sh, req, point, orig).await?;
-    let t = go(sh, req, point, &Ctx::new(false, Tamper::Plain).wrap(orig, "1=1")).await?;
+async fn rejected(p: &Pt<'_>, orig: &str) -> Result<bool, Stop> {
+    let base = p.base(orig).await?;
+    let t = go(p, &Ctx::new(false, Tamper::Plain).wrap(orig, "1=1")).await?;
     Ok(t.status != base.status || (!same(&base, &t) && !t.body.contains("1=1")))
 }
 
-/// The three techniques in order, spelled with `tamper`.
-async fn attempt(
-    sh: &Shared,
-    req: &Req,
-    point: &Point,
-    orig: &str,
-    tamper: Tamper,
-) -> Result<Option<Fp>, Stop> {
-    let ctxs = [Ctx::new(false, tamper), Ctx::new(true, tamper)];
+/// A lone quote, a balanced pair and two pairs after the value.
+fn quote_probes(orig: &str) -> [String; 3] {
+    [format!("{orig}'"), format!("{orig}''"), format!("{orig}''''")]
+}
+
+/// For a number: the value minus zero, the value plus 7 minus 7, and the control, the value plus 7.
+fn arithmetic_probes(orig: &str) -> Option<[String; 3]> {
+    (!orig.is_empty() && orig.len() <= 9 && orig.chars().all(|c| c.is_ascii_digit()))
+        .then(|| [format!("{orig}-0"), format!("{orig}+7-7"), format!("{orig}+7")])
+}
+
+/// The value split in two, joined by each family's string concatenation: `||` (PostgreSQL, Oracle, SQLite), `+`
+/// (SQL Server), and an adjacent literal (MySQL). Needs two characters and no quote in the value.
+fn concat_probes(orig: &str) -> Option<[(&'static str, String, &'static [Dbms]); 3]> {
+    let chars: Vec<char> = orig.chars().collect();
+    if chars.len() < 2 || orig.contains('\'') {
+        return None;
+    }
+    let (a, b): (String, String) = (
+        chars[..chars.len() / 2].iter().collect(),
+        chars[chars.len() / 2..].iter().collect(),
+    );
+    Some([
+        (
+            "`||`",
+            format!("{a}'||'{b}"),
+            &[Dbms::Postgres, Dbms::Oracle, Dbms::Sqlite],
+        ),
+        ("`+`", format!("{a}'+'{b}"), &[Dbms::Mssql]),
+        ("an adjacent literal", format!("{a}' '{b}"), &[Dbms::MySql]),
+    ])
+}
+
+/// Stage 0: comparisons of pages, each repeated, that need no error and no wait. They report nothing: they say which
+/// context (a string or a number) and which DBMS family to try first.
+async fn stage0(p: &Pt<'_>, orig: &str) -> Result<(), Stop> {
+    let base = p.base(orig).await?;
+    let mut notes: Vec<String> = Vec::new();
+
+    // A lone quote against a balanced pair. A string breaks on the lone quote and takes the pair; a number breaks on
+    // both. A page that echoes the value differs on the pair too, which the second pair (`''''`) shows.
+    let [lone, pair, quad] = quote_probes(orig);
+    let l = go(p, &lone).await?;
+    p.learn(|h| h.learn_error(&l, &base));
+    let q = go(p, &pair).await?;
+    let mut quoted = false;
+    if !same(&l, &q) && !looks_like_error(&q) {
+        let q4 = go(p, &quad).await?;
+        if same(&q, &q4) {
+            let (l2, q2) = (go(p, &lone).await?, go(p, &pair).await?);
+            quoted = same(&l, &l2) && same(&q, &q2);
+        }
+    }
+    if quoted {
+        notes.push(
+            "a lone quote and a balanced pair gave different pages (the value sits in a string)".into(),
+        );
+    }
+
+    // `v`, `v-0` and `v+7-7` are one number; `v+7` is another and must give another page.
+    let mut numeric = false;
+    if let Some([zero, plus, control]) = arithmetic_probes(orig) {
+        let z = go(p, &zero).await?;
+        if same(&z, &base) {
+            let e = go(p, &plus).await?;
+            if same(&e, &base) {
+                let c = go(p, &control).await?;
+                if !same(&c, &base) {
+                    let (z2, e2, c2) = (go(p, &zero).await?, go(p, &plus).await?, go(p, &control).await?);
+                    numeric = same(&z2, &base) && same(&e2, &base) && same(&c2, &c);
+                }
+            }
+        }
+    }
+    if numeric {
+        notes.push("`v-0` and `v+7-7` gave the page of `v` and the control `v+7` did not (the value is evaluated as a number)".into());
+    }
+
+    // The value split in two and joined by each DBMS family's concatenation: the one that returns the page names it.
+    let mut family: Option<(&str, Vec<Dbms>)> = None;
+    if let Some(forms) = concat_probes(orig).filter(|_| quoted) {
+        let mut matching = Vec::new();
+        for (name, payload, ds) in &forms {
+            if same(&go(p, payload).await?, &base) {
+                matching.push((*name, payload, *ds));
+            }
+        }
+        if let [(name, payload, ds)] = matching[..] {
+            // Again, for the one that matched and for the two that did not.
+            let mut stable = same(&go(p, payload).await?, &base);
+            for (n, other, _) in &forms {
+                if *n != name {
+                    stable &= !same(&go(p, other).await?, &base);
+                }
+            }
+            if stable {
+                family = Some((name, ds.to_vec()));
+            }
+        }
+    }
+    if let Some((name, ds)) = &family {
+        let names: Vec<&str> = ds.iter().map(|d| d.name()).collect();
+        notes.push(format!(
+            "string concatenation with {name} returned the normal page and the other two did not ({})",
+            names.join(" or ")
+        ));
+    }
+    p.learn(|h| {
+        h.quoted = if quoted {
+            Some(true)
+        } else if numeric {
+            Some(false)
+        } else {
+            None
+        };
+        if let Some((_, ds)) = &family {
+            h.firm(ds);
+        }
+        h.notes.extend(notes);
+    });
+    Ok(())
+}
+
+/// The techniques in order, spelled with `tamper`.
+async fn attempt(p: &Pt<'_>, orig: &str, tamper: Tamper) -> Result<Option<Fp>, Stop> {
+    let mut ctxs = [Ctx::new(false, tamper), Ctx::new(true, tamper)];
+    if p.hints().quoted == Some(true) {
+        ctxs.reverse();
+    }
     for ctx in ctxs {
-        if let Some(fp) = by_error(sh, req, point, ctx, orig).await? {
+        if let Some(fp) = by_error(p, ctx, orig).await? {
             return Ok(Some(fp));
         }
     }
     for ctx in ctxs {
-        if let Some(fp) = by_boolean(sh, req, point, ctx, orig).await? {
+        if let Some(fp) = by_boolean(p, ctx, orig).await? {
             return Ok(Some(fp));
         }
     }
     for ctx in ctxs {
-        if let Some(fp) = by_time(sh, req, point, ctx, orig).await? {
+        if let Some(fp) = by_time(p, ctx, orig).await? {
             return Ok(Some(fp));
         }
     }
@@ -503,17 +975,18 @@ fn read_error(d: Dbms, marker: &str, expr: &str, body: &str) -> Option<String> {
         .find_map(|(i, _)| take(&body[i + marker.len()..]))
 }
 
-async fn by_error(sh: &Shared, req: &Req, point: &Point, ctx: Ctx, orig: &str) -> Result<Option<Fp>, Stop> {
-    for d in ALL {
-        let m = sh.marker();
+async fn by_error(p: &Pt<'_>, ctx: Ctx, orig: &str) -> Result<Option<Fp>, Stop> {
+    for d in p.hints().narrow() {
+        let m = p.sh.marker();
         let Some(cond) = d.error_cond(&m, d.version()) else {
             continue;
         };
         let payload = ctx.wrap(orig, &cond);
-        let a = go(sh, req, point, &payload).await?;
+        let a = go(p, &payload).await?;
         let Some(version) = read_error(d, &m, d.version(), &a.body) else {
             continue;
         };
+        p.proven();
         let mut fp = Fp {
             technique: "error-based",
             tamper: ctx.tamper,
@@ -524,14 +997,15 @@ async fn by_error(sh: &Shared, req: &Req, point: &Point, ctx: Ctx, orig: &str) -
             payload,
             flow_id: a.flow_id,
             certain: true,
+            stage0: p.hints().notes,
         };
         for (slot, expr) in [(0, d.database()), (1, d.user())] {
             let Some(expr) = expr else { continue };
-            let m = sh.marker();
+            let m = p.sh.marker();
             let Some(cond) = d.error_cond(&m, expr) else {
                 continue;
             };
-            let a = go(sh, req, point, &ctx.wrap(orig, &cond)).await?;
+            let a = go(p, &ctx.wrap(orig, &cond)).await?;
             let v = read_error(d, &m, expr, &a.body);
             if slot == 0 {
                 fp.database = v;
@@ -544,19 +1018,19 @@ async fn by_error(sh: &Shared, req: &Req, point: &Point, ctx: Ctx, orig: &str) -
     Ok(None)
 }
 
-async fn by_boolean(sh: &Shared, req: &Req, point: &Point, ctx: Ctx, orig: &str) -> Result<Option<Fp>, Stop> {
-    let base = go(sh, req, point, orig).await?;
-    let t = go(sh, req, point, &ctx.wrap(orig, "1=1")).await?;
+async fn by_boolean(p: &Pt<'_>, ctx: Ctx, orig: &str) -> Result<Option<Fp>, Stop> {
+    let base = p.base(orig).await?;
+    let t = go(p, &ctx.wrap(orig, "1=1")).await?;
     if !same(&base, &t) {
         return Ok(None);
     }
-    let f = go(sh, req, point, &ctx.wrap(orig, "1=2")).await?;
+    let f = go(p, &ctx.wrap(orig, "1=2")).await?;
     if same(&t, &f) {
         return Ok(None);
     }
     // The same again with other constants, so a page that merely varies is not taken for a condition.
-    let t2 = go(sh, req, point, &ctx.wrap(orig, "2=2")).await?;
-    let f2 = go(sh, req, point, &ctx.wrap(orig, "2=3")).await?;
+    let t2 = go(p, &ctx.wrap(orig, "2=2")).await?;
+    let f2 = go(p, &ctx.wrap(orig, "2=3")).await?;
     if !same(&t, &t2) || !same(&f, &f2) {
         return Ok(None);
     }
@@ -570,24 +1044,24 @@ async fn by_boolean(sh: &Shared, req: &Req, point: &Point, ctx: Ctx, orig: &str)
         payload: ctx.wrap(orig, "1=2"),
         flow_id: f.flow_id,
         certain: false,
+        stage0: p.hints().notes,
     };
-    for d in ALL {
-        let p = ctx.wrap(orig, d.probe());
-        let a = go(sh, req, point, &p).await?;
+    for d in p.hints().order() {
+        let probe = ctx.wrap(orig, d.probe());
+        let a = go(p, &probe).await?;
         if same(&a, &t) {
             fp.dbms = Some(d);
-            fp.payload = p;
+            fp.payload = probe;
             fp.flow_id = a.flow_id;
             break;
         }
     }
+    p.proven();
     let Some(d) = fp.dbms else {
         return Ok(Some(fp));
     };
     let read = Blind {
-        sh,
-        req,
-        point,
+        p,
         ctx,
         orig,
         d,
@@ -605,9 +1079,7 @@ async fn by_boolean(sh: &Shared, req: &Req, point: &Point, ctx: Ctx, orig: &str)
 
 /// Reads one allowed expression through the two pages of a boolean-blind injection.
 struct Blind<'a> {
-    sh: &'a Shared,
-    req: &'a Req,
-    point: &'a Point,
+    p: &'a Pt<'a>,
     ctx: Ctx,
     orig: &'a str,
     d: Dbms,
@@ -618,7 +1090,7 @@ struct Blind<'a> {
 impl Blind<'_> {
     async fn greater(&self, expr: &str, pos: usize, n: u32) -> Result<bool, Stop> {
         let cond = format!("{}>{n}", self.d.char_code(expr, pos));
-        let a = go(self.sh, self.req, self.point, &self.ctx.wrap(self.orig, &cond)).await?;
+        let a = go(self.p, &self.ctx.wrap(self.orig, &cond)).await?;
         Ok(same(&a, self.truth))
     }
 
@@ -645,11 +1117,27 @@ impl Blind<'_> {
     }
 }
 
-async fn by_time(sh: &Shared, req: &Req, point: &Point, ctx: Ctx, orig: &str) -> Result<Option<Fp>, Stop> {
-    if !checks::is_quick(sh, req, point, orig).await {
+/// The proof by time: `slow` takes at least [`DELAY`], `fast` does not, and `slow` takes it again.
+async fn timed(p: &Pt<'_>, slow: &str, fast: &str) -> Result<Option<Answer>, Stop> {
+    let a = go(p, slow).await?;
+    if a.elapsed < DELAY {
         return Ok(None);
     }
-    for d in ALL {
+    let c = go(p, fast).await?;
+    if c.elapsed >= DELAY * 3 / 4 {
+        return Ok(None);
+    }
+    let a2 = go(p, slow).await?;
+    Ok((a2.elapsed >= DELAY).then_some(a))
+}
+
+async fn by_time(p: &Pt<'_>, ctx: Ctx, orig: &str) -> Result<Option<Fp>, Stop> {
+    // A page too slow on its own proves nothing by time.
+    if p.base(orig).await?.elapsed >= DELAY * 3 / 4 {
+        return Ok(None);
+    }
+    // When stage 0 or an error message named the family, the other DBMSs' sleeps are not sent.
+    for d in p.hints().narrow() {
         let (Some(slow), Some(fast)) = (
             d.delay_payload(ctx, orig, DELAY_SECS),
             d.delay_payload(ctx, orig, 0),
@@ -657,10 +1145,10 @@ async fn by_time(sh: &Shared, req: &Req, point: &Point, ctx: Ctx, orig: &str) ->
             continue;
         };
         if !safe(&slow) || !safe(&fast) {
-            return Err(Stop);
+            return Err(Stop::Halt);
         }
-        let proof = checks::timed(sh, req, point, &slow, &fast).await.ok_or(Stop)?;
-        if let Some(a) = proof {
+        if let Some(a) = timed(p, &slow, &fast).await? {
+            p.proven();
             return Ok(Some(Fp {
                 technique: "time-based",
                 tamper: ctx.tamper,
@@ -671,6 +1159,7 @@ async fn by_time(sh: &Shared, req: &Req, point: &Point, ctx: Ctx, orig: &str) ->
                 payload: slow,
                 flow_id: a.flow_id,
                 certain: false,
+                stage0: p.hints().notes,
             }));
         }
     }
@@ -680,6 +1169,139 @@ async fn by_time(sh: &Shared, req: &Req, point: &Point, ctx: Ctx, orig: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn answer(status: u16, headers: &[(&str, &str)], body: &str) -> Answer {
+        Answer {
+            status,
+            headers: headers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            elapsed: Duration::ZERO,
+            content_type: "text/html".into(),
+            body: body.into(),
+            flow_id: 0,
+            tls: None,
+        }
+    }
+
+    #[test]
+    fn stage_0_payloads_are_safe() {
+        for orig in ["1", "42", "alice", "ab", "x", "John Smith", "a-b_c.d"] {
+            let mut all: Vec<String> = quote_probes(orig).to_vec();
+            all.extend(arithmetic_probes(orig).into_iter().flatten());
+            all.extend(concat_probes(orig).into_iter().flatten().map(|(_, p, _)| p));
+            for p in all {
+                for q in [false, true] {
+                    assert!(safe(&p), "{p}");
+                    // And as the original value of a wrapped probe.
+                    assert!(safe(&Ctx::new(q, Tamper::Plain).wrap(&p, "1=1")), "{p}");
+                }
+            }
+        }
+        assert!(arithmetic_probes("alice").is_none() && arithmetic_probes("1234567890").is_none());
+        assert!(concat_probes("x").is_none() && concat_probes("a'b").is_none());
+    }
+
+    /// The gap: only tab, newline and carriage return were folded, so another blank hid ` from `, `into ` and `copy `.
+    #[test]
+    fn other_whitespace_does_not_hide_a_forbidden_word() {
+        for blank in [
+            "\u{b}", "\u{c}", "\u{a0}", "\u{2003}", "\u{85}", "\u{3000}", "\u{1c}", "  ", "\t \n",
+        ] {
+            for bad in [
+                format!("1 and (select 1{blank}from{blank}secret)"),
+                format!("1 and (select 1 from{blank}secret)"),
+                format!("1 and (select 1{blank}from secret)"),
+                format!("1 into{blank}outfile 'x'"),
+                format!("select 1 into{blank}@v"),
+                format!("copy{blank}t to stdout"),
+                format!("1 and (select 1 from{blank}pg_sleep(2)) and (select 1 from{blank}t)"),
+            ] {
+                assert!(!safe(&bad), "{bad:?}");
+            }
+        }
+        assert!(!safe("1 and (select 1 from(secret))"));
+        // What the check sends is still allowed with any blank in place of its spaces.
+        assert!(safe("1 AND 1=(SELECT 1 FROM PG_SLEEP(2))"));
+        assert!(safe("1\u{b}AND\u{c}1=1"));
+        assert!(safe("1 AND 1=(SELECT 1 FROM\u{a0}PG_SLEEP(2))"));
+        assert!(safe(&format!(
+            "1 AND {}",
+            ORACLE_BANNER.replace("SELECT BANNER", "(SELECT BANNER") + ")"
+        )));
+    }
+
+    #[test]
+    fn pages_are_compared_without_nonces_timestamps_and_tokens() {
+        let a = "<p>User: alice</p> <!-- req 0a1b2c3d4e5f at 1764670001 2026-12-02T10:11:12Z csrf 9f8e7d6c5b4a3210 -->";
+        let b = "<p>User:   alice</p>\n<!-- req 1a2b3c4d5e6f at 1764670999 2026-12-02T11:22:33Z csrf 1111ffff2222eeee -->";
+        assert!(same(&answer(200, &[], a), &answer(200, &[], b)));
+        // Words, short numbers and the status still count.
+        assert!(!same(
+            &answer(200, &[], a),
+            &answer(200, &[], &b.replace("alice", "bob"))
+        ));
+        assert!(!same(&answer(200, &[], "Item 1"), &answer(200, &[], "Item 8")));
+        assert!(!same(&answer(200, &[], a), &answer(500, &[], b)));
+        assert_eq!(scrub("v 15.4 id 123456"), "v 15.4 id #");
+    }
+
+    #[test]
+    fn the_hints_order_the_candidates_and_only_error_text_or_stage_0_narrow_them() {
+        let mut h = Hints::default();
+        assert_eq!(h.order(), ALL.to_vec());
+        assert_eq!(h.narrow(), ALL.to_vec());
+        h.learn_headers(&[
+            ("server".into(), "Microsoft-IIS/10.0".into()),
+            ("set-cookie".into(), "ASP.NET_SessionId=abc; path=/".into()),
+        ]);
+        assert_eq!(h.order()[0], Dbms::Mssql);
+        // Headers move a candidate up; none is skipped.
+        assert_eq!(h.narrow().len(), ALL.len());
+        let mut h = Hints::default();
+        h.learn_headers(&[("x-powered-by".into(), "PHP/8.2".into())]);
+        assert_eq!(h.order()[0], Dbms::MySql);
+        let mut h = Hints::default();
+        h.learn_headers(&[("set-cookie".into(), "csrftoken=x".into())]);
+        assert_eq!(h.order()[0], Dbms::Postgres);
+
+        // Error text on the page of a lone quote that the unchanged page does not have.
+        let base = answer(200, &[], "No such user");
+        let mut h = Hints::default();
+        h.learn_error(
+            &answer(500, &[], "ORA-01756: quoted string not properly terminated"),
+            &base,
+        );
+        assert_eq!(h.narrow(), vec![Dbms::Oracle]);
+        assert_eq!(h.order()[0], Dbms::Oracle);
+        // A page that talks about the DBMS anyway says nothing.
+        let mut h = Hints::default();
+        h.learn_error(
+            &answer(200, &[], "Powered by PostgreSQL"),
+            &answer(200, &[], "Powered by PostgreSQL"),
+        );
+        assert_eq!(h.narrow(), ALL.to_vec());
+        // Two DBMSs named: no verdict.
+        let mut h = Hints::default();
+        h.learn_error(&answer(500, &[], "mysql or postgres?"), &base);
+        assert_eq!(h.narrow(), ALL.to_vec());
+
+        // Stage 0's family, then an error text inside it narrows it further; one outside it does not widen it.
+        let mut h = Hints::default();
+        h.firm(&[Dbms::Postgres, Dbms::Oracle, Dbms::Sqlite]);
+        h.firm(&[Dbms::Oracle]);
+        assert_eq!(h.narrow(), vec![Dbms::Oracle]);
+        h.firm(&[Dbms::MySql]);
+        assert_eq!(h.narrow(), vec![Dbms::Oracle]);
+        // The sleep probes of the others are not tried: only the family is walked.
+        assert!(h.narrow().iter().all(|d| *d == Dbms::Oracle));
+    }
+
+    #[test]
+    fn the_default_budget_is_forty() {
+        assert_eq!(POINT_BUDGET, 40);
+    }
 
     #[test]
     fn every_payload_is_safe() {

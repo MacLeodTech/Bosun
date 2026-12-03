@@ -40,7 +40,7 @@
 //! - The logged-in area (see `auth.rs`): `POST /login`, `/app`, `/app/orders/{id}` (IDOR; `/app/orders-safe/{id}`),
 //!   `/app/admin/users` (no role check; `/app/admin-safe/users`), `/api/token` and `/api/me` (bearer).
 //!
-//! SQL injection fingerprint targets (WP-83, see `sqlsim.rs`): `/sqli/error/{mysql,pg,mssql}`, `/sqli/blind/{mysql,pg,mssql,sqlite}` and `/sqli/time/{mysql,pg,mssql}`, each with a `-safe` twin. They hold no tables.
+//! SQL injection fingerprint targets (WP-83, see `sqlsim.rs`): `/sqli/error/{mysql,pg,mssql}`, `/sqli/blind/{mysql,pg,mssql,sqlite}` and `/sqli/time/{mysql,pg,mssql}`, `/sqli/diff/*` and `/sqli/diffstr/*` (pages that carry a nonce and need no error), and `-hdr` variants that send a stack's headers, each with a `-safe` twin. They hold no tables.
 //!
 //! Safe twins (the scanner must stay quiet): `GET /greet?name=` escapes, `GET /safe?id=` never errors, and
 //! `/user-safe`, `/report-safe`, `/notes`, `/render-safe`, `/ping-safe`, `/download-safe`, `/go-safe`, `/lang-safe`,

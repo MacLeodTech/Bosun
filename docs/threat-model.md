@@ -965,7 +965,16 @@ internet sent to that server.
   the per-host rate limit apply, and the check adds a pause of its own before each probe and counts against the
   request cap. The fingerprint (database and user names, version) is a finding's text: it is stored in the project
   like any finding. A page that merely echoes the payload is not taken for an
-  answer (the value must not contain the expression's own text).
+  answer (the value must not contain the expression's own text). `safe` folds every whitespace and control
+  character (not only tab and newline) to one space before it looks for words, and matches `from`, `into` and `copy`
+  as words, so another kind of blank cannot hide them. Before the techniques, stage 0 sends page comparisons only: a lone
+  quote against a pair, `v-0`, `v+7-7` and `v+7`, and the value split with `||`, `+` or an adjacent literal; the
+  payloads go through `safe` like all others and contain no read. Stage 0 never reports on its own, it only orders the
+  probes that follow (and, when it or an error message names the DBMS, drops the other DBMSs' error and sleep probes), so
+  the three reads happen only after a technique has proven the injection. Each insertion point has a request budget (40
+  by default, `Options::fingerprint_budget`, 1 to 1000) that counts every request; spent before the proof, the check
+  stops and records an inconclusive `info` note. It bounds the load a single parameter can cause while the check looks
+  for an injection; the reads after a proof are bounded by their length limits instead.
 - **Blind XSS stores data.** `active-xss-blind` saves markup that loads a script from the OAST host in whatever the
   application stores, and a reviewer's browser may load it later; it is on the destructive list, so it runs only
   when named. A callback proves something loaded the script source, not that it ran, so it is a `firm` finding.

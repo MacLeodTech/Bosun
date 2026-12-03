@@ -443,3 +443,260 @@ async fn the_plain_probes_are_tried_first_and_a_page_without_a_filter_is_never_r
         );
     }
 }
+
+// ---- stage 0, hints and the request budget ----
+
+async fn with_budget(paths: &[&str], budget: usize) -> Run {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    let opts = Options {
+        checks: vec![SQLI_FINGERPRINT.into()],
+        strength: Strength::Low,
+        concurrency: 1,
+        fingerprint_confirmed: vec![format!("127.0.0.1:{port}")],
+        fingerprint_budget: budget,
+        ..Options::default()
+    };
+    let targets: Vec<_> = paths
+        .iter()
+        .map(|p| get(format!("http://127.0.0.1:{port}{p}")))
+        .collect();
+    let report = scan(&engine(port), &opts, &targets, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    Run {
+        report,
+        hits: tb.hits(),
+    }
+}
+
+const DBMS: [(&str, &str); 5] = [
+    ("mysql", "MySQL"),
+    ("pg", "PostgreSQL"),
+    ("mssql", "Microsoft SQL Server"),
+    ("sqlite", "SQLite"),
+    ("oracle", "Oracle Database"),
+];
+
+#[tokio::test]
+async fn stage_0_reads_pages_without_errors_or_waits_and_the_techniques_confirm() {
+    // Every page carries a nonce, a timestamp and a token that change on each request, and errors are not needed.
+    let paths: Vec<String> = DBMS
+        .iter()
+        .flat_map(|(n, _)| {
+            [
+                format!("/sqli/diff/{n}?id=1"),
+                format!("/sqli/diffstr/{n}?id=alice"),
+            ]
+        })
+        .collect();
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let r = confirmed(&refs).await;
+    assert_eq!(r.report.findings.len(), 10, "{:?}", r.report.findings);
+    for f in &r.report.findings {
+        // Found and read by the same technique as before: stage 0 reports nothing on its own.
+        assert!(f.detail.contains("boolean-blind"), "{}", f.detail);
+        assert!(f.detail.contains("Version: "), "{}", f.detail);
+        assert!(f.detail.contains("stage 0 compared pages only"), "{}", f.detail);
+        assert_eq!(f.severity, bosun_active::Severity::High);
+    }
+    for (n, name) in DBMS {
+        let num = by(&r, &format!("/sqli/diff/{n}"));
+        assert!(num.detail.contains(name), "{}", num.detail);
+        assert!(num.detail.contains("evaluated as a number"), "{}", num.detail);
+        // The syntax error of the lone quote names the DBMS (no database-specific read is needed to know it).
+        assert!(
+            num.detail.contains("the error text of the page named"),
+            "{}",
+            num.detail
+        );
+        let s = by(&r, &format!("/sqli/diffstr/{n}"));
+        assert!(s.detail.contains(name), "{}", s.detail);
+        assert!(s.detail.contains("the value sits in a string"), "{}", s.detail);
+    }
+    for (n, op) in [
+        ("pg", "`||`"),
+        ("sqlite", "`||`"),
+        ("oracle", "`||`"),
+        ("mssql", "`+`"),
+        ("mysql", "an adjacent literal"),
+    ] {
+        let d = &by(&r, &format!("/sqli/diffstr/{n}")).detail;
+        assert!(
+            d.contains(&format!(
+                "string concatenation with {op} returned the normal page"
+            )),
+            "{d}"
+        );
+    }
+    // Only these endpoints were contacted.
+    assert!(
+        r.hits.iter().all(|h| h.starts_with("GET /sqli/diff")),
+        "{:?}",
+        r.hits
+    );
+}
+
+#[tokio::test]
+async fn the_stage_0_twins_stay_quiet() {
+    let paths: Vec<String> = DBMS
+        .iter()
+        .flat_map(|(n, _)| {
+            [
+                format!("/sqli/diff/{n}-safe?id=1"),
+                format!("/sqli/diffstr/{n}-safe?id=alice"),
+            ]
+        })
+        .collect();
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let r = confirmed(&refs).await;
+    assert!(r.report.findings.is_empty(), "{:?}", r.report.findings);
+}
+
+#[tokio::test]
+async fn stage_0_sends_nothing_the_promise_forbids() {
+    let r = confirmed(&[
+        "/sqli/diff/pg?id=1",
+        "/sqli/diffstr/mysql?id=alice",
+        "/sqli/diffstr/mssql?id=alice",
+    ])
+    .await;
+    assert_eq!(r.report.findings.len(), 3);
+    for h in &r.hits {
+        let low = h.to_ascii_lowercase();
+        for never in [
+            "%3b",
+            ";",
+            "union",
+            "--",
+            "/*",
+            "#",
+            "information_schema",
+            "insert",
+            "drop",
+            "waitfor",
+            "into%20",
+        ] {
+            assert!(!low.contains(never), "{never} in {h}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn hints_put_the_likely_dbms_first_and_skip_the_sleeps_of_others() {
+    // The same endpoint with and without the headers and cookie a stack on that DBMS sends.
+    for (n, name) in [
+        ("mssql", "Microsoft SQL Server"),
+        ("oracle", "Oracle Database"),
+        ("pg", "PostgreSQL"),
+    ] {
+        let plain = with_budget(&[&format!("/sqli/blind/{n}?id=1")], 40).await;
+        let hdr = with_budget(&[&format!("/sqli/blind/{n}-hdr?id=1")], 40).await;
+        assert_eq!(hdr.report.findings.len(), 1, "{n}: {:?}", hdr.report.findings);
+        assert!(hdr.report.findings[0].detail.contains(name));
+        // PostgreSQL is second in the fixed order, so a hint saves one probe; the others save two or more.
+        let saved = if n == "pg" { 1 } else { 2 };
+        assert!(
+            hdr.report.requests + saved <= plain.report.requests,
+            "{n}: {} with hints, {} without",
+            hdr.report.requests,
+            plain.report.requests
+        );
+    }
+    // A time-based target whose stack says PostgreSQL: MySQL's SLEEP is never sent, the proof is PostgreSQL's.
+    let hdr = with_budget(&["/sqli/time/pg-hdr?id=1"], 40).await;
+    assert_eq!(hdr.report.findings.len(), 1, "{:?}", hdr.report.findings);
+    assert!(hdr.report.findings[0].detail.contains("PostgreSQL"));
+    assert!(
+        hdr.hits
+            .iter()
+            .filter(|h| h.to_ascii_lowercase().contains("sleep"))
+            .all(|h| h.to_ascii_lowercase().contains("pg_sleep")),
+        "{:?}",
+        hdr.hits
+    );
+    // Without the hint MySQL is tried first.
+    let plain = with_budget(&["/sqli/time/pg?id=1"], 40).await;
+    assert!(plain.hits.iter().any(|h| {
+        let l = h.to_ascii_lowercase();
+        l.contains("sleep") && !l.contains("pg_sleep")
+    }));
+    // A twin with the same headers is still quiet.
+    let r = confirmed(&[
+        "/sqli/blind/mssql-hdr-safe?id=1",
+        "/sqli/blind/mysql-hdr-safe?id=1",
+        "/sqli/time/pg-hdr-safe?id=1",
+    ])
+    .await;
+    assert!(r.report.findings.is_empty(), "{:?}", r.report.findings);
+}
+
+#[tokio::test]
+async fn every_dbms_is_proven_within_the_default_budget() {
+    assert_eq!(Options::default().fingerprint_budget, 40);
+    let mut paths: Vec<String> = vec![];
+    for (n, _) in DBMS {
+        paths.push(format!("/sqli/blind/{n}?id=1"));
+        paths.push(format!("/sqli/diff/{n}?id=1"));
+        paths.push(format!("/sqli/diffstr/{n}?id=alice"));
+    }
+    for n in ["mysql", "pg", "mssql"] {
+        paths.push(format!("/sqli/error/{n}?id=1"));
+    }
+    for n in ["mysql", "pg"] {
+        paths.push(format!("/sqli/time/{n}?id=1"));
+    }
+    paths.extend([
+        "/sqli/blind/mysql-waf-case?id=1".into(),
+        "/sqli/blind/pg-waf-space?id=1".into(),
+        "/sqli/blind/mssql-waf-strip?id=1".into(),
+    ]);
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let r = with_budget(&refs, 40).await;
+    assert_eq!(r.report.findings.len(), paths.len(), "{:?}", r.report.findings);
+    for f in &r.report.findings {
+        assert_eq!(
+            f.severity,
+            bosun_active::Severity::High,
+            "inconclusive: {} {}",
+            f.url,
+            f.detail
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_budget_stops_a_target_that_answers_everything_alike() {
+    // `/safe` returns the same page whatever is sent: nothing ever proves anything. A small budget ends the check
+    // after exactly that many requests, with an inconclusive note and no claim.
+    let r = with_budget(&["/safe?id=1"], 8).await;
+    assert_eq!(r.report.requests, 8);
+    assert_eq!(r.hits.len(), 8, "{:?}", r.hits);
+    assert_eq!(r.report.findings.len(), 1, "{:?}", r.report.findings);
+    let f = &r.report.findings[0];
+    assert_eq!(f.severity, bosun_active::Severity::Info);
+    assert_eq!(f.confidence, bosun_active::Confidence::Tentative);
+    assert!(f.title.contains("inconclusive"), "{}", f.title);
+    assert!(f.detail.contains("8 requests"), "{}", f.detail);
+    assert!(f.payload.is_empty());
+    // With the default budget the same target is simply quiet.
+    let r = with_budget(&["/safe?id=1"], 40).await;
+    assert!(r.report.findings.is_empty(), "{:?}", r.report.findings);
+    assert!(r.report.requests < 40);
+}
+
+#[tokio::test]
+async fn the_budget_covers_the_proof_and_not_the_reads_that_follow() {
+    // About 20 requests prove the injection here; the character-by-character reads that follow send far more, and
+    // are not cut off (they are bounded by the length limits).
+    let r = with_budget(&["/sqli/blind/sqlite?id=1"], 25).await;
+    assert_eq!(r.report.findings.len(), 1, "{:?}", r.report.findings);
+    assert_values(&r.report.findings[0], "SQLite", "3.45.1", None, None);
+    assert!(r.report.requests > 25, "{}", r.report.requests);
+    // Too few for the proof is inconclusive, and it reads nothing.
+    let r = with_budget(&["/sqli/blind/sqlite?id=1"], 10).await;
+    assert_eq!(r.report.findings.len(), 1);
+    assert_eq!(r.report.findings[0].severity, bosun_active::Severity::Info);
+    assert_eq!(r.report.requests, 10);
+    assert!(!r.report.findings[0].detail.contains("Version"));
+}

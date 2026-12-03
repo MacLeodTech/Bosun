@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
-use bosun_proxy::{ListenerSpec, LiveSettings, ProxyAuth, RESTART_ONLY};
+use bosun_proxy::{ListenerSpec, LiveSettings, ProxyAuth, RESTART_ONLY, ReverseSpec};
 use bosun_store::Role;
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +41,8 @@ struct StoredSpec {
     allow_clients: Vec<ipnet::IpNet>,
     #[serde(default)]
     max_connections: Option<usize>,
+    #[serde(default)]
+    reverse: Option<ReverseSpec>,
 }
 
 impl From<&ListenerSpec> for StoredSpec {
@@ -52,6 +54,7 @@ impl From<&ListenerSpec> for StoredSpec {
             auth: s.auth.as_ref().map(|a| (a.username.clone(), a.password.clone())),
             allow_clients: s.allow_clients.clone(),
             max_connections: s.max_connections,
+            reverse: s.reverse.clone(),
         }
     }
 }
@@ -69,19 +72,24 @@ impl From<StoredSpec> for ListenerSpec {
             }),
             allow_clients: s.allow_clients,
             max_connections: s.max_connections,
+            reverse: s.reverse,
         }
     }
 }
 
 fn describe(s: &ListenerSpec) -> String {
     format!(
-        "{} invisible={} passthrough={} auth={} allow_clients={} max_connections={}",
+        "{} invisible={} passthrough={} auth={} allow_clients={} max_connections={} reverse={}",
         s.addr,
         s.invisible,
         s.tls_passthrough.len(),
         s.auth.as_ref().map_or("none", |a| a.username.as_str()),
         s.allow_clients.len(),
-        s.max_connections.map_or("none".to_string(), |n| n.to_string())
+        s.max_connections.map_or("none".to_string(), |n| n.to_string()),
+        s.reverse.as_ref().map_or("none".to_string(), |r| format!(
+            "{} rewrite_host={}",
+            r.upstream, r.rewrite_host
+        ))
     )
 }
 

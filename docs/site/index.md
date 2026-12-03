@@ -10,6 +10,11 @@ Start here:
   certificate authority safely.
 - [The desktop apps and the CLI](desktop-and-cli.md): what each front end is, and the commands.
 
+Coming from another tool:
+
+- [Migrating from Burp and ZAP](../migration.md): concept mapping, importing HAR, Burp XML and API definitions, and
+  what behaves differently.
+
 Running it for a team or in CI:
 
 - [Containers: Docker, Podman, Quadlet](../containers.md), and [HTTPS for the web UI](../ui-tls.md).
@@ -20,6 +25,7 @@ Reference:
 
 - [The API: rules and conventions](../api.md) and the [generated API reference](../api-reference.md).
 - [Architecture](../architecture.md) and the [threat model](../threat-model.md).
+- [Scanner benchmarks](../benchmarks.md) (method and results) and [Testing](../testing.md).
 
 Pages for writing checks (WP-50) and plugins (WP-62) are added when those features ship. This site is built from the
 `docs/` directory of the repository; to fix a page, edit the Markdown there.

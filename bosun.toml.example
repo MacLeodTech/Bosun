@@ -30,6 +30,20 @@ invisible = false
 record_out_of_scope = true
 upstream_timeout_secs = 120
 
+# Reverse-proxy mode: this listener sits in front of ONE upstream (`bosun serve --reverse-upstream URL`). Clients
+# talk to it as to the upstream itself; every request goes there, and Host is rewritten to the upstream's own
+# unless rewrite_host = false. The upstream must be in scope. Cannot be combined with invisible or [proxy.auth];
+# off loopback use allow_clients. TLS clients get a certificate for the name they ask for, from the Bosun CA.
+# [proxy.reverse]
+# upstream = "https://app.example.test"
+# rewrite_host = true
+
+# TLS key log (`bosun serve --tls-key-log FILE`): write the secrets of the proxy's TLS connections to this file in
+# SSLKEYLOGFILE format, so Wireshark can decrypt a capture. OFF by default.
+# WARNING: anyone who has this file and a capture can decrypt that traffic, passwords and tokens included. The
+# file is created readable by you only and appended to; keep it private and delete it when you are done.
+# tls_key_log_file = "/tmp/bosun-keys.log"
+
 # [proxy.auth]
 # username = "bosun"
 # password = "at least twelve characters"   # or: password_file = "/run/secrets/bosun_proxy_password"

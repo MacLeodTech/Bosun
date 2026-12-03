@@ -17,6 +17,7 @@ pub mod clientcerts;
 pub mod codec;
 pub mod crawl;
 pub mod discover;
+pub mod encryption;
 pub mod engage;
 pub mod events;
 pub mod handlers;
@@ -114,6 +115,9 @@ pub struct ApiConfig {
     /// `/api/v1` is then a 404. Not a setting of `bosun.toml`.
     #[serde(skip)]
     pub no_web_ui: bool,
+    /// Use a cheap Argon2id cost for project passphrases. For tests only; not a setting of `bosun.toml`.
+    #[serde(skip)]
+    pub cheap_project_kdf: bool,
 }
 
 impl Default for ApiConfig {
@@ -135,6 +139,7 @@ impl Default for ApiConfig {
             sso: None,
             wordlist_dir: None,
             no_web_ui: false,
+            cheap_project_kdf: false,
         }
     }
 }
@@ -248,6 +253,8 @@ pub struct Inner {
     pub oast: oast::Live,
     /// The web UI is not served (see `ApiConfig::no_web_ui`).
     pub no_web_ui: bool,
+    /// The Argon2id cost for project passphrases (see `ApiConfig::cheap_project_kdf`).
+    pub project_kdf: bosun_store::crypt::Kdf,
     /// Held across a tracker push (the link check, the send, the kept link) and a token refresh, so two pushes of
     /// one issue cannot both reach the tracker and a rotating refresh token is not used twice.
     pub tracker_push: tokio::sync::Mutex<()>,
@@ -415,6 +422,11 @@ impl AppState {
             scans: scan::Scans::default(),
             oast: oast::Live::default(),
             no_web_ui: cfg.no_web_ui,
+            project_kdf: if cfg.cheap_project_kdf {
+                bosun_store::crypt::Kdf::for_tests()
+            } else {
+                bosun_store::crypt::Kdf::default()
+            },
             tracker_push: tokio::sync::Mutex::new(()),
         };
         Ok((
@@ -608,7 +620,15 @@ pub fn router(st: AppState) -> Router {
         .route("/notifications/test", post(notify::test))
         .route("/issues/{id}", get(issues::get).patch(issues::change))
         .route("/audit", get(h::audit_log))
-        .route("/events", get(events::events));
+        .route("/encryption", get(encryption::status))
+        .route("/encryption/enable", post(encryption::enable))
+        .route("/encryption/unlock", post(encryption::unlock))
+        .route("/encryption/lock", post(encryption::lock))
+        .route("/encryption/passphrase", post(encryption::change_passphrase))
+        .route("/encryption/rotate", post(encryption::rotate))
+        .route("/events", get(events::events))
+        // While an encrypted project is locked, only sign-in, project management and unlocking answer.
+        .layer(axum::middleware::from_fn_with_state(st.clone(), encryption::gate));
     Router::new()
         .nest("/api/v1", api)
         // Container health check: no authentication, no detail (not part of the versioned API).

@@ -34,12 +34,15 @@ NAV = [
     ("Use it", [
         ("query-language.md", "query-language", None),
         ("login-flows.md", "login-flows", None),
+        ("migration.md", "migration", "Migrating from Burp and ZAP"),
     ]),
     ("Reference", [
         ("api.md", "api", "The API: rules and conventions"),
         (None, "api-reference", "API reference (generated)"),
         ("architecture.md", "architecture", None),
         ("threat-model.md", "threat-model", None),
+        ("benchmarks.md", "benchmarks", None),
+        ("testing.md", "testing", None),
     ]),
 ]
 

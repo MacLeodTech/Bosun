@@ -1,8 +1,79 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use bosun_model::Scheme;
 use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
+
+/// Reverse-proxy mode: the listener sits in front of one upstream server. Every request it receives goes to that
+/// upstream, whatever the request line or `Host` header says, and (by default) the `Host` header is rewritten to the
+/// upstream's own. The scope gate must allow the upstream, exactly as for a Map Remote target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReverseSpec {
+    /// The one upstream, as `http://host[:port]` or `https://host[:port]` (no path, query or credentials).
+    pub upstream: String,
+    /// Send the upstream's own host (and port, when not the default) as `Host`. Turn it off to pass the client's
+    /// `Host` header through unchanged.
+    #[serde(default = "yes")]
+    pub rewrite_host: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A [`ReverseSpec`] after parsing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReverseTarget {
+    pub scheme: Scheme,
+    /// Lower-case, without IPv6 brackets.
+    pub host: String,
+    pub port: u16,
+    pub rewrite_host: bool,
+}
+
+impl ReverseSpec {
+    pub fn target(&self) -> Result<ReverseTarget, String> {
+        let bad = |why: &str| format!("reverse.upstream \"{}\": {why}", self.upstream);
+        let uri: http::Uri = self.upstream.parse().map_err(|_| bad("not a URL"))?;
+        let scheme = uri
+            .scheme_str()
+            .and_then(Scheme::parse)
+            .ok_or_else(|| bad("the scheme must be http or https"))?;
+        let auth = uri.authority().ok_or_else(|| bad("no host"))?;
+        if auth.as_str().contains('@') {
+            return Err(bad("credentials are not allowed"));
+        }
+        if !matches!(uri.path(), "" | "/") || uri.query().is_some() || self.upstream.contains(['?', '#']) {
+            return Err(bad("give only the scheme, host and port (no path or query)"));
+        }
+        // `http::Uri` lets a malformed port through as "no port"; a typo must not silently become port 80.
+        let s = auth.as_str();
+        let after_host = if s.starts_with('[') {
+            s.split_once(']').map_or("", |x| x.1)
+        } else {
+            s.find(':').map_or("", |i| &s[i..])
+        };
+        if !after_host.is_empty() && auth.port_u16().is_none() {
+            return Err(bad("the port is not a number"));
+        }
+        let host = auth
+            .host()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase();
+        if host.is_empty() {
+            return Err(bad("no host"));
+        }
+        Ok(ReverseTarget {
+            scheme,
+            host,
+            port: auth.port_u16().unwrap_or(scheme.default_port()),
+            rewrite_host: self.rewrite_host,
+        })
+    }
+}
 
 /// Upstream proxy to chain through (corporate proxy, Tor, another tool).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +158,13 @@ pub struct ProxyConfig {
     pub max_intercept_bytes: usize,
     /// Seconds a client may take to send a request's headers (also bounds idle keep-alive connections).
     pub header_timeout_secs: u64,
+    /// Reverse-proxy mode for the configured listener: send everything to one upstream (see [`ReverseSpec`]).
+    pub reverse: Option<ReverseSpec>,
+    /// Write the TLS secrets of every TLS connection the proxy handles (the client side and the target side) to
+    /// this file in `SSLKEYLOGFILE` format, so Wireshark can decrypt a capture. Off by default. WARNING: anyone who
+    /// can read the file and a capture can decrypt that traffic, passwords and tokens included; keep it private
+    /// and delete it when done. The file is created with mode 0600 (on Unix) and appended to. Needs a restart.
+    pub tls_key_log_file: Option<PathBuf>,
     /// Our own API listener(s), refused as proxy targets.
     #[serde(skip)]
     pub self_addrs: Vec<SocketAddr>,
@@ -133,6 +211,8 @@ impl Default for ProxyConfig {
             memory_budget_mib: None,
             max_intercept_items: 256,
             max_intercept_bytes: 128 * 1024 * 1024,
+            reverse: None,
+            tls_key_log_file: None,
             self_addrs: Vec::new(),
         }
     }
@@ -202,6 +282,24 @@ impl ProxyConfig {
         {
             return Err("proxy.legacy_tls_hosts: each entry is a bare host name or address".into());
         }
+        if let Some(r) = &self.reverse {
+            r.target()?;
+            if self.invisible {
+                return Err("proxy: reverse and invisible cannot be combined".into());
+            }
+            if self.auth.is_some() {
+                return Err(
+                    "proxy: a reverse listener cannot use proxy.auth (clients of a reverse proxy do not \
+                            send Proxy-Authorization); use allow_clients"
+                        .into(),
+                );
+            }
+        }
+        if let Some(f) = &self.tls_key_log_file
+            && f.as_os_str().is_empty()
+        {
+            return Err("proxy.tls_key_log_file is empty".into());
+        }
         Ok(())
     }
 }
@@ -231,6 +329,10 @@ pub struct ListenerSpec {
     /// running). Unset: only the proxy-wide connection limit applies.
     #[serde(default)]
     pub max_connections: Option<usize>,
+    /// Reverse-proxy mode: this listener sits in front of one upstream and rewrites `Host` (see [`ReverseSpec`]).
+    /// Clients talk to it as to the upstream itself, not as to a proxy. Cannot be combined with `invisible` or `auth`.
+    #[serde(default)]
+    pub reverse: Option<ReverseSpec>,
 }
 
 impl ListenerSpec {
@@ -250,6 +352,19 @@ impl ListenerSpec {
         if self.max_connections == Some(0) {
             return Err("max_connections must be at least 1 (leave it unset for no per-listener cap)".into());
         }
+        if let Some(r) = &self.reverse {
+            r.target()?;
+            if self.invisible {
+                return Err("reverse and invisible cannot be combined".into());
+            }
+            if self.auth.is_some() {
+                return Err(
+                    "a reverse listener cannot use auth (clients of a reverse proxy do not send \
+                            Proxy-Authorization); use allow_clients"
+                        .into(),
+                );
+            }
+        }
         if self.tls_passthrough.len() > 1000 || self.allow_clients.len() > 1000 {
             return Err("too many pass-through hosts or client networks".into());
         }
@@ -267,6 +382,7 @@ impl ProxyConfig {
             auth: self.auth.clone(),
             allow_clients: self.allow_clients.clone(),
             max_connections: None,
+            reverse: self.reverse.clone(),
         }
     }
 }
@@ -331,4 +447,119 @@ pub const RESTART_ONLY: &[&str] = &[
     "max_intercept_items",
     "max_intercept_bytes",
     "listen",
+    "reverse",
+    "tls_key_log_file",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(u: &str) -> ReverseSpec {
+        ReverseSpec {
+            upstream: u.into(),
+            rewrite_host: true,
+        }
+    }
+
+    #[test]
+    fn reverse_upstream_parses_scheme_host_and_port() {
+        let t = spec("https://Api.Example.com").target().unwrap();
+        assert_eq!(
+            (t.scheme, t.host.as_str(), t.port),
+            (Scheme::Https, "api.example.com", 443)
+        );
+        let t = spec("http://10.0.0.5:8081/").target().unwrap();
+        assert_eq!(
+            (t.scheme, t.host.as_str(), t.port),
+            (Scheme::Http, "10.0.0.5", 8081)
+        );
+        let t = spec("http://[::1]:9000").target().unwrap();
+        assert_eq!((t.host.as_str(), t.port), ("::1", 9000));
+    }
+
+    #[test]
+    fn reverse_upstream_refuses_anything_but_an_origin() {
+        for bad in [
+            "",
+            "example.com",
+            "ftp://example.com",
+            "http://",
+            "http://example.com/app",
+            "http://example.com/?x=1",
+            "http://example.com#frag",
+            "http://user:pw@example.com",
+            "http://example.com:notaport",
+        ] {
+            assert!(spec(bad).target().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn reverse_cannot_combine_with_invisible_or_auth() {
+        let ok = ProxyConfig {
+            reverse: Some(spec("http://example.com")),
+            ..Default::default()
+        };
+        assert!(ok.validate().is_ok());
+        assert!(
+            ProxyConfig {
+                invisible: true,
+                ..ok.clone()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            ProxyConfig {
+                auth: Some(ProxyAuth {
+                    username: "u".into(),
+                    password: "a long enough password".into(),
+                    password_file: None,
+                }),
+                ..ok
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_non_loopback_reverse_listener_still_needs_an_allowlist() {
+        let l = ListenerSpec {
+            addr: "0.0.0.0:8443".parse().unwrap(),
+            invisible: false,
+            tls_passthrough: vec![],
+            auth: None,
+            allow_clients: vec![],
+            max_connections: None,
+            reverse: Some(spec("http://example.com")),
+        };
+        assert!(l.validate().is_err());
+        let l = ListenerSpec {
+            allow_clients: vec!["10.0.0.0/8".parse().unwrap()],
+            ..l
+        };
+        assert!(l.validate().is_ok());
+    }
+
+    #[test]
+    fn config_file_keys_and_defaults() {
+        let c: ProxyConfig = serde_json::from_str(
+            r#"{"tls_key_log_file": "/tmp/k.log", "reverse": {"upstream": "https://x.example"}}"#,
+        )
+        .unwrap();
+        assert_eq!(c.tls_key_log_file.as_deref(), Some(Path::new("/tmp/k.log")));
+        assert_eq!(
+            c.reverse,
+            Some(spec("https://x.example")),
+            "rewrite_host defaults to on"
+        );
+        let d = ProxyConfig::default();
+        assert!(
+            d.reverse.is_none() && d.tls_key_log_file.is_none(),
+            "both are off by default"
+        );
+        assert!(RESTART_ONLY.contains(&"tls_key_log_file") && RESTART_ONLY.contains(&"reverse"));
+    }
+}

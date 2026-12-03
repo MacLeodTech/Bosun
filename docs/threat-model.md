@@ -291,6 +291,45 @@ This document says what is protected, from whom, and how. Code comments refer ba
   request that creates or replaces it (use TLS off loopback), and anything running as the same OS user can still read
   the data key. The PKCS#12 password of a client certificate is not stored (it is used once to unpack the file), so
   there is nothing of WP-33 to move into the vault.
+- *Encrypted projects (WP-29).* A project can be encrypted with a passphrase (`/encryption/enable`, admin, audited).
+  A random 64-byte project key (32 bytes to seal, 32 to key the body hashes) is generated and stored only wrapped:
+  XChaCha20-Poly1305 under a key from Argon2id (64 MiB, 3 passes, 16-byte random salt; the cost is stored with the
+  wrapped key and bound into its associated data, and a cost outside 8 KiB to 512 MiB, 1 to 12 passes and 1 to 8 lanes
+  is refused before it is run, so a hostile file cannot hang the engine). The data key and the OS keychain are not
+  involved: the project is self-contained, so a copied, exported or backed-up file opens with the passphrase and not
+  without it, on any install. *What is sealed:* every body (compressed, then sealed as one record), every header block
+  (which hold `Cookie`, `Authorization` and `Set-Cookie`) and every WebSocket payload. Each record's associated data
+  names what and where it is (the body's keyed hash, or the flow and slot, or the message's flow, time, opcode and
+  direction), so a record moved to another place fails to open, as does any changed byte; both are errors, never
+  garbled content. Bodies are named by an HMAC-SHA-256 of their content under the project key, not a bare hash, so a
+  known file's hash cannot be used to find it in a project (identical bodies are still stored once). The search index
+  is dropped and not kept (it was the text of every body and header block), so body search finds nothing in an
+  encrypted project; the URL search on host and path still works. Turning it on converts everything in one
+  transaction, then checkpoints the log and runs `VACUUM`, so the old pages are not left in the file (`secure_delete`
+  also zeroes freed pages; a flash drive may still keep old copies of blocks, which only disk encryption covers).
+  *What is not sealed, and is still readable in a copy:* the flow table's columns (host, port, method, path with its
+  query string, status, sizes, times, MIME type, tags, notes, errors), the sizes of bodies, and the other tables:
+  issues and their evidence snippets, Repeater tabs and other settings, intruder and scan results, OAST callbacks.
+  A path or query string that carries a token is therefore visible; sealing those columns is future work. The
+  credential vault is sealed with the install's data key as before (not with the project key), so a copy of the file
+  carries those secrets as ciphertext that is only useful with that install's data key. *Locked and unlocked:* a
+  project that is opened from disk, imported or copied starts locked. Locked, every API route that reads or writes
+  content answers 423 (a gate in front of the router; sign-in, project management and the encryption routes stay
+  open), reading a body, header or payload and recording new traffic fail with a "locked" error, and the key is not
+  in memory. The proxy keeps forwarding but cannot record, so unlock before capturing; the recorder reports what it
+  loses as for any failed write. Unlocking and the other changes are admin-only, take the passphrase in a request
+  body (use TLS off loopback), and a wrong passphrase waits one second before it is answered and is audited as
+  `project.unlock_failed`; nothing audited, logged or returned holds a passphrase or a key. *Changing the passphrase*
+  wraps the same key again under a new salt (no body is touched); it needs the old passphrase and works while locked.
+  *Rotating the key* (for a key that may have leaked) generates a new project key and re-seals every record under it,
+  renaming the bodies, in one transaction; an old copy of the file still opens with the old key and passphrase, so a
+  leaked copy stays readable. Limits: the key is in the engine's memory while unlocked (anything running as the same
+  OS user, or a memory dump, can read it; it is zeroed on drop but swap and core files are not controlled); a
+  passphrase is only as strong as it is chosen (12 characters minimum, and Argon2id makes guessing a stolen file slow,
+  not impossible); a file whose `encryption` row is deleted looks like a plain project and would record new traffic in
+  the clear, though it cannot open the old sealed records; and there is no "decrypt this project"
+  operation yet. Fields other features seal themselves (the vault, queued and scheduled scan requests) stay sealed
+  with the data key, not the project key.
 - *The CA key at rest.* Sealed with ChaCha20-Poly1305 under a 32-byte data key that lives apart from it:
   `BOSUN_DATA_KEY`, a mounted secret file, or `data.key` (0600). Files and directories are created 0600/0700, and
   the key file's permissions are checked on load.
@@ -492,7 +531,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
   rather than half applied; removing a listener leaves connections it already accepted to finish.
 - *Out-of-scope traffic from tools.* Every request from Repeater, Intruder, the scanner, the crawler and plugins
   goes through one gate (`bosun-scope`) that refuses out-of-scope targets and honours a global stop switch. The
-  proxy itself is exempt: it forwards what the user's own browser asks for.
+  proxy itself is exempt: it forwards what the user's own browser asks for. The exception is a reverse listener
+  (see "Proxy modes: the reverse listener and the TLS key log"), whose traffic comes from outside and is checked.
 - *Imports send nothing of their own.* The importers only produce request definitions; they open no connection
   (not even to fetch a `$ref` or a server URL). The one fetch is explicit: a GraphQL import with `introspection_url`
   POSTs the standard introspection query to that URL through the Repeater's engine, so the scope gate (scope, kill
@@ -905,8 +945,12 @@ internet sent to that server.
   certainty. Nothing is resolved from the scanner's side, and no rebinding domain is used.
 - **SQL injection exploitation stops at proof (WP-83, owner's decision).** `active-sqli-fingerprint` confirms an
   injection and reads three values: the DBMS version, the current database name and the current user. It does not
-  read tables, rows, credentials or files, and sends no stacked statement (`;`), `UNION`, comment, write, file or
-  command. This is a property of the code and not a setting: every payload is built from a fixed list of
+  read tables, rows, credentials or files, and sends no `;`, `UNION`, comment, write, file or command. The one
+  statement it ever sends after the original query is SQL Server's `WAITFOR DELAY '0:0:N'` (time technique, names
+  the DBMS only): SQL Server has no delay inside an expression, and T-SQL takes a second statement without a `;`.
+  `fingerprint::safe` lets through exactly that form, once, with N at most the 2-second probe delay and nothing
+  after it, and refuses `WAITFOR TIME`, a longer delay or a delay combined with anything else; a test records what
+  the testbed received and checks it. This is a property of the code and not a setting: every payload is built from a fixed list of
   expressions and checked against a deny list (`fingerprint::safe`) before it is sent, and a payload that fails
   the check is not sent. A test records every request the check makes against the testbed and looks for the
   forbidden words. Data extraction beyond this, a data dump or an OS shell, is out of scope for Bosun; adding any of
@@ -921,7 +965,16 @@ internet sent to that server.
   the per-host rate limit apply, and the check adds a pause of its own before each probe and counts against the
   request cap. The fingerprint (database and user names, version) is a finding's text: it is stored in the project
   like any finding. A page that merely echoes the payload is not taken for an
-  answer (the value must not contain the expression's own text).
+  answer (the value must not contain the expression's own text). `safe` folds every whitespace and control
+  character (not only tab and newline) to one space before it looks for words, and matches `from`, `into` and `copy`
+  as words, so another kind of blank cannot hide them. Before the techniques, stage 0 sends page comparisons only: a lone
+  quote against a pair, `v-0`, `v+7-7` and `v+7`, and the value split with `||`, `+` or an adjacent literal; the
+  payloads go through `safe` like all others and contain no read. Stage 0 never reports on its own, it only orders the
+  probes that follow (and, when it or an error message names the DBMS, drops the other DBMSs' error and sleep probes), so
+  the three reads happen only after a technique has proven the injection. Each insertion point has a request budget (40
+  by default, `Options::fingerprint_budget`, 1 to 1000) that counts every request; spent before the proof, the check
+  stops and records an inconclusive `info` note. It bounds the load a single parameter can cause while the check looks
+  for an injection; the reads after a proof are bounded by their length limits instead.
 - **Blind XSS stores data.** `active-xss-blind` saves markup that loads a script from the OAST host in whatever the
   application stores, and a reviewer's browser may load it later; it is on the destructive list, so it runs only
   when named. A callback proves something loaded the script source, not that it ran, so it is a `firm` finding.
@@ -952,6 +1005,60 @@ internet sent to that server.
 - **The key lives in the vault.** A scan names a vault entry (kind `oast_key`); the engine opens it when the scan
   starts and never returns it. A queued scan keeps only the entry id and the server address in its sealed request.
   The audit entry for `scan.start` names the server and the entry id, not the key.
+
+## Proxy modes: the reverse listener and the TLS key log (WP-78)
+
+Two additions to the proxy (`crates/bosun-proxy`): a listener that sits in front of one upstream, and an optional file
+of TLS secrets. Everything else in this document still applies to them.
+
+**The reverse listener** (`proxy.reverse`, `--reverse-upstream`, or a `reverse` field on a listener added through
+`/proxy/listeners`) is a new way in: its clients are not the tester's browser but whatever can reach the address.
+
+- *Using it to reach other hosts.* The target is fixed when the listener is made. The request line, an absolute-form
+  target, the `Host` header and a CONNECT never pick the destination: CONNECT gets 405 and the others are ignored in
+  favour of the upstream. It is a relay to exactly one origin, not an open proxy. The upstream is parsed as a bare
+  origin (http or https, a host, an optional port; no path, query or credentials), so a configuration cannot smuggle a
+  path prefix or credentials in.
+- *Who can reach it.* The same rule as every listener: loopback, or `allow_clients`. It cannot use `proxy.auth` (a
+  reverse proxy's clients do not send `Proxy-Authorization`), so the allowlist is the control; validation refuses a
+  non-loopback reverse listener without one. It cannot be combined with `invisible` (two different ideas of the
+  target). Added or changed through the API it needs the admin role and writes `proxy.listener.add|update` audit
+  entries that include the upstream and the Host setting; the config-file form is the operator's own setting.
+- *Out of scope and the kill switch.* Every request goes through `Gate::check` (source `plugin`, so an automated
+  source: never out of scope) before anything is sent: scope, the global stop switch, the rate limit and the
+  protected-network check all apply, as for a Map Remote target. A refusal is a 403, is recorded as a flow with the
+  reason, and nothing reaches the upstream. A private or loopback upstream needs a scope rule that allows it, exactly
+  like a tool's request. Residual: the gate resolves the name once and the connection resolves it again (as for Map
+  Remote), so a name that changes between the two is not pinned.
+- *Host rewriting.* By default `Host` (and the HTTP/2 authority) is set to the upstream's own, so a client cannot make
+  the upstream see a Host of its choosing through this listener; `rewrite_host = false` passes the client's value
+  through and is a deliberate choice of the operator (it makes virtual-host routing on the upstream depend on client
+  input).
+- *TLS.* A ClientHello on a reverse listener is answered with a certificate for the requested name signed by the
+  Bosun CA, as in transparent mode, so the CA's existing rules apply (name limits from `ca rotate --permit-domain`,
+  the CA key's protection). The connection to an `https` upstream is separate, with `verify_upstream_tls` deciding
+  whether its certificate is checked.
+- *Looping.* An upstream that is one of Bosun's own listeners is refused by the loop guard like any proxy target.
+- *Recording.* Traffic is recorded like any proxy traffic (the client's original `Host` stays in the stored request),
+  and counts against the same connection limits, memory budget and body limits.
+
+**The TLS key log file** (`proxy.tls_key_log_file`, `--tls-key-log`) writes `SSLKEYLOGFILE` lines for the TLS
+connections the proxy terminates (browser to Bosun) and opens (Bosun to the target). It is the most sensitive file
+Bosun can write: with a packet capture it decrypts every session it covers, credentials included.
+
+- *Off by default, and only by the operator.* It is set in the config file or on the command line, and it is in
+  `RESTART_ONLY`: no API call, UI setting or account of any role can switch it on or point it elsewhere.
+- *The file.* Created with mode 0600 on Unix (an existing file keeps the mode it has, so create it somewhere private)
+  and appended to; Bosun never reads it back, serves it, includes it in backups or exports, or copies it into a
+  project. A file that cannot be opened stops start-up rather than silently logging nothing. A failed write is
+  dropped: logging must not break the traffic.
+- *Warnings.* The config comment, the CLI help, the docs page, a message on stderr at start-up and a log warning all
+  say that the file exposes traffic secrets. The secrets themselves are never written to the log or the audit trail.
+- *Scope of coverage.* The proxy's two TLS legs only. The API/UI listener's TLS, the Repeater, the Intruder, the
+  scanner and Lookout do not log keys. Keys for sessions made while the option was on stay valid for those sessions
+  only; deleting the file is the clean-up.
+- *Residual.* Anyone with read access to the file (including root, or a backup tool that copies the data directory
+  if the file is placed there) can decrypt captures. Keep it outside the data directory and outside backups.
 
 ## Out of scope
 

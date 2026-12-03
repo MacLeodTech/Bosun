@@ -150,4 +150,24 @@ mod tests {
             "typos are errors, not silently ignored"
         );
     }
+
+    #[test]
+    fn reverse_and_key_log_settings_parse_and_are_off_by_default() {
+        let c: Config = toml::from_str("").unwrap();
+        assert!(c.proxy.reverse.is_none() && c.proxy.tls_key_log_file.is_none());
+        let c: Config = toml::from_str(
+            "[proxy]\ntls_key_log_file = \"/tmp/keys.log\"\n[proxy.reverse]\nupstream = \"https://app.example\"\nrewrite_host = false\n",
+        )
+        .unwrap();
+        c.proxy.validate().unwrap();
+        let r = c.proxy.reverse.unwrap();
+        assert_eq!(
+            (r.upstream.as_str(), r.rewrite_host),
+            ("https://app.example", false)
+        );
+        assert!(
+            toml::from_str::<Config>("[proxy.reverse]\nupstream = \"http://x\"\nbogus = 1\n").is_err(),
+            "unknown reverse keys are errors"
+        );
+    }
 }

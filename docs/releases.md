@@ -9,6 +9,60 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## SQL injection fingerprint: stage 0, hints and a request budget (WP-83 follow-up, 2026-12-02)
+
+- **Promise unchanged.** Still opt-in, per-target `host:port` confirmation, proof only: it reads at most the version,
+  the database and the user, and sends no `;`, `UNION`, comment, write, file or command. Every new payload goes
+  through `fingerprint::safe` and `Shared::send` (so the scope gate).
+- **`safe()` gap closed.** It folded only tab, newline and carriage return, so the ` from `, `into ` and `copy `
+  checks (which needed a literal space) were evaded by `\x0b`, `\x0c`, `\x85`, no-break and other Unicode spaces. It now
+  folds every whitespace and control character to one space, lowercases with Unicode rules, and finds `from`, `into`
+  and `copy` as words (so `from(` is caught too). Regression: `other_whitespace_does_not_hide_a_forbidden_word`
+  (`1 and (select 1 from\x0bsecret)` is refused; it was accepted before).
+- **Stage 0**, before the techniques, no waiting and no errors needed: a lone quote against a balanced pair (and a
+  second pair, which a page that echoes its input fails), an arithmetic differential for numeric values (`v`, `v-0`,
+  `v+7-7`, and a control `v+7` that must differ), and a concatenation differential for string values (`||` names
+  PostgreSQL, Oracle or SQLite, `+` SQL Server, an adjacent literal MySQL; exactly one must return the normal page).
+  Pages are compared with nonces, timestamps and CSRF-like tokens blanked (the boolean technique uses the same
+  comparison now) and each positive comparison is repeated. Stage 0 never reports by itself: it orders what follows (string or
+  number context first, the likely DBMS first), and the finding still comes from the error, boolean or time technique
+  with the three reads as before. The finding says what stage 0 saw.
+- **Candidate order.** The `Server` and `X-Powered-By` headers, session cookie names and database error text on the
+  lone-quote page, plus stage 0, order the DBMSs for the error, boolean and sleep probes. When stage 0 or an error text
+  names the family, the other DBMSs' error and sleep probes are not sent. The WP-82 technology fingerprint is in a crate
+  `bosun-active` does not depend on, so it is not used.
+- **Budget.** `fingerprint::POINT_BUDGET` = 40, `Options::fingerprint_budget`, per insertion point and counting every
+  request. When it runs out before the injection is proven the check stops and records an `info`, `tentative` finding
+  ("inconclusive"). Once the injection is proven the reads are not cut off: a blind read needs several requests per
+  character, so it stays bounded by `MAX_VERSION` and `MAX_NAME` instead. A filter no longer costs a full second run
+  per respelling: one always-true probe per spelling picks the one that gets through.
+- **Tests.** Testbed `/sqli/diff/*` (numbers) and `/sqli/diffstr/*` (strings), pages with a nonce, timestamp and token and
+  no errors needed, and `-hdr` variants with a stack's headers and cookie, each with `-safe` twins. Every supported DBMS is
+  proven within the default budget (all routes, with the budget enforced); a target that answers everything alike
+  stops at exactly the budget; a proof that needs more than the budget is inconclusive.
+- **Requests, total including reads (before, after).** Error-based 3-5 to 12-13; boolean 288-335 to 291-338 (SQLite
+  60 to 63), time-based 16-17 to 19-20; a non-injectable target 18-20 to 18-21. Stage 0 costs 3 to 9 requests. It pays
+  back only where a hint exists: a stack's headers save one to two probes (`-hdr` tests assert it), and the
+  concatenation or error text drops the other DBMSs' sleep probes.
+- Left: a run of stage 0 against real applications (pages that vary beyond the blanked tokens make a comparison
+  unstable and so give no hint); the WP-82 technology fingerprint as a hint once the crates can share it.
+
+## Proxy modes, first slice: reverse listener and TLS key log (WP-78, 2026-12-02)
+
+- **Decided (owner):** per-OS local capture comes before WireGuard. This slice is the two parts that need neither.
+- **Done:** reverse-proxy mode (`[proxy.reverse]`, `bosun serve --reverse-upstream URL [--reverse-keep-host]`, a
+  `reverse` field on `/proxy/listeners`): the listener sends every request to one upstream with `Host` rewritten,
+  refuses CONNECT, accepts plain HTTP and TLS (a certificate from the Bosun CA for the requested name), and checks
+  every request with the scope gate (out of scope and the stop switch give 403, recorded, nothing sent). TLS key log
+  (`proxy.tls_key_log_file`, `--tls-key-log FILE`): `SSLKEYLOGFILE` lines for both TLS legs, off by default, restart
+  only, mode 0600, with warnings in the config, CLI, docs and at start-up. Tests: `crates/bosun-proxy/tests/reverse.rs`
+  (a captured TLS 1.3 session is decrypted from the log with rustls's own AEAD and key schedule; the ClientHello's
+  `client_random` selects the session), config and key log unit tests, and `serve --reverse-upstream --tls-key-log`
+  in `crates/bosun/tests/admin_cmds.rs`. Threat model section added.
+- **Left in WP-78:** per-OS local capture, WireGuard (later), guided phone and emulator setup, a UI form for adding a
+  reverse listener (the Settings table shows and preserves one), key logging for the Repeater and scanner engine, and
+  an upstream path prefix.
+
 ## Lookout: ACME certificates (WP-58, 2026-12-02)
 
 - `[acme]` in Lookout's config (`directory`, `state_dir`, `terms_agreed`, optional `contact`, `ca_pem`,
@@ -219,7 +273,11 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   a respelled payload is held to the same limits. The finding says the probes were respelled and how. A page that
   shrugs the condition off is never respelled. Testbed: `-waf-case`, `-waf-space` and `-waf-strip` after any
   `/sqli/blind/<db>` name.
-- Left: a stacked-free SQL Server time technique, a UI e2e test.
+- SQL Server time technique (names the DBMS only): `WAITFOR DELAY '0:0:2'` against `'0:0:0'` after the original
+  value (no `;`; in a quoted value the query's own closing quote ends the literal). `safe` allows that one fixed form
+  only (once, at most 2 seconds, nothing after it). Respelled with the tamper transforms like the other probes.
+  Testbed: `/sqli/time/mssql` (and `-safe`, `-waf-*`). E2E: the Scans panel test for the opt-in, the confirmation
+  and the finding (`e2e/tests/ui.spec.ts`).
 
 ## Accessibility: axe-core scan (WP-73, 2026-12-02)
 

@@ -7,13 +7,22 @@
 //! - `GET /sqli/error/{mysql,pg,mssql}?id=`: the error message of the DBMS, with the extracted text in it;
 //! - `GET /sqli/blind/{mysql,pg,mssql,sqlite,oracle}?id=`: `User: alice` when the condition is true, `No such user` otherwise
 //!   (errors are hidden, as in a blind injection);
-//! - `GET /sqli/time/{mysql,pg}?id=`: the same page, after the sleep the condition asks for;
+//! - `GET /sqli/time/{mysql,pg,mssql}?id=`: the same page, after the sleep the condition asks for (SQL Server: a
+//!   `WAITFOR DELAY '0:0:N'` after the id, which it reads as a second statement);
 //! - each with a `-safe` twin that treats the id as a number and ignores anything after it;
 //! - `-waf-case`, `-waf-space` and `-waf-strip` after the name (`/sqli/blind/mysql-waf-case`): the same endpoint behind
 //!   a filter that answers 403 to the exact words `AND` or `and`, to any space, or that removes `AND` once, so only a
-//!   respelled probe (mixed case, tabs, a doubled `AND`) gets through.
+//!   respelled probe (mixed case, tabs, a doubled `AND`) gets through;
+//! - `GET /sqli/diff/{mysql,pg,mssql,sqlite,oracle}?id=1` (a number) and `GET /sqli/diffstr/...?id=alice` (a string): blind
+//!   like the above, but every page carries a nonce, a timestamp and a CSRF-like token that change on each request, the
+//!   id is evaluated as arithmetic (`1-0`, `1+7-7` give the page of `1`, `1+7` does not) or as a string (a lone quote is the
+//!   DBMS's syntax error, a balanced pair is a valid miss, and only the concatenation operator of that DBMS joins two
+//!   halves of `alice`), so the page-comparison stage of the check has something to read without any error or wait;
+//! - `-hdr` after the name (`/sqli/blind/mssql-hdr`): the same endpoint with the headers and cookie a stack on that DBMS
+//!   tends to send (`Server`, `X-Powered-By`, a session cookie), so the check tries that DBMS first.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use super::{Reply, Rq, html, param};
 
@@ -58,6 +67,30 @@ impl Db {
             (Self::Oracle, "SYS_CONTEXT('USERENV','DB_NAME')") => Some("ORCLPDB1"),
             (Self::Oracle, "USER") => Some("SHOP_APP"),
             _ => None,
+        }
+    }
+
+    /// The headers and cookie of a stack that usually runs on this DBMS.
+    fn stack_headers(self) -> &'static [&'static str] {
+        match self {
+            Self::MySql => &[
+                "X-Powered-By: PHP/8.2.12",
+                "Set-Cookie: PHPSESSID=0a1b2c3d; Path=/",
+            ],
+            Self::Pg => &[
+                "Server: gunicorn/21.2.0",
+                "Set-Cookie: csrftoken=0a1b2c3d; Path=/",
+            ],
+            Self::Mssql => &[
+                "Server: Microsoft-IIS/10.0",
+                "X-Powered-By: ASP.NET",
+                "Set-Cookie: ASP.NET_SessionId=0a1b2c3d; Path=/",
+            ],
+            Self::Oracle => &[
+                "X-Powered-By: Servlet/4.0 JSP/2.3",
+                "Set-Cookie: JSESSIONID=0a1b2c3d; Path=/",
+            ],
+            Self::Sqlite => &[],
         }
     }
 
@@ -171,6 +204,19 @@ fn sleep_of(db: Db, c: &str) -> Option<u64> {
     .map(|n: u64| n.min(5))
 }
 
+/// SQL Server's `WAITFOR DELAY '0:0:N'` after the id (`1 WAITFOR DELAY '0:0:2'`, or `1' WAITFOR DELAY '0:0:2` where
+/// the query's own quote closes the literal): the seconds. Nothing may follow it, as in a statement of its own.
+fn waitfor_of(id: &str) -> Option<u64> {
+    let rest = id.trim_start_matches(|c: char| c.is_ascii_digit());
+    if rest.len() == id.len() {
+        return None;
+    }
+    let rest = rest.strip_prefix('\'').unwrap_or(rest);
+    let n = rest.strip_prefix(" WAITFOR DELAY '0:0:")?;
+    let n = n.strip_suffix('\'').unwrap_or(n);
+    n.parse::<u64>().ok().map(|n| n.min(5))
+}
+
 fn error_page(msg: &str) -> Reply {
     Reply::new(
         500,
@@ -277,6 +323,115 @@ fn normalise(id: &str) -> String {
 }
 
 pub fn route(rq: &Rq<'_>) -> Option<Reply> {
+    let (path, _) = rq.target.split_once('?').unwrap_or((rq.target, ""));
+    let rest = path.strip_prefix("/sqli/")?;
+    let (_, name) = rest.split_once('/')?;
+    let name = name.strip_suffix("-safe").unwrap_or(name);
+    let Some(name) = name.strip_suffix("-hdr") else {
+        return plain(rq);
+    };
+    let db = Db::from(name)?;
+    let mut r = plain(&Rq {
+        target: &rq.target.replacen("-hdr", "", 1),
+        ..*rq
+    })?;
+    for h in db.stack_headers() {
+        r = r.header(*h);
+    }
+    Some(r)
+}
+
+static NONCE: AtomicU64 = AtomicU64::new(1);
+
+/// A page that differs in every request in a nonce, a timestamp and a CSRF-like token, and in nothing else.
+fn page(text: &str) -> Reply {
+    let n = NONCE.fetch_add(1, Ordering::SeqCst);
+    let t = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    html(&format!(
+        "{text}<!-- req {:012x} at {t} csrf {:016x} -->",
+        n.wrapping_mul(0x9E37_79B9) + 0x10_0000_0000,
+        n.wrapping_mul(0x2545_F491_4F6C_DD1D) | 0x1000_0000_0000_0000
+    ))
+}
+
+/// `1+7-7`: a number followed by `+n` and `-n`, then what is left.
+fn arithmetic(s: &str) -> Option<(i64, &str)> {
+    let digits = |r: &str| r.chars().take_while(char::is_ascii_digit).count();
+    let n = digits(s);
+    let mut v: i64 = s[..n].parse().ok()?;
+    let mut rest = &s[n..];
+    while let Some(sign) = rest.chars().next().filter(|c| matches!(c, '+' | '-')) {
+        let m = digits(&rest[1..]);
+        if m == 0 {
+            break;
+        }
+        let x: i64 = rest[1..=m].parse().ok()?;
+        v += if sign == '+' { x } else { -x };
+        rest = &rest[m + 1..];
+    }
+    Some((v, rest))
+}
+
+/// The `diff` endpoints: a number evaluated as arithmetic, with visible syntax errors and a page that always varies.
+fn diff_number(db: Db, id: &str, safe: bool) -> Reply {
+    let yes = if safe {
+        id.chars().take_while(char::is_ascii_digit).collect::<String>() == "1"
+    } else {
+        if id.contains('\'') {
+            return error_page(db.syntax_error());
+        }
+        match arithmetic(id) {
+            Some((v, "")) => v == 1,
+            Some((v, rest)) => match rest.strip_prefix(" AND ") {
+                Some(c) => v == 1 && eval(db, c) == Ok(true),
+                None => return error_page(db.syntax_error()),
+            },
+            None => false,
+        }
+    };
+    page(if yes { "User: alice" } else { "No such user" })
+}
+
+/// The `diffstr` endpoints: a string in quotes. A lone quote is the DBMS's syntax error, a balanced pair a valid value
+/// with a quote in it, and `'||'`, `'+'` and `' '` join two halves only on the DBMSs that spell it so.
+fn diff_string(db: Db, raw: &str, safe: bool) -> Reply {
+    let fail = || error_page(db.syntax_error());
+    let hit = |yes: bool| page(if yes { "User: alice" } else { "No such user" });
+    let Some(i) = raw.find('\'').filter(|_| !safe) else {
+        return hit(raw == "alice");
+    };
+    let (left, tail) = (&raw[..i], normalise(&raw[i..]));
+    let rest = &tail[1..];
+    if rest.is_empty() {
+        return fail();
+    }
+    if rest.chars().all(|c| c == '\'') {
+        return if rest.len() % 2 == 0 { fail() } else { hit(false) };
+    }
+    if let Some(c) = rest.strip_prefix(" AND ") {
+        let c = c.strip_suffix(" AND '1'='1").unwrap_or(c);
+        return hit(left == "alice" && eval(db, c) == Ok(true));
+    }
+    let (ok, right) = if let Some(r) = rest.strip_prefix("||'") {
+        (matches!(db, Db::Pg | Db::Oracle | Db::Sqlite), r)
+    } else if let Some(r) = rest.strip_prefix("+'") {
+        (db == Db::Mssql, r)
+    } else if let Some(r) = rest.strip_prefix(" '") {
+        (db == Db::MySql, r)
+    } else {
+        return fail();
+    };
+    if !ok || right.contains('\'') {
+        return fail();
+    }
+    // `normalise` upper-cased the right half; the database does not.
+    let right = &raw[raw.len() - right.len()..];
+    hit(format!("{left}{right}") == "alice")
+}
+
+fn plain(rq: &Rq<'_>) -> Option<Reply> {
     let (path, query) = rq.target.split_once('?').unwrap_or((rq.target, ""));
     if rq.method != "GET" {
         return None;
@@ -302,6 +457,12 @@ pub fn route(rq: &Rq<'_>) -> Option<Reply> {
             "<html><body>Request blocked by the web application firewall.</body></html>".to_string(),
         ));
     };
+    if kind == "diff" {
+        return Some(diff_number(db, &normalise(&id), safe));
+    }
+    if kind == "diffstr" {
+        return Some(diff_string(db, &id, safe));
+    }
     let id = normalise(&id);
     if safe {
         // A number is read from the front; the rest is never part of a statement.
@@ -334,7 +495,11 @@ pub fn route(rq: &Rq<'_>) -> Option<Reply> {
         }
         "time" => {
             let mut r = html("Item 1");
-            if let Some(n) = condition(&id).and_then(|c| sleep_of(db, c)) {
+            let secs = match db {
+                Db::Mssql => waitfor_of(&id),
+                _ => condition(&id).and_then(|c| sleep_of(db, c)),
+            };
+            if let Some(n) = secs {
                 r.delay = Duration::from_secs(n);
             }
             r

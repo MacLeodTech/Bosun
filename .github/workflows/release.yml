@@ -205,11 +205,10 @@ jobs:
           bosun --version
           BOSUN_DATA_DIR="$(mktemp -d)" timeout 180 xvfb-run -a bosun-desktop
       # The same proof on macOS and Windows: open the dmg or run the installer, start the installed app, and have it
-      # ask the engine (through the ticket sign-in in its webview) who it is. These two steps have not had a first
-      # run yet, so they report without failing the release (continue-on-error); remove that once they are green.
+      # ask the engine (through the ticket sign-in in its webview) who it is. Both passed on every runner in the test
+      # run of 2026-12-03 (run 47114346144), so they now fail the release.
       - name: Smoke test (open the dmg, start the app)
         if: runner.os == 'macOS'
-        continue-on-error: true
         env:
           BOSUN_DESKTOP_SMOKE: "1"
         run: |
@@ -225,7 +224,6 @@ jobs:
           BOSUN_DATA_DIR="$(mktemp -d)" perl -e 'alarm 180; exec @ARGV' "$app/Contents/MacOS/bosun-desktop"
       - name: Smoke test (run the installer, start the app)
         if: runner.os == 'Windows'
-        continue-on-error: true
         env:
           BOSUN_DESKTOP_SMOKE: "1"
         run: |

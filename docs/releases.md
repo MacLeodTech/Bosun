@@ -2,6 +2,13 @@
 
 What has been delivered, moved here from `roadmap.md` once it landed. `roadmap.md` lists only what is still to do.
 
+**v0.3.0 was released on 2026-12-03.** It adds the desktop app and its installers (WP-19, WP-22; unsigned), the Chrome
+for Testing download (WP-21), per-OS local capture plans and the reverse proxy mode (WP-78), encrypted projects
+(WP-29), the SQL injection DBMS hints (WP-83), the new docs site (WP-70) and platform checks on macOS and Windows
+runners. Fixes: the proxy no longer sends a `Host` header on an HTTP/2 upstream request, which made Google-hosted
+targets unreachable; Open browser is in the top bar and starts with address-bar search suggestions off; the account,
+proxy and encryption minimum length is 8 characters (was 12); the startup banner has no stray blank line.
+
 **v0.2.0 was released on 2026-11-28** (rc.1 the same day). It ships the CLI, the Docker and Podman images and binaries for
 Linux, macOS and Windows on x86_64 and aarch64, with a CycloneDX SBOM, `SHA256SUMS` and keyless cosign signatures. It
 went out without the desktop shell (WP-19), the docs site (WP-70) and the browser download (WP-21); the roadmap lists

@@ -10,8 +10,8 @@ hobbyists and individual security testers.
 > The bosun is the ship's officer who inspects the hull and rigging and reports what is wrong before the
 > weather finds it. Bosun does that for web applications.
 
-**Status: early. v0.2.0 was released on 2026-11-28** (CLI, web UI, Docker and Podman images, and binaries for Linux,
-macOS and Windows). The desktop installers and the in-app browser download are not in it yet. The documentation
+**Status: early. v0.3.0 was released on 2026-12-03** (CLI, web UI, Docker and Podman images, desktop installers
+for Linux, macOS and Windows, and binaries for Linux, macOS and Windows; the installers are not signed yet). The documentation
 site covers installing, a first session and every tool: start at [docs/site/overview.md](docs/site/overview.md).
 What is left is in [roadmap.md](roadmap.md) and what has landed is in [docs/releases.md](docs/releases.md).
 

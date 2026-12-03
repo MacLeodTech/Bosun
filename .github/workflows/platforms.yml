@@ -6,11 +6,6 @@
 name: platforms
 
 on:
-  # Temporary: a workflow that is not on the default branch yet cannot be started by hand, so a push to this branch
-  # starts it. Remove this trigger when the file reaches main.
-  push:
-    branches: [batch-10]
-    paths: [".github/workflows/platforms.yml"]
   schedule:
     - cron: "23 3 * * 0"   # Sundays, 03:23 UTC
   workflow_dispatch:

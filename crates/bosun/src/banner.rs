@@ -63,8 +63,14 @@ mod tests {
     fn the_wordmark_has_no_gap_in_it() {
         let s = render(false);
         let lines: Vec<&str> = s.lines().collect();
-        let top = lines.iter().position(|l| l.contains("____   ___  ____  _   _ _   _")).unwrap();
-        let bottom = lines.iter().position(|l| l.contains("|____/ \\___/|____/")).unwrap();
+        let top = lines
+            .iter()
+            .position(|l| l.contains("____   ___  ____  _   _ _   _"))
+            .unwrap();
+        let bottom = lines
+            .iter()
+            .position(|l| l.contains("|____/ \\___/|____/"))
+            .unwrap();
         assert_eq!(bottom - top, 4);
         assert!(lines[top..=bottom].iter().all(|l| !l.trim().is_empty()));
     }

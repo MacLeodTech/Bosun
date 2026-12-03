@@ -745,7 +745,10 @@ mod password_tests {
     fn the_account_password_minimum_is_eight_characters() {
         assert!(check_password_policy("12345678").is_ok());
         assert!(check_password_policy("1234567").is_err());
-        assert!(check_password_policy("pässwörd").is_ok(), "8 characters, more than 8 bytes");
+        assert!(
+            check_password_policy("pässwörd").is_ok(),
+            "8 characters, more than 8 bytes"
+        );
         assert!(check_password_policy("pässwör").is_err());
         assert!(check_password_policy(&"a".repeat(1025)).is_err());
     }

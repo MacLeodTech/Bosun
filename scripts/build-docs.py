@@ -23,7 +23,7 @@ REPO = "https://github.com/MacLeodTech/Bosun/"
 REPO_URL = REPO + "blob/main/"
 SITE_URL = "https://macleodtech.github.io/Bosun/"
 # Bump with each release; shown on the landing page.
-RELEASE = ("v0.2.0", "2026-11-28")
+RELEASE = ("v0.3.0", "2026-12-03")
 
 # (section, [(source file relative to docs/ or None for the generated API page, output name, title override)])
 # The order is the reading order: the sidebar and the previous/next links both follow it.
@@ -509,8 +509,8 @@ def landing():
         '<section class="band"><h2>Three ways in</h2><p class="sub">All three run the same engine. The first run prints a '
         'one-time setup code that you use to create the admin account.</p>'
         f'<div class="grid">{ways}</div>'
-        f'<p class="sub">Bosun is young. {RELEASE[0]} ships the engine, the web UI, the CLI and the container images; the desktop '
-        f'installers and the in-app browser download are not in it yet. The <a href="{REPO_URL}roadmap.md">roadmap</a> lists what is '
+        f'<p class="sub">Bosun is young. {RELEASE[0]} ships the engine, the web UI, the CLI, the container images and the desktop installers (unsigned for now: '
+        f'expect a SmartScreen or Gatekeeper prompt). The <a href="{REPO_URL}roadmap.md">roadmap</a> lists what is '
         'next.</p></section>'
         '<section class="final"><div class="box"><h2>Ready when you are</h2>'
         '<p>Use it on systems you own or have written permission to test.</p><div class="cta">'

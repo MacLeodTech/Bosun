@@ -415,7 +415,7 @@ async fn a_recorded_technology_makes_the_fingerprint_check_try_its_usual_dbms_fi
     in_scope(&s, &c, &csrf).await;
     let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
     let port = tb.addr.port();
-    let path = "/sqli/error/mssql?id=1";
+    let path = "/sqli/blind/mssql?id=1"; // errors are hidden, so only the hint orders the probes
     let before = fingerprint_scan(&s, &c, &csrf, port, path).await;
     // The history now holds a response from that host that names ASP.NET (WP-82's technology fingerprint).
     let project = s.state.project();

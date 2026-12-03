@@ -415,7 +415,8 @@ jobs:
           BOSUN_DESKTOP_SMOKE: "1"
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
         run: |
-          export BOSUN_DATA_DIR="$(mktemp -d)"
+          BOSUN_DATA_DIR="$(mktemp -d)"
+          export BOSUN_DATA_DIR
           timeout 120 xvfb-run -a target/debug/bosun-desktop
 
   security:

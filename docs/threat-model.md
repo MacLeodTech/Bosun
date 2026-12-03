@@ -97,6 +97,20 @@ This document says what is protected, from whom, and how. Code comments refer ba
   the first attempt that matches (and by expiry), is refused from any non-loopback peer, and goes through the same
   per-address attempt limits as passwords. Both outcomes are audited. A page in the user's browser cannot use one: it
   never sees it, and the Origin and Host rules still apply to the request.
+- *The desktop shell (a window and a child process).* The shell starts the engine as a child process, so the engine and
+  the window are separate trust domains: a crash or hang in one does not take the other's memory with it, and the shell
+  links no engine code. What it is trusted with: the ticket (read from the child's stdout pipe, which only it holds,
+  and exchanged once over loopback; the shell refuses to send it to a non-loopback address) and the session cookie
+  (held in the webview's cookie store, `HttpOnly`, `SameSite=Strict`; the UI's script never sees it). The ticket is
+  not passed to the webview in a URL, script or event. The engine ends when its stdin closes, so a killed or crashed
+  shell leaves no engine running; a hung shell does, until it is killed. The window has an empty capability set and no
+  commands, and `on_navigation` allows only the engine's origin, as before. The engine binary is found next to the
+  shell, so whoever can write that directory can run code as the user; installers put both in an admin-owned
+  directory, and `BOSUN_BIN` is the user's own environment. One instance per data directory: the focus socket is on
+  loopback and accepts only the word `focus`, which can do no more than raise the window. If the OS keychain cannot be
+  used, the engine reports the error and exits (the shell then writes it to `desktop-error.txt`) rather than falling
+  back to a plaintext key file on its own. The shell is not signed on any OS yet (see docs/releases.md, WP-22), so installers are verified with the
+  cosign bundles and checksums on the release.
 
 ### Tampering
 
@@ -812,7 +826,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
   same secrets as the file and are not deleted automatically: remove them after checking the upgrade.
 - `unsafe` code is forbidden in every crate.
 - Containers run as nonroot on a distroless base, read-only root, all capabilities dropped.
-- The desktop window exposes no Tauri IPC commands and may only navigate to the engine's own origin.
+- The desktop window exposes no Tauri IPC commands and may only navigate to the engine's own origin; the engine runs
+  as a child process that ends when the shell does.
 
 ## Lookout (the OAST server, WP-58)
 

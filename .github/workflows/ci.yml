@@ -393,7 +393,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev
+            libayatana-appindicator3-dev librsvg2-dev xvfb
       - name: Toolchain
         run: *toolchain
       - *cargo-cache
@@ -401,6 +401,21 @@ jobs:
         run: npm --prefix web ci --no-fund --ignore-scripts && npm --prefix web run build
       - name: Build
         run: cargo build --locked -p bosun-desktop
+      # The shell starts the `bosun` binary as a child process, so the tests (and the smoke run) need it built next to it.
+      - name: Engine (the shell's child process)
+        run: cargo build --locked -p bosun
+      - name: Tests (engine child process, ticket sign-in, single instance)
+        run: cargo test --locked -p bosun-desktop
+      # A real window on a virtual display: the shell starts the engine, signs in with the ticket, hands the cookie to the
+      # webview and the page's own origin must answer /auth/me with 200. (macOS is paused in CI; the release
+      # workflow builds the macOS and Windows bundles.)
+      - name: Smoke test (headless window signs in)
+        env:
+          BOSUN_DESKTOP_SMOKE: "1"
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          export BOSUN_DATA_DIR="$(mktemp -d)"
+          timeout 120 xvfb-run -a target/debug/bosun-desktop
 
   security:
     name: SAST + SCA (gitleaks, Trivy fs)

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Bosun",
+  "mainBinaryName": "bosun-desktop",
   "identifier": "dev.bosun.desktop",
-  "version": "0.2.0",
   "build": {
     "frontendDist": "../../web/dist"
   },
@@ -20,6 +20,11 @@
     "targets": "all",
     "icon": ["icons/icon.png", "icons/icon.ico"],
     "category": "DeveloperTool",
-    "shortDescription": "Intercepting proxy and DAST toolkit"
+    "shortDescription": "Intercepting proxy and DAST toolkit",
+    "longDescription": "Bosun is an intercepting proxy and DAST toolkit. This app runs the Bosun engine on your machine and shows its web UI in a native window.",
+    "publisher": "MacLeodTech",
+    "license": "Apache-2.0",
+    "licenseFile": "../../LICENSE",
+    "copyright": "MacLeodTech"
   }
 }

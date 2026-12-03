@@ -857,10 +857,10 @@ name = "bosun-desktop"
 version = "0.2.0"
 dependencies = [
  "anyhow",
- "bosun",
+ "serde_json",
  "tauri",
  "tauri-build",
- "tokio",
+ "tracing",
  "tracing-subscriber",
 ]
 

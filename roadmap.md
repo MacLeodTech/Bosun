@@ -83,12 +83,14 @@ Work goes in batches of work packages that touch different files, run in paralle
   **To add a tool page:** add its id to `web/src/lib/panelids.ts`, an entry in `web/src/lib/panels.ts`, and register
   its commands with `commands.register([...])` (see `builtin.ts`). Do not add a page to `App.svelte`.
   Items left out of PR #25 are under "UI follow-ups" below.
+- **Desktop (2026-12-03, branch `wp-19-22-desktop`, not pushed):** WP-19 is done (see `docs/releases.md`) and WP-22 is
+  done as far as it can go without the owner's accounts and approvals (list under WP-22). Resume with: the owner reads
+  it, approves or refuses `tauri-cli`, then a `workflow_dispatch` test run of `release.yml` shows whether the bundles build.
 - **Released (2026-11-28):** WP-69 and most of WP-24 landed in PRs #47 to #49; `v0.2.0-rc.1` and `v0.2.0` ran the
   workflow end to end. Left of WP-24: run the Podman job and Quadlet unit on a real runner and VM, and check compose
   under `podman compose`.
 - **Next, in order** (see the phase plan below):
-  1. **Carried over from v0.2** (the gate named them, the tag went without them): WP-19 (Tauri shell on the
-     child-process model), WP-70 (docs site: first pages done, publishing left), WP-21 (built: the CLI download, the settings row and updates; only a real macOS and Windows download run is left), the macOS test job (Housekeeping), and then WP-22 (packaging) and WP-18 if still wanted. Confirm that the
+  1. **Carried over from v0.2** (the gate named them, the tag went without them): WP-70 (docs site: first pages done, publishing left), WP-21 (built: the CLI download, the settings row and updates; only a real macOS and Windows download run is left), the macOS test job (Housekeeping), and then WP-22 (packaging) and WP-18 if still wanted. Confirm that the
      v0.2 security review (security review 3) was done and recorded; I found no record of it.
   2. **Owner tasks:** look up the pending BOSUN Class 9 filing (serial 98940487); an Apple Developer account; decide
      whether WP-18 (WinUI 3) is still wanted now that Tauri runs on Windows.
@@ -219,7 +221,7 @@ These rules apply to every package:
 
 ### Index (in phase order)
 
-Open work packages only. Finished ones (WP-01 to WP-17, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-46, WP-47, WP-48, WP-50, WP-57, WP-75, WP-77, WP-81, WP-87) are in `docs/releases.md`; their numbers stay
+Open work packages only. Finished ones (WP-01 to WP-17, WP-19, WP-23, WP-25, WP-26, WP-28, WP-32, WP-33, WP-34 to WP-37, WP-39, WP-40, WP-42, WP-43, WP-45, WP-46, WP-47, WP-48, WP-50, WP-57, WP-75, WP-77, WP-81, WP-87) are in `docs/releases.md`; their numbers stay
 valid in the "Depends on" column.
 
 | Status | WP | Title | Phase | Size | Depends on |
@@ -228,8 +230,8 @@ valid in the "Depends on" column.
 | [~] | WP-24 | Docker and Podman support (rest: run the Podman job and Quadlet unit on real runners and a VM, compose checked under `podman compose`) | 3 | M | WP-23 |
 | [~] | WP-21 | Browser provisioning (all built; left: a real download and unpack run on macOS and Windows, only Linux was run for real) | 3 | M | WP-01 |
 | [-] | WP-18 | Windows desktop app (WinUI 3): dropped 2026-12-02, Tauri covers Windows | 3 | L | WP-09, WP-13, WP-15 |
-| [ ] | WP-19 | Tauri shell on the child-process model | 3 | M | WP-15 |
-| [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
+| [x] | WP-19 | Tauri shell on the child-process model (done 2026-12-03, see `docs/releases.md`) | 3 | M | WP-15 |
+| [~] | WP-22 | Desktop packaging and updates (Linux/macOS/Windows bundles and the winget template are built unsigned; left: signing, notarisation, MSIX, auto-update, updater: `tauri-plugin-updater` recommended, awaiting approval; `tauri-cli` approved 2026-12-03) | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [~] | WP-70 | Docs site (pages, the CI build, writing checks and a reverse-proxy walkthrough done, plugins as a marked design stub; rest: publishing with each release, hosting, search, plugin docs when WP-62 ships) | 3 | M | WP-13 |
 | [x] | WP-29 | Encrypted projects (bodies, header blocks, payloads and the text fields that carry secrets sealed under a passphrase-wrapped key; decrypt; see `docs/releases.md`) | 5 | L | WP-20, WP-27 |
@@ -246,7 +248,7 @@ valid in the "Depends on" column.
 | [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
 | [x] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri, OIDC document, a race check (h2 single-packet), H2.TE and H2.CL downgrade smuggling, the TLS+h2 testbed, DOM XSS and client-side desync through the browser; all done on `batch-6`, leftovers listed in the WP-63 section) | 8 | L | WP-40, WP-53, WP-54 |
-| [~] | WP-83 | SQL injection exploitation helper (opt-in; proof only: fingerprint by error, boolean and time techniques done; tamper transforms, Oracle, the SQL Server time technique, the UI e2e test, stage 0 differentials, DBMS hint ordering and a per-point request budget done; left: a real-application trial of stage 0, the WP-82 fingerprint as a hint) | 8 | L | WP-55 |
+| [~] | WP-83 | SQL injection exploitation helper (opt-in; proof only: fingerprint by error, boolean and time techniques done; tamper transforms, Oracle, the SQL Server time technique, the UI e2e test, stage 0 differentials, DBMS hint ordering and a per-point request budget done; the WP-82 fingerprint as a DBMS hint (via `Options::dbms_hints`) and a trial against DVWA and Juice Shop done; left: the SQL Server time technique is done too, a UI e2e test) | 8 | L | WP-55 |
 | [x] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, cron-style times, notifications to configured destinations, CLI and Scans panel) | 8 | M | WP-51, WP-57 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
 | [ ] | WP-64 | Teams: OIDC, per-project permissions, collaboration | 9 | L | WP-30, WP-16, WP-17 |
@@ -291,18 +293,6 @@ Open packages only; finished ones are in `docs/releases.md`.
   - CI: build on `windows-latest`.
 - **Done when:** on Windows 10 and 11, the app starts the engine, signs in without a password, shows history live,
   launches the proxied browser, and leaves no engine process behind after a crash or close.
-
-#### WP-19 Tauri shell on the child-process model · Phase 3 · M
-
-- **Why:** macOS and Linux keep Tauri, but it should behave like the Windows app. Today `crates/bosun-desktop` runs
-  the engine in-process.
-- **Do:**
-  - Switch `bosun-desktop` to spawn `bosun serve --embedded` and sign in with the ticket.
-  - Keep the no-IPC rule and the navigation filter.
-  - Allow only one running instance (focus the existing window).
-  - Update `docs/architecture.md`.
-- **Done when:** the desktop CI job builds on Linux and macOS, and a smoke test launches the app headless where
-  possible.
 
 #### WP-21 Browser provisioning · Phase 3 · M
 
@@ -353,6 +343,27 @@ Open packages only; finished ones are in `docs/releases.md`.
 - **Replaces:** Release items "Desktop installers" and "Auto-update for the desktop app".
 - **Decision for the owner:** deferred (2026-11-23). Ship unsigned Windows builds for now. The free option to try later
     is SignPath Foundation, which signs open-source projects at no cost.
+- **Progress (2026-12-03, `wp-19-22-desktop`), everything that needs no owner account:**
+  - `release.yml` has a `desktop` job per target: it takes the engine from the `binaries` job as the sidecar
+    (`crates/bosun-desktop/tauri.bundle.conf.json`, a merge config, so a plain `cargo build -p bosun-desktop` still
+    works) and bundles Linux AppImage, deb and rpm (x86_64 and aarch64), macOS dmg (both architectures, ad-hoc signed,
+    not notarised) and a Windows NSIS setup (x86_64, unsigned). The files are named `bosun-desktop-<ver>-<target>.<ext>`,
+    so the publish job's checksums and cosign bundles cover them. On Linux the job installs the deb and runs the app
+    headless (`BOSUN_DESKTOP_SMOKE`) before it uploads anything.
+  - A winget manifest template (`packaging/winget`, filled by `scripts/winget-manifest.sh`) and the steps in
+    `docs/releases.md`.
+  - The design for signed auto-update, off by default under a managed-environment policy: `docs/desktop-updates.md`.
+  - **None of the bundling has run yet** (`cargo tauri` is not installed on the dev machine; the job is first proven by a
+    `workflow_dispatch` test run of `release.yml`). Windows on ARM is not built.
+- **Needs the owner:**
+  1. **Approve `tauri-cli`** (`cargo install tauri-cli`, a build tool run only in the release job, pinned in `release.yml`
+     as `TAURI_CLI_VERSION`), or tell me to use something else. Nothing of it is in `Cargo.lock`.
+  2. **Approve `tauri-plugin-updater`** (or the in-house `ring` alternative) before any update code is written; see the
+     design. Also an update signing key as a release secret.
+  3. The accounts: an Apple Developer ID and notarisation, a Windows signing route (SignPath Foundation or Azure Trusted
+     Signing), and then MSIX if still wanted.
+- **Left:** code signing and notarisation, MSIX, the updater itself, a Flatpak, the winget submission (needs a released
+  Windows installer and a PR to `microsoft/winget-pkgs`), a macOS and Windows smoke run (only Linux has one).
 
 #### WP-24 Docker and Podman support · Phase 3 · M
 
@@ -993,8 +1004,8 @@ the phase plan above sets the order. Tick an item here when its package lands.
 - [ ] A release workflow: tagged builds for Linux, macOS and Windows (x86_64 and aarch64), multi-arch images for
   Docker and Podman (**WP-24**), a CycloneDX SBOM, cosign-signed images and artifacts, checksums, release notes;
   delivered by **WP-69**
-- [ ] Desktop installers (MSIX/winget, dmg, AppImage/deb/rpm), code signing and notarisation: **WP-22**
-- [ ] Auto-update for the desktop app, signed, off by default in managed environments: **WP-22**
+- [~] Desktop installers (AppImage/deb/rpm, dmg and an NSIS setup are built unsigned in the release workflow, winget template written; left: MSIX, code signing and notarisation): **WP-22**
+- [ ] Auto-update for the desktop app, signed, off by default in managed environments: **WP-22** (designed in `docs/desktop-updates.md`; needs the owner's approval of a dependency)
 - [~] A docs site (first pages built in CI, not yet published): getting started, CA and browser setup, container deployment behind a reverse proxy, the API
   reference (OpenAPI generated from code with `utoipa`, **WP-13**), writing checks and plugins; delivered by **WP-70**
 - [ ] A migration guide from Burp and ZAP (shortcut equivalents, importing projects and history) → **WP-71**

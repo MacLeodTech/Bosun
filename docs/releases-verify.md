@@ -23,6 +23,13 @@ like the archives. The install scripts check the archive against `SHA256SUMS`, a
 when `cosign` is installed. A checksum from the same place as the file only catches a damaged download; the cosign
 check is the one that proves the release came from this repository's workflow. Read a script before you run it.
 
+## Desktop installers
+
+`bosun-desktop-<version>-<target>.{AppImage,deb,rpm,dmg}` and `...-setup.exe` are listed in `SHA256SUMS` and have a cosign
+bundle like every other file; verify them the same way. They are **not code-signed** by the operating system's
+scheme yet (no Authenticode certificate, no Apple notarisation), so Windows SmartScreen and macOS Gatekeeper will
+warn. The cosign bundle and the checksum are what vouch for them until that changes.
+
 ## Image
 
 ```sh

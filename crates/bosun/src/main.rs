@@ -100,6 +100,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: AdvisoryCmd,
     },
+    /// Per-OS local capture (needs no engine and runs nothing): print the firewall rules or proxy settings that send
+    /// this machine's traffic to an invisible listener.
+    Capture {
+        #[command(subcommand)]
+        cmd: CaptureCmd,
+    },
     /// Print a shell completion script.
     Completions { shell: clap_complete::Shell },
     /// Write man pages (bosun.1 and one per subcommand) to a directory.
@@ -788,6 +794,25 @@ enum KeyCmd {
     Migrate {
         #[arg(long, value_parser = ["file", "keychain"])]
         to: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum CaptureCmd {
+    /// Print the setup and teardown commands as text. Nothing is run; read them, then run them as root yourself.
+    Print {
+        /// linux (nftables), macos (pf) or windows (explicit proxy only).
+        #[arg(long)]
+        os: String,
+        /// The invisible listener to send traffic to; must be a loopback address.
+        #[arg(long, default_value = "127.0.0.1:8081")]
+        listener: std::net::SocketAddr,
+        /// The user Bosun runs as; its own traffic is not captured (^[_a-z][a-z0-9_-]{0,31}$; unused for windows).
+        #[arg(long, default_value = "bosun")]
+        run_as: String,
+        /// Destination TCP ports to capture, comma-separated (at most 16).
+        #[arg(long, default_value = "80,443")]
+        ports: String,
     },
 }
 
@@ -1568,6 +1593,27 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 signature,
             } => println!("{}", advisory_cmd::verify(&public_key, &feed, &signature)?),
         },
+        Cmd::Capture {
+            cmd:
+                CaptureCmd::Print {
+                    os,
+                    listener,
+                    run_as,
+                    ports,
+                },
+        } => {
+            use bosun_proxy::capture;
+            let plan = capture::plan(&capture::CaptureRequest {
+                os: os.parse()?,
+                listener,
+                run_as,
+                ports: capture::parse_ports(&ports)?,
+            })?;
+            println!("# Set up\n{}\n# Tear down\n{}", plan.setup, plan.teardown);
+            for n in &plan.notes {
+                println!("# Note: {n}");
+            }
+        }
         Cmd::Completions { shell } => return admin_cmd::completions(shell, Cli::command()),
         Cmd::Man { out } => return admin_cmd::man_pages(Cli::command(), &out),
         Cmd::ExampleConfig => print!("{}", include_str!("../../../bosun.toml.example")),

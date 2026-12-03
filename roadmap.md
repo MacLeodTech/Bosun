@@ -252,7 +252,7 @@ valid in the "Depends on" column.
 | [ ] | WP-67 | `bosun-tui` | 9 | L | WP-14 |
 | [ ] | WP-71 | Migration guide from Burp and ZAP | 9 | S | WP-60 |
 | [ ] | WP-74 | HTTP/3 | 9 | L | WP-40 |
-| [ ] | WP-78 | Proxy modes: reverse proxy, WireGuard or local capture, TLS key log | 9 | L | WP-32 |
+| [~] | WP-78 | Proxy modes (per-OS local capture plans done, no WireGuard by decision; left: reverse proxy, TLS key log, phone setup) | 9 | L | WP-32 |
 | [ ] | WP-86 | Optional AI assistance | 9 | L | WP-49, WP-62 |
 
 ---
@@ -728,7 +728,9 @@ fuzz target; ones that send traffic go through the gate.
   - A TLS key log file option (`SSLKEYLOGFILE` format) so Wireshark can decrypt captures; off by default, with a
     warning because the file exposes traffic secrets.
   - WireGuard or local capture mode and guided setup for phones and emulators, on top of the transparent proxying already in (WP-31).
-  - Decision first: ask the owner whether WireGuard (a user-space implementation) or per-OS local capture is wanted.
+  - **Decided (owner): per-OS local capture first, no WireGuard.** Done: generated capture plans (see
+    `docs/releases.md`). Open: reverse-proxy mode, the TLS key log, guided phone and emulator setup, and a UI form for
+    listeners.
   - The first pull request may be reverse mode and the key log alone; they can be pulled into an earlier phase.
 - **Done when:** a test client through each mode is recorded and the scope gate still applies; the key log decrypts a
   captured session in a test; the threat model covers the new listener and the key file.

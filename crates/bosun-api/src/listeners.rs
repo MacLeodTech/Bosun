@@ -307,3 +307,63 @@ pub async fn put_config(
     caller.audit(&st, "proxy.config.update", &changed.join(" ")).await;
     Ok(Json(view(&st)).into_response())
 }
+
+/// Query of `GET /proxy/capture-plan`.
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct CapturePlanQuery {
+    /// `linux`, `macos` or `windows`.
+    os: String,
+    /// The listener to send traffic to (`127.0.0.1:8081`); default: the first invisible loopback listener.
+    listener: Option<String>,
+    /// The user Bosun runs as, exempt from capture (default `bosun`; unused for Windows).
+    run_as: Option<String>,
+    /// Comma-separated destination ports (default `80,443`; at most 16).
+    ports: Option<String>,
+}
+
+/// The firewall rules or proxy settings that send this machine's own traffic to an invisible listener, as text.
+/// Nothing is run or changed (WP-78).
+pub async fn capture_plan(
+    State(st): State<AppState>,
+    caller: Caller,
+    axum::extract::Query(q): axum::extract::Query<CapturePlanQuery>,
+) -> R {
+    use bosun_proxy::capture::{self, CaptureRequest, TargetOs};
+    caller.require(Role::Viewer)?;
+    let os: TargetOs = q.os.parse().map_err(bad)?;
+    let specs = st.inner.proxy.listener_specs();
+    let invisible: Vec<std::net::SocketAddr> = specs
+        .iter()
+        .filter(|(_, _, s)| s.invisible && s.addr.ip().is_loopback())
+        .map(|(_, _, s)| s.addr)
+        .collect();
+    let listener = match &q.listener {
+        Some(l) => l
+            .parse::<std::net::SocketAddr>()
+            .map_err(|_| bad("the listener must be an address such as 127.0.0.1:8081"))?,
+        None => invisible
+            .first()
+            .copied()
+            .unwrap_or_else(|| ([127, 0, 0, 1], 8081).into()),
+    };
+    let ports = match &q.ports {
+        Some(p) => capture::parse_ports(p).map_err(bad)?,
+        None => capture::DEFAULT_PORTS.to_vec(),
+    };
+    let mut plan = capture::plan(&CaptureRequest {
+        os,
+        listener,
+        run_as: q.run_as.unwrap_or_else(|| "bosun".to_string()),
+        ports,
+    })
+    .map_err(bad)?;
+    if os != TargetOs::Windows && !invisible.contains(&listener) {
+        plan.notes.insert(
+            0,
+            format!(
+                "No invisible loopback listener is configured at {listener}: add one (`POST /proxy/listeners` with \"invisible\": true) before turning capture on, or redirected connections will fail."
+            ),
+        );
+    }
+    Ok(Json(plan).into_response())
+}

@@ -953,6 +953,28 @@ internet sent to that server.
   starts and never returns it. A queued scan keeps only the entry id and the server address in its sealed request.
   The audit entry for `scan.start` names the server and the entry id, not the key.
 
+## Local capture plans (WP-78)
+
+`bosun_proxy::capture`, `bosun capture print` and `GET /proxy/capture-plan` generate the firewall rules (Linux
+nftables, macOS pf) or system proxy settings (Windows) that send this machine's own traffic to an invisible listener.
+
+- **Text only.** Nothing runs a command, opens a firewall or needs root; the owner reads the plan and runs it. The API
+  needs the viewer role, changes nothing and writes no audit entry because no state changes.
+- **The output is shell text, so input is parsed, not pasted.** The listener must be a loopback address with a
+  non-zero port; ports are `u16`, 1 to 16 distinct values, never the listener's own; the exempt user must match
+  `^[_a-z][a-z0-9_-]{0,31}$` and the OS is one of three names. The text is built from the parsed values only. A
+  regression test feeds `bosun; rm -rf /`, quotes, newlines and command substitutions to the planner and the API.
+- **No loops.** The rules exempt the user Bosun runs as, so the proxy's own upstream connections are not captured and
+  sent back to it, and they never touch loopback destinations. If Bosun runs as another user, or the exemption is
+  edited out, traffic loops until the connection limit stops it.
+- **Own table, one-command teardown.** Linux rules live in the table `inet bosun_capture` (`nft delete table`
+  removes them); macOS rules live in the anchor `bosun_capture` (`pfctl -a bosun_capture -F all`). Neither survives a
+  reboot. While active, all of the user's captured traffic passes through the proxy and is recorded, and the clients
+  must trust the Bosun CA: do not leave it on, and mind that scope still decides what is sent on by tools.
+- **Windows is an explicit proxy only.** Applications that ignore the system proxy are not captured, and none is
+  exempt; transparent capture would need a WFP driver, which is not planned.
+- **Not tested against a live firewall.** The generated rules need root (and macOS for pf); tests check the text.
+
 ## Out of scope
 
 - An attacker who already controls the machine, the data directory or the data key.

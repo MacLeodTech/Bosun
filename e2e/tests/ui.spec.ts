@@ -2190,3 +2190,48 @@ test('spider: with no browser on the machine the real-browser crawl says so', as
     await bare.stop();
   }
 });
+
+test('settings: the browser row shows which browser is used and offers an update only for a downloaded one', async ({ browser }) => {
+  // The main engine was started with an explicit browser (when this machine has one): it is shown as such, and a
+  // newer Chrome for Testing is not offered, because the user chose that browser.
+  await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
+  const row = page.getByTestId('browser-row');
+  if (process.env.BOSUN_E2E_BROWSER) {
+    await expect(row).toContainText('set in the configuration');
+    await expect(row).toContainText(process.env.BOSUN_E2E_BROWSER);
+    await expect(page.getByTestId('browser-update')).toHaveCount(0);
+    await expect(row.getByRole('button', { name: /Chrome for Testing/ })).toHaveCount(0);
+  }
+
+  // A second engine whose data directory holds an old download (a file named like the unpacked browser and a
+  // VERSION file; nothing is run). The pinned version is newer, so the row says so and offers the update. The
+  // button is not pressed: it would fetch about 200 MB from Google.
+  const dl = await startEngine({ proxyPort: BARE_PROXY_PORT, uiPort: BARE_UI_PORT, logName: 'bosun-server-download.log', env: {} });
+  fs.mkdirSync(path.join(dl.dataDir, 'browser'), { recursive: true });
+  fs.writeFileSync(path.join(dl.dataDir, 'browser', 'chrome'), '');
+  fs.writeFileSync(path.join(dl.dataDir, 'browser', 'chrome.exe'), '');
+  fs.writeFileSync(path.join(dl.dataDir, 'browser', 'VERSION'), '100.0.0.1\n');
+  const ctx = await browser.newContext();
+  try {
+    const p = await ctx.newPage();
+    await p.goto(`http://127.0.0.1:${BARE_UI_PORT}/#setup=${dl.setupCode}`);
+    await p.getByLabel('Username').fill(USER);
+    await p.getByLabel('Password', { exact: true }).fill(PASSWORD);
+    await p.getByLabel('Confirm password').fill(PASSWORD);
+    await p.getByRole('button', { name: 'Create admin' }).click();
+    await expect(p.getByText(`${USER} (admin)`)).toBeVisible();
+    await p.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
+    const r = p.getByTestId('browser-row');
+    await expect(r).toContainText('downloaded by Bosun');
+    await expect(r).toContainText('Chrome for Testing 100.0.0.1');
+    await expect(p.getByTestId('browser-update')).toContainText('A newer Chrome for Testing is available: 158.');
+    await expect(r.getByRole('button', { name: /^Update Chrome for Testing 158\./ })).toBeEnabled();
+    // The browser API agrees with what the page shows, and a non-admin could not start the download (see the
+    // client tests); here the admin's request is only looked at.
+    const info = await p.evaluate(async () => (await fetch('/api/v1/browser', { credentials: 'same-origin' })).json());
+    expect(info).toMatchObject({ source: 'downloaded', version: '100.0.0.1', pinned_newer: true, can_install: true });
+  } finally {
+    await ctx.close();
+    await dl.stop();
+  }
+});

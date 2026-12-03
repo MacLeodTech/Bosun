@@ -328,6 +328,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/browser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Which browser would be used (its source, path and version), the Chrome for Testing version this server can download, and whether that is newer. Needs the tester role or above. */
+        get: operations["browser_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/browser/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Download or update the pinned Chrome for Testing into the data directory, in the background; poll GET /browser for progress. Needs the admin role. */
+        post: operations["install_browser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/browser/launch": {
         parameters: {
             query?: never;
@@ -2447,6 +2481,31 @@ export interface components {
             start: string[];
             /** @description Load `GET` forms with the values the page gives them (default false). `POST` forms are listed, never sent. */
             submit_get_forms?: boolean;
+        };
+        /** @description What `GET /browser` returns: which browser would be used, and whether a newer one can be downloaded. */
+        BrowserInfo: {
+            /** @description The download is available (a build exists and the server can install it). */
+            can_install: boolean;
+            /**
+             * Format: int64
+             * @description Size of the download in bytes.
+             */
+            download_bytes?: number | null;
+            /** @description Why the last download failed. */
+            install_error?: string | null;
+            installing: boolean;
+            path?: string | null;
+            /** @description The pinned version is newer than the downloaded browser (an unknown version counts as older). */
+            pinned_newer: boolean;
+            /** @description The Chrome for Testing version this Bosun can download (none when there is no build for this platform). */
+            pinned_version?: string | null;
+            /**
+             * @description Where the browser was found: `configured`, `bundled`, `downloaded`, `system`, `per_user`, `packaged` or `path`.
+             *     None when no browser was found.
+             */
+            source?: string | null;
+            /** @description The version, known only for a browser Bosun downloaded. */
+            version?: string | null;
         };
         /**
          * Format: binary
@@ -4629,6 +4688,9 @@ export interface components {
             request: string;
             scheme: components["schemas"]["Scheme"];
         };
+        Started: {
+            started: boolean;
+        };
         Status: {
             name: string;
             setup_required: boolean;
@@ -6002,6 +6064,100 @@ export interface operations {
             };
             /** @description Not allowed */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    browser_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserInfo"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    install_browser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Started"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No build for this platform */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Already running */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

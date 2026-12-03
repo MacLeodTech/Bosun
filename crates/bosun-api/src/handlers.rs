@@ -980,6 +980,44 @@ pub async fn ca_pem(State(st): State<AppState>, caller: Caller) -> R {
     Ok(r)
 }
 
+/// Which browser would be used, its version, and whether a newer one can be downloaded.
+pub async fn browser_info(State(st): State<AppState>, caller: Caller) -> R {
+    caller.require(Role::Tester)?;
+    let info = st
+        .inner
+        .crawl_browser
+        .as_ref()
+        .map(|b| b.info())
+        .unwrap_or_default();
+    Ok(Json(info).into_response())
+}
+
+/// Download (or update) the pinned Chrome for Testing in the background; progress shows in `GET /browser`.
+pub async fn install_browser(State(st): State<AppState>, caller: Caller) -> R {
+    caller.require(Role::Admin)?;
+    let Some(i) = st.inner.crawl_browser.as_ref().and_then(|b| b.installer.as_ref()) else {
+        return Err(reject(
+            StatusCode::NOT_FOUND,
+            "this server cannot download a browser; install Chromium or set browser.path",
+        ));
+    };
+    let Some(pin) = i.pinned() else {
+        return Err(reject(
+            StatusCode::NOT_FOUND,
+            "there is no pinned Chrome for Testing build for this platform; install Chromium or set browser.path",
+        ));
+    };
+    i.start_install().map_err(|e| reject(StatusCode::CONFLICT, &e))?;
+    caller
+        .audit(
+            &st,
+            "browser.install",
+            &format!("Chrome for Testing {} ({})", pin.version, pin.platform),
+        )
+        .await;
+    Ok((StatusCode::ACCEPTED, Json(serde_json::json!({ "started": true }))).into_response())
+}
+
 pub async fn launch_browser(State(st): State<AppState>, caller: Caller) -> R {
     caller.require(Role::Tester)?;
     let Some(b) = st.inner.browser.as_ref() else {

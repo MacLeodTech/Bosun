@@ -1229,6 +1229,108 @@
         }
       }
     },
+    "/browser": {
+      "get": {
+        "tags": [
+          "proxy"
+        ],
+        "description": "Which browser would be used (its source, path and version), the Chrome for Testing version this server can download, and whether that is newer. Needs the tester role or above.",
+        "operationId": "browser_info",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/browser/install": {
+      "post": {
+        "tags": [
+          "proxy"
+        ],
+        "description": "Download or update the pinned Chrome for Testing into the data directory, in the background; poll GET /browser for progress. Needs the admin role.",
+        "operationId": "install_browser",
+        "responses": {
+          "202": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Started"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No build for this platform",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/browser/launch": {
       "post": {
         "tags": [
@@ -11906,6 +12008,71 @@
           }
         }
       },
+      "BrowserInfo": {
+        "type": "object",
+        "description": "What `GET /browser` returns: which browser would be used, and whether a newer one can be downloaded.",
+        "required": [
+          "pinned_newer",
+          "can_install",
+          "installing"
+        ],
+        "properties": {
+          "can_install": {
+            "type": "boolean",
+            "description": "The download is available (a build exists and the server can install it)."
+          },
+          "download_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Size of the download in bytes.",
+            "minimum": 0
+          },
+          "install_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last download failed."
+          },
+          "installing": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pinned_newer": {
+            "type": "boolean",
+            "description": "The pinned version is newer than the downloaded browser (an unknown version counts as older)."
+          },
+          "pinned_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Chrome for Testing version this Bosun can download (none when there is no build for this platform)."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the browser was found: `configured`, `bundled`, `downloaded`, `system`, `per_user`, `packaged` or `path`.\nNone when no browser was found."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version, known only for a browser Bosun downloaded."
+          }
+        }
+      },
       "Bytes": {
         "type": "string",
         "format": "binary",
@@ -18631,6 +18798,17 @@
           },
           "scheme": {
             "$ref": "#/components/schemas/Scheme"
+          }
+        }
+      },
+      "Started": {
+        "type": "object",
+        "required": [
+          "started"
+        ],
+        "properties": {
+          "started": {
+            "type": "boolean"
           }
         }
       },

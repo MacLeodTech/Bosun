@@ -33,7 +33,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 - **Deferred (owner, 2026-12-02):** the live Let's Encrypt staging run of WP-58 / Lookout. The code and tests stay; only the real-world run waits until the owner has a VPS (a home port-forward and a Cloudflare Tunnel were ruled out: delegation needs a public IP answering UDP and TCP port 53, which a tunnel cannot carry). Ordinary OAST use needs no Lookout: the interactsh client works against public servers. Plan when picked up: delegate `oast.haxlabs.xyz` (the records are prepared in the `CloudflareDNS-as-Code` repo, local branch `dns/add-oast-delegation-haxlabs`, not pushed: `NS oast -> ns-oast.haxlabs.xyz.` and a DNS-only `A ns-oast`, whose IP must become the VPS's), run Lookout on the VPS with the staging directory, add NS and SOA answers at the apex first, then switch to the production CA.
 - **Not built yet, in rough order of value:** WP-83 (done as proof only; an SQL Server time technique and a UI e2e test left), WP-29 (encrypted
   projects), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
-  WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
+  WP-67, WP-74, WP-78, WP-86. WP-21 is built apart from a real macOS and Windows download run.
 - **Waiting on the owner (blocks work):** create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
   where the docs site is published (WP-70); say whether minisign-format feed signatures are wanted (needs a BLAKE2b
   dependency); the decisions listed under "Decisions waiting for the owner" below.
@@ -90,7 +90,7 @@ Work goes in batches of work packages that touch different files, run in paralle
   under `podman compose`.
 - **Next, in order** (see the phase plan below):
   1. **Carried over from v0.2** (the gate named them, the tag went without them): WP-19 (Tauri shell on the
-     child-process model), WP-70 (docs site: first pages done, publishing left), WP-21 (the browser download is done as `bosun install-browser`; the settings row and updates are left), the macOS test job (Housekeeping), and then WP-22 (packaging) and WP-18 if still wanted. Confirm that the
+     child-process model), WP-70 (docs site: first pages done, publishing left), WP-21 (built: the CLI download, the settings row and updates; only a real macOS and Windows download run is left), the macOS test job (Housekeeping), and then WP-22 (packaging) and WP-18 if still wanted. Confirm that the
      v0.2 security review (security review 3) was done and recorded; I found no record of it.
   2. **Owner tasks:** look up the pending BOSUN Class 9 filing (serial 98940487); an Apple Developer account; decide
      whether WP-18 (WinUI 3) is still wanted now that Tauri runs on Windows.
@@ -223,12 +223,12 @@ valid in the "Depends on" column.
 |---|---|---|---|---|---|
 | [x] | WP-41 | Repeater | 3 | L | WP-40, WP-12, WP-13, WP-35 |
 | [~] | WP-24 | Docker and Podman support (rest: run the Podman job and Quadlet unit on real runners and a VM, compose checked under `podman compose`) | 3 | M | WP-23 |
-| [~] | WP-21 | Browser provisioning (search order, locations and the CLI download done; left: the settings page row and updates) | 3 | M | WP-01 |
+| [~] | WP-21 | Browser provisioning (all built; left: a real download and unpack run on macOS and Windows, only Linux was run for real) | 3 | M | WP-01 |
 | [ ] | WP-18 | Windows desktop app (WinUI 3) | 3 | L | WP-09, WP-13, WP-15 |
 | [ ] | WP-19 | Tauri shell on the child-process model | 3 | M | WP-15 |
 | [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
-| [~] | WP-70 | Docs site (first pages and the CI build done; rest: publishing with each release, hosting, later pages) | 3 | M | WP-13 |
+| [~] | WP-70 | Docs site (pages, the CI build, writing checks and a reverse-proxy walkthrough done, plugins as a marked design stub; rest: publishing with each release, hosting, search, plugin docs when WP-62 ships) | 3 | M | WP-13 |
 | [ ] | WP-29 | Encrypted projects | 5 | L | WP-20, WP-27 |
 | [~] | WP-73 | Accessibility and keyboard shortcuts (rest: a screen-reader pass) | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
@@ -321,6 +321,20 @@ Open packages only; finished ones are in `docs/releases.md`.
   lists URLs but no SHA-256, so "verify its hash" needs either hashes pinned in our own signed feed (WP-69) or a
   download over HTTPS from `storage.googleapis.com` only with the size and a hash we publish; (2) unpacking the zip
   needs a new dependency (`zip`), which needs your approval; (3) the settings page row.
+- **Done (2026-12-03, `wp-21-70`):** `GET /api/v1/browser` (tester) says which browser would be used (source, path),
+  the version of a downloaded one (from `<data>/browser/VERSION`), the pinned version and whether the pin is newer;
+  a browser the user chose (configured, system, bundled) is never called outdated. The Settings page has a Browser
+  row; an admin can press Download or Update, which runs `POST /api/v1/browser/install` (admin, audited as
+  `browser.install`, one at a time, in the background; the row polls until it ends and shows the error if it
+  failed). After unpacking, `provision::check_layout` requires the executable at the platform's expected path
+  (non-empty, and executable on Unix) before the old browser is replaced; synthetic archives for linux64,
+  mac-arm64, mac-x64 and win64 are accepted and found by the launcher's search, an archive laid out for another
+  platform is refused with the old browser kept. Tests: unit tests in `bosun-api` and `bosun`, the client test
+  `the_browser_row_shows_the_source_and_an_available_update_and_installs_for_admins_only`, and a Playwright test
+  (a seeded old download shows the update offer; the button is not pressed, since it would fetch 200 MB).
+  **Not run:** the download and unpack on macOS and Windows (the layout check is against synthetic zips; the real
+  archives' layout is as the Chrome for Testing documentation describes, with the Linux one confirmed), and the
+  Download button end to end (the install path is tested against a local server, not through the UI).
 - **Replaces:** M1 "Bundle Chrome for Testing with the desktop installers".
 
 #### WP-22 Desktop packaging and updates · Phase 3 · L
@@ -683,8 +697,15 @@ Open packages only; finished ones are in `docs/releases.md`.
   `login-flows`, `api`, `architecture` and `threat-model` pages, and an API reference generated from
   `docs/openapi.json`. The build fails on a missing page or a broken link. The `docs` job in `ci.yml` builds it on a
   GitHub-hosted runner and uploads it as an artifact. Still open: publishing with each release (host, for example
-  GitHub Pages, needs a decision), pages for writing checks (WP-50) and plugins (WP-62), a reverse-proxy walkthrough
-  beyond `ui-tls.md`, search, and a re-read of the new pages against a clean install. The converter is deliberately
+  GitHub Pages, needs a decision), search, and a re-read of the new pages against a clean install.
+- **Progress (2026-12-03, `wp-21-70`):** `docs/site/writing-checks.md` (the YAML check language as it is: passive
+  checks only can be stored and run; the `requests:` section parses but nothing runs it, and the page says so; the
+  Nuclei importer is library-only), with a test that loads every example and checks it against a sample response and
+  checks the error messages it quotes; `docs/site/reverse-proxy.md` (Host, Origin, cookies and forwarded headers,
+  Caddy, nginx, containers, symptoms; the Host and Origin behaviour was checked against a running `bosun serve`
+  with curl, the Caddy and nginx snippets were not run); `docs/site/plugins.md` as a "planned, not available"
+  design stub taken from WP-61 and WP-62 only. Search was not done (it would need a client-side index and script;
+  the pages are few and the browser's find works). No dependency was added. The converter is deliberately
   small; switch to mdBook if the pages outgrow it.
 
 #### WP-71 Migration guide from Burp and ZAP · Phase 9 · S

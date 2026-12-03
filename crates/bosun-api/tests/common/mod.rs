@@ -40,6 +40,15 @@ pub async fn stack_full(
     tweak: impl FnOnce(&mut ApiConfig),
     ui_tls: Option<Arc<bosun_ca::UiTls>>,
 ) -> Stack {
+    stack_browser(proxy_knows_api, tweak, ui_tls, None).await
+}
+
+pub async fn stack_browser(
+    proxy_knows_api: bool,
+    tweak: impl FnOnce(&mut ApiConfig),
+    ui_tls: Option<Arc<bosun_ca::UiTls>>,
+    browser: Option<bosun_api::BrowserLauncher>,
+) -> Stack {
     let ca = Arc::new(CertificateAuthority::ephemeral().unwrap());
     let project = Arc::new(Project::open_in_memory().unwrap());
     let dir = Arc::new(tempfile::tempdir().unwrap());
@@ -73,7 +82,7 @@ pub async fn stack_full(
             gate,
             ca,
             events: events.clone(),
-            browser: None,
+            browser,
             ui_tls,
             data_key: std::sync::Arc::new(bosun_ca::DataKey::generate()),
         },

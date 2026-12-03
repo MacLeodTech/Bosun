@@ -150,9 +150,9 @@ jobs:
           # workspace depends on directly (read from fuzz/Cargo.toml, so a new target's crate is picked up).
           hit=false
           if grep -qE '^(fuzz/|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)' <<<"$changed"; then hit=true; fi
-          for c in $(sed -n 's|.*path = "\.\./\(crates/[^"]*\)".*|\1|p' fuzz/Cargo.toml); do
+          while read -r c; do
             if grep -q "^$c/" <<<"$changed"; then hit=true; fi
-          done
+          done < <(sed -n 's|.*path = "\.\./\(crates/[^"]*\)".*|\1|p' fuzz/Cargo.toml)
           echo "fuzz=$hit" >> "$GITHUB_OUTPUT"
           echo "fuzz targets needed: $hit"
 

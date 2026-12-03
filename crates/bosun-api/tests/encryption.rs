@@ -52,6 +52,13 @@ async fn an_encrypted_project_is_locked_until_unlocked_and_a_copy_holds_cipherte
         .unwrap();
     assert_eq!(state(&v), (false, false));
 
+    // The minimum is 8 characters: 7 is refused (and changes nothing), and the same check guards a change.
+    assert_eq!(
+        post("/encryption/enable", json!({ "passphrase": "1234567" }))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
     // A short passphrase is refused and changes nothing.
     assert_eq!(
         post("/encryption/enable", json!({ "passphrase": "short" }))

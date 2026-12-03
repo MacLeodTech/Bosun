@@ -1713,9 +1713,9 @@ fn read_password() -> Result<String> {
     use std::io::IsTerminal;
     let pw = if std::io::stdin().is_terminal() {
         // Typed at a terminal: not echoed.
-        rpassword::prompt_password("password (min 12 characters): ")?
+        rpassword::prompt_password("password (min 8 characters): ")?
     } else {
-        eprint!("password (min 12 characters, read from stdin): ");
+        eprint!("password (min 8 characters, read from stdin): ");
         let mut line = String::new();
         std::io::stdin().lock().read_line(&mut line)?;
         line.trim_end_matches(['\r', '\n']).to_string()

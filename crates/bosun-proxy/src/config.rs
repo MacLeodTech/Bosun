@@ -264,9 +264,9 @@ impl ProxyConfig {
             ));
         }
         if let Some(a) = &self.auth
-            && (a.username.is_empty() || a.password.len() < 12)
+            && (a.username.is_empty() || a.password.len() < 8)
         {
-            return Err("proxy.auth needs a username and a password of at least 12 characters".into());
+            return Err("proxy.auth needs a username and a password of at least 8 characters".into());
         }
         for (host, sni) in &self.upstream_sni {
             if host.is_empty() || rustls::pki_types::ServerName::try_from(sni.as_str()).is_err() {
@@ -345,9 +345,9 @@ impl ListenerSpec {
             ));
         }
         if let Some(a) = &self.auth
-            && (a.username.is_empty() || a.password.len() < 12)
+            && (a.username.is_empty() || a.password.len() < 8)
         {
-            return Err("auth needs a username and a password of at least 12 characters".into());
+            return Err("auth needs a username and a password of at least 8 characters".into());
         }
         if self.max_connections == Some(0) {
             return Err("max_connections must be at least 1 (leave it unset for no per-listener cap)".into());
@@ -460,6 +460,24 @@ mod tests {
             upstream: u.into(),
             rewrite_host: true,
         }
+    }
+
+    /// The proxy password minimum is 8 characters.
+    #[test]
+    fn the_proxy_password_minimum_is_eight_characters() {
+        let with = |pw: &str| {
+            ProxyConfig {
+                auth: Some(ProxyAuth {
+                    username: "u".into(),
+                    password: pw.into(),
+                    password_file: None,
+                }),
+                ..ProxyConfig::default()
+            }
+            .validate()
+        };
+        assert!(with("12345678").is_ok());
+        assert!(with("1234567").is_err());
     }
 
     #[test]

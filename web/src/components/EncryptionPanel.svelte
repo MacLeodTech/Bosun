@@ -93,7 +93,7 @@
       </p>
       {#if admin}
         <div class="row">
-          <input type="password" bind:value={pass} placeholder="Passphrase (12 or more characters)" aria-label="New passphrase" autocomplete="new-password" />
+          <input type="password" bind:value={pass} placeholder="Passphrase (8 or more characters)" aria-label="New passphrase" autocomplete="new-password" />
           <input type="password" bind:value={pass2} placeholder="Repeat" aria-label="Repeat the passphrase" autocomplete="new-password" />
           <button class="primary" onclick={enable} disabled={busy || pass.length < 12 || !pass2}>Encrypt this project</button>
         </div>
@@ -117,7 +117,7 @@
         </div>
         <div class="row">
           <input type="password" bind:value={oldPass} placeholder="Current passphrase" aria-label="Current passphrase" autocomplete="off" />
-          <input type="password" bind:value={newPass} placeholder="New passphrase (12 or more)" aria-label="New passphrase" autocomplete="new-password" />
+          <input type="password" bind:value={newPass} placeholder="New passphrase (8 or more)" aria-label="New passphrase" autocomplete="new-password" />
           <button onclick={change} disabled={busy || !oldPass || newPass.length < 12}>Change passphrase</button>
         </div>
       {/if}

@@ -244,7 +244,7 @@
     <h2>Password</h2>
     <form class="row" onsubmit={(e) => { e.preventDefault(); changePw(); }}>
       <input type="password" placeholder="current" aria-label="Current password" bind:value={pw.current} autocomplete="current-password" required />
-      <input type="password" placeholder="new (12+ characters)" aria-label="New password (12 or more characters)" bind:value={pw.next} autocomplete="new-password" minlength="12" required />
+      <input type="password" placeholder="new (8+ characters)" aria-label="New password (8 or more characters)" bind:value={pw.next} autocomplete="new-password" minlength="8" required />
       <label class="small"><input type="checkbox" bind:checked={revokeTokens} /> also revoke my API tokens</label>
       <button>Change</button>
     </form>
@@ -276,7 +276,7 @@
       <label class="small"><input type="checkbox" checked={totpRequired} onchange={(e) => setTotpRequired(e.currentTarget.checked)} /> Require a second factor of every password account</label>
       <form class="row" onsubmit={(e) => { e.preventDefault(); addUser(); }}>
         <input placeholder="username" aria-label="New user name" bind:value={nu.username} required />
-        <input type="password" placeholder="password (12+)" aria-label="New user password (12 or more characters)" bind:value={nu.password} minlength="12" autocomplete="new-password" required />
+        <input type="password" placeholder="password (8+)" aria-label="New user password (8 or more characters)" bind:value={nu.password} minlength="8" autocomplete="new-password" required />
         <select bind:value={nu.role} aria-label="New user role"><option value="viewer">viewer</option><option value="tester">tester</option><option value="admin">admin</option></select>
         <button>Add user</button>
       </form>

@@ -1393,7 +1393,7 @@ impl Client {
         self.json(self.req(Method::GET, "/encryption")).await
     }
 
-    /// Encrypt the open project (admin). The passphrase is at least 12 characters.
+    /// Encrypt the open project (admin). The passphrase is at least 8 characters.
     pub async fn enable_encryption(&self, passphrase: &str) -> Result<EncryptionInfo> {
         self.json(
             self.req(Method::POST, "/encryption/enable")

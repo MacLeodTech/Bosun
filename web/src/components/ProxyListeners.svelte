@@ -106,7 +106,7 @@
       <input aria-label="Allowed client networks" placeholder="allowed networks (CIDR)" bind:value={form.allow} />
       <input type="number" min="1" aria-label="Listener connection cap" placeholder="max connections" bind:value={form.cap} />
       <input aria-label="Proxy user name" placeholder="user" bind:value={form.user} />
-      <input type="password" aria-label="Proxy password" placeholder="password (12+)" bind:value={form.password} autocomplete="new-password" />
+      <input type="password" aria-label="Proxy password" placeholder="password (8+)" bind:value={form.password} autocomplete="new-password" />
       <label class="small"><input type="checkbox" bind:checked={form.invisible} /> invisible</label>
       <button>Add listener</button>
     </form>

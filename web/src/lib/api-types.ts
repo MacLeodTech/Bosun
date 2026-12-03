@@ -717,7 +717,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Encrypt the open project with a passphrase of at least 12 characters: every stored body, header block and WebSocket payload is sealed with a new project key (wrapped by an Argon2id key made from the passphrase), and so are the query strings, notes and errors of flows, the issues' paths, details and evidence, Intruder requests, configurations and results, Organizer notes, scheduled-scan findings, OAST callback details, map rules and the Repeater tabs, saved filters and protobuf schema. The search text is dropped (there is no body search in an encrypted project) and the file is compacted. Host, port, scheme, method, path without its query string, status, sizes, times, mime, tags and scope stay in the clear (see docs/threat-model.md). The project is unlocked afterwards. Needs the admin role; audited as `project.encrypt`. */
+        /** @description Encrypt the open project with a passphrase of at least 8 characters: every stored body, header block and WebSocket payload is sealed with a new project key (wrapped by an Argon2id key made from the passphrase), and so are the query strings, notes and errors of flows, the issues' paths, details and evidence, Intruder requests, configurations and results, Organizer notes, scheduled-scan findings, OAST callback details, map rules and the Repeater tabs, saved filters and protobuf schema. The search text is dropped (there is no body search in an encrypted project) and the file is compacted. Host, port, scheme, method, path without its query string, status, sizes, times, mime, tags and scope stay in the clear (see docs/threat-model.md). The project is unlocked afterwards. Needs the admin role; audited as `project.encrypt`. */
         post: operations["enable_encryption"];
         delete?: never;
         options?: never;
@@ -2762,7 +2762,7 @@ export interface components {
             tokens: string[];
         };
         ChangePassphrase: {
-            /** @description At least 12 characters. */
+            /** @description At least 8 characters. */
             new_passphrase: string;
             old_passphrase: string;
         };
@@ -3962,7 +3962,7 @@ export interface components {
             total_len: number;
         };
         Passphrase: {
-            /** @description At least 12 characters. */
+            /** @description At least 8 characters. */
             passphrase: string;
         };
         PasswordBody: {

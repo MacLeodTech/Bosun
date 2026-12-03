@@ -51,7 +51,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   (`metrics_listen`, off by default) has no authentication and shows only counters; bind it to an internal interface.
 - *DNS rebinding.* A hostile page rebinds its own name to 127.0.0.1 and becomes "same origin" with the UI. The
   Host header must be a known name (loopback names plus `api.hosts`); anything else gets 421.
-- *Guessing passwords.* argon2id hashes, a 12-character minimum, the same work for unknown users as for wrong
+- *Guessing passwords.* argon2id hashes, an 8-character minimum, the same work for unknown users as for wrong
   passwords. Attempts are counted *before* hashing. Each (address, username) pair gets three free tries, then
   waits 1 s, 2 s, 4 s and so on up to 60 s; one address gets 30 attempts per 15 minutes in total. Nobody is
   locked out by someone else's guesses, because the delay is per pair. At most `api.max_password_hashes` (default
@@ -355,7 +355,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   renaming the bodies, in one transaction; an old copy of the file still opens with the old key and passphrase, so a
   leaked copy stays readable. Limits: the key is in the engine's memory while unlocked (anything running as the same
   OS user, or a memory dump, can read it; it is zeroed on drop but swap and core files are not controlled); a
-  passphrase is only as strong as it is chosen (12 characters minimum, and Argon2id makes guessing a stolen file slow,
+  passphrase is only as strong as it is chosen (8 characters minimum, and Argon2id makes guessing a stolen file slow,
   not impossible); and a file whose `encryption` row is deleted looks like a plain project and would record new
   traffic in the clear, though it cannot open the old sealed records. *Turning encryption off* (`/encryption/decrypt`,
   `bosun project decrypt NAME` with the passphrase on stdin) needs the passphrase (it works on a locked project, and a

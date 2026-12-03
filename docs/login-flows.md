@@ -4,7 +4,7 @@ Bosun has local accounts (argon2id) with a one-time setup code for the first adm
 
 | Flow | What it is here |
 |---|---|
-| Password | Username and password (argon2id, 12+ characters); failed sign-ins are rate-limited per address and per user; a missing user costs the same hashing time as a wrong password. API tokens (`Authorization: Bearer`) are for scripts and the CLI. |
+| Password | Username and password (argon2id, 8+ characters); failed sign-ins are rate-limited per address and per user; a missing user costs the same hashing time as a wrong password. API tokens (`Authorization: Bearer`) are for scripts and the CLI. |
 | TOTP | Not built yet. |
 | OpenID Connect | The app is its own OIDC client. Routes: `GET /auth/oidc/login`, `GET /auth/oidc/callback`. |
 | **Edge SSO** | The front door signs the person in and hands the app a signed Google ID token. Route: `GET /auth/oidc/edge`. |

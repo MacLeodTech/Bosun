@@ -9,6 +9,51 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Desktop: shell on the child-process model, and packaging (WP-19 and WP-22, 2026-12-03)
+
+**WP-19: Tauri shell on the child-process model.**
+
+- **Why:** macOS and Linux keep Tauri, but it should behave like the Windows app. `crates/bosun-desktop` ran the
+  engine in-process.
+- **Do:** spawn `bosun serve --embedded` and sign in with the ticket; keep the no-IPC rule and the navigation filter;
+  allow one running instance (focus the existing window); update `docs/architecture.md`.
+- **Done when:** the desktop CI job builds on Linux and macOS, and a smoke test launches the app headless where possible.
+- **Done (2026-12-03, `wp-19-22-desktop`):** `bosun-desktop` no longer links the engine. It finds `bosun`
+  (`BOSUN_BIN`, else next to itself, else `PATH`), runs it with `--data-dir <dir> serve --embedded` and
+  `BOSUN_KEYCHAIN_DEFAULT=1` (new: `Config::load` reads it; the shell used to set the field after loading), reads the
+  handshake and keeps the stdin pipe, so the engine ends with the shell however the shell ends. It signs in by
+  evaluating one synchronous `POST /api/v1/auth/ticket` on the engine's own `/healthz` page (no script there) inside the
+  webview, so the session cookie lands in the webview's jar from the engine's `Set-Cookie`, HttpOnly. The first plan,
+  `WebviewWindow::set_cookie`, hung on Linux when a D-Bus session existed (wry waits in `gtk::main_iteration` for a
+  callback) and cost 30 s without one, so it was dropped. The window stays hidden until the UI has loaded. If the
+  engine exits, the shell quits and leaves the reason in `<data>/desktop-error.txt`. One instance per data
+  directory: an advisory lock on `desktop.lock` plus a loopback focus socket (`desktop.port`); no dependency.
+  Tests: `cargo test -p bosun-desktop` (handshake parsing; the real binary starts and ends when its stdin closes;
+  a missing binary explains itself; two instances and a stray byte on the focus socket) and a headless smoke run
+  (`BOSUN_DESKTOP_SMOKE=1`: after the UI loads, `/auth/me` asked from inside the webview must answer 200), both in the
+  CI desktop job under `xvfb-run`. Run locally on Linux with and without a D-Bus session; a second launch exits 0 at
+  once and killing the shell leaves no engine behind. No IPC, same navigation filter. `docs/architecture.md` and the
+  threat model say how it works.
+- **Not done / not run:** the macOS and Windows shells (macOS CI is paused; the release workflow builds them but runs
+  no smoke test); `set_cookie`-free sign-in is only run with WebKitGTK; a session lasts 12 hours (`session_hours`)
+  and the ticket is single-use, so an app left open longer shows the sign-in page until it is restarted.
+- **Dependencies:** none added. `bosun` and `tokio` left the shell's `Cargo.toml`; it takes `serde_json` and `tracing`
+  (both already in `Cargo.lock`) to read the handshake and log.
+
+**WP-22: Desktop packaging and updates (part).** Open items stay in `roadmap.md`.
+
+- Linux AppImage, deb and rpm, macOS dmg and a Windows NSIS setup are built by the `desktop` job in `release.yml` from
+  `tauri.conf.json` plus the merge config `tauri.bundle.conf.json` (adds the sidecar), named
+  `bosun-desktop-<version>-<target>.<ext>`, checksummed and cosign-signed with the rest. `mainBinaryName` is
+  `bosun-desktop` so the deb's `/usr/bin/bosun` is the engine (the CLI) and not clashing with the app. Unsigned by the OS
+  schemes; the macOS bundle is ad-hoc signed so Apple silicon starts it. The deb is installed and started headless in the
+  job. **Not yet run:** the job needs `cargo install tauri-cli` (pinned) and has not executed anywhere.
+- winget: `packaging/winget` (three template files, `@VERSION@`, `@URL@`, `@SHA256@`) and `scripts/winget-manifest.sh
+  <version> <setup.exe> <out-dir>` fill them. To publish: after a release, download its `-setup.exe`, run the script,
+  `winget validate <out-dir>`, copy the three files to `manifests/m/MacLeodTech/Bosun/<version>/` in a fork of
+  `microsoft/winget-pkgs` and open a pull request. Not submitted.
+- Design for signed auto-update, off by default under a managed-environment policy: `docs/desktop-updates.md`. Not built.
+
 ## Lookout: ACME certificates (WP-58, 2026-12-02)
 
 - `[acme]` in Lookout's config (`directory`, `state_dir`, `terms_agreed`, optional `contact`, `ca_pem`,

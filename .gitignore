@@ -12,3 +12,6 @@
 # CodeGraph index (local)
 .codegraph/
 /docs-site
+
+# The engine sidecar the release workflow copies in before `cargo tauri build` (see tauri.bundle.conf.json)
+/crates/bosun-desktop/binaries

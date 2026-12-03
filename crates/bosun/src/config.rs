@@ -19,7 +19,8 @@ pub struct Config {
     /// servers) or `keychain` (the OS keychain; the desktop apps' default for new installs). Also
     /// `BOSUN_DATA_KEY_STORE`. Move an existing key with `bosun key migrate`.
     pub data_key_store: Option<crate::keychain::KeySource>,
-    /// Set by the desktop shell: use the keychain for a new install. Not a file setting.
+    /// Set by the desktop shell (it passes `BOSUN_KEYCHAIN_DEFAULT=1` to its engine child): use the keychain for a
+    /// new install. Not a file setting.
     #[serde(skip)]
     pub keychain_default: bool,
     /// Project name (under `<data_dir>/projects/`) or a path to a `.bosun` file.
@@ -70,6 +71,7 @@ impl Config {
                     Err(_) => None,
                 };
         }
+        cfg.keychain_default = env_flag(std::env::var("BOSUN_KEYCHAIN_DEFAULT").ok().as_deref());
         cfg.proxy.resolve_secrets().map_err(anyhow::Error::msg)?;
         Ok(cfg)
     }
@@ -83,6 +85,14 @@ impl Config {
         }
         default_data_dir()
     }
+}
+
+/// `BOSUN_KEYCHAIN_DEFAULT`: on for `1`, `true` or `yes`; anything else (or unset) is off.
+fn env_flag(v: Option<&str>) -> bool {
+    matches!(
+        v.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "yes")
+    )
 }
 
 fn default_data_dir() -> PathBuf {
@@ -149,5 +159,16 @@ mod tests {
             toml::from_str::<Config>("unknown = 1").is_err(),
             "typos are errors, not silently ignored"
         );
+    }
+
+    #[test]
+    fn the_keychain_default_flag_is_only_on_for_an_explicit_yes() {
+        for on in ["1", "true", "TRUE", " yes "] {
+            assert!(env_flag(Some(on)), "{on:?}");
+        }
+        for off in ["", "0", "false", "no", "keychain"] {
+            assert!(!env_flag(Some(off)), "{off:?}");
+        }
+        assert!(!env_flag(None));
     }
 }

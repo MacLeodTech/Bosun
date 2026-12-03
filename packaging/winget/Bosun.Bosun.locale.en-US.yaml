@@ -1,0 +1,20 @@
+# winget manifest template (default locale file).
+PackageIdentifier: MacLeodTech.Bosun
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: MacLeodTech
+PublisherUrl: https://github.com/MacLeodTech
+PackageName: Bosun
+PackageUrl: https://github.com/MacLeodTech/Bosun
+License: Apache-2.0
+LicenseUrl: https://github.com/MacLeodTech/Bosun/blob/main/LICENSE
+ShortDescription: Intercepting proxy and DAST toolkit
+Description: Bosun is an intercepting proxy and DAST toolkit. The desktop app runs the engine on your machine and shows its web UI in a native window.
+Moniker: bosun
+Tags:
+  - proxy
+  - security
+  - dast
+  - pentest
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

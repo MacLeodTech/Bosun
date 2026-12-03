@@ -160,6 +160,13 @@ all = { level = "warn", priority = -1 }
 unwrap_used = "warn"
 dbg_macro = "warn"
 
+# Less debug info in dev and test builds: backtraces keep file and line, and linking uses much less memory and disk.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

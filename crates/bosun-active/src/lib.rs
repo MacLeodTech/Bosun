@@ -290,6 +290,9 @@ pub struct Options {
     /// The `host:port` of the targets the user confirmed for the SQL injection fingerprint check (WP-83). The check
     /// refuses any other target, and naming it with none confirmed is an error.
     pub fingerprint_confirmed: Vec<String>,
+    /// The most requests the SQL injection fingerprint sends to one insertion point before it proves the injection
+    /// (1 to 1000); after that it records an inconclusive outcome. Defaults to 40.
+    pub fingerprint_budget: usize,
 }
 
 impl Default for Options {
@@ -306,6 +309,7 @@ impl Default for Options {
             max_body: 2 << 20,
             oast: None,
             fingerprint_confirmed: Vec::new(),
+            fingerprint_budget: fingerprint::POINT_BUDGET,
         }
     }
 }
@@ -318,6 +322,9 @@ impl Options {
         }
         if !(1..=1_000_000).contains(&self.max_requests) {
             return bad("max_requests is 1 to 1000000");
+        }
+        if !(1..=1000).contains(&self.fingerprint_budget) {
+            return bad("fingerprint_budget is 1 to 1000");
         }
         if !(1..=300).contains(&self.timeout_secs) {
             return bad("timeout_secs is 1 to 300");

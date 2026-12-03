@@ -9,7 +9,6 @@ fn print_banner() {
         r#"{orange}         _.-._
        .'  _  '.
       /   (_)   \         {bold_white}____   ___  ____  _   _ _   _{orange}
-
      |     |     |       {bold_white}| __ ) / _ \/ ___|| | | | \ | |{orange}
   ---'-----+-----'---    {bold_white}|  _ \| | | \___ \| | | |  \| |{orange}
       \    |    /        {bold_white}| |_) | |_| |___) | |_| | |\  |{orange}

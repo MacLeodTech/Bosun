@@ -921,7 +921,10 @@ internet sent to that server.
   the per-host rate limit apply, and the check adds a pause of its own before each probe and counts against the
   request cap. The fingerprint (database and user names, version) is a finding's text: it is stored in the project
   like any finding. A page that merely echoes the payload is not taken for an
-  answer (the value must not contain the expression's own text).
+  answer (the value, percent-decoded, must not repeat the expression's own text, even with its punctuation dropped:
+  Juice Shop's error page quotes the URL that way). The scan API passes a DBMS hint, read from the technology
+  fingerprints in the project's stored flows (no request is sent for it), only to reorder the probes: it adds no
+  payload and removes no check.
 - **Blind XSS stores data.** `active-xss-blind` saves markup that loads a script from the OAST host in whatever the
   application stores, and a reviewer's browser may load it later; it is on the destructive list, so it runs only
   when named. A callback proves something loaded the script source, not that it ran, so it is a `firm` finding.

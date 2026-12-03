@@ -31,7 +31,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
   `seccomp-browser` CI jobs). What each left is in its index row.
 - **Deferred (owner, 2026-12-02):** the live Let's Encrypt staging run of WP-58 / Lookout. The code and tests stay; only the real-world run waits until the owner has a VPS (a home port-forward and a Cloudflare Tunnel were ruled out: delegation needs a public IP answering UDP and TCP port 53, which a tunnel cannot carry). Ordinary OAST use needs no Lookout: the interactsh client works against public servers. Plan when picked up: delegate `oast.haxlabs.xyz` (the records are prepared in the `CloudflareDNS-as-Code` repo, local branch `dns/add-oast-delegation-haxlabs`, not pushed: `NS oast -> ns-oast.haxlabs.xyz.` and a DNS-only `A ns-oast`, whose IP must become the VPS's), run Lookout on the VPS with the staging directory, add NS and SOA answers at the apex first, then switch to the production CA.
-- **Not built yet, in rough order of value:** WP-83 (done as proof only; an SQL Server time technique and a UI e2e test left), WP-29 (encrypted
+- **Not built yet, in rough order of value:** WP-83 (done as proof only, DBMS hint and a trial on DVWA and Juice Shop done; an SQL Server time technique and a UI e2e test left), WP-29 (encrypted
   projects), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
   WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
 - **Waiting on the owner (blocks work):** create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
@@ -771,6 +771,27 @@ fuzz target; ones that send traffic go through the gate.
   `safe` allows) and tamper transforms: mixed-case keywords, tabs for spaces and a doubled `AND`, tried in that order
   only when an always-true condition gets a different page from the unchanged value. They change spelling only; `safe`
   checks the plain meaning. Testbed `-waf-case`, `-waf-space`, `-waf-strip`.
+- **Done (follow-up, 2026-12-03):** the DBMS hint and a trial against real applications.
+  - Hint: `Options::dbms_hints` (`host:port` to a DBMS name) puts that DBMS first in the error, boolean and time
+    probes; none is skipped, so a wrong or unknown hint changes only the request count, never a result. The scan API
+    derives it (`scan.rs`, `dbms_hints`) from the WP-82 technology fingerprint of up to 20 recorded flows of each
+    confirmed target (nothing is sent; `bosun-active` still does not depend on `bosun-checks`): IIS/ASP.NET to SQL
+    Server, PHP/WordPress/Laravel/CodeIgniter/Drupal/Joomla to MySQL, Django/Rails to PostgreSQL, anything else no
+    hint. Testbed saving: SQL Server error-based 5 to 3 requests, PostgreSQL 4 to 3, Oracle blind 322 to 318. A MySQL
+    hint saves nothing (MySQL is already first).
+  - Trial (2026-12-03, `bosun-active/tests/trial_real_apps.rs`, ignored by default): the check against DVWA
+    (`ghcr.io/digininja/dvwa:latest` with MariaDB 11, security low, signed in) and OWASP Juice Shop (the `bench/compose.yaml` containers,
+    bound to 127.0.0.1, removed afterwards), 17 targets (8 DVWA pages, 9 Juice Shop endpoints), medium strength,
+    concurrency 4. First run: **4 false positives** on Juice Shop, all one cause: its "Unexpected path" error page
+    quotes the URL, percent-encoded or with the punctuation dropped, and `read_error` took the echoed payload for a
+    PostgreSQL version (it only recognised an unencoded echo). Fixed (the candidate is percent-decoded and compared
+    with the expression's letters and digits; regression tests `error_text_is_read_after_the_marker_not_from_an_echo`
+    and the testbed `/sqli/echo/{db}` route). After the fix: **0 false positives** on the 17 targets, DVWA's three
+    injectable pages found (`sqli` and `brute` error-based, `sqli_blind` boolean-blind; MariaDB version, database and
+    user read), **0 of 2** Juice Shop injection points found (product search and login need a closing parenthesis and
+    a comment to neutralise the rest of the statement; comments are on the deny list, so this is a limit of the
+    design, not a bug). Requests: the default checks alone 1,515 for those targets; the fingerprint check alone 2,103
+    (about 1.4 times, and it is opt-in); a MySQL hint changed nothing there. Single run, one machine, not a benchmark.
 - **Left:** a stacked-free SQL Server time technique, and a UI e2e test.
 - **Done when:** tests against the testbed's vulnerable endpoints; an unconfirmed target is refused. Both covered.
 

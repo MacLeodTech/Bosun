@@ -290,6 +290,10 @@ pub struct Options {
     /// The `host:port` of the targets the user confirmed for the SQL injection fingerprint check (WP-83). The check
     /// refuses any other target, and naming it with none confirmed is an error.
     pub fingerprint_confirmed: Vec<String>,
+    /// A DBMS to try first per target, `(host:port, name)` with the name one of `mysql`, `postgres`, `mssql`,
+    /// `sqlite`, `oracle`. The caller derives it from the technology fingerprint (WP-82), which lives in a crate this
+    /// one does not use. It only changes the order of the fingerprint check's probes; none is skipped.
+    pub dbms_hints: Vec<(String, String)>,
 }
 
 impl Default for Options {
@@ -306,6 +310,7 @@ impl Default for Options {
             max_body: 2 << 20,
             oast: None,
             fingerprint_confirmed: Vec::new(),
+            dbms_hints: Vec::new(),
         }
     }
 }

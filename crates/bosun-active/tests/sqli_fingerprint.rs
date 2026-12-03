@@ -355,3 +355,72 @@ async fn the_plain_probes_are_tried_first_and_a_page_without_a_filter_is_never_r
         );
     }
 }
+
+/// One scan of `path` with the given DBMS hint (as the API derives it from the technology fingerprint).
+async fn hinted(path: &str, hint: Option<&str>) -> (Vec<Finding>, u64) {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    let key = format!("127.0.0.1:{port}");
+    let opts = Options {
+        checks: vec![SQLI_FINGERPRINT.into()],
+        strength: Strength::Low,
+        concurrency: 1,
+        fingerprint_confirmed: vec![key.clone()],
+        dbms_hints: hint.map(|h| (key, h.to_string())).into_iter().collect(),
+        ..Options::default()
+    };
+    let t = get(format!("http://127.0.0.1:{port}{path}"));
+    let r = scan(&engine(port), &opts, &[t], Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    (r.findings, r.requests)
+}
+
+#[tokio::test]
+async fn a_dbms_hint_makes_the_check_cheaper_and_changes_no_result() {
+    for (path, right) in [
+        ("/sqli/error/mssql?id=1", "mssql"),
+        ("/sqli/blind/oracle?id=1", "oracle"),
+        ("/sqli/error/pg?id=1", "postgres"),
+    ] {
+        let (plain, n_plain) = hinted(path, None).await;
+        let (good, n_good) = hinted(path, Some(right)).await;
+        let (wrong, n_wrong) = hinted(path, Some("sqlite")).await;
+        let (junk, n_junk) = hinted(path, Some("no-such-dbms")).await;
+        assert_eq!(plain.len(), 1, "{path}");
+        for f in [&good, &wrong, &junk] {
+            assert_eq!(f.len(), 1, "{path}");
+            assert_eq!(
+                f[0].detail, plain[0].detail,
+                "{path}: a hint must not change the finding"
+            );
+        }
+        println!(
+            "{path}: no hint {n_plain}, right hint {n_good}, wrong hint {n_wrong}, unknown hint {n_junk}"
+        );
+        assert!(
+            n_good <= n_plain,
+            "{path}: {n_good} with the right hint, {n_plain} without"
+        );
+        assert_eq!(n_junk, n_plain, "{path}: an unknown hint changes nothing");
+        assert!(n_wrong >= 1, "{path} {n_wrong}");
+    }
+    // Where the right DBMS is last in the usual order, the hint saves requests.
+    let (_, n_plain) = hinted("/sqli/blind/oracle?id=1", None).await;
+    let (_, n_good) = hinted("/sqli/blind/oracle?id=1", Some("oracle")).await;
+    assert!(n_good < n_plain, "{n_good} with the hint, {n_plain} without");
+}
+
+#[tokio::test]
+async fn an_error_page_that_quotes_the_url_is_not_an_injection() {
+    // Found in the trial against Juice Shop (WP-83): its "Unexpected path" error page repeats the percent-encoded
+    // payload, which was read as a PostgreSQL version.
+    let r = confirmed(&[
+        "/sqli/echo/pg?id=1",
+        "/sqli/echo/mssql?id=1",
+        "/sqli/echo/mysql?id=1",
+    ])
+    .await;
+    assert!(!r.hits.is_empty(), "the probes were sent");
+    assert!(r.report.findings.is_empty(), "{:?}", r.report.findings);
+}

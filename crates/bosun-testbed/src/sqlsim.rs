@@ -332,6 +332,9 @@ pub fn route(rq: &Rq<'_>) -> Option<Reply> {
             };
             html(if yes { "User: alice" } else { "No such user" })
         }
+        // An error page that quotes the request URL as it came (percent-encoded), like Express's "Unexpected path":
+        // it shows the payload's text and no database value, so it is no proof of an injection.
+        "echo" => html(&format!("Error: Unexpected path: {path}?{query}")),
         "time" => {
             let mut r = html("Item 1");
             if let Some(n) = condition(&id).and_then(|c| sleep_of(db, c)) {

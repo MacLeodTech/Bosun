@@ -95,6 +95,19 @@ New parsers of untrusted input get a target (the roadmap requires it).
   builds are off); the fuzz jobs also keep the installed `cargo-fuzz` and, per target,
   the corpus (saved by runs on main and the weekly run, restored by every run, so a 30-second pull-request run starts
   from what the 10-minute weekly run found). Nothing a pull request writes is restored by a release build.
+- **What runs for a pull request.** The always-on jobs are the cheap checks (fmt, web, deny, docs, hygiene), the
+  `rust` job (fmt, clippy, test) and CodeQL. The `changes` job picks the rest from the files the pull request touches:
+  The footprint runs for Rust changes, the container images (and Trivy) for image, `bosun`,
+  `bosun-lookout` or web changes, `legacy-tls` for `bosun-http` or the testbed, the live interactsh test for
+  `bosun-oast`, the browser sandbox job for `deploy/` or the browser crates, the desktop build for `bosun-desktop` or
+  the web UI, the end-to-end suite for web, e2e or any crate, and fuzzing for the crates the fuzz workspace uses. A
+  docs-only pull request runs only the cheap checks. A change to `ci.yml` or `rust-toolchain.toml` runs everything.
+  Pushes to main, the weekly run and releases always run everything, so a skipped job is caught after the merge at
+  the latest. A skipped job counts as passed for a required check.
+- **Windows tests** are not part of a pull request: the `windows` workflow (`windows.yml`) runs them every night at
+  03:17 UTC and on demand (Actions tab, Windows tests, Run workflow, on any branch). They take about 26 minutes, so a
+  Windows-only break is found within a day rather than on the pull request. Run them by hand before a release or
+  after a change to path, process, socket or file-permission handling.
 - **Cancelling.** A newer push to a pull request cancels the older run. Runs on main, tags and the schedule never are.
 - **Time limits.** Every job has `timeout-minutes`; a hung browser or fuzz job stops in minutes, not hours.
 - **A crash or a failed e2e run keeps its evidence:** the fuzz input (30 days), the Playwright traces and the engine's
@@ -103,7 +116,7 @@ New parsers of untrusted input get a target (the roadmap requires it).
   floor yet; set one once the trend is known.
 - **OpenAPI drift** is a test (`cargo test -p bosun-api --test api openapi`), so it fails in the `rust` job; the
   generated TypeScript types are checked in the `web` job.
-- **Not covered, on purpose:** macOS tests (paused, see the `portable` job; the release job still runs each built
+- **Not covered, on purpose:** macOS tests (paused; the release job still runs each built
   binary with `--version`), and a second toolchain (`rust-version` equals the pinned 1.100.0).
 - **Allowed actions.** The repository may run only GitHub's own actions and a short list (`docker/*`, Trivy, cosign).
   A new third-party action is refused before any job starts (the run ends in `startup_failure`); download a release and

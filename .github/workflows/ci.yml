@@ -2,7 +2,7 @@
 # any code change). Results go to the Security tab (code scanning) as well as failing the job.
 #
 # What fails the build:
-#   - rustfmt / clippy -D warnings / cargo test failures (tests also on Windows; macOS is paused, see the `portable` job)
+#   - rustfmt / clippy -D warnings / cargo test failures (Windows tests run nightly in windows.yml; macOS is paused)
 #   (The cheap checks run first: `gate` holds back the expensive jobs, and the fuzz targets run on a pull request only
 #   when it touches them or a crate they use. `scripts/preflight.sh` runs the cheap ones locally.)
 #   - the web UI type check (svelte-check, warnings are errors) or build
@@ -121,45 +121,80 @@ jobs:
     steps:
       - run: echo "fmt, web UI, cargo-deny, docs site, rustdoc and unused dependencies passed"
 
-  # What the pull request touches, so the fuzz targets run only when it can matter. Pushes to main and the weekly
-  # run always fuzz.
+  # What the pull request touches, so the slow jobs run only when a change can matter to them. Pushes to main, the
+  # weekly run and a change to this workflow or the toolchain always run everything. A job skipped by `if` counts as
+  # passed for a required check.
   changes:
     name: What changed
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       fuzz: ${{ steps.f.outputs.fuzz }}
+      rust: ${{ steps.f.outputs.rust }}
+      image: ${{ steps.f.outputs.image }}
+      legacy: ${{ steps.f.outputs.legacy }}
+      oast: ${{ steps.f.outputs.oast }}
+      browser: ${{ steps.f.outputs.browser }}
+      desktop: ${{ steps.f.outputs.desktop }}
+      e2e: ${{ steps.f.outputs.e2e }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Do the fuzz targets need to run?
+      - name: Which jobs does this change need?
         id: f
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
         run: |
           set -euo pipefail
+          names="fuzz rust image legacy oast browser desktop e2e"
           if [ "$EVENT" != pull_request ]; then
-            echo "fuzz=true" >> "$GITHUB_OUTPUT"
+            for n in $names; do echo "$n=true" >> "$GITHUB_OUTPUT"; done
             exit 0
           fi
           changed=$(git diff --name-only "origin/$BASE...HEAD")
-          # The fuzz workspace itself, the lockfile and toolchain, this workflow, and every crate the fuzz
-          # workspace depends on directly (read from fuzz/Cargo.toml, so a new target's crate is picked up).
-          hit=false
-          if grep -qE '^(fuzz/|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)' <<<"$changed"; then hit=true; fi
+          echo "$changed"
+          # Everything runs when the workflow itself or the toolchain changes.
+          all=false
+          if grep -qE '^(\.github/workflows/ci\.yml|rust-toolchain\.toml)$' <<<"$changed"; then all=true; fi
+          # hit NAME PATTERN: true when a changed file matches the pattern (or everything is forced).
+          hit() {
+            local v=$all
+            if [ "$v" = false ] && grep -qE "$2" <<<"$changed"; then v=true; fi
+            echo "$1=$v" >> "$GITHUB_OUTPUT"
+            echo "$1: $v"
+          }
+          # The fuzz workspace itself, the lockfile, and every crate the fuzz workspace depends on directly (read
+          # from fuzz/Cargo.toml, so a new target's crate is picked up).
+          fuzz=false
+          if [ "$all" = true ] || grep -qE '^(fuzz/|Cargo\.lock$)' <<<"$changed"; then fuzz=true; fi
           while read -r c; do
-            if grep -q "^$c/" <<<"$changed"; then hit=true; fi
+            if grep -q "^$c/" <<<"$changed"; then fuzz=true; fi
           done < <(sed -n 's|.*path = "\.\./\(crates/[^"]*\)".*|\1|p' fuzz/Cargo.toml)
-          echo "fuzz=$hit" >> "$GITHUB_OUTPUT"
-          echo "fuzz targets needed: $hit"
+          echo "fuzz=$fuzz" >> "$GITHUB_OUTPUT"
+          echo "fuzz: $fuzz"
+          # Windows tests and the idle-memory footprint: any Rust change.
+          hit rust '^(crates|fuzz|bench)/|^Cargo\.(toml|lock)$|^deny\.toml$|^footprint-budgets\.json$|^scripts/footprint\.py$'
+          # Container images and their security scan: the image files, the lockfile, the binaries they ship, the UI.
+          hit image '^(Dockerfile|docker/|deploy/|compose[^/]*\.yaml)|^Cargo\.lock$|^crates/(bosun|bosun-lookout)/|^web/'
+          # The opt-in OpenSSL feature: the raw HTTP engine and the testbed servers.
+          hit legacy '^crates/(bosun-http|bosun-testbed)/|^Cargo\.(toml|lock)$'
+          # The live interactsh test: the OAST client.
+          hit oast '^crates/(bosun-oast|bosun-testbed)/|^Cargo\.lock$'
+          # The browser sandbox profile and the crates that launch a browser.
+          hit browser '^(deploy/|Dockerfile|docker/)|^crates/(bosun-browser|bosun-crawl)/|^Cargo\.lock$'
+          # The desktop shell: its crate and the UI it wraps.
+          hit desktop '^crates/bosun-desktop/|^web/|^Cargo\.lock$'
+          # The browser end-to-end suite: the UI, its tests and any crate.
+          hit e2e '^(web|e2e)/|^crates/|^Cargo\.lock$'
 
   # The opt-in `legacy-tls` feature (OpenSSL, linked from the system; WP-46): the raw engine against testbed servers
   # that speak TLS 1.0, TLS 1.1 and the NULL cipher. Not part of the default build, so it is built and tested here.
   legacy-tls:
-    needs: gate
+    needs: [gate, changes]
+    if: ${{ needs.changes.outputs.legacy == 'true' }}
     name: legacy-tls feature (OpenSSL)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -181,7 +216,8 @@ jobs:
   # The opt-in `legacy-tls-vendored` feature (WP-46): the same, with a private OpenSSL built from source (perl and a C
   # toolchain, no libssl-dev) that also speaks SSLv3, RC4 and 3DES. The OpenSSL build is slow, so it has its own job.
   legacy-tls-vendored:
-    needs: gate
+    needs: [gate, changes]
+    if: ${{ needs.changes.outputs.legacy == 'true' }}
     name: legacy-tls-vendored feature (OpenSSL built from source)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -202,29 +238,6 @@ jobs:
 
   # The engine must run on every desktop OS it ships for: this catches path handling, permission and signal code
   # that only Linux exercises. Tests only; fmt and clippy are platform-independent and run above.
-  portable:
-    needs: gate
-    name: Tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        # macOS is paused (2026-11-23): GitHub's macOS runners are scarce and queue or cancel often, which made
-        # unrelated PRs fail. Re-enable by adding `macos-latest` back (roadmap, Housekeeping, tracks this).
-        os: [windows-latest]  # , macos-latest]
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with: {persist-credentials: false}
-      - name: Toolchain
-        run: *toolchain
-      - *cargo-cache
-      - name: Test
-        run: cargo test --locked
-
   web:
     name: Web UI (check, build, audit)
     runs-on: ubuntu-latest
@@ -300,7 +313,8 @@ jobs:
   # checksum database verify the source), on loopback with its own ports, so the cryptography and the polling
   # protocol are checked against the real thing and not only against our stand-in.
   interactsh-live:
-    needs: gate
+    needs: [gate, changes]
+    if: ${{ needs.changes.outputs.oast == 'true' }}
     name: Interactsh (live server)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -363,7 +377,8 @@ jobs:
           retention-days: 14
 
   desktop:
-    needs: gate
+    needs: [gate, changes]
+    if: ${{ needs.changes.outputs.desktop == 'true' }}
     name: Desktop shell builds (Linux)
     # Needs apt for the webview libraries, so always a GitHub-hosted runner.
     runs-on: ubuntu-latest
@@ -425,7 +440,8 @@ jobs:
   # The numbers go to the run summary. The throughput and latency benchmarks of WP-27 and WP-28 report here too
   # (`scripts/footprint.py check name=value`, with an entry in footprint-budgets.json).
   footprint:
-    needs: gate
+    needs: [gate, changes]
+    if: ${{ needs.changes.outputs.rust == 'true' }}
     name: Footprint (idle memory)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -451,7 +467,8 @@ jobs:
           xargs python3 scripts/footprint.py check < store-bench.txt
 
   image:
-    needs: gate
+    needs: [gate, changes]
+    if: ${{ needs.changes.outputs.image == 'true' }}
     name: Container image (build + Trivy)
     # Needs Docker.
     runs-on: ubuntu-latest
@@ -533,7 +550,8 @@ jobs:
   # Lookout, the OAST server, has its own image (docker/lookout.Dockerfile). Smoke test: it starts from a config, a
   # client registers, an HTTP callback arrives and is polled back.
   image-lookout:
-    needs: gate
+    needs: [gate, changes]
+    if: ${{ needs.changes.outputs.image == 'true' }}
     name: Container image (Lookout)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -594,7 +612,8 @@ jobs:
   # The same image under rootless Podman (the runner user is not root): built in Docker format so the HEALTHCHECK is
   # kept, then started read-only with every capability dropped and a volume chowned with `:U`.
   image-podman:
-    needs: gate
+    needs: [gate, changes]
+    if: ${{ needs.changes.outputs.image == 'true' }}
     name: Container image (rootless Podman)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -634,7 +653,8 @@ jobs:
   # Docker and under rootless Podman. The stock profile is run too and must fail, so the check proves it can tell
   # the two apart (a profile that blocks `clone`/`unshare` stops Chromium's namespace sandbox from starting).
   seccomp-browser:
-    needs: gate
+    needs: [gate, changes]
+    if: ${{ needs.changes.outputs.browser == 'true' }}
     name: Browser seccomp profile (Docker, rootless Podman)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -660,7 +680,8 @@ jobs:
   # Drives the real UI in Chromium against a real `bosun serve` (a throw-away data directory and a stand-in
   # hostile target). Includes the check that the render view cannot run a hostile page's script.
   e2e:
-    needs: gate
+    needs: [gate, changes]
+    if: ${{ needs.changes.outputs.e2e == 'true' }}
     name: End-to-end (Playwright)
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -3485,8 +3485,6 @@ export interface components {
              *     running). Unset: only the proxy-wide connection limit applies.
              */
             max_connections?: number | null;
-            /** @description Reverse-proxy mode: this listener sits in front of one upstream and rewrites `Host` (see [`ReverseSpec`]).
-             *     Clients talk to it as to the upstream itself, not as to a proxy. Cannot be combined with `invisible` or `auth`. */
             reverse?: components["schemas"]["ReverseSpec"] | null;
             /** @description Hosts whose TLS this listener tunnels untouched (scope host pattern syntax). */
             tls_passthrough?: string[];

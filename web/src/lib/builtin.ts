@@ -2,6 +2,7 @@
 // removes them when it goes. Commands that need a panel which does not exist yet (Decoder, Compare) are simply absent.
 
 import { api } from './api';
+import { openBrowser } from './browser';
 import { commands, type Command } from './commands.svelte';
 import { copyAsCurl, copyMessage, copyRequestAs, copyUrls, deleteFlows, analyseHost, downloadCsrfPoc, exportHar, saveToOrganizer, scopeHosts, sendToComparer, sendToDecoder, sendToIntruder, sendToMatrix, sendToRepeater } from './flowactions';
 import { SNIPPETS } from './export';
@@ -34,6 +35,7 @@ export function registerBuiltins(): () => void {
     list.push({ id: `layout.preset.${p.id}`, title: `Layout: ${p.label}`, group: 'Layout', run: () => workspace.apply(p.id) });
   }
   list.push(
+    { id: 'proxy.open-browser', title: 'Open browser (its own profile, using this proxy)', group: 'Proxy', when: () => session.can('tester'), run: () => void openBrowser() },
     { id: 'layout.reset', title: 'Layout: reset to the default', group: 'Layout', run: () => workspace.reset() },
     { id: 'layout.manage', title: 'Layout: save or manage layouts', group: 'Layout', run: () => { shell.layoutDialog = true; } },
     { id: 'layout.split-right', title: 'Move this tab into a pane on the right', group: 'Layout', keys: 'Ctrl+\\', anywhere: true, run: () => workspace.moveActive('right') },

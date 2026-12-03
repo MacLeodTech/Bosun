@@ -98,7 +98,7 @@ cargo build --release -p bosun
 
 The first run prints a link with a one-time setup code. Open it to create the admin account. Then:
 
-- point a browser at the proxy, `127.0.0.1:8080`, or use **Settings → Open browser**;
+- point a browser at the proxy, `127.0.0.1:8080`, or use **Open browser** in the top bar;
 - for your own browser, download the CA from `http://bosun/` (through the proxy) and import it **into a
   separate browser profile only**.
 

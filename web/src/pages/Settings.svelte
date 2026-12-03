@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
+  import { openBrowser } from '../lib/browser';
   import { session } from '../lib/session.svelte';
   import { fmtTime } from '../lib/bytes';
   import TotpPanel from '../components/TotpPanel.svelte';
@@ -70,7 +71,7 @@
   }
   const installBrowser = () => run(async () => { await api.post('/browser/install'); await loadBrowser(); });
   const mb = (n: number) => `${Math.round(n / 1_000_000)} MB`;
-  const launch = () => run(async () => { await api.post('/browser/launch'); }, 'Browser started.');
+  const launch = () => { void openBrowser(); };
   const stop = (stopped: boolean) => run(async () => { await api.put('/tools/stop', { stopped }); await load(); });
   const createToken = () =>
     run(async () => {

@@ -58,7 +58,7 @@ for your install. The CA is never shared between installs, and its key is encryp
 
 **Anyone who holds the CA key can impersonate any site to a browser that trusts the CA.** So:
 
-- The easiest and safest way is **Settings, Open browser**. The launched browser trusts the CA by pinning its
+- The easiest and safest way is **Open browser** in the top bar. The launched browser trusts the CA by pinning its
   public key and only for that profile. The CA is not installed anywhere.
 - For your own browser, install the CA into a **separate profile only**, never into your everyday browser or the
   operating system's store.

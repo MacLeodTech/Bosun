@@ -160,6 +160,10 @@
       {:else}
         <p data-testid="browser-none">No Chromium-based browser was found. Install Chromium or Chrome, set <code>browser.path</code>{browser.can_install ? ', or download one below' : ''}.</p>
       {/if}
+      <p class="small muted" data-testid="browser-infobar-note">
+        The browser Bosun starts shows a bar about an unsupported command-line flag (<code>--ignore-certificate-errors-spki-list</code>).
+        That is expected: the flag is how it trusts only Bosun's CA, in its own profile, with nothing installed on the machine. Do not use that profile for everyday browsing.
+      </p>
       {#if browser.pinned_newer}
         <p class="ok" data-testid="browser-update">A newer Chrome for Testing is available: {browser.pinned_version}{browser.version ? ` (you have ${browser.version})` : ''}.</p>
       {/if}

@@ -657,6 +657,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/encryption/decrypt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Turn encryption off for the open project: every sealed body, header block, payload and field is stored as plain text again, the search text is rebuilt, the wrapped key is deleted and the file is compacted. Needs the passphrase (it works on a locked project too, and a wrong one answers 403 after a delay). Can take a while on a large project. Needs the admin role; audited as `project.decrypt` and `project.decrypt_failed`. */
+        post: operations["decrypt_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/encryption/enable": {
         parameters: {
             query?: never;
@@ -666,7 +683,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Encrypt the open project with a passphrase of at least 12 characters: every stored body, header block and WebSocket payload is sealed with a new project key (wrapped by an Argon2id key made from the passphrase), the search text is dropped and the file is compacted. Metadata (host, path, method, status, sizes, times, tags, notes) and the other tables stay as they are. The project is unlocked afterwards. Needs the admin role; audited as `project.encrypt`. */
+        /** @description Encrypt the open project with a passphrase of at least 12 characters: every stored body, header block and WebSocket payload is sealed with a new project key (wrapped by an Argon2id key made from the passphrase), and so are the query strings, notes and errors of flows, the issues' paths, details and evidence, Intruder requests, configurations and results, Organizer notes, scheduled-scan findings, OAST callback details, map rules and the Repeater tabs, saved filters and protobuf schema. The search text is dropped (there is no body search in an encrypted project) and the file is compacted. Host, port, scheme, method, path without its query string, status, sizes, times, mime, tags and scope stay in the clear (see docs/threat-model.md). The project is unlocked afterwards. Needs the admin role; audited as `project.encrypt`. */
         post: operations["enable_encryption"];
         delete?: never;
         options?: never;
@@ -717,7 +734,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Replace the project key and re-seal every body, header block and WebSocket payload under it (for a key that may have leaked). The passphrase is checked first and stays the same; the project is unlocked afterwards. A copy of the file made before still opens with the old key. Needs the admin role; audited as `project.rotate_key`. */
+        /** @description Replace the project key and re-seal every body, header block, WebSocket payload and sealed field under it (for a key that may have leaked). The passphrase is checked first and stays the same; the project is unlocked afterwards. A copy of the file made before still opens with the old key. Needs the admin role; audited as `project.rotate_key`. */
         post: operations["rotate_project_key"];
         delete?: never;
         options?: never;
@@ -7461,6 +7478,66 @@ export interface operations {
             };
             /** @description Not allowed */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    decrypt_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Passphrase"];
+            };
+        };
+        responses: {
+            /** @description Decrypted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EncryptionInfo"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Wrong passphrase, or not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The project is not encrypted */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The file's key settings or a sealed record are damaged */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -626,6 +626,7 @@ pub fn router(st: AppState) -> Router {
         .route("/encryption/lock", post(encryption::lock))
         .route("/encryption/passphrase", post(encryption::change_passphrase))
         .route("/encryption/rotate", post(encryption::rotate))
+        .route("/encryption/decrypt", post(encryption::decrypt))
         .route("/events", get(events::events))
         // While an encrypted project is locked, only sign-in, project management and unlocking answer.
         .layer(axum::middleware::from_fn_with_state(st.clone(), encryption::gate));

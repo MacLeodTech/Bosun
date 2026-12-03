@@ -3,7 +3,7 @@
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::Project;
+use super::{Project, seal};
 use crate::StoreError;
 
 /// Attacks kept in a project; creating one over the limit is refused until some are deleted.
@@ -66,30 +66,77 @@ pub struct StoredRow {
 const ATTACK_COLS: &str = "id, name, created_ms, finished_ms, state, scheme, host, port, kind, request, config, \
                            total, done, skipped, errors, error";
 
-fn attack_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredAttack> {
-    Ok(StoredAttack {
-        id: r.get(0)?,
-        name: r.get(1)?,
-        created_ms: r.get(2)?,
-        finished_ms: r.get(3)?,
-        state: r.get(4)?,
-        scheme: r.get(5)?,
-        host: r.get(6)?,
-        port: r.get(7)?,
-        kind: r.get(8)?,
+/// An attack as the row holds it: the request and the configuration are sealed in an encrypted project.
+struct RawAttack {
+    attack: StoredAttack,
+    request: Vec<u8>,
+    config: seal::Cell,
+}
+
+impl RawAttack {
+    fn open(self, key: Option<&crate::crypt::ProjectKey>) -> Result<StoredAttack, StoreError> {
+        let id = self.attack.id;
+        let mut a = self.attack;
+        a.request = seal::open_bytes(key, &seal::aad("intruder_attacks.request", id), self.request)?;
+        a.config = seal::open_text(key, &seal::aad("intruder_attacks.config", id), self.config)?;
+        Ok(a)
+    }
+}
+
+fn attack_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawAttack> {
+    Ok(RawAttack {
         request: r.get(9)?,
         config: r.get(10)?,
-        total: r.get::<_, i64>(11)? as u64,
-        done: r.get::<_, i64>(12)? as u64,
-        skipped: r.get::<_, i64>(13)? as u64,
-        errors: r.get::<_, i64>(14)? as u64,
-        error: r.get(15)?,
+        attack: StoredAttack {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            created_ms: r.get(2)?,
+            finished_ms: r.get(3)?,
+            state: r.get(4)?,
+            scheme: r.get(5)?,
+            host: r.get(6)?,
+            port: r.get(7)?,
+            kind: r.get(8)?,
+            request: Vec::new(),
+            config: String::new(),
+            total: r.get::<_, i64>(11)? as u64,
+            done: r.get::<_, i64>(12)? as u64,
+            skipped: r.get::<_, i64>(13)? as u64,
+            errors: r.get::<_, i64>(14)? as u64,
+            error: r.get(15)?,
+        },
     })
+}
+
+/// A result as the row holds it: payloads, matches and extracts are sealed in an encrypted project.
+struct RawRow {
+    row: StoredRow,
+    payloads: seal::Cell,
+    matches: seal::Cell,
+    extracts: seal::Cell,
+}
+
+impl RawRow {
+    fn open(self, attack_id: i64, key: Option<&crate::crypt::ProjectKey>) -> Result<StoredRow, StoreError> {
+        let at = format!("{attack_id}:{}", self.row.index);
+        let mut r = self.row;
+        let field = |col: &str, c: seal::Cell| seal::open_text(key, &seal::aad(col, &at), c);
+        r.payloads = serde_json::from_str(&field("intruder_results.payloads", self.payloads)?)
+            .map_err(StoreError::Json)?;
+        r.matches = serde_json::from_str(&field("intruder_results.matches", self.matches)?)
+            .map_err(StoreError::Json)?;
+        r.extracts = serde_json::from_str(&field("intruder_results.extracts", self.extracts)?)
+            .map_err(StoreError::Json)?;
+        Ok(r)
+    }
 }
 
 impl Project {
     /// Add a running attack. Returns its id, or a conflict when the project already holds too many.
     pub fn intruder_create(&self, a: &NewAttack) -> Result<i64, StoreError> {
+        let crypt = self.crypt_read();
+        let key = Self::write_key(&crypt)?;
+        let key = key.as_deref();
         let mut conn = self.db.write();
         let tx = conn.transaction()?;
         let n: i64 = tx.query_row("SELECT count(*) FROM intruder_attacks", [], |r| r.get(0))?;
@@ -100,26 +147,28 @@ impl Project {
         }
         tx.execute(
             "INSERT INTO intruder_attacks (name, created_ms, state, scheme, host, port, kind, request, config, total)
-             VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                a.name,
-                a.created_ms,
-                a.scheme,
-                a.host,
-                a.port,
-                a.kind,
-                a.request,
-                a.config,
-                a.total as i64
-            ],
+             VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, '', '', ?7)",
+            params![a.name, a.created_ms, a.scheme, a.host, a.port, a.kind, a.total as i64],
         )?;
         let id = tx.last_insert_rowid();
+        // The sealed values are bound to the row, so they are written once its id is known.
+        tx.execute(
+            "UPDATE intruder_attacks SET request = ?2, config = ?3 WHERE id = ?1",
+            params![
+                id,
+                seal::seal_bytes(key, &seal::aad("intruder_attacks.request", id), &a.request)?,
+                seal::seal_text(key, &seal::aad("intruder_attacks.config", id), &a.config)?
+            ],
+        )?;
         tx.commit()?;
         Ok(id)
     }
 
     /// Store a batch of results. A result for an index that is already there is replaced.
     pub fn intruder_add_rows(&self, attack_id: i64, rows: &[StoredRow]) -> Result<(), StoreError> {
+        let crypt = self.crypt_read();
+        let key = Self::write_key(&crypt)?;
+        let key = key.as_deref();
         let mut conn = self.db.write();
         let tx = conn.transaction()?;
         {
@@ -129,18 +178,20 @@ impl Project {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             )?;
             for r in rows {
+                let at = format!("{attack_id}:{}", r.index);
+                let sealed = |col: &str, v: &str| seal::seal_text(key, &seal::aad(col, &at), v);
                 stmt.execute(params![
                     attack_id,
                     r.index as i64,
                     r.position,
-                    json(&r.payloads)?,
+                    sealed("intruder_results.payloads", &json(&r.payloads)?)?,
                     r.status,
                     r.length as i64,
                     r.time_ms as i64,
                     r.flow_id,
                     r.error,
-                    json(&r.matches)?,
-                    json(&r.extracts)?,
+                    sealed("intruder_results.matches", &json(&r.matches)?)?,
+                    sealed("intruder_results.extracts", &json(&r.extracts)?)?,
                     r.attempts
                 ])?;
             }
@@ -180,23 +231,26 @@ impl Project {
 
     /// Newest first.
     pub fn intruder_attacks(&self) -> Result<Vec<StoredAttack>, StoreError> {
+        let key = self.read_key()?;
         let conn = self.db.read()?;
         let mut stmt = conn.prepare(&format!(
             "SELECT {ATTACK_COLS} FROM intruder_attacks ORDER BY id DESC LIMIT {MAX_ATTACKS}"
         ))?;
         let rows = stmt.query_map([], attack_of)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        rows.map(|r| r?.open(key.as_deref())).collect()
     }
 
     pub fn intruder_attack(&self, id: i64) -> Result<Option<StoredAttack>, StoreError> {
+        let key = self.read_key()?;
         let conn = self.db.read()?;
-        Ok(conn
-            .query_row(
-                &format!("SELECT {ATTACK_COLS} FROM intruder_attacks WHERE id = ?1"),
-                [id],
-                attack_of,
-            )
-            .optional()?)
+        conn.query_row(
+            &format!("SELECT {ATTACK_COLS} FROM intruder_attacks WHERE id = ?1"),
+            [id],
+            attack_of,
+        )
+        .optional()?
+        .map(|r| r.open(key.as_deref()))
+        .transpose()
     }
 
     /// Results in order of request number, `limit` from `offset`.
@@ -219,6 +273,7 @@ impl Project {
         query: Option<&crate::query::Expr>,
     ) -> Result<Vec<StoredRow>, StoreError> {
         use rusqlite::types::Value as V;
+        let key = self.read_key()?;
         let mut sql = String::from(
             "SELECT idx, position, payloads, status, length, time_ms, flow_id, error, matches, extracts, attempts
              FROM intruder_results WHERE attack_id = ?",
@@ -246,29 +301,30 @@ impl Project {
         conn.progress_handler(20_000, Some(move || std::time::Instant::now() > deadline))?;
         let rows = conn.prepare(&sql).and_then(|mut stmt| {
             stmt.query_map(rusqlite::params_from_iter(args), |r| {
-                let text = |i: usize| r.get::<_, String>(i);
-                let bad = |e: serde_json::Error| {
-                    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-                };
-                Ok(StoredRow {
-                    index: r.get::<_, i64>(0)? as u64,
-                    position: r.get(1)?,
-                    payloads: serde_json::from_str(&text(2)?).map_err(bad)?,
-                    status: r.get(3)?,
-                    length: r.get::<_, i64>(4)? as u64,
-                    time_ms: r.get::<_, i64>(5)? as u64,
-                    flow_id: r.get(6)?,
-                    error: r.get(7)?,
-                    matches: serde_json::from_str(&text(8)?).map_err(bad)?,
-                    extracts: serde_json::from_str(&text(9)?).map_err(bad)?,
-                    attempts: r.get(10)?,
+                Ok(RawRow {
+                    row: StoredRow {
+                        index: r.get::<_, i64>(0)? as u64,
+                        position: r.get(1)?,
+                        payloads: Vec::new(),
+                        status: r.get(3)?,
+                        length: r.get::<_, i64>(4)? as u64,
+                        time_ms: r.get::<_, i64>(5)? as u64,
+                        flow_id: r.get(6)?,
+                        error: r.get(7)?,
+                        matches: Vec::new(),
+                        extracts: Vec::new(),
+                        attempts: r.get(10)?,
+                    },
+                    payloads: r.get(2)?,
+                    matches: r.get(8)?,
+                    extracts: r.get(9)?,
                 })
             })
             .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
         });
         let _ = conn.progress_handler(20_000, None::<fn() -> bool>);
         match rows {
-            Ok(r) => Ok(r),
+            Ok(r) => r.into_iter().map(|r| r.open(attack_id, key.as_deref())).collect(),
             Err(rusqlite::Error::SqliteFailure(e, _))
                 if e.code == rusqlite::ErrorCode::OperationInterrupted =>
             {

@@ -5,7 +5,7 @@
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
-use super::Project;
+use super::{Project, seal};
 use crate::StoreError;
 
 /// Probes and callbacks kept; the oldest go first.
@@ -64,19 +64,39 @@ pub struct CallbackFilter {
 const CB_COLS: &str =
     "c.id, c.tag, c.protocol, c.name, c.remote, c.summary, c.at_ms, p.source, p.flow_id, p.label, c.issue_id";
 
-fn callback(r: &rusqlite::Row<'_>) -> rusqlite::Result<OastCallback> {
-    Ok(OastCallback {
-        id: r.get(0)?,
-        tag: r.get(1)?,
-        protocol: r.get(2)?,
-        name: r.get(3)?,
+/// A callback as the row holds it: the remote address and the summary are sealed in an encrypted project.
+struct RawCallback {
+    cb: OastCallback,
+    remote: seal::Cell,
+    summary: seal::Cell,
+}
+
+impl RawCallback {
+    fn open(self, key: Option<&crate::crypt::ProjectKey>) -> Result<OastCallback, StoreError> {
+        let mut c = self.cb;
+        c.remote = seal::open_text(key, &seal::aad("oast_callbacks.remote", c.id), self.remote)?;
+        c.summary = seal::open_text(key, &seal::aad("oast_callbacks.summary", c.id), self.summary)?;
+        Ok(c)
+    }
+}
+
+fn callback(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawCallback> {
+    Ok(RawCallback {
         remote: r.get(4)?,
         summary: r.get(5)?,
-        at_ms: r.get(6)?,
-        source: r.get(7)?,
-        flow_id: r.get(8)?,
-        label: r.get(9)?,
-        issue_id: r.get(10)?,
+        cb: OastCallback {
+            id: r.get(0)?,
+            tag: r.get(1)?,
+            protocol: r.get(2)?,
+            name: r.get(3)?,
+            remote: String::new(),
+            summary: String::new(),
+            at_ms: r.get(6)?,
+            source: r.get(7)?,
+            flow_id: r.get(8)?,
+            label: r.get(9)?,
+            issue_id: r.get(10)?,
+        },
     })
 }
 
@@ -128,13 +148,25 @@ impl Project {
 
     /// Store a callback; returns its id.
     pub fn oast_callback_add(&self, c: &NewCallback) -> Result<i64, StoreError> {
+        let crypt = self.crypt_read();
+        let key = Self::write_key(&crypt)?;
+        let key = key.as_deref();
         let mut conn = self.db.write();
         let tx = conn.transaction()?;
         tx.execute(
-            "INSERT INTO oast_callbacks (tag, protocol, name, remote, summary, at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![c.tag, c.protocol, c.name, c.remote, c.summary, c.at_ms],
+            "INSERT INTO oast_callbacks (tag, protocol, name, remote, summary, at_ms) VALUES (?1, ?2, ?3, '', '', ?4)",
+            params![c.tag, c.protocol, c.name, c.at_ms],
         )?;
         let id = tx.last_insert_rowid();
+        // The sealed values are bound to the row, so they are written once its id is known.
+        tx.execute(
+            "UPDATE oast_callbacks SET remote = ?2, summary = ?3 WHERE id = ?1",
+            params![
+                id,
+                seal::seal_text(key, &seal::aad("oast_callbacks.remote", id), &c.remote)?,
+                seal::seal_text(key, &seal::aad("oast_callbacks.summary", id), &c.summary)?
+            ],
+        )?;
         tx.execute(
             "DELETE FROM oast_callbacks WHERE id <= ?1 - ?2",
             params![id, MAX_CALLBACKS],
@@ -145,6 +177,7 @@ impl Project {
 
     /// Callbacks, newest first.
     pub fn oast_callbacks(&self, f: &CallbackFilter) -> Result<Vec<OastCallback>, StoreError> {
+        let key = self.read_key()?;
         let conn = self.db.read()?;
         let mut stmt = conn.prepare(&format!(
             "SELECT {CB_COLS} FROM oast_callbacks c LEFT JOIN oast_probes p ON p.tag = c.tag
@@ -160,18 +193,19 @@ impl Project {
             ],
             callback,
         )?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        rows.map(|r| r?.open(key.as_deref())).collect()
     }
 
     /// The callbacks of `tag` that no issue was raised for, oldest first.
     pub fn oast_callbacks_without_issue(&self, tag: &str) -> Result<Vec<OastCallback>, StoreError> {
+        let key = self.read_key()?;
         let conn = self.db.read()?;
         let mut stmt = conn.prepare(&format!(
             "SELECT {CB_COLS} FROM oast_callbacks c LEFT JOIN oast_probes p ON p.tag = c.tag
              WHERE c.tag = ?1 AND c.issue_id IS NULL ORDER BY c.id"
         ))?;
         let rows = stmt.query_map([tag], callback)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        rows.map(|r| r?.open(key.as_deref())).collect()
     }
 
     /// Say which issue was raised for the callbacks of `tag`.

@@ -38,7 +38,7 @@ completions come from `bosun completions SHELL` and man pages from `bosun man --
 | `bosun doctor` | Check the install: permissions, keys, CA trust, exposure |
 | `bosun ca export`, `ca info`, `ca rotate` | The CA certificate, its fingerprints and expiry; replace it |
 | `bosun user ...`, `bosun token ...` | Accounts, roles and API tokens |
-| `bosun project list`, `create`, `rename`, `delete`, `export`, `import`, `backup` | Projects in the data directory (refused while a running Bosun has the project) |
+| `bosun project list`, `create`, `rename`, `delete`, `export`, `import`, `backup`, `decrypt` | Projects in the data directory (refused while a running Bosun has the project) |
 | `bosun audit` | The audit log |
 | `bosun login --server URL`, `bosun status` | Sign in to an engine and keep an API token in a profile |
 | `bosun repeater send TARGET [FILE]` | Send a raw request through the Repeater |

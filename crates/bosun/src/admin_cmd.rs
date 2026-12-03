@@ -100,6 +100,10 @@ pub enum ProjectCmd {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Turn encryption off for an encrypted project: everything is stored as plain text again and the search
+    /// index is rebuilt. Reads the passphrase (one line) from stdin, so it never shows in a process list or the
+    /// shell history; with a terminal there is nothing to read it from, so pipe it in.
+    Decrypt { name: String },
     /// Back a project up into `<projects>/backups/` (or to --out).
     Backup {
         name: String,
@@ -503,6 +507,27 @@ pub fn project(paths: &Paths, cmd: ProjectCmd) -> Result<ExitCode> {
                 &format!("{found} -> {}", out.display()),
             )?;
             println!("exported {found} to {}", out.display());
+        }
+        ProjectCmd::Decrypt { name } => {
+            let found = existing_project(&dir, &name)?;
+            if std::io::stdin().is_terminal() {
+                bail!("the passphrase is read from stdin: pipe it in (for example from a password manager)");
+            }
+            let mut pass = String::new();
+            std::io::stdin().lock().read_line(&mut pass)?;
+            let pass = pass.trim_end_matches(['\r', '\n']);
+            // Opening takes the project's lock, so a project a running Bosun has open is refused (exit 3).
+            let p = Project::open(&file_of(&dir, &found)).map_err(store_err)?;
+            if let Err(e) = p.disable_encryption(pass) {
+                if matches!(e, StoreError::WrongPassphrase) {
+                    audit(&open_app(paths)?, "project.decrypt_failed", &found)?;
+                    bail!("wrong passphrase; nothing was changed");
+                }
+                return Err(store_err(e));
+            }
+            drop(p);
+            audit(&open_app(paths)?, "project.decrypt", &found)?;
+            println!("decrypted {found}: it is stored as plain text again");
         }
         ProjectCmd::Backup { name, out, json } => {
             let found = existing_project(&dir, &name)?;

@@ -33,9 +33,12 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 /// Load the active project's saved rules into the proxy. Rules that cannot be used now are left out. Blocking.
 pub(crate) fn reload(proxy: &Proxy) -> Result<(), StoreError> {
-    let specs: Vec<MapRule> = proxy
-        .project()
-        .map_rule_specs()?
+    // The rules of an encrypted project are sealed: while it is locked there are none, and unlocking loads them.
+    let specs = match proxy.project().map_rule_specs() {
+        Err(StoreError::ProjectLocked) => Vec::new(),
+        r => r?,
+    };
+    let specs: Vec<MapRule> = specs
         .iter()
         .filter_map(|s| serde_json::from_str(s).ok())
         .collect();

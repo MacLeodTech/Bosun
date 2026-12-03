@@ -301,17 +301,33 @@ This document says what is protected, from whom, and how. Code comments refer ba
   (which hold `Cookie`, `Authorization` and `Set-Cookie`) and every WebSocket payload. Each record's associated data
   names what and where it is (the body's keyed hash, or the flow and slot, or the message's flow, time, opcode and
   direction), so a record moved to another place fails to open, as does any changed byte; both are errors, never
-  garbled content. Bodies are named by an HMAC-SHA-256 of their content under the project key, not a bare hash, so a
+  garbled content. *Sealed fields:* the text columns that can carry captured secrets are sealed one value at a time
+  in the same format, bound to their table, column and row (`field:<table.column>:<row>`), so a value copied to
+  another cell fails to open. They are: a flow's query string and fragment (moved into `flows.path_q`, so `flows.path`
+  holds the path only), note and error; an issue's path, detail and evidence (bound to its fingerprint); an Intruder
+  attack's request and configuration and each result's payloads, matches and extracts; Organizer notes; the findings
+  of scheduled scans; an OAST callback's remote address and summary; Map Local/Remote rule specs; and the settings
+  `repeater_tabs` (raw requests with cookies), `saved_filters` and `proto_schema`. A plain text value where a sealed
+  one belongs, in an unlocked encrypted project, is refused as untrusted, and so is a sealed value in a plain
+  project. An issue whose flow was deleted has its evidence set to a plain `[]`, which says nothing and is read as
+  it is. A project encrypted before the fields were sealed has them sealed the first time it is unlocked (a mark on
+  the `encryption` row records it). Bodies are named by an HMAC-SHA-256 of their content under the project key, not a bare hash, so a
   known file's hash cannot be used to find it in a project (identical bodies are still stored once). The search index
   is dropped and not kept (it was the text of every body and header block), so body search finds nothing in an
-  encrypted project; the URL search on host and path still works. Turning it on converts everything in one
+  encrypted project; the search on host and path (without its query string) still works. For the same reason
+  the history terms `note:` and the issue text filter on detail and path find nothing in an encrypted project, and a
+  `path:` term matches the path without its query string. Turning it on converts everything in one
   transaction, then checkpoints the log and runs `VACUUM`, so the old pages are not left in the file (`secure_delete`
   also zeroes freed pages; a flash drive may still keep old copies of blocks, which only disk encryption covers).
-  *What is not sealed, and is still readable in a copy:* the flow table's columns (host, port, method, path with its
-  query string, status, sizes, times, MIME type, tags, notes, errors), the sizes of bodies, and the other tables:
-  issues and their evidence snippets, Repeater tabs and other settings, intruder and scan results, OAST callbacks.
-  A path or query string that carries a token is therefore visible; sealing those columns is future work. The
-  credential vault is sealed with the install's data key as before (not with the project key), so a copy of the file
+  *What is not sealed, and is still readable in a copy (known leaks):* the host, port and scheme of every flow, issue,
+  attack and probe (indexes, filters and the site map need them, so a copy shows which sites were tested and when);
+  the method, path without its query string, `base_path`, status, sizes of requests, responses and bodies, times,
+  MIME type, tags and scope flag of every flow; counters, states, titles, rules, severities and fingerprints of
+  issues; attack and schedule names, kinds and timings; the Intruder results' own error text and statuses; OAST
+  probe tags and labels and callback names (a DNS name with the tag); the scope, match-and-replace, intercept and
+  response-filter settings (read before the project can be unlocked), tracker and notification destinations, the
+  OAST backend settings and the advisory feed and trust keys; custom check YAML. A path segment that carries a token
+  (`/reset/<token>`) is therefore visible; only the query string and fragment are sealed. The credential vault is sealed with the install's data key as before (not with the project key), so a copy of the file
   carries those secrets as ciphertext that is only useful with that install's data key. *Locked and unlocked:* a
   project that is opened from disk, imported or copied starts locked. Locked, every API route that reads or writes
   content answers 423 (a gate in front of the router; sign-in, project management and the encryption routes stay
@@ -326,9 +342,15 @@ This document says what is protected, from whom, and how. Code comments refer ba
   leaked copy stays readable. Limits: the key is in the engine's memory while unlocked (anything running as the same
   OS user, or a memory dump, can read it; it is zeroed on drop but swap and core files are not controlled); a
   passphrase is only as strong as it is chosen (12 characters minimum, and Argon2id makes guessing a stolen file slow,
-  not impossible); a file whose `encryption` row is deleted looks like a plain project and would record new traffic in
-  the clear, though it cannot open the old sealed records; and there is no "decrypt this project"
-  operation yet. Fields other features seal themselves (the vault, queued and scheduled scan requests) stay sealed
+  not impossible); and a file whose `encryption` row is deleted looks like a plain project and would record new
+  traffic in the clear, though it cannot open the old sealed records. *Turning encryption off* (`/encryption/decrypt`,
+  `bosun project decrypt NAME` with the passphrase on stdin) needs the passphrase (it works on a locked project, and a
+  wrong one is audited as `project.decrypt_failed` after the same one-second wait), re-seals every record to plain
+  text in one transaction, rebuilds the search index, deletes the wrapped key and compacts the file; it is admin-only
+  and audited as `project.decrypt`. The unlocked window is the same as for any unlocked project, and afterwards a copy
+  of the file holds everything in the clear. While the project is locked its Map rules are not loaded (they are
+  sealed), so the proxy applies none until it is unlocked; an OAST callback that arrives while it is locked cannot be
+  stored. Fields other features seal themselves (the vault, queued and scheduled scan requests) stay sealed
   with the data key, not the project key.
 - *The CA key at rest.* Sealed with ChaCha20-Poly1305 under a 32-byte data key that lives apart from it:
   `BOSUN_DATA_KEY`, a mounted secret file, or `data.key` (0600). Files and directories are created 0600/0700, and

@@ -1126,6 +1126,18 @@ impl Client {
             .await?)
     }
 
+    /// Which browser the server would use, and whether a newer Chrome for Testing can be downloaded.
+    pub async fn browser_info(&self) -> Result<BrowserInfo> {
+        self.json(self.req(Method::GET, "/browser")).await
+    }
+
+    /// Start downloading the pinned Chrome for Testing on the server (admin). Returns at once; poll [`Self::browser_info`].
+    pub async fn install_browser(&self) -> Result<()> {
+        self.check(self.req(Method::POST, "/browser/install").send().await?)
+            .await?;
+        Ok(())
+    }
+
     /// Start a browser set up for the proxy. Returns the browser's name.
     pub async fn launch_browser(&self) -> Result<String> {
         #[derive(serde::Deserialize)]

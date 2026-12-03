@@ -1059,6 +1059,8 @@ fn the_client_covers_every_documented_operation() {
         ("post", "/sequencer/capture/{id}/stop", "sequencer_capture_stop"),
         ("get", "/ca", "ca_info"),
         ("get", "/ca/cert.pem", "ca_pem"),
+        ("get", "/browser", "browser_info"),
+        ("post", "/browser/install", "install_browser"),
         ("post", "/browser/launch", "launch_browser"),
         ("get", "/tokens", "tokens"),
         ("post", "/tokens", "create_token"),
@@ -1390,4 +1392,104 @@ async fn proxy_listeners_and_live_settings_change_without_a_restart() {
         !audit.iter().any(|e| e.detail.contains(pw)),
         "the password is in the audit log"
     );
+}
+
+#[derive(Debug, Default)]
+struct FakeInstaller(
+    std::sync::Mutex<bosun_api::InstallState>,
+    std::sync::atomic::AtomicUsize,
+);
+
+impl bosun_api::BrowserInstaller for FakeInstaller {
+    fn pinned(&self) -> Option<bosun_api::PinnedBrowser> {
+        Some(bosun_api::PinnedBrowser {
+            version: "158.0.8127.88".into(),
+            platform: "linux64".into(),
+            size: 1234,
+        })
+    }
+    fn start_install(&self) -> std::result::Result<(), String> {
+        let mut st = self.0.lock().unwrap();
+        if st.running {
+            return Err("a browser download is already running".into());
+        }
+        st.running = true;
+        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    fn state(&self) -> bosun_api::InstallState {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// `GET /browser` needs the tester role and shows the downloaded browser's version against the pin; installing
+/// needs an admin, is audited, runs once at a time, and a server without an installer says so.
+#[tokio::test]
+async fn the_browser_row_shows_the_source_and_an_available_update_and_installs_for_admins_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let prov = dir.path().join("browser");
+    std::fs::create_dir_all(prov.join("chrome-linux64")).unwrap();
+    std::fs::write(prov.join("chrome-linux64/chrome"), b"x").unwrap();
+    std::fs::write(prov.join("VERSION"), "157.0.1.1\n").unwrap();
+    let fake = std::sync::Arc::new(FakeInstaller::default());
+    let launcher = bosun_api::BrowserLauncher {
+        explicit: None,
+        bundled_dir: None,
+        provisioned_dir: Some(prov),
+        profile_dir: dir.path().join("profile"),
+        no_sandbox: false,
+        installer: Some(fake.clone()),
+    };
+    let s = stack_browser(true, |_| {}, None, Some(launcher)).await;
+    let c = admin(&s).await;
+    if std::env::var_os("BOSUN_BROWSER").is_none() {
+        let i = c.browser_info().await.unwrap();
+        assert_eq!(i.source.as_deref(), Some("downloaded"));
+        assert_eq!(i.version.as_deref(), Some("157.0.1.1"));
+        assert_eq!(i.pinned_version.as_deref(), Some("158.0.8127.88"));
+        assert!(i.pinned_newer && i.can_install && !i.installing);
+        assert_eq!(i.download_bytes, Some(1234));
+    }
+
+    c.create_user("tess", "another long password", Role::Tester)
+        .await
+        .unwrap();
+    c.create_user("vic", "another long password", Role::Viewer)
+        .await
+        .unwrap();
+    let tess = Client::new(url(&s)).unwrap();
+    tess.login("tess", "another long password").await.unwrap();
+    assert!(tess.browser_info().await.is_ok(), "a tester may look");
+    assert!(tess.install_browser().await.unwrap_err().is_forbidden());
+    let vic = Client::new(url(&s)).unwrap();
+    vic.login("vic", "another long password").await.unwrap();
+    assert!(vic.browser_info().await.unwrap_err().is_forbidden());
+    assert!(
+        Client::new(url(&s))
+            .unwrap()
+            .browser_info()
+            .await
+            .unwrap_err()
+            .is_unauthorized()
+    );
+    assert_eq!(fake.1.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    c.install_browser().await.unwrap();
+    assert!(c.browser_info().await.unwrap().installing);
+    assert_eq!(c.install_browser().await.unwrap_err().status(), Some(409));
+    assert_eq!(fake.1.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let audit = c.audit(None, None).await.unwrap();
+    assert!(
+        audit
+            .iter()
+            .any(|e| e.action == "browser.install" && e.detail.contains("158.0.8127.88")),
+        "{audit:?}"
+    );
+
+    // No installer (the plain test stack has no launcher at all): nothing to show, nothing to run.
+    let s2 = stack(true).await;
+    let c2 = admin(&s2).await;
+    let i = c2.browser_info().await.unwrap();
+    assert!(i.source.is_none() && !i.can_install && !i.pinned_newer);
+    assert_eq!(c2.install_browser().await.unwrap_err().status(), Some(404));
 }

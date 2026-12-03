@@ -17,9 +17,15 @@ Coming from another tool:
 
 Running it for a team or in CI:
 
-- [Containers: Docker, Podman, Quadlet](../containers.md), and [HTTPS for the web UI](../ui-tls.md).
+- [Containers: Docker, Podman, Quadlet](../containers.md), and [HTTPS for the web UI](../ui-tls.md), with a longer
+  walkthrough for [running behind a reverse proxy](reverse-proxy.md).
 - [Verifying a release](../releases-verify.md).
 - [Scanning from CI](../ci.md) with `bosun scan`.
+
+Extending it:
+
+- [Writing checks](writing-checks.md): your own passive checks in YAML.
+- [Plugins](plugins.md): planned design only, not available yet.
 
 Reference:
 
@@ -27,5 +33,5 @@ Reference:
 - [Architecture](../architecture.md) and the [threat model](../threat-model.md).
 - [Scanner benchmarks](../benchmarks.md) (method and results) and [Testing](../testing.md).
 
-Pages for writing checks (WP-50) and plugins (WP-62) are added when those features ship. This site is built from the
+This site is built from the
 `docs/` directory of the repository; to fix a page, edit the Markdown there.

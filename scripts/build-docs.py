@@ -28,6 +28,7 @@ NAV = [
     ("Run it", [
         ("containers.md", "containers", "Containers: Docker, Podman, Quadlet"),
         ("ui-tls.md", "ui-tls", None),
+        ("site/reverse-proxy.md", "reverse-proxy", "Behind a reverse proxy"),
         ("releases-verify.md", "releases-verify", None),
         ("ci.md", "ci-scan", "Scanning from CI"),
     ]),
@@ -35,6 +36,10 @@ NAV = [
         ("query-language.md", "query-language", None),
         ("login-flows.md", "login-flows", None),
         ("migration.md", "migration", "Migrating from Burp and ZAP"),
+        ("site/writing-checks.md", "writing-checks", None),
+    ]),
+    ("Planned", [
+        ("site/plugins.md", "plugins", "Plugins (planned design)"),
     ]),
     ("Reference", [
         ("api.md", "api", "The API: rules and conventions"),

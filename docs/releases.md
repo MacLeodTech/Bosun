@@ -101,6 +101,22 @@ Owner decisions (2026-12-02): passphrase-only key wrapping, and no body search i
   reverse listener (the Settings table shows and preserves one), key logging for the Repeater and scanner engine, and
   an upstream path prefix.
 
+## Browser row, updates and layout check (WP-21), and docs pages (WP-70) (2026-12-03)
+
+- `GET /api/v1/browser` (tester) returns the source (`configured`, `bundled`, `downloaded`, `system`, `per_user`,
+  `packaged`, `path`), the path, the version of a downloaded browser, the pinned Chrome for Testing version and
+  whether it is newer. Only a downloaded browser is ever reported as outdated. `POST /api/v1/browser/install`
+  (admin, audited) starts the pinned download in the background; the settings page has a Browser row with Download
+  and Update buttons and shows progress and the last error. The bosun-api crate gets the installer through a trait
+  (`BrowserInstaller`), implemented by `bosun::provision::Installer`.
+- After unpacking, `provision::check_layout` checks the executable's path per platform (and the execute bit on Unix)
+  before the old browser is replaced. Tests use synthetic archives for linux64, mac-arm64, mac-x64 and win64, and
+  check that the launcher's search finds what the layout check demands. Not run: a real download on macOS or
+  Windows, and the Download button end to end.
+- Docs: `docs/site/writing-checks.md` (with `crates/bosun-checks/tests/docs_examples.rs` keeping its examples and
+  quoted errors true), `docs/site/reverse-proxy.md`, and `docs/site/plugins.md` (a design stub, marked as not
+  available). `scripts/build-docs.py` NAV has them.
+
 ## Lookout: ACME certificates (WP-58, 2026-12-02)
 
 - `[acme]` in Lookout's config (`directory`, `state_dir`, `terms_agreed`, optional `contact`, `ca_pem`,

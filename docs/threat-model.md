@@ -726,7 +726,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   bucket only, follows no redirect, is cut off at the pinned size, and is deleted without unpacking when the hash
   differs. It is a request Bosun makes for itself, so it does not pass the scope gate. Unpacking is capped at 20,000
   entries and 2 GiB, refuses names that leave the directory, and happens in a new directory that replaces the old
-  browser only on success. *Recording.* Each request the browser made and was allowed to make is stored as a `crawler`
+  browser only on success, and only after the unpacked archive has an executable file at the platform's expected path. The settings page's Download and Update buttons run the same install through `POST /api/v1/browser/install`: admin only, one at a time, audited as `browser.install`, with the same pinned URL and hash (the request carries no URL or version, so the caller cannot choose what is downloaded). `GET /api/v1/browser` (tester) shows the browser's path and version. *Recording.* Each request the browser made and was allowed to make is stored as a `crawler`
   flow, built from the DevTools `Network` events (method, URL, headers as DevTools reports them, status, size, and
   the decoded body of text responses, up to 256 KiB each and 8 MiB per page load; binary bodies are never kept).
   What the target sends in those events is untrusted: every list and string is capped (2,000 exchanges per page,

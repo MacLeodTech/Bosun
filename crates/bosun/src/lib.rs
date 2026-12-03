@@ -228,6 +228,7 @@ impl Engine {
                 provisioned_dir: Some(paths.data.join("browser")),
                 profile_dir: paths.browser_profile(),
                 no_sandbox: cfg.browser.no_sandbox,
+                installer: Some(Arc::new(provision::Installer::new(paths.data.join("browser")))),
             };
             let api_cfg = bosun_api::ApiConfig {
                 listen: api_addr,

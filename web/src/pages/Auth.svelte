@@ -75,11 +75,11 @@
     {/if}
     <label>Username <input bind:value={username} autocomplete="username" required /></label>
     <label>Password
-      <input type="password" bind:value={password} autocomplete={session.setupRequired ? 'new-password' : 'current-password'} required minlength={session.setupRequired ? 12 : 1} />
+      <input type="password" bind:value={password} autocomplete={session.setupRequired ? 'new-password' : 'current-password'} required minlength={session.setupRequired ? 8 : 1} />
     </label>
     {#if session.setupRequired}
       <label>Confirm password <input type="password" bind:value={confirm} autocomplete="new-password" required /></label>
-      <p class="small muted">At least 12 characters.</p>
+      <p class="small muted">At least 8 characters.</p>
     {/if}
     {#if error}<p class="error">{error}</p>{/if}
     <button class="primary" disabled={busy}>{session.setupRequired ? 'Create admin' : 'Sign in'}</button>

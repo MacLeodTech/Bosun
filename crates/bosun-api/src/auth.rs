@@ -35,7 +35,7 @@ pub const COOKIE: &str = "bosun_session";
 pub const CSRF_HEADER: &str = "x-csrf-token";
 const MAX_FAILURES: u32 = 10;
 const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
-pub const MIN_PASSWORD: usize = 12;
+pub const MIN_PASSWORD: usize = 8;
 
 pub fn random_token() -> String {
     let mut b = [0u8; 32];
@@ -738,6 +738,16 @@ mod password_tests {
         let phc = "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0";
         assert!(verify_password("correct horse battery staple", phc));
         assert!(!verify_password("correct horse battery stapl", phc));
+    }
+
+    /// The account minimum is 8 characters, counted as characters and not bytes.
+    #[test]
+    fn the_account_password_minimum_is_eight_characters() {
+        assert!(check_password_policy("12345678").is_ok());
+        assert!(check_password_policy("1234567").is_err());
+        assert!(check_password_policy("pässwörd").is_ok(), "8 characters, more than 8 bytes");
+        assert!(check_password_policy("pässwör").is_err());
+        assert!(check_password_policy(&"a".repeat(1025)).is_err());
     }
 
     #[test]

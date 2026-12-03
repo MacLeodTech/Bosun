@@ -29,14 +29,14 @@ const WRONG_DELAY: std::time::Duration = std::time::Duration::from_millis(1000);
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct Passphrase {
-    /// At least 12 characters.
+    /// At least 8 characters.
     pub passphrase: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ChangePassphrase {
     pub old_passphrase: String,
-    /// At least 12 characters.
+    /// At least 8 characters.
     pub new_passphrase: String,
 }
 

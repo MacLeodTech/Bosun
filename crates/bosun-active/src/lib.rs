@@ -293,6 +293,10 @@ pub struct Options {
     /// The most requests the SQL injection fingerprint sends to one insertion point before it proves the injection
     /// (1 to 1000); after that it records an inconclusive outcome. Defaults to 40.
     pub fingerprint_budget: usize,
+    /// A DBMS to try first per target, `(host:port, name)` with the name one of `mysql`, `postgres`, `mssql`,
+    /// `sqlite`, `oracle`. The caller derives it from the technology fingerprint (WP-82), which lives in a crate this
+    /// one does not use. It only changes the order of the fingerprint check's probes; none is skipped.
+    pub dbms_hints: Vec<(String, String)>,
 }
 
 impl Default for Options {
@@ -310,6 +314,7 @@ impl Default for Options {
             oast: None,
             fingerprint_confirmed: Vec::new(),
             fingerprint_budget: fingerprint::POINT_BUDGET,
+            dbms_hints: Vec::new(),
         }
     }
 }

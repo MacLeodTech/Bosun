@@ -383,3 +383,76 @@ async fn the_sql_injection_fingerprint_is_intrusive_confirmed_per_target_and_aud
         "{audit}"
     );
 }
+
+async fn fingerprint_scan(s: &Stack, c: &reqwest::Client, csrf: &str, port: u16, path: &str) -> Value {
+    let body = json!({
+        "targets": [{ "url": format!("http://127.0.0.1:{port}{path}") }],
+        "checks": ["active-sqli-fingerprint"],
+        "strength": "low",
+        "concurrency": 1,
+        "confirm_fingerprint": [format!("127.0.0.1:{port}")],
+    });
+    let (st, v) = post(s, c, csrf, "/scan/scans", body).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let id = v["id"].as_u64().unwrap();
+    let mut d = Value::Null;
+    for _ in 0..300 {
+        d = get(s, c, &format!("/scan/scans/{id}")).await;
+        if d["state"] == "done" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(d["state"], "done", "{d}");
+    d
+}
+
+#[tokio::test]
+async fn a_recorded_technology_makes_the_fingerprint_check_try_its_usual_dbms_first() {
+    use bosun_model::{FlowSource, Scheme};
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    let path = "/sqli/error/mssql?id=1";
+    let before = fingerprint_scan(&s, &c, &csrf, port, path).await;
+    // The history now holds a response from that host that names ASP.NET (WP-82's technology fingerprint).
+    let project = s.state.project();
+    let id = project.next_flow_id();
+    let resp = b"HTTP/1.1 200 OK\r\nX-AspNet-Version: 4.0.30319\r\nContent-Length: 0\r\n\r\n".to_vec();
+    project
+        .write_batch(
+            &[bosun_store::NewFlow {
+                id,
+                source: FlowSource::Proxy,
+                started_ms: 1,
+                duration_ms: Some(1),
+                ttfb_ms: None,
+                scheme: Scheme::Http,
+                host: "127.0.0.1".into(),
+                port,
+                method: "GET".into(),
+                path: "/".into(),
+                http_version: "HTTP/1.1".into(),
+                status: Some(200),
+                in_scope: true,
+                edited: false,
+                error: None,
+                request: b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".to_vec(),
+                original_request: None,
+                response: Some(resp),
+                original_response: None,
+                response_truncated: false,
+            }],
+            &[],
+        )
+        .unwrap();
+    let after = fingerprint_scan(&s, &c, &csrf, port, path).await;
+    assert_eq!(before["results"][0]["detail"], after["results"][0]["detail"]);
+    let (b, a) = (
+        before["requests"].as_u64().unwrap(),
+        after["requests"].as_u64().unwrap(),
+    );
+    assert!(a < b, "{a} requests with the hint, {b} without");
+}

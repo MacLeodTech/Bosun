@@ -350,6 +350,19 @@ Owner decisions (2026-12-02): passphrase-only key wrapping, and no body search i
   Testbed: `/sqli/time/mssql` (and `-safe`, `-waf-*`). E2E: the Scans panel test for the opt-in, the confirmation
   and the finding (`e2e/tests/ui.spec.ts`).
 
+- DBMS hint (2026-12-03): the scan API reads the technology fingerprint (WP-82) of recorded flows for each confirmed
+  target and passes `Options::dbms_hints` to the check, which then tries that DBMS first (IIS and ASP.NET: SQL Server;
+  PHP and its common applications: MySQL; Django and Rails: PostgreSQL). It reorders the probes only; none is skipped,
+  so a wrong hint costs requests, not results. `bosun-active` still does not depend on `bosun-checks`. Testbed:
+  SQL Server error-based 5 to 3 requests, PostgreSQL 4 to 3, Oracle blind 322 to 318.
+- Trial on real applications (2026-12-03, local containers from `bench/compose.yaml`, removed afterwards): DVWA (security
+  low, signed in) and Juice Shop, 17 targets, `bosun-active/tests/trial_real_apps.rs` (ignored by default). The first run
+  gave 4 false positives, all on Juice Shop: an error page that quotes the URL (percent-encoded, or with its punctuation
+  dropped) was read as a PostgreSQL version. Fixed with regression tests; the rerun gave 0 false positives, found DVWA's
+  3 injectable pages and none of Juice Shop's 2 (they need a comment, which the deny list forbids). The check sent 2,103
+  requests against 1,515 for all default checks together on the same targets. One run on one machine.
+- Left: a stacked-free SQL Server time technique, a UI e2e test.
+
 ## Accessibility: axe-core scan (WP-73, 2026-12-02)
 
 - `@axe-core/playwright` 4.14.1 (with `axe-core`, locked in `e2e/package-lock.json`; `npm audit` already runs in the `e2e`

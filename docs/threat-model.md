@@ -997,6 +997,10 @@ internet sent to that server.
   by default, `Options::fingerprint_budget`, 1 to 1000) that counts every request; spent before the proof, the check
   stops and records an inconclusive `info` note. It bounds the load a single parameter can cause while the check looks
   for an injection; the reads after a proof are bounded by their length limits instead.
+  answer (the value, percent-decoded, must not repeat the expression's own text, even with its punctuation dropped:
+  Juice Shop's error page quotes the URL that way). The scan API passes a DBMS hint, read from the technology
+  fingerprints in the project's stored flows (no request is sent for it), only to reorder the probes: it adds no
+  payload and removes no check.
 - **Blind XSS stores data.** `active-xss-blind` saves markup that loads a script from the OAST host in whatever the
   application stores, and a reviewer's browser may load it later; it is on the destructive list, so it runs only
   when named. A callback proves something loaded the script source, not that it ran, so it is a `firm` finding.

@@ -800,6 +800,27 @@ fuzz target; ones that send traffic go through the gate.
   `safe` allows) and tamper transforms: mixed-case keywords, tabs for spaces and a doubled `AND`, tried in that order
   only when an always-true condition gets a different page from the unchanged value. They change spelling only; `safe`
   checks the plain meaning. Testbed `-waf-case`, `-waf-space`, `-waf-strip`.
+- **Done (follow-up, 2026-12-03):** the DBMS hint and a trial against real applications.
+  - Hint: `Options::dbms_hints` (`host:port` to a DBMS name) puts that DBMS first in the error, boolean and time
+    probes; none is skipped, so a wrong or unknown hint changes only the request count, never a result. The scan API
+    derives it (`scan.rs`, `dbms_hints`) from the WP-82 technology fingerprint of up to 20 recorded flows of each
+    confirmed target (nothing is sent; `bosun-active` still does not depend on `bosun-checks`): IIS/ASP.NET to SQL
+    Server, PHP/WordPress/Laravel/CodeIgniter/Drupal/Joomla to MySQL, Django/Rails to PostgreSQL, anything else no
+    hint. Testbed saving: SQL Server error-based 5 to 3 requests, PostgreSQL 4 to 3, Oracle blind 322 to 318. A MySQL
+    hint saves nothing (MySQL is already first).
+  - Trial (2026-12-03, `bosun-active/tests/trial_real_apps.rs`, ignored by default): the check against DVWA
+    (`ghcr.io/digininja/dvwa:latest` with MariaDB 11, security low, signed in) and OWASP Juice Shop (the `bench/compose.yaml` containers,
+    bound to 127.0.0.1, removed afterwards), 17 targets (8 DVWA pages, 9 Juice Shop endpoints), medium strength,
+    concurrency 4. First run: **4 false positives** on Juice Shop, all one cause: its "Unexpected path" error page
+    quotes the URL, percent-encoded or with the punctuation dropped, and `read_error` took the echoed payload for a
+    PostgreSQL version (it only recognised an unencoded echo). Fixed (the candidate is percent-decoded and compared
+    with the expression's letters and digits; regression tests `error_text_is_read_after_the_marker_not_from_an_echo`
+    and the testbed `/sqli/echo/{db}` route). After the fix: **0 false positives** on the 17 targets, DVWA's three
+    injectable pages found (`sqli` and `brute` error-based, `sqli_blind` boolean-blind; MariaDB version, database and
+    user read), **0 of 2** Juice Shop injection points found (product search and login need a closing parenthesis and
+    a comment to neutralise the rest of the statement; comments are on the deny list, so this is a limit of the
+    design, not a bug). Requests: the default checks alone 1,515 for those targets; the fingerprint check alone 2,103
+    (about 1.4 times, and it is opt-in); a MySQL hint changed nothing there. Single run, one machine, not a benchmark.
 - **Left:** a stacked-free SQL Server time technique, and a UI e2e test.
 - **Done when:** tests against the testbed's vulnerable endpoints; an unconfirmed target is refused. Both covered.
 

@@ -73,7 +73,8 @@ impl Kdf {
         self.check()?;
         let params = Params::new(self.m_kib, self.t, self.p, Some(32))
             .map_err(|e| StoreError::Conflict(format!("bad key derivation settings: {e}")))?;
-        let mut out = [0u8; 32];
+        // The buffer is filled by the KDF below; it starts as random bytes only so no zero literal stands in for a key.
+        let mut out: [u8; 32] = rand::random();
         Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
             .hash_password_into(passphrase.as_bytes(), salt, &mut out)
             .map_err(|e| StoreError::Conflict(format!("key derivation failed: {e}")))?;
@@ -149,17 +150,16 @@ fn open_with(key: &[u8; 32], aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
 impl ProjectKey {
     /// A fresh random key.
     pub fn generate() -> Self {
-        let mut enc = [0u8; 32];
-        let mut mac = [0u8; 32];
-        rand::rng().fill_bytes(&mut enc);
-        rand::rng().fill_bytes(&mut mac);
-        Self { enc, mac }
+        Self {
+            enc: rand::random(),
+            mac: rand::random(),
+        }
     }
 
     /// Wrap the key under a key made from `passphrase` (a fresh salt every time).
     pub fn wrap(&self, passphrase: &str, kdf: Kdf) -> Result<Wrapped, StoreError> {
-        let mut salt = vec![0u8; SALT_LEN];
-        rand::rng().fill_bytes(&mut salt);
+        let salt: [u8; SALT_LEN] = rand::random();
+        let salt = salt.to_vec();
         let mut kek = kdf.derive(passphrase, &salt)?;
         let mut material = [self.enc, self.mac].concat();
         let sealed = seal_with(&kek, &wrap_aad(&salt, &kdf), &material);

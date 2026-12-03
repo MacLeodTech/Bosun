@@ -105,6 +105,7 @@ Work goes in batches of work packages that touch different files, run in paralle
   4. **Desktop pop-out and shortcuts.** Pop-out windows work in the browser only; the page cannot tell it is in the
      desktop shell. `Alt+1..9` and `Ctrl+Alt+I` replace `Ctrl+1..9` and `Ctrl+Shift+I`, which browsers reserve.
 - **Batch 9 (PR #63), then `wp-29-leftovers` (2026-12-03):** WP-70 publishing workflow, WP-71 migration guide, WP-83 leftovers and stage 0, WP-78 reverse mode and key log, WP-29 encrypted projects (leftovers closed on the branch: sealed text fields, decrypt, e2e). Owner decisions (2026-12-02): WP-29 keeps passphrase-only key wrapping and no body search inside encrypted projects; WP-83 keeps the narrowed `WAITFOR DELAY '0:0:N'` rule (N up to 2); build caching starts with the dev-profile change only (sccache and mold wait). Owner step left: enable Pages (Settings > Pages > Source: GitHub Actions).
+- **Decided (owner, 2026-12-03):** new dependencies approved for WP-61/62 (`wasmtime`), WP-74 (HTTP/3 stack) and the desktop updater (`tauri-plugin-updater`; `tauri-cli` as a build tool). WP-86 proposal: remote and local endpoints both allowed; helpers in the order explain-response, check drafting, test ideas; a per-project call cap in the first slice. Signing accounts (Apple, Windows) are not a concern for now.
 - **Decided (owner, 2026-12-02):**
   - Feed and release signing stays as it is (cosign for releases, the existing key for the advisory feed); no minisign-format signatures, so no BLAKE2b dependency.
   - The docs site is published on GitHub Pages (WP-70). The repo is public, so Pages is available on the free plan; the publish workflow is still to write.
@@ -231,7 +232,7 @@ valid in the "Depends on" column.
 | [~] | WP-21 | Browser provisioning (all built; left: a real download and unpack run on macOS and Windows, only Linux was run for real) | 3 | M | WP-01 |
 | [-] | WP-18 | Windows desktop app (WinUI 3): dropped 2026-12-02, Tauri covers Windows | 3 | L | WP-09, WP-13, WP-15 |
 | [x] | WP-19 | Tauri shell on the child-process model (done 2026-12-03, see `docs/releases.md`) | 3 | M | WP-15 |
-| [~] | WP-22 | Desktop packaging and updates (Linux/macOS/Windows bundles and the winget template are built unsigned; left: signing, notarisation, MSIX, auto-update, updater: `tauri-plugin-updater` recommended, awaiting approval; `tauri-cli` approved 2026-12-03) | 3 | L | WP-18, WP-19, WP-21 |
+| [~] | WP-22 | Desktop packaging and updates (Linux/macOS/Windows bundles and the winget template are built unsigned; left: signing, notarisation, MSIX, auto-update, updater: `tauri-plugin-updater` approved 2026-12-03, not started; `tauri-cli` approved 2026-12-03) | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [~] | WP-70 | Docs site (pages, the CI build, writing checks and a reverse-proxy walkthrough done, plugins as a marked design stub; rest: publishing with each release, hosting, search, plugin docs when WP-62 ships) | 3 | M | WP-13 |
 | [x] | WP-29 | Encrypted projects (bodies, header blocks, payloads and the text fields that carry secrets sealed under a passphrase-wrapped key; decrypt; see `docs/releases.md`) | 5 | L | WP-20, WP-27 |

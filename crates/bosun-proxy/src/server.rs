@@ -33,7 +33,7 @@ use crate::limits::ConnLimit;
 use crate::mapping::{LocalOutcome, MapAction, MapDecision, MapRule, MapRules, RemoteTarget, ThrottleBody};
 use crate::recorder::Recorder;
 use crate::rules::{RuleSet, RuleSpec, RuleTarget};
-use crate::upstream::{BoxError, Connector, LoopGuard};
+use crate::upstream::{BoxError, Connector, LoopGuard, UpstreamVersions};
 
 pub type RespBody = UnsyncBoxBody<Bytes, BoxError>;
 /// The body sent upstream: buffered (`Full`) or streamed from the client.
@@ -260,6 +260,8 @@ pub(crate) struct Shared {
     pub maps: RwLock<Arc<MapRules>>,
     pub client: UpClient,
     pub ws_client: UpClient,
+    /// Which origins ended their TLS handshake in HTTP/2 (see [`UpstreamVersions`]).
+    pub up_versions: UpstreamVersions,
     /// Opens plain TCP for pass-through tunnels: same upstream proxy and loop guard as the HTTP clients.
     pub tcp: Connector,
     pub guard: LoopGuard,
@@ -467,6 +469,7 @@ impl Proxy {
             Some(l) => c.with_key_log(l.clone()),
             None => c,
         };
+        let up_versions = UpstreamVersions::default();
         let mk = |h2: bool| -> Result<UpClient, ProxyError> {
             let conn = Connector::new(
                 cfg.upstream.as_ref(),
@@ -479,6 +482,11 @@ impl Proxy {
             .with_sni_overrides(&cfg.upstream_sni)
             .with_legacy_tls_hosts(&cfg.legacy_tls_hosts)
             .with_client_certs(certs.clone());
+            let conn = if h2 {
+                conn.with_versions(up_versions.clone())
+            } else {
+                conn
+            };
             let conn = with_log(conn);
             let mut b = Client::builder(TokioExecutor::new());
             b.pool_idle_timeout(Duration::from_secs(60))
@@ -525,6 +533,7 @@ impl Proxy {
                 maps: RwLock::new(Arc::new(MapRules::default())),
                 client,
                 ws_client,
+                up_versions,
                 tcp,
                 guard,
                 limit,
@@ -1657,11 +1666,28 @@ impl Shared {
             (parts.method.clone(), path.clone(), parts.headers.clone(), body)
         };
         strip_hop_by_hop(&mut headers, wants_upgrade);
-        if (remapped || !headers.contains_key(header::HOST))
-            && let Ok(v) = HeaderValue::from_str(&authority(&out_target))
+        let target_authority = authority(&out_target);
+        let https_out = out_target.scheme == bosun_model::Scheme::Https;
+        let known_h2 = https_out && self.up_versions.is_h2(&out_target.host, out_target.port);
+        // Over HTTP/2 the host travels in `:authority` (taken from the URI below). A `Host` header as well is
+        // refused by some servers (Google's front ends reset the stream), so it is left out when it only repeats
+        // the authority; a `Host` that differs is the tester's own choice and stays. Whether an origin speaks
+        // HTTP/2 is known once a TLS handshake with it has happened; the first request to a new origin goes out
+        // with the `Host` header and is sent again without it if the server refuses that (see below).
+        let host_is_authority = |h: &HeaderMap| {
+            h.get(header::HOST)
+                .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(target_authority.as_bytes()))
+        };
+        if known_h2 {
+            if host_is_authority(&headers) {
+                headers.remove(header::HOST);
+            }
+        } else if (remapped || !headers.contains_key(header::HOST))
+            && let Ok(v) = HeaderValue::from_str(&target_authority)
         {
             headers.insert(header::HOST, v);
         }
+        let can_retry_without_host = https_out && !known_h2 && !wants_upgrade && stream_body.is_none();
         let uri = format!(
             "{}{}",
             origin(&out_target),
@@ -1674,6 +1700,7 @@ impl Shared {
         let Ok(uri) = uri.parse::<http::Uri>() else {
             return text(StatusCode::BAD_REQUEST, "invalid request target");
         };
+        let retry_body = can_retry_without_host.then(|| out_body.clone());
         let mut out = Request::new(stream_body.unwrap_or_else(|| {
             UnsyncBoxBody::new(Full::new(out_body).map_err(|never: Infallible| match never {}))
         }));
@@ -1695,12 +1722,37 @@ impl Shared {
         } else {
             &self.client
         };
-        let resp = match tokio::time::timeout(
-            Duration::from_secs(self.live().upstream_timeout_secs),
-            client.request(out),
-        )
-        .await
+        let retry = retry_body
+            .filter(|_| host_is_authority(out.headers()))
+            .map(|body| {
+                let mut headers = out.headers().clone();
+                headers.remove(header::HOST);
+                (
+                    out.method().clone(),
+                    out.uri().clone(),
+                    headers,
+                    out.extensions().clone(),
+                    body,
+                )
+            });
+        let timeout = Duration::from_secs(self.live().upstream_timeout_secs);
+        let mut first = tokio::time::timeout(timeout, client.request(out)).await;
+        if let (Ok(Err(e)), Some((method, uri, headers, ext, body))) = (&first, retry)
+            && error_chain(e).contains("http2 error")
+            && self.up_versions.is_h2(&out_target.host, out_target.port)
         {
+            // The origin speaks HTTP/2 (the handshake of the attempt that just failed showed it) and the refusal
+            // was of the `Host` header: send the request once more without it.
+            let mut again = Request::new(UnsyncBoxBody::new(
+                Full::new(body).map_err(|never: Infallible| match never {}),
+            ));
+            *again.method_mut() = method;
+            *again.uri_mut() = uri;
+            *again.headers_mut() = headers;
+            *again.extensions_mut() = ext;
+            first = tokio::time::timeout(timeout, client.request(again)).await;
+        }
+        let resp = match first {
             Ok(Ok(r)) => {
                 req_state.ttfb_ms = Some(t0.elapsed().as_millis() as i64);
                 r

@@ -11,6 +11,23 @@ Each release on [GitHub](https://github.com/MacLeodTech/Bosun/releases) has an a
 `x86_64-pc-windows-msvc` or `aarch64-pc-windows-msvc`. Each archive holds the `bosun` binary, the licence and
 `bosun.toml.example`.
 
+### The install script
+
+Each release also carries `install.sh` (Linux and macOS) and `install.ps1` (Windows). Download it, read it, then run
+it; do not pipe it into a shell. It asks first, downloads the archive for your machine, refuses to go on unless the
+SHA-256 matches `SHA256SUMS`, checks the cosign signature if `cosign` is installed, and copies `bosun` to
+`~/.local/bin` (Linux, macOS) or `%LOCALAPPDATA%\Programs\Bosun` (Windows). It needs no sudo or administrator rights.
+
+```sh
+sh install.sh --version vX.Y.Z      # or leave --version out for the latest release
+```
+
+The Windows script is not yet tested on a real Windows machine. `setup.sh` and `setup.ps1` are for building from
+source: they report what is missing (Rust, a C toolchain, Node) and install it only if you agree; add `--check`
+(`-Check` on Windows) to report only.
+
+### By hand
+
 Check the download first; see [Verifying a release](../releases-verify.md). Then:
 
 ```sh

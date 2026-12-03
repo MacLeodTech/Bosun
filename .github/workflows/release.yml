@@ -301,9 +301,11 @@ jobs:
         working-directory: dist
         run: |
           set -euo pipefail
-          sha256sum bosun-* > SHA256SUMS
+          # The install and setup scripts ride along, so they are checksummed and signed like the archives.
+          cp ../scripts/install.sh ../scripts/install.ps1 ../scripts/setup.sh ../scripts/setup.ps1 .
+          sha256sum bosun-* install.* setup.* > SHA256SUMS
           # Keyless: the signature names this workflow run, recorded in the public transparency log.
-          for f in bosun-* SHA256SUMS; do cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"; done
+          for f in bosun-* install.* setup.* SHA256SUMS; do cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"; done
           ls -l
       - name: Release notes
         env:
@@ -315,6 +317,8 @@ jobs:
             echo "Bosun $ver"
             echo
             echo "Image: \`$IMAGE:${ver#v}\` (digest \`$IMAGE_DIGEST\`, signed with cosign)."
+            echo
+            echo "To install without building, download \`install.sh\` (Linux, macOS) or \`install.ps1\` (Windows), read it, then run it; it checks the archive against \`SHA256SUMS\`. \`setup.sh\` and \`setup.ps1\` check what a source build needs."
             echo
             echo "Verify any file here with the \`.sigstore.json\` next to it; see docs/releases-verify.md."
             echo

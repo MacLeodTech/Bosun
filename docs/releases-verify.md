@@ -16,6 +16,13 @@ cosign verify-blob \
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
+## The install scripts
+
+`install.sh`, `install.ps1`, `setup.sh` and `setup.ps1` are attached to every release, listed in `SHA256SUMS` and signed
+like the archives. The install scripts check the archive against `SHA256SUMS`, and the signature on `SHA256SUMS`
+when `cosign` is installed. A checksum from the same place as the file only catches a damaged download; the cosign
+check is the one that proves the release came from this repository's workflow. Read a script before you run it.
+
 ## Image
 
 ```sh

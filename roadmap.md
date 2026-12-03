@@ -2,7 +2,7 @@
 
 The plan for Bosun: a free, Rust-based replacement for Burp Suite Professional and OWASP ZAP, for
 homelabbers, hobbyists and individual security testers. This file holds all planned work. The implementation
-strategy (phases, and work packages WP-01 to WP-87) sets the order; the milestone checklists list the features.
+strategy (phases, and work packages WP-01 to WP-90) sets the order; the milestone checklists list the features.
 Each phase ends with something usable and tested. Tick items off as they land, and add new work here as a work
 package rather than in issues alone.
 
@@ -32,7 +32,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   `seccomp-browser` CI jobs). What each left is in its index row.
 - **Deferred (owner, 2026-12-02):** the live Let's Encrypt staging run of WP-58 / Lookout. The code and tests stay; only the real-world run waits until the owner has a VPS (a home port-forward and a Cloudflare Tunnel were ruled out: delegation needs a public IP answering UDP and TCP port 53, which a tunnel cannot carry). Ordinary OAST use needs no Lookout: the interactsh client works against public servers. Plan when picked up: delegate `oast.haxlabs.xyz` (the records are prepared in the `CloudflareDNS-as-Code` repo, local branch `dns/add-oast-delegation-haxlabs`, not pushed: `NS oast -> ns-oast.haxlabs.xyz.` and a DNS-only `A ns-oast`, whose IP must become the VPS's), run Lookout on the VPS with the staging directory, add NS and SOA answers at the apex first, then switch to the production CA.
 - **Not built yet, in rough order of value:** WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
-  WP-67, WP-74, WP-78, WP-86. WP-21 is built apart from a real macOS and Windows download run.
+  WP-67, WP-74, WP-78, WP-86, and, ahead of those, WP-88 to WP-90 (use without system changes). WP-21 is built apart from a real macOS and Windows download run.
 - **Waiting on the owner (blocks work):** create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
   where the docs site is published (WP-70: decided, GitHub Pages; the repo is public, so the free plan allows it; the publish workflow is still to write); the decisions listed under "Decisions waiting for the owner" below (all five are now decided).
 
@@ -122,7 +122,7 @@ Work goes in batches of work packages that touch different files, run in paralle
 ## Implementation strategy
 
 All remaining work, from the 2026-11-23 codebase review and from the milestones, is in **work packages WP-01 to
-WP-86**. The phase plan below sets the order. Work package numbers are stable identifiers, not the order. The
+WP-90**. The phase plan below sets the order. Work package numbers are stable identifiers, not the order. The
 milestone sections further down are the feature checklists; every open item there names the package that
 delivers it.
 
@@ -165,6 +165,7 @@ Sizes: **S** is about a session, **M** a few sessions, **L** should be split int
 
 **Phase 7: OAST and imports. Release v0.6.**
 - WP-58, then WP-59; WP-60; WP-85.
+- No-system-change use (owner, 2026-12-03): WP-88 and WP-89, then WP-90. Ahead of the rest of phase 9: they decide how a new user first meets Bosun.
 
 **Phase 8: plugins and advanced checks. Release v0.7.**
 - WP-61, then WP-62; WP-63; WP-83 and WP-84.
@@ -260,6 +261,9 @@ valid in the "Depends on" column.
 | [ ] | WP-74 | HTTP/3 | 9 | L | WP-40 |
 | [~] | WP-78 | Proxy modes (reverse listener, TLS key log and per-OS local capture plans done; left: guided phone setup, a UI form for reverse listeners, key log for the tool engine; WireGuard not planned) | 9 | L | WP-32 |
 | [ ] | WP-86 | Optional AI assistance | 9 | L | WP-49, WP-62 |
+| [ ] | WP-88 | Portable mode (state beside the binary, nothing installed) | 7 | S | WP-14 |
+| [ ] | WP-89 | `bosun run -- <cmd>`: a child process routed through the proxy, no system change | 7 | M | WP-32, WP-78 |
+| [ ] | WP-90 | Docs lead with the no-system-change ways in; `capture print` is the last resort | 7 | S | WP-88, WP-89 |
 
 ---
 
@@ -754,7 +758,7 @@ Open packages only; finished ones are in `docs/releases.md`.
   reachable.
 
 
-### WP-75 to WP-86: gaps found against other tools
+### WP-75 to WP-90: gaps found against other tools
 
 From `docs/competitive-analysis.md` (2026-11-25), which compares Bosun with Burp, Caido, mitmproxy, Proxyman, ZAP and
 others. Every package here follows the platform contracts above. Packages that decode or parse untrusted input get a
@@ -873,6 +877,47 @@ fuzz target; ones that send traffic go through the gate.
   - Scope and cost: decided to write the proposal first (`docs/proposals/ai-assistance.md`); no code until the owner accepts it.
 - **Done when:** the threat model covers it; tests show that nothing leaves without configuration and that proposed
   requests are gated.
+
+#### WP-88 Portable mode · Phase 7 · S
+
+- **Why (owner, 2026-12-03):** Bosun should be usable as a bare binary: download it, run it, nothing installed and no
+  administrator rights. Today `bosun.exe` is one file and `serve --data-dir <folder>` keeps all state in that folder,
+  but without the flag state goes to the user's profile (`%APPDATA%\Bosun` on Windows).
+- **Do:** a `--portable` flag, and a marker file next to the executable that has the same effect: the data directory
+  (config, projects, the CA, the downloaded browser, logs) is a folder beside the binary, never the user profile.
+  `bosun doctor` and the start-up line say which mode is active and where state lives. An explicit `--data-dir` wins.
+  A read-only location for the binary gives a clear error that names the flag.
+- **Done when:** tests start the engine from a temporary folder with the marker present and find no file written
+  outside it (including the CA and the browser download); the explicit flag still wins; the docs say what is and is
+  not left behind.
+
+#### WP-89 `bosun run -- <cmd>` · Phase 7 · M
+
+- **Why (owner, 2026-12-03):** for testing an app or API, route its traffic through Bosun for visibility "dynamically
+  and without major system configurations and changes". The only no-change route today is Open browser (its own
+  profile). Command-line tools, language runtimes and desktop apps have no equivalent, and `capture print` changes
+  the system.
+- **Do:** start a child process with the proxy and the CA made visible to it for that process only:
+  `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` (and lower-case forms), plus the CA bundle variables the common
+  runtimes read (`SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`,
+  `AWS_CA_BUNDLE`, and the Java trust-store options). Start or attach to the engine's proxy listener, print what was set,
+  and exit with the child's exit code. Nothing is installed into the system trust store and no system proxy is
+  changed; system-wide CA trust stays a separate, opt-in step. Say plainly what it cannot do: programs that ignore
+  these variables (some native apps, anything with pinned certificates) need `--reverse-upstream` or
+  `capture print`.
+- **Done when:** tests run a child that prints its environment and a child that makes an HTTPS request through the
+  proxy and trusts only the per-run CA; the exit code passes through; the system settings are unchanged
+  afterwards (checked on the platform CI job, `platforms.yml`); the outbound-request rules still apply.
+
+#### WP-90 Docs: lead with the no-system-change ways in · Phase 7 · S
+
+- **Do:** reorder the install and proxy pages so a new user meets, in this order: the bare binary (WP-88), Open
+  browser, `bosun run -- <cmd>` (WP-89), a reverse listener for apps that ignore proxy settings, and only then the
+  per-OS `capture print` plans, labelled as the last resort for apps that ignore proxy variables and flags. Trusting
+  the CA system-wide is described as opt-in, with what it exposes. The README line saying Open browser is unverified
+  on Windows and macOS is replaced by the result of the platform checks once they are done.
+- **Done when:** the docs-site build passes; each way in names what it changes on the machine (nothing, one browser
+  profile, one process, the system).
 
 ---
 

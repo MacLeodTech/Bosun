@@ -88,6 +88,50 @@ async fn upstream_https() -> SocketAddr {
     addr
 }
 
+/// An error from the service makes hyper reset the stream, as the real servers do.
+async fn strict_h2(
+    req: Request<Incoming>,
+) -> Result<Response<Full<Bytes>>, Box<dyn std::error::Error + Send + Sync>> {
+    if req.headers().contains_key("host") {
+        return Err("a host header on an HTTP/2 request".into());
+    }
+    Ok(echo(req).await.unwrap())
+}
+
+/// An HTTPS upstream that speaks only HTTP/2 and, like some large front ends, refuses a request that carries a
+/// `Host` header by resetting the stream: over HTTP/2 the host belongs in `:authority`.
+async fn upstream_h2_strict() -> SocketAddr {
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let mut cfg =
+        rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.cert.der().clone()],
+                rustls::pki_types::PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into()),
+            )
+            .unwrap();
+    cfg.alpn_protocols = vec![b"h2".to_vec()];
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (s, _) = l.accept().await.unwrap();
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                if let Ok(tls) = acceptor.accept(s).await {
+                    let _ = hyper::server::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new())
+                        .serve_connection(TokioIo::new(tls), service_fn(strict_h2))
+                        .await;
+                }
+            });
+        }
+    });
+    addr
+}
+
 async fn ws_echo() -> SocketAddr {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
@@ -207,6 +251,48 @@ async fn intercepts_https_with_http2_to_the_client() {
     assert!(!flows[0].in_scope);
     let d = h.project.get_flow(flows[0].id).unwrap().unwrap();
     assert!(String::from_utf8_lossy(&d.request).contains(&format!("host: localhost:{}", up.port())));
+}
+
+/// A client that only speaks HTTP/1.1 to the proxy: its request carries its own `Host` header.
+fn client_h1(h: &Harness) -> reqwest::Client {
+    reqwest::Client::builder()
+        .proxy(reqwest::Proxy::all(format!("http://{}", h.addr)).unwrap())
+        .add_root_certificate(reqwest::Certificate::from_pem(h.ca.cert_pem().as_bytes()).unwrap())
+        .http1_only()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap()
+}
+
+/// Regression: a request sent on to an HTTP/2 upstream carried a `Host` header as well as `:authority`, and a
+/// strict server (Google's front ends, for one) reset the stream: "http2 error: stream error received".
+#[tokio::test]
+async fn an_http2_upstream_gets_no_host_header() {
+    let up = upstream_h2_strict().await;
+    let h = start(ProxyConfig::default(), &[]).await;
+    let url = format!("https://localhost:{}/page", up.port());
+    // The first request to an origin finds out which version it speaks; later ones know. Both must work, from a
+    // client that speaks HTTP/2 to the proxy (no Host of its own) and from one that speaks HTTP/1.1 (with one).
+    for _ in 0..2 {
+        let r = client(&h).get(&url).send().await.unwrap();
+        assert_eq!(r.status(), 200, "HTTP/2 client");
+        assert!(r.text().await.unwrap().starts_with("GET "));
+        let r = client_h1(&h).post(&url).body("payload").send().await.unwrap();
+        assert_eq!(r.status(), 200, "HTTP/1.1 client");
+        assert!(r.text().await.unwrap().ends_with("payload"));
+    }
+}
+
+/// An HTTP/1.1 upstream still gets the `Host` header the client sent.
+#[tokio::test]
+async fn an_http1_upstream_still_gets_its_host_header() {
+    let up = upstream_https().await;
+    let h = start(ProxyConfig::default(), &[]).await;
+    let url = format!("https://localhost:{}/page", up.port());
+    for c in [client(&h), client_h1(&h)] {
+        let body = c.get(&url).send().await.unwrap().text().await.unwrap();
+        assert!(body.contains(&format!("host: localhost:{}", up.port())), "{body}");
+    }
 }
 
 #[tokio::test]

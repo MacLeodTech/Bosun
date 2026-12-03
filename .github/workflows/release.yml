@@ -195,6 +195,7 @@ jobs:
       # app, the engine starts, and the ticket sign-in works in the webview.
       - name: Smoke test (install the deb, start the app headless)
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         env:
           BOSUN_DESKTOP_SMOKE: "1"
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
@@ -209,6 +210,7 @@ jobs:
       # run of 2026-12-03 (run 47114346144), so they now fail the release.
       - name: Smoke test (open the dmg, start the app)
         if: runner.os == 'macOS'
+        timeout-minutes: 10
         env:
           BOSUN_DESKTOP_SMOKE: "1"
         run: |
@@ -226,12 +228,14 @@ jobs:
       - name: Smoke test (run the installer, start the app)
         if: runner.os == 'Windows'
         shell: bash
+        timeout-minutes: 10
         env:
           BOSUN_DESKTOP_SMOKE: "1"
+          MSYS2_ARG_CONV_EXCL: "*"   # git-bash would turn the installer's /S into a path and leave it waiting on a wizard
         run: |
           set -euo pipefail
           setup="$(find out -name '*-setup.exe' | head -n1)"
-          "$setup" /S
+          powershell -NoProfile -Command "Start-Process -Wait -FilePath '$(cygpath -w "$PWD/$setup")' -ArgumentList '/S'"
           exe="$(find "$LOCALAPPDATA" "/c/Program Files" -iname bosun-desktop.exe 2>/dev/null | head -n1)"
           test -n "$exe"
           dir="$(dirname "$exe")"

@@ -214,7 +214,8 @@ jobs:
         run: |
           set -euo pipefail
           mnt="$RUNNER_TEMP/dmg"; mkdir -p "$mnt"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" out/bosun-desktop-*.dmg
+          # The dmg carries the licence as a click-through agreement; hdiutil reads the answer from stdin.
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" out/bosun-desktop-*.dmg <<< "Y"
           cp -R "$mnt"/*.app "$RUNNER_TEMP/"
           hdiutil detach "$mnt"
           app="$(find "$RUNNER_TEMP" -maxdepth 1 -name '*.app' | head -n1)"
@@ -224,6 +225,7 @@ jobs:
           BOSUN_DATA_DIR="$(mktemp -d)" perl -e 'alarm 180; exec @ARGV' "$app/Contents/MacOS/bosun-desktop"
       - name: Smoke test (run the installer, start the app)
         if: runner.os == 'Windows'
+        shell: bash
         env:
           BOSUN_DESKTOP_SMOKE: "1"
         run: |

@@ -968,6 +968,6 @@ the phase plan above sets the order. Tick an item here when its package lands.
 
 ### Housekeeping
 
-- [ ] Re-enable the macOS test job (`macos-latest` in the `portable` matrix of `ci.yml`), paused 2026-11-23 because
+- [ ] Re-enable the macOS test job (add `macos-latest` to `windows.yml`, which now holds the Windows run), paused 2026-11-23 because
   GitHub's macOS runners queue or cancel often and made unrelated PRs fail. Do it before the v0.2 gate, which needs
   macOS builds → **WP-09**, **WP-69**

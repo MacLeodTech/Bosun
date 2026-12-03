@@ -1,0 +1,52 @@
+# The Windows test run, kept out of the pull-request path: it takes about 26 minutes, longer than every other job
+# together, and a Windows-only break is rare. It runs every night, on demand (Actions tab > Windows tests > Run
+# workflow, on any branch), and a failure shows in the Actions tab and the repository's workflow notifications.
+# Runners: GitHub-hosted only (this repo is public; never the homelab self-hosted pools).
+name: windows
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # every night, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: 1.100.0
+  RUSTFLAGS: -D warnings
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  test:
+    name: Tests (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - name: Toolchain
+        run: |
+          # GitHub-hosted Windows images ship rustup; the exact toolchain version is pinned.
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST_TOOLCHAIN"
+      # Same cache layout as the Rust jobs in ci.yml: per job and per lockfile.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ github.job }}-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ github.job }}-${{ runner.os }}-
+      - name: Test
+        run: cargo test --locked

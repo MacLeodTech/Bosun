@@ -43,6 +43,21 @@ test('first run: the setup code creates the admin account', async () => {
   expect(page.url()).not.toContain('setup=');
 });
 
+test('Open browser is in the top bar and starts the browser without a trip to Settings', async () => {
+  // The launch is stubbed: the point is where the button is and what it asks for, not a real Chromium.
+  let launches = 0;
+  await page.route('**/api/v1/browser/launch', async (route) => {
+    launches++;
+    await route.fulfill({ status: 204 });
+  });
+  const button = page.getByRole('banner').getByRole('button', { name: 'Open browser' });
+  await expect(button).toBeVisible();
+  await button.click();
+  await expect(page.getByText('Browser started.')).toBeVisible();
+  expect(launches).toBe(1);
+  await page.unroute('**/api/v1/browser/launch');
+});
+
 test('sign out, a wrong password is refused, the right one signs in', async () => {
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByLabel('Username').fill(USER);

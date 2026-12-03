@@ -13,6 +13,7 @@
   import { isPanelId } from './lib/panelids';
   import { commands, currentCtx } from './lib/commands.svelte';
   import { registerBuiltins } from './lib/builtin';
+  import { openBrowser } from './lib/browser';
   import { buildHash, parseHash } from './lib/deeplink';
   import type { MenuItem } from './lib/menu';
   import Auth from './pages/Auth.svelte';
@@ -165,6 +166,9 @@
         </nav>
       {/if}
       <span class="spacer"></span>
+      {#if session.can('tester') && !POPOUT_ID}
+        <button class="primary" data-testid="open-browser" title="Start a browser with its own profile, already using this proxy and trusting this CA. Nothing on the machine is changed." onclick={openBrowser}>Open browser</button>
+      {/if}
       <button class="ghost" title="Command palette (Ctrl+K)" onclick={() => { shell.paletteStart = ''; shell.palette = true; }}>Commands <kbd>Ctrl+K</kbd></button>
       {#if POPOUT_ID}
         <button onclick={() => windows.returnToMain()} title="Close this window and put its panels back in the main window">Return to main window</button>

@@ -168,6 +168,7 @@ pub mod maprules;
 pub mod oast;
 pub mod scanq;
 pub mod schedule;
+mod seal;
 pub mod vault;
 
 /// The most items the Organizer lists, and the longest note.
@@ -618,6 +619,16 @@ const MIGRATIONS: &[migrate::Migration] = &[
             );
         "#,
     },
+    migrate::Migration {
+        version: 19,
+        rebuild: false,
+        what: "sealed fields in encrypted projects: flows.path_q (the query string and fragment, so path holds the path only) and a mark on the encryption row saying the fields are sealed",
+        // `sealed_fields` is 0 for a project encrypted before the fields were sealed: the next unlock seals them.
+        sql: r#"
+            ALTER TABLE flows ADD COLUMN path_q TEXT;
+            ALTER TABLE encryption ADD COLUMN sealed_fields INTEGER NOT NULL DEFAULT 0;
+        "#,
+    },
 ];
 
 /// The schema objects in a database as (type, name, sql), ignoring SQLite's own bookkeeping tables.
@@ -970,13 +981,24 @@ impl Project {
                 head(p.orig_resp.as_ref()),
             );
             let mime = &p.mime;
+            // An encrypted project seals the query string (it carries tokens and identifiers) and the error text.
+            let (path, query) = match key {
+                Some(_) => split_query(&f.path),
+                None => (f.path.as_str(), ""),
+            };
+            let path_q = if query.is_empty() {
+                rusqlite::types::Value::Null
+            } else {
+                seal::seal_text(key, &seal::aad("flows.path_q", f.id), query)?
+            };
+            let error = seal::seal_opt(key, &seal::aad("flows.error", f.id), f.error.as_deref())?;
             tx.execute(
                 "INSERT INTO flows (id, source, started_ms, duration_ms, scheme, host, port, method, path,
                     base_path, http_version, status, request_len, response_len, mime, in_scope, edited, error,
                     req_blob, orig_req_blob, resp_blob, orig_resp_blob, resp_truncated, ttfb_ms,
-                    req_head, orig_req_head, resp_head, orig_resp_head)
+                    req_head, orig_req_head, resp_head, orig_resp_head, path_q)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
-                    ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
+                    ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
                 params![
                     f.id,
                     f.source.as_str(),
@@ -986,7 +1008,7 @@ impl Project {
                     f.host,
                     f.port,
                     f.method,
-                    f.path,
+                    path,
                     base_path(&f.path),
                     f.http_version,
                     f.status,
@@ -995,7 +1017,7 @@ impl Project {
                     mime,
                     f.in_scope,
                     f.edited,
-                    f.error,
+                    error,
                     req,
                     orig_req,
                     resp,
@@ -1006,6 +1028,7 @@ impl Project {
                     orig_req_head,
                     resp_head,
                     orig_resp_head,
+                    path_q,
                 ],
             )?;
             // An encrypted project keeps no search text (it would be the bodies in the clear).
@@ -1035,6 +1058,7 @@ impl Project {
     }
 
     pub fn list_flows(&self, f: &FlowFilter) -> Result<Vec<FlowSummary>, StoreError> {
+        let key = self.read_key()?;
         let mut sql = String::from("SELECT ");
         sql.push_str(SUMMARY_COLS);
         sql.push_str(" FROM flows WHERE 1=1");
@@ -1127,7 +1151,7 @@ impl Project {
         });
         let _ = conn.progress_handler(20_000, None::<fn() -> bool>);
         match rows {
-            Ok(r) => Ok(r),
+            Ok(r) => open_summaries(r, key.as_deref()),
             Err(rusqlite::Error::SqliteFailure(e, _))
                 if e.code == rusqlite::ErrorCode::OperationInterrupted =>
             {
@@ -1145,6 +1169,7 @@ impl Project {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
+        let key = self.read_key()?;
         let conn = self.db.read()?;
         let mut out = Vec::with_capacity(ids.len());
         for chunk in ids.chunks(500) {
@@ -1155,7 +1180,7 @@ impl Project {
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map(params_from_iter(chunk.iter()), summary_from_row)?;
             for r in rows {
-                out.push(r?);
+                out.push(r?.open(key.as_deref())?);
             }
         }
         Ok(out)
@@ -1168,12 +1193,17 @@ impl Project {
         let sql = format!("SELECT {SUMMARY_COLS}, {MSG_COLS}, resp_truncated FROM flows WHERE id = ?1");
         let row = conn
             .query_row(&sql, [id], |r| {
-                Ok((summary_from_row(r)?, msg_refs(r, 20)?, r.get::<_, bool>(28)?))
+                Ok((
+                    summary_from_row(r)?,
+                    msg_refs(r, MSG_AT)?,
+                    r.get::<_, bool>(TRUNCATED_AT)?,
+                ))
             })
             .optional()?;
         let Some((summary, [req, orig_req, resp, orig_resp], truncated)) = row else {
             return Ok(None);
         };
+        let summary = summary.open(key)?;
         let get = |m: Option<MsgRef>| m.map(|m| get_message(&conn, &m, key)).transpose();
         Ok(Some(FlowDetail {
             summary,
@@ -1195,6 +1225,8 @@ impl Project {
         tags: Option<&[String]>,
         note: Option<&str>,
     ) -> Result<bool, StoreError> {
+        let crypt = self.crypt_read();
+        let key = Self::write_key(&crypt)?;
         let conn = self.db.write();
         let mut n = 0;
         if let Some(t) = tags {
@@ -1205,6 +1237,7 @@ impl Project {
         }
         if let Some(note) = note {
             let note = if note.is_empty() { None } else { Some(note) };
+            let note = seal::seal_opt(key.as_deref(), &seal::aad("flows.note", id), note)?;
             n = conn.execute("UPDATE flows SET note = ?1 WHERE id = ?2", params![note, id])?;
         }
         Ok(n > 0)
@@ -1280,7 +1313,8 @@ impl Project {
 
     /// Newest first.
     pub fn organizer_list(&self) -> Result<Vec<OrganizerItem>, StoreError> {
-        let rows: Vec<(i64, FlowId, String, String, i64, i64)> = {
+        let key = self.read_key()?;
+        let rows: Vec<(i64, FlowId, String, seal::Cell, i64, i64)> = {
             let conn = self.db.read()?;
             let mut stmt = conn.prepare(
                 "SELECT id, flow_id, status, note, added_ms, updated_ms FROM organizer ORDER BY id DESC LIMIT ?1",
@@ -1293,20 +1327,20 @@ impl Project {
         let ids: Vec<FlowId> = rows.iter().map(|r| r.1).collect();
         let flows: std::collections::HashMap<FlowId, FlowSummary> =
             self.summaries(&ids)?.into_iter().map(|f| (f.id, f)).collect();
-        Ok(rows
-            .into_iter()
-            .filter_map(|(id, flow_id, status, note, added_ms, updated_ms)| {
-                Some(OrganizerItem {
-                    id,
-                    flow_id,
-                    status: OrganizerStatus::parse(&status),
-                    note,
-                    added_ms,
-                    updated_ms,
-                    flow: flows.get(&flow_id)?.clone(),
-                })
-            })
-            .collect())
+        let mut out = Vec::with_capacity(rows.len());
+        for (id, flow_id, status, note, added_ms, updated_ms) in rows {
+            let Some(flow) = flows.get(&flow_id) else { continue };
+            out.push(OrganizerItem {
+                id,
+                flow_id,
+                status: OrganizerStatus::parse(&status),
+                note: seal::open_text(key.as_deref(), &seal::aad("organizer.note", id), note)?,
+                added_ms,
+                updated_ms,
+                flow: flow.clone(),
+            });
+        }
+        Ok(out)
     }
 
     /// Change an item's status and/or note. False if there is no such item.
@@ -1317,6 +1351,8 @@ impl Project {
         note: Option<&str>,
         now_ms: i64,
     ) -> Result<bool, StoreError> {
+        let crypt = self.crypt_read();
+        let key = Self::write_key(&crypt)?;
         let conn = self.db.write();
         let mut n = 0;
         if let Some(s) = status {
@@ -1326,6 +1362,7 @@ impl Project {
             )?;
         }
         if let Some(note) = note {
+            let note = seal::seal_text(key.as_deref(), &seal::aad("organizer.note", id), note)?;
             n = conn.execute(
                 "UPDATE organizer SET note = ?1, updated_ms = ?2 WHERE id = ?3",
                 params![note, now_ms, id],
@@ -1468,33 +1505,60 @@ impl Project {
         port: Option<u16>,
         limit: u32,
     ) -> Result<Vec<HostRequest>, StoreError> {
+        let key = self.read_key()?;
         let conn = self.db.read()?;
         let mut stmt = conn.prepare(
-            "SELECT id, method, path, status FROM flows
+            "SELECT id, method, path, status, path_q FROM flows
              WHERE host = ?1 AND (?2 IS NULL OR port = ?2) ORDER BY id DESC LIMIT ?3",
         )?;
         let rows = stmt.query_map(params![host.to_ascii_lowercase(), port, limit], |r| {
-            Ok(HostRequest {
-                id: r.get(0)?,
-                method: r.get(1)?,
-                path: r.get(2)?,
-                status: r.get(3)?,
-            })
+            Ok((
+                HostRequest {
+                    id: r.get(0)?,
+                    method: r.get(1)?,
+                    path: r.get(2)?,
+                    status: r.get(3)?,
+                },
+                r.get::<_, seal::Cell>(4)?,
+            ))
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        rows.map(|r| {
+            let (mut h, q) = r?;
+            if let Some(q) = seal::open_opt(key.as_deref(), &seal::aad("flows.path_q", h.id), q)? {
+                h.path.push_str(&q);
+            }
+            Ok(h)
+        })
+        .collect()
     }
 
     pub fn setting<T: serde::de::DeserializeOwned>(&self, key: &str) -> Result<Option<T>, StoreError> {
+        let sealed = seal::setting_is_sealed(key);
+        let k = if sealed { self.read_key()? } else { None };
         let conn = self.db.read()?;
-        let v: Option<String> = conn
+        let v: Option<seal::Cell> = conn
             .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
             .optional()?;
+        let v = match (v, sealed) {
+            (Some(c), true) => seal::open_opt(k.as_deref(), &seal::aad("settings.value", key), c)?,
+            // A setting that is not sealed is plain text in every project; a sealed blob there is not ours.
+            (Some(seal::Cell::Text(t)), false) => Some(t),
+            (Some(_), false) => return Err(StoreError::Untrusted("an unexpected value in a setting".into())),
+            (None, _) => None,
+        };
         v.map(|v| serde_json::from_str(&v).map_err(StoreError::Json))
             .transpose()
     }
 
     pub fn set_setting<T: Serialize>(&self, key: &str, value: &T) -> Result<(), StoreError> {
         let v = serde_json::to_string(value).map_err(StoreError::Json)?;
+        let crypt = self.crypt_read();
+        let v = if seal::setting_is_sealed(key) {
+            let k = Self::write_key(&crypt)?;
+            seal::seal_text(k.as_deref(), &seal::aad("settings.value", key), &v)?
+        } else {
+            rusqlite::types::Value::Text(v)
+        };
         self.db.write().execute(
             "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, v],
@@ -1519,34 +1583,76 @@ impl Project {
 }
 
 const SUMMARY_COLS: &str = "id, source, started_ms, duration_ms, scheme, host, port, method, path, http_version, \
-     status, request_len, response_len, mime, in_scope, edited, error, tags, note, ttfb_ms";
+     status, request_len, response_len, mime, in_scope, edited, error, tags, note, ttfb_ms, path_q";
 
-fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<FlowSummary> {
+/// Where the message columns start in a query that reads [`SUMMARY_COLS`] and then [`MSG_COLS`], and where
+/// `resp_truncated` is after them.
+const MSG_AT: usize = 21;
+const TRUNCATED_AT: usize = MSG_AT + 8;
+
+/// A flow's summary as the row holds it: the three sealed columns are not opened yet.
+struct RawSummary {
+    summary: FlowSummary,
+    path_q: seal::Cell,
+    note: seal::Cell,
+    error: seal::Cell,
+}
+
+impl RawSummary {
+    /// Open the sealed columns (`key` is `None` for a plain project) and finish the summary: the path is the
+    /// stored path followed by the sealed query string.
+    fn open(self, key: Option<&ProjectKey>) -> Result<FlowSummary, StoreError> {
+        let mut s = self.summary;
+        let id = s.id;
+        if let Some(q) = seal::open_opt(key, &seal::aad("flows.path_q", id), self.path_q)? {
+            s.path.push_str(&q);
+        }
+        s.note = seal::open_opt(key, &seal::aad("flows.note", id), self.note)?;
+        s.error = seal::open_opt(key, &seal::aad("flows.error", id), self.error)?;
+        Ok(s)
+    }
+}
+
+fn open_summaries(raw: Vec<RawSummary>, key: Option<&ProjectKey>) -> Result<Vec<FlowSummary>, StoreError> {
+    raw.into_iter().map(|r| r.open(key)).collect()
+}
+
+fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawSummary> {
     let source: String = r.get(1)?;
     let scheme: String = r.get(4)?;
     let tags: String = r.get(17)?;
-    Ok(FlowSummary {
-        id: r.get(0)?,
-        source: FlowSource::parse(&source).unwrap_or(FlowSource::Proxy),
-        started_ms: r.get(2)?,
-        duration_ms: r.get(3)?,
-        scheme: Scheme::parse(&scheme).unwrap_or(Scheme::Http),
-        host: r.get(5)?,
-        port: r.get(6)?,
-        method: r.get(7)?,
-        path: r.get(8)?,
-        http_version: r.get(9)?,
-        status: r.get(10)?,
-        request_len: r.get(11)?,
-        response_len: r.get(12)?,
-        mime: r.get(13)?,
-        in_scope: r.get(14)?,
-        edited: r.get(15)?,
-        error: r.get(16)?,
-        tags: serde_json::from_str(&tags).unwrap_or_default(),
+    Ok(RawSummary {
+        path_q: r.get(20)?,
         note: r.get(18)?,
-        ttfb_ms: r.get(19)?,
+        error: r.get(16)?,
+        summary: FlowSummary {
+            id: r.get(0)?,
+            source: FlowSource::parse(&source).unwrap_or(FlowSource::Proxy),
+            started_ms: r.get(2)?,
+            duration_ms: r.get(3)?,
+            scheme: Scheme::parse(&scheme).unwrap_or(Scheme::Http),
+            host: r.get(5)?,
+            port: r.get(6)?,
+            method: r.get(7)?,
+            path: r.get(8)?,
+            http_version: r.get(9)?,
+            status: r.get(10)?,
+            request_len: r.get(11)?,
+            response_len: r.get(12)?,
+            mime: r.get(13)?,
+            in_scope: r.get(14)?,
+            edited: r.get(15)?,
+            error: None,
+            tags: serde_json::from_str(&tags).unwrap_or_default(),
+            note: None,
+            ttfb_ms: r.get(19)?,
+        },
     })
+}
+
+/// A request target split into the path and what follows it (the query string and fragment, with their `?`/`#`).
+fn split_query(path: &str) -> (&str, &str) {
+    path.split_at(path.find(['?', '#']).unwrap_or(path.len()))
 }
 
 fn base_path(path: &str) -> &str {
@@ -1676,7 +1782,7 @@ fn prepare_flow(f: &NewFlow, key: Option<&ProjectKey>) -> Result<PreparedFlow, S
         text: if key.is_some() {
             String::new()
         } else {
-            index_text(f, parsed_resp.as_ref())
+            index_text(&f.request, parsed_resp.as_ref())
         },
     })
 }
@@ -1944,12 +2050,17 @@ impl Project {
         let sql = format!("SELECT {SUMMARY_COLS}, {MSG_COLS}, resp_truncated FROM flows WHERE id = ?1");
         let row = conn
             .query_row(&sql, [id], |r| {
-                Ok((summary_from_row(r)?, msg_refs(r, 20)?, r.get::<_, bool>(28)?))
+                Ok((
+                    summary_from_row(r)?,
+                    msg_refs(r, MSG_AT)?,
+                    r.get::<_, bool>(TRUNCATED_AT)?,
+                ))
             })
             .optional()?;
         let Some((summary, [req, orig_req, resp, orig_resp], truncated)) = row else {
             return Ok(None);
         };
+        let summary = summary.open(key.as_deref())?;
         let part = |m: MsgRef| -> Result<PartInfo, StoreError> {
             let m = open_message(&conn, &m, key.clone())?;
             let head = m.head()?;
@@ -2002,7 +2113,7 @@ fn open_message<'a>(
 
 /// What gets indexed for search: the request (head and text body) and the response (head and decoded text
 /// body), capped.
-fn index_text(f: &NewFlow, resp: Option<&RawResponse>) -> String {
+fn index_text(request: &[u8], resp: Option<&RawResponse>) -> String {
     let mut out = String::new();
     let mut push = |bytes: &[u8]| {
         if out.len() < INDEX_TEXT_LIMIT {
@@ -2012,7 +2123,7 @@ fn index_text(f: &NewFlow, resp: Option<&RawResponse>) -> String {
             out.push('\n');
         }
     };
-    match RawRequest::parse(&f.request) {
+    match RawRequest::parse(request) {
         Ok(r) => {
             push(format!("{} {} {}\n", r.method, r.target, r.version).as_bytes());
             for (n, v) in &r.headers {
@@ -2022,7 +2133,7 @@ fn index_text(f: &NewFlow, resp: Option<&RawResponse>) -> String {
                 push(&r.body);
             }
         }
-        Err(_) => push(&f.request),
+        Err(_) => push(request),
     }
     if let Some(r) = resp {
         push(format!("{} {} {}", r.version, r.status, r.reason).as_bytes());

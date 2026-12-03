@@ -4,7 +4,7 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use super::Project;
+use super::{Project, seal};
 use crate::StoreError;
 
 /// Schedules a project may hold.
@@ -147,13 +147,23 @@ impl Project {
         state: &str,
         findings: &str,
     ) -> Result<i64, StoreError> {
+        let crypt = self.crypt_read();
+        let key = Self::write_key(&crypt)?;
         let mut conn = self.db.write();
         let tx = conn.transaction()?;
         tx.execute(
-            "INSERT INTO scan_runs (scan_id, schedule_id, created_ms, state, findings) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![scan_id, schedule_id, now_ms, state, findings],
+            "INSERT INTO scan_runs (scan_id, schedule_id, created_ms, state, findings) VALUES (?1, ?2, ?3, ?4, '')",
+            params![scan_id, schedule_id, now_ms, state],
         )?;
         let id = tx.last_insert_rowid();
+        // The findings are bound to the row, so they are written once its id is known.
+        tx.execute(
+            "UPDATE scan_runs SET findings = ?2 WHERE id = ?1",
+            params![
+                id,
+                seal::seal_text(key.as_deref(), &seal::aad("scan_runs.findings", id), findings)?
+            ],
+        )?;
         tx.execute(
             "DELETE FROM scan_runs WHERE id <= (SELECT id FROM scan_runs ORDER BY id DESC LIMIT 1 OFFSET ?1)",
             [MAX_RUNS],
@@ -164,35 +174,55 @@ impl Project {
 
     /// Newest first; `schedule` narrows to one schedule's runs.
     pub fn scan_run_list(&self, schedule: Option<i64>, limit: i64) -> Result<Vec<ScanRun>, StoreError> {
+        let key = self.read_key()?;
         let conn = self.db.read()?;
         let mut stmt = conn.prepare(
             "SELECT id, scan_id, schedule_id, created_ms, state, findings FROM scan_runs \
              WHERE (?1 IS NULL OR schedule_id = ?1) ORDER BY id DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![schedule, limit], run_of)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        rows.map(|r| r?.open(key.as_deref())).collect()
     }
 
     pub fn scan_run_get(&self, id: i64) -> Result<Option<ScanRun>, StoreError> {
+        let key = self.read_key()?;
         let conn = self.db.read()?;
-        Ok(conn
-            .query_row(
-                "SELECT id, scan_id, schedule_id, created_ms, state, findings FROM scan_runs WHERE id = ?1",
-                [id],
-                run_of,
-            )
-            .optional()?)
+        conn.query_row(
+            "SELECT id, scan_id, schedule_id, created_ms, state, findings FROM scan_runs WHERE id = ?1",
+            [id],
+            run_of,
+        )
+        .optional()?
+        .map(|r| r.open(key.as_deref()))
+        .transpose()
     }
 }
 
-fn run_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<ScanRun> {
-    Ok(ScanRun {
-        id: r.get(0)?,
-        scan_id: r.get(1)?,
-        schedule_id: r.get(2)?,
-        created_ms: r.get(3)?,
-        state: r.get(4)?,
+/// A run as the row holds it: the findings are sealed in an encrypted project.
+struct RawRun {
+    run: ScanRun,
+    findings: seal::Cell,
+}
+
+impl RawRun {
+    fn open(self, key: Option<&crate::crypt::ProjectKey>) -> Result<ScanRun, StoreError> {
+        let mut run = self.run;
+        run.findings = seal::open_text(key, &seal::aad("scan_runs.findings", run.id), self.findings)?;
+        Ok(run)
+    }
+}
+
+fn run_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawRun> {
+    Ok(RawRun {
         findings: r.get(5)?,
+        run: ScanRun {
+            id: r.get(0)?,
+            scan_id: r.get(1)?,
+            schedule_id: r.get(2)?,
+            created_ms: r.get(3)?,
+            state: r.get(4)?,
+            findings: String::new(),
+        },
     })
 }
 

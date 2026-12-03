@@ -1,4 +1,4 @@
-//! Encrypted projects (WP-29): turn encryption on, lock and unlock, change the passphrase, replace the key.
+//! Encrypted projects (WP-29): turn encryption on and off, lock and unlock, change the passphrase, replace the key.
 //!
 //! The passphrase is only ever in a request body: it is not logged, not audited and not returned. All of these are
 //! admin actions and are audited (never with a passphrase). While an encrypted project is locked, [`gate`] answers
@@ -124,7 +124,7 @@ pub async fn enable(State(st): State<AppState>, caller: Caller, Json(b): Json<Pa
         .audit(
             &st,
             "project.encrypt",
-            "encryption turned on for the open project (bodies, header blocks and WebSocket payloads sealed; search text dropped)",
+            "encryption turned on for the open project (bodies, header blocks, WebSocket payloads and text fields sealed; search text dropped)",
         )
         .await;
     status(State(st), caller).await
@@ -138,6 +138,11 @@ pub async fn unlock(State(st): State<AppState>, caller: Caller, Json(b): Json<Pa
     let r = blocking(move || p.unlock(&pass)).await?;
     match r {
         Ok(()) => {
+            // The map rules are sealed in an encrypted project, so they could not be loaded while it was locked.
+            let proxy = st.inner.proxy.clone();
+            if let Err(e) = blocking(move || crate::maprules::reload(&proxy)).await? {
+                tracing::warn!(error = %e, "loading the project's map rules after unlocking failed");
+            }
             caller
                 .audit(&st, "project.unlock", "the open project was unlocked")
                 .await;
@@ -229,6 +234,44 @@ pub async fn rotate(State(st): State<AppState>, caller: Caller, Json(b): Json<Pa
                 .audit(
                     &st,
                     "project.rotate_key_failed",
+                    "wrong passphrase for the open project",
+                )
+                .await;
+            tokio::time::sleep(WRONG_DELAY).await;
+            Err(store_err(StoreError::WrongPassphrase))
+        }
+        Err(e) => Err(store_err(e)),
+    }
+}
+
+/// Turn encryption off. Needs the passphrase (it works on a locked project too); everything is stored as plain
+/// text again and the search index is rebuilt, so it can take a while on a large project.
+pub async fn decrypt(State(st): State<AppState>, caller: Caller, Json(b): Json<Passphrase>) -> R {
+    caller.require(Role::Admin)?;
+    let p = st.project();
+    let pass = b.passphrase;
+    let r = blocking(move || p.disable_encryption(&pass)).await?;
+    match r {
+        Ok(()) => {
+            // Map rules were sealed and may not have been loaded (a locked project): load them now.
+            let proxy = st.inner.proxy.clone();
+            if let Err(e) = blocking(move || crate::maprules::reload(&proxy)).await? {
+                tracing::warn!(error = %e, "loading the project's map rules after decrypting failed");
+            }
+            caller
+                .audit(
+                    &st,
+                    "project.decrypt",
+                    "encryption turned off for the open project (everything stored as plain text again)",
+                )
+                .await;
+            status(State(st), caller).await
+        }
+        Err(StoreError::WrongPassphrase) => {
+            caller
+                .audit(
+                    &st,
+                    "project.decrypt_failed",
                     "wrong passphrase for the open project",
                 )
                 .await;

@@ -947,6 +947,7 @@ fn the_client_covers_every_documented_operation() {
         ("post", "/encryption/lock", "lock_project"),
         ("post", "/encryption/passphrase", "change_project_passphrase"),
         ("post", "/encryption/rotate", "rotate_project_key"),
+        ("post", "/encryption/decrypt", "decrypt_project"),
         ("get", "/checks", "checks"),
         ("post", "/checks", "add_check"),
         ("post", "/checks/validate", "validate_check"),

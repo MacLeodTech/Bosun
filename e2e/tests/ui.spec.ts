@@ -2214,3 +2214,55 @@ test('spider: with no browser on the machine the real-browser crawl says so', as
     await bare.stop();
   }
 });
+
+test('encryption: a locked project shows the unlock bar, a wrong passphrase is refused, and encryption can be turned off again', async ({
+  browser,
+}) => {
+  // Its own engine and project, so locking one does not disturb the tests above.
+  const eng = await startEngine({ proxyPort: BARE_PROXY_PORT, uiPort: BARE_UI_PORT, logName: 'bosun-server-encryption.log' });
+  const ctx = await browser.newContext();
+  const PASS = 'a long enough passphrase';
+  try {
+    const p = await ctx.newPage();
+    await p.goto(`http://127.0.0.1:${BARE_UI_PORT}/#setup=${eng.setupCode}`);
+    await p.getByLabel('Username').fill(USER);
+    await p.getByLabel('Password', { exact: true }).fill(PASSWORD);
+    await p.getByLabel('Confirm password').fill(PASSWORD);
+    await p.getByRole('button', { name: 'Create admin' }).click();
+    await expect(p.getByText(`${USER} (admin)`)).toBeVisible();
+    await p.getByRole('navigation').getByRole('button', { name: 'Projects' }).click();
+    const panel = p.getByRole('tabpanel', { name: 'Projects', exact: true });
+    p.on('dialog', (d) => void d.accept());
+
+    // Turn it on: the two passphrases must agree, and the panel then offers lock, key replacement and turning it off.
+    await panel.getByLabel('New passphrase').fill(PASS);
+    await panel.getByLabel('Repeat the passphrase').fill('another long passphrase');
+    await panel.getByRole('button', { name: 'Encrypt this project' }).click();
+    await expect(panel.getByText('The two passphrases differ.')).toBeVisible();
+    await panel.getByLabel('Repeat the passphrase').fill(PASS);
+    await panel.getByRole('button', { name: 'Encrypt this project' }).click();
+    await expect(panel.getByText('Encrypted.', { exact: true })).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Turn encryption off' })).toBeVisible();
+
+    // Lock: the bar appears; a wrong passphrase leaves it locked, the right one removes the bar.
+    await panel.getByRole('button', { name: 'Lock now' }).click();
+    const bar = p.getByRole('alert').filter({ hasText: 'This project is encrypted and locked.' });
+    await expect(bar).toBeVisible();
+    await bar.getByLabel('Project passphrase').fill('not the passphrase!');
+    await bar.getByRole('button', { name: 'Unlock' }).click();
+    await expect(bar.getByText(/passphrase/i).last()).toBeVisible();
+    await expect(bar).toBeVisible();
+    await bar.getByLabel('Project passphrase').fill(PASS);
+    await bar.getByRole('button', { name: 'Unlock' }).click();
+    await expect(bar).toHaveCount(0);
+
+    // Turn it off with the passphrase: the panel offers to encrypt again.
+    await panel.getByLabel('Project passphrase').fill(PASS);
+    await panel.getByRole('button', { name: 'Turn encryption off' }).click();
+    await expect(panel.getByText(/Decrypted\./)).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Encrypt this project' })).toBeVisible();
+  } finally {
+    await ctx.close();
+    await eng.stop();
+  }
+});

@@ -851,7 +851,7 @@ fn intruder_term(t: &Term, now: i64, sql: &mut String, args: &mut Vec<Param>) {
     match t {
         Term::Payload(p) => {
             sql.push_str(
-                "EXISTS (SELECT 1 FROM json_each(intruder_results.payloads) WHERE value LIKE ? ESCAPE '\\')",
+                "EXISTS (SELECT 1 FROM json_each(CASE WHEN typeof(intruder_results.payloads) = 'text' THEN intruder_results.payloads ELSE '[]' END) WHERE value LIKE ? ESCAPE '\\')",
             );
             args.push(Param::Text(like(p)));
         }

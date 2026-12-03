@@ -1404,6 +1404,16 @@ impl Client {
         .await
     }
 
+    /// Turn encryption off: everything is stored as plain text again (admin; needs the passphrase, works on a
+    /// locked project).
+    pub async fn decrypt_project(&self, passphrase: &str) -> Result<EncryptionInfo> {
+        self.json(
+            self.req(Method::POST, "/encryption/decrypt")
+                .json(&json!({ "passphrase": passphrase })),
+        )
+        .await
+    }
+
     // --- custom checks ---------------------------------------------------------------------------------------
 
     pub async fn checks(&self) -> Result<Vec<CustomCheck>> {

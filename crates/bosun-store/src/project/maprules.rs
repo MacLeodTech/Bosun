@@ -3,7 +3,7 @@
 
 use rusqlite::params;
 
-use super::Project;
+use super::{Project, seal};
 use crate::StoreError;
 
 /// The most rules a project keeps.
@@ -12,10 +12,15 @@ pub const MAX_MAP_RULES: usize = 200;
 impl Project {
     /// The saved rules, in the order they are tried.
     pub fn map_rule_specs(&self) -> Result<Vec<String>, StoreError> {
+        let key = self.read_key()?;
         let conn = self.db.read()?;
-        let mut stmt = conn.prepare("SELECT spec FROM map_rules ORDER BY position")?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut stmt = conn.prepare("SELECT position, spec FROM map_rules ORDER BY position")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, seal::Cell>(1)?)))?;
+        rows.map(|r| {
+            let (position, spec) = r?;
+            seal::open_text(key.as_deref(), &seal::aad("map_rules.spec", position), spec)
+        })
+        .collect()
     }
 
     /// Replace the whole list in one transaction.
@@ -25,13 +30,16 @@ impl Project {
                 "a project holds at most {MAX_MAP_RULES} map rules"
             )));
         }
+        let crypt = self.crypt_read();
+        let key = Self::write_key(&crypt)?;
         let mut conn = self.db.write();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM map_rules", [])?;
         for (i, s) in specs.iter().enumerate() {
+            let spec = seal::seal_text(key.as_deref(), &seal::aad("map_rules.spec", i), s)?;
             tx.execute(
                 "INSERT INTO map_rules (position, spec) VALUES (?1, ?2)",
-                params![i as i64, s],
+                params![i as i64, spec],
             )?;
         }
         tx.commit()?;

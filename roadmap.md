@@ -31,7 +31,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
   `seccomp-browser` CI jobs). What each left is in its index row.
 - **Deferred (owner, 2026-12-02):** the live Let's Encrypt staging run of WP-58 / Lookout. The code and tests stay; only the real-world run waits until the owner has a VPS (a home port-forward and a Cloudflare Tunnel were ruled out: delegation needs a public IP answering UDP and TCP port 53, which a tunnel cannot carry). Ordinary OAST use needs no Lookout: the interactsh client works against public servers. Plan when picked up: delegate `oast.haxlabs.xyz` (the records are prepared in the `CloudflareDNS-as-Code` repo, local branch `dns/add-oast-delegation-haxlabs`, not pushed: `NS oast -> ns-oast.haxlabs.xyz.` and a DNS-only `A ns-oast`, whose IP must become the VPS's), run Lookout on the VPS with the staging directory, add NS and SOA answers at the apex first, then switch to the production CA.
-- **Not built yet, in rough order of value:** WP-29 (the rest: metadata columns, decrypt), WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
+- **Not built yet, in rough order of value:** WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
   WP-67, WP-74, WP-78, WP-86. The WP-21 settings-page row and updates are open too.
 - **Waiting on the owner (blocks work):** create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
   where the docs site is published (WP-70: decided, GitHub Pages; the repo is public, so the free plan allows it; the publish workflow is still to write); the decisions listed under "Decisions waiting for the owner" below (all five are now decided).
@@ -102,7 +102,7 @@ Work goes in batches of work packages that touch different files, run in paralle
   3. **Screen-reader pass** (NVDA, VoiceOver or Orca) on the dock, tabs, menus and table: needs a person.
   4. **Desktop pop-out and shortcuts.** Pop-out windows work in the browser only; the page cannot tell it is in the
      desktop shell. `Alt+1..9` and `Ctrl+Alt+I` replace `Ctrl+1..9` and `Ctrl+Shift+I`, which browsers reserve.
-- **Batch 9 (PR #63):** WP-70 publishing workflow, WP-71 migration guide, WP-83 leftovers and stage 0, WP-78 reverse mode and key log, WP-29 encrypted projects. Owner decisions (2026-12-02): WP-29 keeps passphrase-only key wrapping and no body search inside encrypted projects; WP-83 keeps the narrowed `WAITFOR DELAY '0:0:N'` rule (N up to 2); build caching starts with the dev-profile change only (sccache and mold wait). Owner step left: enable Pages (Settings > Pages > Source: GitHub Actions).
+- **Batch 9 (PR #63), then `wp-29-leftovers` (2026-12-03):** WP-70 publishing workflow, WP-71 migration guide, WP-83 leftovers and stage 0, WP-78 reverse mode and key log, WP-29 encrypted projects (leftovers closed on the branch: sealed text fields, decrypt, e2e). Owner decisions (2026-12-02): WP-29 keeps passphrase-only key wrapping and no body search inside encrypted projects; WP-83 keeps the narrowed `WAITFOR DELAY '0:0:N'` rule (N up to 2); build caching starts with the dev-profile change only (sccache and mold wait). Owner step left: enable Pages (Settings > Pages > Source: GitHub Actions).
 - **Decided (owner, 2026-12-02):**
   - Feed and release signing stays as it is (cosign for releases, the existing key for the advisory feed); no minisign-format signatures, so no BLAKE2b dependency.
   - The docs site is published on GitHub Pages (WP-70). The repo is public, so Pages is available on the free plan; the publish workflow is still to write.
@@ -232,7 +232,7 @@ valid in the "Depends on" column.
 | [ ] | WP-22 | Desktop packaging and updates | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
 | [~] | WP-70 | Docs site (pages, CI build and the GitHub Pages deploy workflow done; left: the owner enables Pages, pages for writing checks and plugins, search) | 3 | M | WP-13 |
-| [~] | WP-29 | Encrypted projects (bodies, header blocks and WebSocket payloads sealed under a passphrase-wrapped key; left: flow metadata and other tables stay plaintext, a decrypt operation, a Playwright test for unlock) | 5 | L | WP-20, WP-27 |
+| [x] | WP-29 | Encrypted projects (bodies, header blocks, payloads and the text fields that carry secrets sealed under a passphrase-wrapped key; decrypt; see `docs/releases.md`) | 5 | L | WP-20, WP-27 |
 | [~] | WP-73 | Accessibility and keyboard shortcuts (rest: a screen-reader pass) | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
 | [~] | WP-53 | Browser crawler and the `BrowserEngine` trait (rest: a real-browser run on the testbed once it has script-built pages) | 6 | L | WP-01, WP-21, WP-24 |
@@ -388,6 +388,8 @@ Open packages only; finished ones are in `docs/releases.md`.
   - Exporting a project asks for a passphrase (argon2id) to wrap the project key, so it can be shared.
   - No SQLCipher and no OpenSSL.
   - Searchable text stays unencrypted, or there is an option to skip indexing; this is a decision for the owner.
+- **Done** (see `docs/releases.md`): owner decisions were passphrase-only key wrapping and no body search inside
+  encrypted projects.
 - **Replaces:** M8 "Encrypted projects (SQLCipher feature)".
 
 #### WP-30 Multi-user server semantics · Phase 9 · L

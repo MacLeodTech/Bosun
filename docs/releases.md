@@ -9,6 +9,44 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Encrypted projects: sealed fields, decrypt and an unlock e2e (WP-29 leftovers, 2026-12-03)
+
+Owner decisions (2026-12-02): passphrase-only key wrapping, and no body search inside encrypted projects. Batch 9
+(PR #63) sealed bodies, header blocks and WebSocket payloads; this closes the rest.
+
+- **Sealed fields.** An encrypted project now also seals, one value at a time as a `BPE1` record bound to
+  `field:<table.column>:<row>`: `flows` query string (new column `flows.path_q`; `path` holds the path only),
+  `note` and `error`; `issues` path, detail and evidence; `intruder_attacks` request and config; `intruder_results`
+  payloads, matches and extracts; `organizer.note`; `scan_runs.findings`; `oast_callbacks` remote and summary;
+  `map_rules.spec`; and the settings `repeater_tabs`, `saved_filters` and `proto_schema`. Host, port, scheme, method,
+  path, status, sizes, times, mime, tags and scope stay in the clear for indexes, filters and the site map (recorded as
+  known leaks in `docs/threat-model.md`). Code: `crates/bosun-store/src/project/seal.rs` (the cell type and the
+  rules), `FIELDS` and `reseal_fields` in `project/encrypt.rs`, and each reader and writer.
+- **Rules.** In an unlocked encrypted project a plain non-empty value where a sealed one belongs is refused as
+  untrusted; in a plain project a sealed value is refused. A sealed value copied to another row fails to open.
+  Issues are bound to their fingerprint; flow deletion still clears evidence to a plain `[]`, read as empty.
+- **Settings checked.** `scope`, `match_replace`, `intercept` and `intercept_response_filter` are read when the
+  project is opened (before an unlock is possible), so they stay plain, as do tracker, notification, OAST and advisory
+  settings. Map rules were also read at start-up and on a project switch; the loader now treats a locked project as
+  having none, and unlock (and decrypt) loads them.
+- **Migration 19.** `flows.path_q` and `encryption.sealed_fields`. A project encrypted by batch 9 has the mark at 0
+  and has its fields sealed (and the file compacted) the first time it is unlocked, rotated or decrypted.
+- **Decrypt.** `Project::disable_encryption`, `POST /encryption/decrypt` (admin, passphrase, works on a locked
+  project, audited as `project.decrypt` and `project.decrypt_failed`), `bosun_client::Client::decrypt_project`,
+  `bosun project decrypt NAME` (passphrase on stdin; offline, refused with exit 3 while a running Bosun has the
+  project) and a "Turn encryption off" button in Settings. It re-seals everything to plain text in one transaction,
+  rebuilds the search index, deletes the wrapped key and compacts the file.
+- **Behaviour in an encrypted project.** `note:` and the issues text filter on detail or path match nothing, `path:`
+  matches the path without its query string, and Intruder payload filters match nothing (the SQL guards against a
+  blob so it does not error). A locked project returns a locked error from every reader of a sealed field.
+- **Tests.** Store: fields seal and read back, no plaintext on disk, locked reads, swapped and planted values,
+  plain-project refusal, rotation, decrypt (locked, wrong passphrase, search back, no `BPE1` left, re-encrypt) and the
+  upgrade on unlock. API: sealed fields through the API and decrypt (`crates/bosun-api/tests/encryption.rs`). CLI:
+  `decrypt_turns_encryption_off_with_the_passphrase_from_stdin`. UI: a Playwright test for turn on, lock, wrong
+  passphrase, unlock and turn off.
+- **Left.** Nothing in the brief. Not sealed on purpose: see the threat model. An OAST callback arriving while the
+  project is locked cannot be stored.
+
 ## SQL injection fingerprint: stage 0, hints and a request budget (WP-83 follow-up, 2026-12-02)
 
 - **Promise unchanged.** Still opt-in, per-target `host:port` confirmation, proof only: it reads at most the version,

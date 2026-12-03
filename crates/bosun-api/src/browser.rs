@@ -3,7 +3,8 @@
 //! The browser gets its own profile directory (separate from the user's everyday profile), the proxy for every
 //! scheme including loopback, and `--ignore-certificate-errors-spki-list` with our CA's key hash, so it accepts
 //! our certificates without the CA being installed anywhere on the system. Background Google services are
-//! switched off so they don't fill history with noise.
+//! switched off so they don't fill history with noise. The address bar's search suggestions (a request to the search
+//! engine for every keystroke, which also tells it what was typed) are turned off in the profile's own preferences.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -244,6 +245,14 @@ fn system_candidates() -> Vec<PathBuf> {
     fixed.iter().map(PathBuf::from).collect()
 }
 
+/// The preferences a new browser profile starts with (see [`BrowserLauncher::seed_preferences`]).
+const SEED_PREFERENCES: &str = r#"{
+  "search": { "suggest_enabled": false },
+  "alternate_error_pages": { "enabled": false },
+  "net": { "network_prediction_options": 2 }
+}
+"#;
+
 impl BrowserLauncher {
     /// Every place a browser is looked for, in the order tried. An explicit setting is the only entry when set.
     pub fn candidates(&self) -> Vec<(BrowserSource, PathBuf)> {
@@ -359,6 +368,20 @@ impl BrowserLauncher {
         ]
     }
 
+    /// Write the profile's first preferences: the address bar does not ask the search engine for suggestions as the
+    /// user types (each keystroke is a request, and a leak of what was typed), no "navigation error" helper pages
+    /// are fetched, and pages are not prefetched. Only a profile that has none yet is touched, so a change the
+    /// user makes in the browser's own settings stays. Everything stays inside the profile directory.
+    pub fn seed_preferences(&self) -> std::io::Result<()> {
+        let dir = self.profile_dir.join("Default");
+        let file = dir.join("Preferences");
+        if file.exists() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(&file, SEED_PREFERENCES)
+    }
+
     /// Start the browser detached. Returns a short description for the audit log.
     pub fn launch(&self, proxy: SocketAddr, spki: &str) -> Result<String, String> {
         let bin = self.find().ok_or(
@@ -367,6 +390,8 @@ impl BrowserLauncher {
         )?;
         std::fs::create_dir_all(&self.profile_dir)
             .map_err(|e| format!("cannot create the browser profile: {e}"))?;
+        // Not fatal: without it the browser still works, it only sends suggestion requests.
+        let _ = self.seed_preferences();
         // Clean environment: the browser loads hostile pages and must not hold BOSUN_DATA_KEY.
         clean_command(&bin)
             .args(self.args(proxy, spki))
@@ -401,6 +426,28 @@ mod tests {
             a.iter().any(|x| x.starts_with("--user-data-dir=")),
             "the SPKI flag only works with a separate profile"
         );
+    }
+
+    #[test]
+    fn a_new_profile_starts_with_search_suggestions_off_and_an_existing_one_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = BrowserLauncher {
+            explicit: None,
+            bundled_dir: None,
+            provisioned_dir: None,
+            profile_dir: dir.path().join("profile"),
+            no_sandbox: false,
+            installer: None,
+        };
+        b.seed_preferences().unwrap();
+        let file = dir.path().join("profile/Default/Preferences");
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v["search"]["suggest_enabled"], false);
+        assert_eq!(v["alternate_error_pages"]["enabled"], false);
+        // The user turns suggestions back on in the browser; the next launch must not undo it.
+        std::fs::write(&file, r#"{"search":{"suggest_enabled":true}}"#).unwrap();
+        b.seed_preferences().unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("true"));
     }
 
     fn launcher(

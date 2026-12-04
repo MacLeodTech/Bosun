@@ -25,10 +25,10 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ### Starting point for the next session
 
-- **Latest (2026-12-03): PR #68 (`portable-run-plugins`) bundles WP-88/89/90, WP-61, the scanner-drop fix and the
-  dependency review; it is open and not merged.** Merge it first (the owner), then pick up in this order:
-  1. **WP-62, first slice done on branch `wp-62-sdk-hooks` (2026-12-04, not pushed):** the contract crate
-     `bosun-plugin-api` (seven hooks after the third slice: `passive_check`, `payload_generate`, `payload_process`, `message_edit`,
+- **Latest (2026-12-04): PR #68 (`portable-run-plugins`: WP-88/89/90, WP-61, the scanner-drop fix and the
+  dependency review) and PR #69 (WP-62, below) are both merged.** Pick up in this order:
+  1. **WP-62 is done and merged (PR #69, 2026-12-04). Its slices:** the contract crate
+     `bosun-plugin-api` (eight hooks after the third slice: `passive_check`, `payload_generate`, `payload_process`, `message_edit`,
      `message_view`, `context_action`), the Rust SDK in `sdk/rust` (outside the workspace, because its glue needs
      `unsafe`), three example plugins in `sdk/examples` (every hook has one, with a test in
      `crates/bosun-plugin/tests/examples.rs`), `Plugin::hook` (typed calls), `passive_check` wired into the engine
@@ -46,9 +46,8 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
      `sandbox=""` iframe, example in `message-tools`); `docs/site/plugin-sdk.md`; the threat model's Hooks section
      (sending, routes, panels); `e2e/tests/plugins.spec.ts` (7 tests: Settings approval, views, menu action, Repeater
      edit, panel, scan, Intruder). Not done, by choice: scripts in panels with a message channel to the plugin (a
-     panel is static markup today); an instance pool (measure first); SDKs for other languages. Decide before more hooks: whether a hook's per-call cost needs an instance pool (see item 2).
-  2. **WP-61 loose ends** (small): run the new `plugin_package` fuzz target for real (needs nightly; it is in the CI
-     matrix); an e2e test for Settings, Plugins (the panel is only type-checked and built; no browser test); a CLI
+     panel is static markup today); an instance pool (measure first); SDKs for other languages. Decide before more hooks: whether a hook's per-call cost needs an instance pool (see item 2). Checked before the merge: `scripts/preflight.sh --full` (all tests, 80 e2e), the `plugin_package` and `intruder_plan` fuzz targets (30 s each, no crash), and CI on the PR (53 of 55 passed, 2 skipped by design). Not run: macOS and Windows platform checks.
+  2. **WP-61 loose ends** (small; the `plugin_package` fuzz run and the Settings, Plugins e2e test are done); a CLI
      command for the plugin endpoints (the client methods exist: `plugins`, `plugins_trust`, `plugins_reload`,
      `plugins_approve`); `Plugin::call` makes a fresh instance each time, so measure the per-call cost before hooks
      run on every flow and add an instance pool or a cached pre-instantiated module if it matters; a per-plugin
@@ -68,7 +67,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
   `seccomp-browser` CI jobs). What each left is in its index row.
 - **Deferred (owner, 2026-12-02):** the live Let's Encrypt staging run of WP-58 / Lookout. The code and tests stay; only the real-world run waits until the owner has a VPS (a home port-forward and a Cloudflare Tunnel were ruled out: delegation needs a public IP answering UDP and TCP port 53, which a tunnel cannot carry). Ordinary OAST use needs no Lookout: the interactsh client works against public servers. Plan when picked up: delegate `oast.haxlabs.xyz` (the records are prepared in the `CloudflareDNS-as-Code` repo, local branch `dns/add-oast-delegation-haxlabs`, not pushed: `NS oast -> ns-oast.haxlabs.xyz.` and a DNS-only `A ns-oast`, whose IP must become the VPS's), run Lookout on the VPS with the staging directory, add NS and SOA answers at the apex first, then switch to the production CA.
-- **Not built yet, in rough order of value:** WP-19 and WP-22 (desktop shell and packaging), WP-62 (plugin SDK and hooks; WP-61, the host, is built), WP-30/64 (multi-user), WP-65 to
+- **Not built yet, in rough order of value:** WP-19 and WP-22 (desktop shell and packaging), WP-30/64 (multi-user), WP-65 to
   WP-67, WP-74, WP-78, WP-86. WP-88 to WP-90 (use without system changes) are built. WP-21 is built apart from a real macOS and Windows download run.
 - **Waiting on the owner (blocks work):** create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
   where the docs site is published (WP-70: decided, GitHub Pages; the repo is public, so the free plan allows it; the publish workflow is still to write); the decisions listed under "Decisions waiting for the owner" below (all five are now decided).
@@ -285,7 +284,7 @@ valid in the "Depends on" column.
 | [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; done also: JWT `jku`/`x5u`; done also: Repeater/Intruder payloads on one shared project session, interactsh client behind a trait; interactsh crypto done (`rsa`, `aes`, `rand_core` approved); done also: `bosun oast` CLI group and the DNS rebinding probe; interactsh run against a real server done (v1.4.1) and in CI (`interactsh-live` job)) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
 | [x] | WP-85 | Issue tracker export (settings form, push button, `bosun issue push`, kept links, bearer and OAuth-refresh authentication, atomic push) | 7 | S | WP-49, WP-51 |
 | [x] | WP-61 | Plugin host (`bosun-plugin`; loaded by the engine, trusted keys and approvals in Settings; see `docs/releases.md`) | 8 | L | WP-05, WP-10, WP-69 |
-| [~] | WP-62 | Plugin SDK and hooks (done: contract, Rust SDK, examples, all seven hooks in the engine and the UI, `http` for hooks, e2e; open: scripts in panels, other SDK languages) | 8 | L | WP-61 |
+| [x] | WP-62 | Plugin SDK and hooks (done and merged, PR #69: contract, Rust SDK, examples, all eight hooks in the engine and the UI, `http` for hooks, e2e; left by choice: scripts in panels, an instance pool, other SDK languages) | 8 | L | WP-61 |
 | [x] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri, OIDC document, a race check (h2 single-packet), H2.TE and H2.CL downgrade smuggling, the TLS+h2 testbed, DOM XSS and client-side desync through the browser; all done on `batch-6`, leftovers listed in the WP-63 section) | 8 | L | WP-40, WP-53, WP-54 |
 | [~] | WP-83 | SQL injection exploitation helper (opt-in; proof only: fingerprint by error, boolean and time techniques done; tamper transforms, Oracle, the SQL Server time technique, the UI e2e test, stage 0 differentials, DBMS hint ordering and a per-point request budget done; the WP-82 fingerprint as a DBMS hint (via `Options::dbms_hints`) and a trial against DVWA and Juice Shop done; left: a UI e2e test) | 8 | L | WP-55 |
 | [x] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, cron-style times, notifications to configured destinations, CLI and Scans panel) | 8 | M | WP-51, WP-57 |

@@ -19,7 +19,8 @@ const IDLE: Duration = Duration::from_millis(500);
 /// The pause after a batch, so the recorder's writes and the API's reads get their turn.
 const BREATHER: Duration = Duration::from_millis(15);
 
-/// A running scanner. Dropping it stops the thread (after the batch in hand).
+/// A running scanner. Dropping it stops the thread and waits for it (it finishes the batch in hand first), so the
+/// project is no longer held by the scanner when the drop returns.
 #[derive(Debug)]
 pub struct Scanner {
     stop: Arc<AtomicBool>,
@@ -51,8 +52,14 @@ impl Scanner {
 impl Drop for Scanner {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(t) = &self.thread {
+        if let Some(t) = self.thread.take() {
             t.thread().unpark();
+            // Without the wait, the thread can still hold the project (it upgrades its weak handle for each
+            // batch), and opening the same file straight after the drop fails as "open in another process".
+            // A drop on the scanner's own thread (from a change callback) must not wait for itself.
+            if t.thread().id() != thread::current().id() {
+                let _ = t.join();
+            }
         }
     }
 }
@@ -232,6 +239,23 @@ mod tests {
                 "the scanner did not catch up"
             );
             thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn dropping_the_scanner_lets_go_of_the_project() {
+        // The scanner is dropped while it is in the middle of a big backlog. The file must be openable at once.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.bosun");
+        for _ in 0..20 {
+            let p = Arc::new(Project::open(&path).unwrap());
+            let flows: Vec<_> = (0..300).map(|i| flow(&p, "a.test", &format!("/p{i}"))).collect();
+            p.write_batch(&flows, &[]).unwrap();
+            let s = Scanner::start(&p);
+            thread::sleep(Duration::from_millis(5));
+            drop(s);
+            drop(p);
+            drop(Project::open(&path).expect("the scanner still held the project after it was dropped"));
         }
     }
 

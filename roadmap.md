@@ -21,17 +21,39 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ---
 
-## Where we are (updated 2026-12-02): resume here
+## Where we are (updated 2026-12-03): resume here
 
 ### Starting point for the next session
 
+- **Latest (2026-12-03): PR #68 (`portable-run-plugins`) bundles WP-88/89/90, WP-61, the scanner-drop fix and the
+  dependency review; it is open and not merged.** Merge it first (the owner), then pick up in this order:
+  1. **WP-62** (plugin SDK and hooks). `bosun-plugin` loads and sandboxes plugins and the engine approves them, but
+     nothing calls a plugin. Needed: a Rust guest SDK crate (wraps `bosun_alloc`/`bosun_call` and the `bosun` imports),
+     one example plugin per hook kind with a test, the hook dispatch in the engine (passive check, message
+     editor/view, payload generator/processor, context menu action, sandboxed-iframe UI panel), and a rewrite of
+     `docs/site/plugins.md` ("What is still planned"). The ABI is v1 (JSON); add hooks as new names, not a new ABI.
+  2. **WP-61 loose ends** (small): run the new `plugin_package` fuzz target for real (needs nightly; it is in the CI
+     matrix); an e2e test for Settings, Plugins (the panel is only type-checked and built; no browser test); a CLI
+     command for the plugin endpoints (the client methods exist: `plugins`, `plugins_trust`, `plugins_reload`,
+     `plugins_approve`); `Plugin::call` makes a fresh instance each time, so measure the per-call cost before hooks
+     run on every flow and add an instance pool or a cached pre-instantiated module if it matters; a per-plugin
+     memory budget counted against WP-05.
+  3. **WP-88/89/90 loose ends:** the `bosun run` step in `platforms.yml` has not run on macOS or Windows; run
+     Actions, Platform checks, on the PR branch and fix what it finds. Still the owner's: the Windows install-script
+     test and the screen-reader pass.
+  4. **Dependency follow-ups** (full review in `docs/dependencies.md`): replace `openidconnect`/`oauth2` with a
+     hand-written code flow plus a JWT library only if the old stack (rand 0.8, thiserror 1, base64 0.22, `rsa`) starts
+     to hurt; move `rsa` to 0.10 when stable (then drop the pinned older RustCrypto crates in `bosun-oast`); update
+     `serde-saphyr` when 3.0 is released. The `rsa` advisory ignore in `deny.toml` now says `bosun-oast` does a
+     private-key OAEP decrypt; revisit when `rsa` ships a fix.
+  5. Then the rest of the list below (WP-22 updater, WP-74, WP-86 and so on). Assay is on hold (owner).
 - **Branch:** `main` holds everything through batch 6 (PR #59, merged 2026-12-02). `batch-7` combines the finished work of WP-84, WP-83, WP-46, WP-58 and WP-73 (not pushed, no PR). Five old worktrees under `.claude/worktrees/` hold only superseded staged drafts and are waiting for the owner to say they can go. The vendored `legacy-tls-vendored` feature (SSLv3, RC4, 3DES; branch `wp-46-vendored`, on top of `batch-7`) is done. **Resume with: the owner reviews `batch-7` and `wp-46-vendored`, then the next work package (the WP-58 staging run is deferred, see above).**
 - **Batches so far:** 1 (WP-54/56 queue, WP-82, WP-58 Lookout crate, WP-72 harness, WP-70 first pages), 2 (WP-59 OAST,
   WP-85 tracker export, WP-53 crawler, WP-55 leftovers), 3 (interactsh against a real server, e2e fixes), 4 (browser
   crawl routes and recorded flows, OAuth JSON token requests, WP-21 `bosun install-browser`, the `interactsh-live` and
   `seccomp-browser` CI jobs). What each left is in its index row.
 - **Deferred (owner, 2026-12-02):** the live Let's Encrypt staging run of WP-58 / Lookout. The code and tests stay; only the real-world run waits until the owner has a VPS (a home port-forward and a Cloudflare Tunnel were ruled out: delegation needs a public IP answering UDP and TCP port 53, which a tunnel cannot carry). Ordinary OAST use needs no Lookout: the interactsh client works against public servers. Plan when picked up: delegate `oast.haxlabs.xyz` (the records are prepared in the `CloudflareDNS-as-Code` repo, local branch `dns/add-oast-delegation-haxlabs`, not pushed: `NS oast -> ns-oast.haxlabs.xyz.` and a DNS-only `A ns-oast`, whose IP must become the VPS's), run Lookout on the VPS with the staging directory, add NS and SOA answers at the apex first, then switch to the production CA.
-- **Not built yet, in rough order of value:** WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
+- **Not built yet, in rough order of value:** WP-19 and WP-22 (desktop shell and packaging), WP-62 (plugin SDK and hooks; WP-61, the host, is built), WP-30/64 (multi-user), WP-65 to
   WP-67, WP-74, WP-78, WP-86. WP-88 to WP-90 (use without system changes) are built. WP-21 is built apart from a real macOS and Windows download run.
 - **Waiting on the owner (blocks work):** create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
   where the docs site is published (WP-70: decided, GitHub Pages; the repo is public, so the free plan allows it; the publish workflow is still to write); the decisions listed under "Decisions waiting for the owner" below (all five are now decided).
@@ -626,12 +648,12 @@ Open packages only; finished ones are in `docs/releases.md`.
   not `wasmtime` (the owner agreed: much lighter, and plugins run short hooks), so the interface is a versioned
   core-module ABI (JSON in and out, documented in the crate docs) rather than a component-model WIT; the ABI does not
   depend on the engine. Nothing calls a plugin yet: the hooks are WP-62.
-- **Do:**
-  - `bosun-plugin`: a wasmtime component-model host, a WIT interface, fuel and memory caps (memory counts against
-    WP-05), no WASI filesystem or network. All I/O goes through host calls that use the scope gate (WP-10).
-  - Capability manifests the user approves; minisign-signed plugins and check feeds, using the release signing
-    from WP-69.
-  - A fuzz target for the host boundary.
+- **Built:** `bosun-plugin` (wasmi host, ABI v1, fuel/memory/output/request caps, no WASI, requests through
+  `Gate::check`, Ed25519-signed packages, fuzz target); in the engine `crates/bosun-api/src/plugins.rs` (packages in
+  `<data>/plugins`, trusted keys and approvals bound to the package SHA-256, four audited `/plugins` endpoints,
+  client methods, Settings, Plugins panel). Check feeds are signed separately (advisory feeds, WP-69).
+- **Left (moved to "Starting point", item 2):** the real fuzz run, an e2e test of the panel, a CLI command, a
+  per-call cost measurement, a per-plugin memory budget.
 - **Done when:** tests show a plugin can't exceed its caps, reach the network outside the gate, or load unsigned
   when signatures are required.
 

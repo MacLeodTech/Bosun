@@ -384,6 +384,20 @@ This document says what is protected, from whom, and how. Code comments refer ba
   is checked on load. Windows has no such modes; Bosun relies on the data directory being inside the user's profile
   (`%LOCALAPPDATA%`), which other standard users cannot read, and does not rewrite ACLs. Keep the data directory
   there (or somewhere only you can read) and use disk encryption.
+- *`bosun run` (WP-89).* The command gets the proxy address and the CA's public certificate (written to
+  `<data>/run/bosun-ca.pem`) through its own environment. Nothing is added to the system trust store or the system
+  proxy, so the CA can impersonate sites only to that process and what it starts. Its requests are ordinary proxy
+  requests: scope, the stop switch and the audit rules apply. A record-only engine started for the run listens on
+  loopback only and exits when the command does. The key never leaves the data directory. A shell history entry or
+  process list shows the command line, as for any command. Inherited `NO_PROXY` is replaced, so the run cannot be
+  quietly bypassed by the environment.
+- *Portable mode (WP-88).* `--portable`, or a `bosun.portable` file beside the program, puts the data directory in
+  `bosun-data` beside the executable. Nothing then goes to the user's profile or the OS keychain (the data key is a
+  file in that folder, and saved logins are in `<data>/client`; `data_key_store = keychain` is refused). The cost:
+  the folder is as private as the folder the program sits in. Unix modes (0700/0600) are still set on it, but on
+  Windows it inherits the program folder's ACL, so a program kept on a shared drive, a USB stick or in a folder other
+  users can read exposes the data key, the CA key's sealed file and the projects. Keep a portable copy somewhere only
+  you can read, or on an encrypted volume. An explicit `--data-dir` always wins over the marker file.
 - *The CA's reach.* One CA per install, never shared. The launched browser trusts it by SPKI pin
   (`--ignore-certificate-errors-spki-list`) in its own profile, so it never needs installing system-wide.
   `doctor` warns if it finds the CA in a system bundle.

@@ -32,7 +32,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
   `seccomp-browser` CI jobs). What each left is in its index row.
 - **Deferred (owner, 2026-12-02):** the live Let's Encrypt staging run of WP-58 / Lookout. The code and tests stay; only the real-world run waits until the owner has a VPS (a home port-forward and a Cloudflare Tunnel were ruled out: delegation needs a public IP answering UDP and TCP port 53, which a tunnel cannot carry). Ordinary OAST use needs no Lookout: the interactsh client works against public servers. Plan when picked up: delegate `oast.haxlabs.xyz` (the records are prepared in the `CloudflareDNS-as-Code` repo, local branch `dns/add-oast-delegation-haxlabs`, not pushed: `NS oast -> ns-oast.haxlabs.xyz.` and a DNS-only `A ns-oast`, whose IP must become the VPS's), run Lookout on the VPS with the staging directory, add NS and SOA answers at the apex first, then switch to the production CA.
 - **Not built yet, in rough order of value:** WP-19 and WP-22 (desktop shell and packaging), WP-61/62 (plugins), WP-30/64 (multi-user), WP-65 to
-  WP-67, WP-74, WP-78, WP-86, and, ahead of those, WP-88 to WP-90 (use without system changes). WP-21 is built apart from a real macOS and Windows download run.
+  WP-67, WP-74, WP-78, WP-86. WP-88 to WP-90 (use without system changes) are built. WP-21 is built apart from a real macOS and Windows download run.
 - **Waiting on the owner (blocks work):** create the repo secret `ADVISORY_SIGNING_KEY` (tag builds fail without it); pick
   where the docs site is published (WP-70: decided, GitHub Pages; the repo is public, so the free plan allows it; the publish workflow is still to write); the decisions listed under "Decisions waiting for the owner" below (all five are now decided).
 
@@ -261,9 +261,9 @@ valid in the "Depends on" column.
 | [ ] | WP-74 | HTTP/3 | 9 | L | WP-40 |
 | [~] | WP-78 | Proxy modes (reverse listener, TLS key log and per-OS local capture plans done; left: guided phone setup, a UI form for reverse listeners, key log for the tool engine; WireGuard not planned) | 9 | L | WP-32 |
 | [ ] | WP-86 | Optional AI assistance | 9 | L | WP-49, WP-62 |
-| [ ] | WP-88 | Portable mode (state beside the binary, nothing installed) | 7 | S | WP-14 |
-| [ ] | WP-89 | `bosun run -- <cmd>`: a child process routed through the proxy, no system change | 7 | M | WP-32, WP-78 |
-| [ ] | WP-90 | Docs lead with the no-system-change ways in; `capture print` is the last resort | 7 | S | WP-88, WP-89 |
+| [x] | WP-88 | Portable mode (`--portable` or a `bosun.portable` file; state in `bosun-data` beside the binary; see `docs/releases.md`) | 7 | S | WP-14 |
+| [x] | WP-89 | `bosun run -- <cmd>`: a child process routed through the proxy, no system change (see `docs/releases.md`) | 7 | M | WP-32, WP-78 |
+| [x] | WP-90 | Docs lead with the no-system-change ways in; `capture print` is the last resort (see `docs/releases.md`) | 7 | S | WP-88, WP-89 |
 
 ---
 
@@ -880,6 +880,8 @@ fuzz target; ones that send traffic go through the gate.
 
 #### WP-88 Portable mode · Phase 7 · S
 
+- **Status:** done (2026-12-03), see `docs/releases.md`. The brief is kept below.
+
 - **Why (owner, 2026-12-03):** Bosun should be usable as a bare binary: download it, run it, nothing installed and no
   administrator rights. Today `bosun.exe` is one file and `serve --data-dir <folder>` keeps all state in that folder,
   but without the flag state goes to the user's profile (`%APPDATA%\Bosun` on Windows).
@@ -892,6 +894,8 @@ fuzz target; ones that send traffic go through the gate.
   not left behind.
 
 #### WP-89 `bosun run -- <cmd>` · Phase 7 · M
+
+- **Status:** done (2026-12-03), see `docs/releases.md`. The platform check in `platforms.yml` has not run yet on macOS and Windows. The brief is kept below.
 
 - **Why (owner, 2026-12-03):** for testing an app or API, route its traffic through Bosun for visibility "dynamically
   and without major system configurations and changes". The only no-change route today is Open browser (its own
@@ -910,6 +914,8 @@ fuzz target; ones that send traffic go through the gate.
   afterwards (checked on the platform CI job, `platforms.yml`); the outbound-request rules still apply.
 
 #### WP-90 Docs: lead with the no-system-change ways in · Phase 7 · S
+
+- **Status:** done (2026-12-03), except the README line on Open browser, which stays until the owner's Windows test and the platform checks cover it.
 
 - **Do:** reorder the install and proxy pages so a new user meets, in this order: the bare binary (WP-88), Open
   browser, `bosun run -- <cmd>` (WP-89), a reverse listener for apps that ignore proxy settings, and only then the

@@ -23,6 +23,10 @@ pub struct Config {
     /// new install. Not a file setting.
     #[serde(skip)]
     pub keychain_default: bool,
+    /// Set by `--portable`: keep all state in a folder beside the program (see [`crate::portable`]). Not a file
+    /// setting.
+    #[serde(skip)]
+    pub portable: bool,
     /// Project name (under `<data_dir>/projects/`) or a path to a `.bosun` file.
     pub project: String,
     /// Serve Prometheus `/metrics` on this address, on its own listener without authentication (off by default;
@@ -77,13 +81,23 @@ impl Config {
     }
 
     pub fn data_dir(&self) -> PathBuf {
-        if let Some(d) = &self.data_dir {
-            return d.clone();
-        }
-        if let Some(d) = std::env::var_os("BOSUN_DATA_DIR") {
-            return PathBuf::from(d);
-        }
-        default_data_dir()
+        self.data_dir_source().0
+    }
+
+    /// The data directory and why it is that one (portable mode, an explicit choice, or the platform default).
+    pub fn data_dir_source(&self) -> (PathBuf, crate::portable::Source) {
+        crate::portable::resolve(
+            self.data_dir.as_deref(),
+            self.portable,
+            std::env::var_os("BOSUN_DATA_DIR"),
+            crate::portable::exe_dir().as_deref(),
+            default_data_dir,
+        )
+    }
+
+    /// State is kept beside the program, so nothing may go to the user's profile or keychain.
+    pub fn is_portable(&self) -> bool {
+        self.data_dir_source().1.is_portable()
     }
 }
 

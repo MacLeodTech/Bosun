@@ -16,6 +16,48 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## `bosun run` and the no-system-change docs (WP-89, WP-90, 2026-12-03)
+
+Owner brief (2026-12-03): route an app or API's traffic through Bosun "dynamically and without major system
+configurations and changes".
+
+- **What it does.** `bosun run [--proxy ADDR] [--no-proxy LIST] -- <command>` starts the command with the proxy and the
+  CA made visible to that process only: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` (both cases), the CA
+  bundle variables of the common runtimes (`SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`,
+  `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `PIP_CERT`, `npm_config_cafile`,
+  `DENO_CERT`) and the JVM's proxy properties. It uses the proxy already listening, else starts a record-only engine for
+  the run. It prints what it set and exits with the command's exit code. Localhost is proxied (an inherited
+  `NO_PROXY` is replaced). The system trust store and system proxy are not touched.
+- **Not covered.** Programs that ignore these variables, pinned certificates, and the JVM's trust store (it needs a
+  Java key store; the docs give the `keytool` step).
+- **Tests.** The environment the child sees and its exit code, an inherited `NO_PROXY` not bypassing Bosun, a request
+  from the child reaching the proxy rather than the target, a record-only engine started and stopped around the run, a
+  command that cannot start, a proxy nobody listens on. `platforms.yml` runs a real HTTPS request through `bosun run`
+  on macOS, Windows and Linux and compares the system proxy and trust settings before and after.
+- **WP-90.** The proxy page now opens with the ways in, from the least invasive (the bare binary, Open browser,
+  `bosun run`, a reverse listener, your own browser) to local capture, each naming what it changes on the machine;
+  `capture print` is described as the last resort and trusting the CA system-wide as opt-in. The install, first-session
+  and README pages point at `bosun run`. The README line saying Open browser is unverified on Windows and macOS stays
+  until the owner's Windows test and the platform checks cover it.
+
+## Portable mode (WP-88, 2026-12-03)
+
+Owner brief (2026-12-03): Bosun should be usable as a bare binary, nothing installed and no administrator rights.
+
+- **What it does.** `--portable`, or an empty `bosun.portable` file beside the executable, keeps all state in a
+  `bosun-data` folder beside the executable: configuration, projects, the CA, the downloaded browser and its profile,
+  the data key and the logins from `bosun login` (`<data>/client`, no OS keychain). Which folder wins: `--data-dir` or
+  `data_dir`, then `--portable`, then `BOSUN_DATA_DIR`, then the marker file, then the platform directory.
+- **Visible.** The `serve` start-up shows a `portable` line, and `bosun doctor` says which mode is active and where
+  state lives. A read-only program folder gives an error that names `--data-dir`. `data_key_store = keychain` is
+  refused in portable mode.
+- **Tests.** `crates/bosun/src/portable.rs` (the precedence, as a pure function) and `crates/bosun/tests/portable.rs`:
+  the engine run from a copy of the binary in a temporary folder, with the marker, finds the CA, projects and key in
+  the folder and an empty fake profile; the flag does the same; `--data-dir` wins and creates no `bosun-data`; `doctor`
+  names the mode; a read-only folder fails clearly.
+- **Left.** The browser download itself is not run in these tests (it needs the network); it goes to
+  `<data>/browser`, so it follows the data directory. WP-89 and WP-90 build on this.
+
 ## Encrypted projects: sealed fields, decrypt and an unlock e2e (WP-29 leftovers, 2026-12-03)
 
 Owner decisions (2026-12-02): passphrase-only key wrapping, and no body search inside encrypted projects. Batch 9

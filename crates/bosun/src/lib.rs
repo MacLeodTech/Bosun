@@ -4,7 +4,9 @@
 pub mod config;
 pub mod doctor;
 pub mod keychain;
+pub mod portable;
 pub mod provision;
+pub mod run_cmd;
 pub mod server_mode;
 
 use std::net::SocketAddr;

@@ -55,6 +55,23 @@ completions come from `bosun completions SHELL` and man pages from `bosun man --
 Configuration comes from `--config FILE` or `BOSUN_CONFIG`; the data directory from `--data-dir` or
 `BOSUN_DATA_DIR`; the data key from `BOSUN_DATA_KEY` or `BOSUN_DATA_KEY_FILE`, else `<data>/data.key`.
 
+### Portable mode: nothing installed, nothing left behind
+
+`bosun` is one file. Run it with `--portable`, or put an empty file named `bosun.portable` beside it, and everything
+Bosun keeps (configuration, projects, the CA, the downloaded browser, the browser profile, the data key and the
+logins from `bosun login`) goes in a `bosun-data` folder beside the program. Nothing is written to your user profile
+or the OS keychain, and no administrator rights are needed. The start-up line and `bosun doctor` say which mode is
+active and where the state lives. Delete the folder, and the program, and nothing remains.
+
+Which folder wins, first match first: `--data-dir` (or `data_dir` in the configuration file), `--portable`,
+`BOSUN_DATA_DIR`, the `bosun.portable` file, the platform's per-user directory. If the program's folder is
+read-only, Bosun says so and names `--data-dir`.
+
+What portable mode does not cover: Bosun's own files only. A browser started by Open browser keeps its profile in the
+`bosun-data` folder, but the operating system may still record that the program ran (recent files, prompt history,
+antivirus scans), and a program you route through the proxy keeps its own settings where it always did. `data_key_store
+= keychain` is refused in portable mode, since the key would then leave the folder.
+
 To drive a remote engine, sign in once with `bosun login --server https://bosun.lab.example`; commands such as `status`,
 `repeater` and `scan` then use that profile (or `$BOSUN_SERVER` and `$BOSUN_TOKEN`). Anything else is available
 through the [API](../api-reference.md).

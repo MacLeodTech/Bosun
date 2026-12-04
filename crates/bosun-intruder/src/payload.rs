@@ -93,6 +93,13 @@ pub enum PayloadSource {
         #[schema(ignore)]
         layout: Option<OastLayout>,
     },
+    /// Payloads from a plugin's `payload_generate` hook, at most `limit` (and never more than the per-set maximum).
+    /// The API calls the plugin and replaces this with a `List` before the plan is built.
+    Plugin {
+        plugin: String,
+        #[serde(default)]
+        limit: Option<u64>,
+    },
     PreviousAttack {
         attack_id: i64,
         #[serde(default)]
@@ -324,6 +331,11 @@ pub enum Processing {
     SkipIfMatches {
         pattern: String,
     },
+    /// Pass each payload through a plugin's `payload_process` hook. The API applies it (and everything before it)
+    /// before the plan is built, so a set with this step must be a size the server can hold in memory.
+    Plugin {
+        plugin: String,
+    },
 }
 
 /// A source and the processing for what it yields.
@@ -505,6 +517,9 @@ impl PayloadSet {
             PayloadSource::PreviousAttack { .. } => {
                 return invalid("results of an earlier attack must be resolved before the plan is built");
             }
+            PayloadSource::Plugin { .. } => {
+                return invalid("a plugin's payloads must be fetched by the server before the plan is built");
+            }
             PayloadSource::Builtin { name } => {
                 let text = match name.as_str() {
                     "passwords" => PASSWORDS,
@@ -641,6 +656,11 @@ impl PayloadSet {
                         Step::Replace(regex(pattern)?, replacement.as_bytes().to_vec())
                     }
                     Processing::SkipIfMatches { pattern } => Step::Skip(regex(pattern)?),
+                    Processing::Plugin { .. } => {
+                        return invalid(
+                            "a plugin's processing must be applied by the server before the plan is built",
+                        );
+                    }
                 })
             })
             .collect::<Result<_, PlanError>>()?;
@@ -1073,5 +1093,24 @@ mod tests {
                 .compile()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn plugin_sources_and_steps_must_be_resolved_by_the_server_first() {
+        let src = PayloadSet {
+            source: PayloadSource::Plugin {
+                plugin: "p".into(),
+                limit: None,
+            },
+            processing: vec![],
+        };
+        assert!(src.compile().is_err());
+        let step = PayloadSet {
+            source: PayloadSource::List {
+                items: vec!["a".into()],
+            },
+            processing: vec![Processing::Plugin { plugin: "p".into() }],
+        };
+        assert!(step.compile().is_err());
     }
 }

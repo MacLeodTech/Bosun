@@ -7024,6 +7024,596 @@
         }
       }
     },
+    "/plugins": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "The plugin packages in the server's plugin directory: what each asks for, what an admin approved (bound to the package's SHA-256), whether it loaded and why not, plus the trusted signing keys and whether signatures are required. Needs the viewer role or above.",
+        "operationId": "plugins_list",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins/action": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "Run a menu action a plugin's manifest lists on a flow (the `context_action` hook). Returns the plugin's message, as text. Needs the tester role or above.",
+        "operationId": "plugins_action",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginActionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The plugin is not loaded, has no such action, or failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such flow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins/edit": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "Run one plugin's `message_edit` hook over a raw message (base64) the user is about to send. Returns the message to send instead, or null to leave it. Nothing is sent. Needs the tester role or above.",
+        "operationId": "plugins_edit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginEditBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginEdited"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The plugin is not loaded, does not answer the hook, or failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The message is too large for a plugin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins/panel": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "Draw a panel a plugin's manifest lists (the `ui_panel` hook). Returns static HTML that the UI shows in a sandboxed frame without scripts; it is never rendered in the UI's own page. Needs the viewer role or above.",
+        "operationId": "plugins_panel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginPanelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginPanelPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The plugin is not loaded, has no such panel, or failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such flow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins/reload": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "Read the plugin directory again and load what verifies and is approved. Needs the admin role; audited.",
+        "operationId": "plugins_reload",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins/scan": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "Run a plugin's `active_check` from a flow. The plugin sends requests of its own, each through the scope gate, and what it reports becomes issues named `plugin:<name>`. Needs the tester role or above, and the plugin must be approved for the `http` capability.",
+        "operationId": "plugins_scan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginScanBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginScanResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The plugin is not loaded, has no active check, or failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such flow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins/trust": {
+      "put": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "Set the Ed25519 public keys (base64, at most 5) whose signatures plugins may carry, and whether signatures are required (default yes). Reloads the plugins. Needs the admin role; audited.",
+        "operationId": "plugins_trust",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginTrustBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A key is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins/view": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "Ask every loaded plugin that answers the `message_view` hook to render one message of a flow as text. A plugin with nothing to show, or that fails, is left out. The text is for display as text. Needs the viewer role or above.",
+        "operationId": "plugins_view",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginViewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginViews"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such flow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins/{name}/approval": {
+      "put": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "Approve a plugin to use some of the capabilities its manifest asks for, or withdraw approval with an empty list. The body carries the `sha256` the list showed: the approval is for exactly that package and is refused if the files changed. Needs the admin role; audited.",
+        "operationId": "plugins_approve",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The plugin's folder name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginApprovalBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown capability, or one the plugin does not ask for",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such plugin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The plugin changed since it was listed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The manifest is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/projects": {
       "get": {
         "tags": [
@@ -16910,6 +17500,33 @@
           },
           {
             "type": "object",
+            "description": "Payloads from a plugin's `payload_generate` hook, at most `limit` (and never more than the per-set maximum).\nThe API calls the plugin and replaces this with a `List` before the plan is built.",
+            "required": [
+              "plugin",
+              "type"
+            ],
+            "properties": {
+              "limit": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "plugin": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "plugin"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "required": [
               "attack_id",
               "type"
@@ -17004,6 +17621,375 @@
             "format": "int64",
             "description": "Requests the attack would make (after the maximum, before skipped payloads are left out).",
             "minimum": 0
+          }
+        }
+      },
+      "PluginAction": {
+        "type": "object",
+        "required": [
+          "id",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginActionBody": {
+        "type": "object",
+        "required": [
+          "plugin",
+          "action",
+          "flow_id"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "One of the `actions` ids the plugin's manifest lists."
+          },
+          "flow_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "plugin": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginActionResult": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Plain text to show the user."
+          }
+        }
+      },
+      "PluginApprovalBody": {
+        "type": "object",
+        "required": [
+          "sha256",
+          "capabilities"
+        ],
+        "properties": {
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What to allow, a subset of what the manifest asks for. An empty list withdraws the approval."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "The `sha256` the list showed. The approval applies to exactly that package, so it is refused if the files\nchanged since."
+          }
+        }
+      },
+      "PluginDirection": {
+        "type": "string",
+        "description": "Which way a message went.",
+        "enum": [
+          "request",
+          "response"
+        ]
+      },
+      "PluginEditBody": {
+        "type": "object",
+        "required": [
+          "plugin",
+          "direction",
+          "message"
+        ],
+        "properties": {
+          "direction": {
+            "$ref": "#/components/schemas/PluginDirection"
+          },
+          "message": {
+            "type": "string",
+            "description": "The raw message, base64."
+          },
+          "plugin": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginEdited": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The message the plugin wants sent instead (base64), or null to leave it as it is."
+          }
+        }
+      },
+      "PluginInfo": {
+        "type": "object",
+        "required": [
+          "name",
+          "hooks",
+          "actions",
+          "panels",
+          "requested",
+          "approved",
+          "signed",
+          "loaded"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginAction"
+            },
+            "description": "The flow menu entries it adds (`id`, `label`)."
+          },
+          "approved": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What an admin approved for this exact package."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it did not load."
+          },
+          "hooks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "loaded": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "description": "The folder name, which must equal the manifest's name to load."
+          },
+          "panels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginPanel"
+            },
+            "description": "The panels it draws (`id`, `title`)."
+          },
+          "requested": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the manifest asks for (`http`, `log`)."
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SHA-256 (hex) of the manifest and module together: what an approval is bound to."
+          },
+          "signed": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PluginList": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "plugins",
+          "trusted_keys",
+          "require_signature"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False when the server has no plugin directory."
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginInfo"
+            }
+          },
+          "require_signature": {
+            "type": "boolean",
+            "description": "When true (the default) an unsigned plugin does not load."
+          },
+          "trusted_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Base64 Ed25519 public keys whose signatures are accepted."
+          }
+        }
+      },
+      "PluginPanel": {
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginPanelBody": {
+        "type": "object",
+        "required": [
+          "plugin",
+          "panel"
+        ],
+        "properties": {
+          "flow_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The flow the user has open, when there is one."
+          },
+          "panel": {
+            "type": "string",
+            "description": "One of the `panels` ids the plugin's manifest lists."
+          },
+          "plugin": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginPanelPage": {
+        "type": "object",
+        "required": [
+          "html"
+        ],
+        "properties": {
+          "html": {
+            "type": "string",
+            "description": "Static markup for a frame that runs no script and reaches nothing (see the contract's `PanelOutput`).\nNever insert it into the page itself."
+          }
+        }
+      },
+      "PluginScanBody": {
+        "type": "object",
+        "required": [
+          "plugin",
+          "flow_id"
+        ],
+        "properties": {
+          "flow_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "plugin": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginScanResult": {
+        "type": "object",
+        "required": [
+          "findings"
+        ],
+        "properties": {
+          "findings": {
+            "type": "integer",
+            "description": "How many findings the plugin reported (each is an issue named `plugin:<name>`; one already known is counted\nagain, not duplicated).",
+            "minimum": 0
+          }
+        }
+      },
+      "PluginTrustBody": {
+        "type": "object",
+        "required": [
+          "keys",
+          "require_signature"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Base64 Ed25519 public keys (32 bytes each), at most 5."
+          },
+          "require_signature": {
+            "type": "boolean",
+            "description": "Turning this off lets unsigned plugins load once approved. Leave it on unless you wrote the plugin."
+          }
+        }
+      },
+      "PluginView": {
+        "type": "object",
+        "required": [
+          "plugin",
+          "title",
+          "text"
+        ],
+        "properties": {
+          "plugin": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "Plain text: show it as text."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginViewBody": {
+        "type": "object",
+        "required": [
+          "flow_id",
+          "direction"
+        ],
+        "properties": {
+          "direction": {
+            "$ref": "#/components/schemas/PluginDirection"
+          },
+          "flow_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PluginViews": {
+        "type": "object",
+        "required": [
+          "views"
+        ],
+        "properties": {
+          "views": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginView"
+            }
           }
         }
       },
@@ -17222,6 +18208,25 @@
                 "type": "string",
                 "enum": [
                   "skip_if_matches"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Pass each payload through a plugin's `payload_process` hook. The API applies it (and everything before it)\nbefore the plan is built, so a set with this step must be a size the server can hold in memory.",
+            "required": [
+              "plugin",
+              "type"
+            ],
+            "properties": {
+              "plugin": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "plugin"
                 ]
               }
             }
@@ -20518,6 +21523,9 @@
     },
     {
       "name": "advisories"
+    },
+    {
+      "name": "plugins"
     },
     {
       "name": "scan"

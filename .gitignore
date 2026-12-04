@@ -15,3 +15,5 @@
 
 # The engine sidecar the release workflow copies in before `cargo tauri build` (see tauri.bundle.conf.json)
 /crates/bosun-desktop/binaries
+/sdk/rust/target
+/sdk/examples/target

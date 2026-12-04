@@ -292,3 +292,13 @@ mod props {
         }
     }
 }
+
+#[test]
+fn yaml_with_numeric_response_keys_and_deep_nesting_is_read_not_crashed() {
+    // `200:` is a number key in YAML; the document must still load.
+    let doc = "openapi: 3.0.0\nservers:\n  - url: http://x.test\npaths:\n  /a:\n    get:\n      responses:\n        200:\n          description: ok\n        true:\n          description: odd\n";
+    assert_eq!(run(Format::Openapi, doc).unwrap().items.len(), 1);
+    // A very deep document is refused or cut off, never a stack overflow.
+    let deep = format!("openapi: 3.0.0\nx: {}1{}\n", "[".repeat(5000), "]".repeat(5000));
+    let _ = run(Format::Openapi, &deep);
+}

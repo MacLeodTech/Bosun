@@ -36,13 +36,13 @@ export const OPS: { id: Op; label: string }[] = [
   { id: 'hex_decode', label: 'Hex-decode' },
 ];
 
-export type SourceKind = 'list' | 'numbers' | 'brute_force' | 'null' | 'case_changes' | 'dates' | 'char_substitution' | 'builtin' | 'previous_attack' | 'recursive_grep' | 'wordlist' | 'oast';
+export type SourceKind = 'list' | 'numbers' | 'brute_force' | 'null' | 'case_changes' | 'dates' | 'char_substitution' | 'builtin' | 'previous_attack' | 'recursive_grep' | 'wordlist' | 'oast' | 'plugin';
 
 /** The wordlists that ship with Bosun. */
 export const BUILTIN_LISTS = ['passwords', 'usernames', 'paths', 'numbers-0-99'];
-export type ProcKind = 'prefix' | 'suffix' | 'encode' | 'replace_regex' | 'skip_if_matches';
+export type ProcKind = 'prefix' | 'suffix' | 'encode' | 'replace_regex' | 'skip_if_matches' | 'plugin';
 
-export interface ProcUi { type: ProcKind; value: string; op: Op; pattern: string; replacement: string }
+export interface ProcUi { type: ProcKind; value: string; op: Op; pattern: string; replacement: string; plugin: string }
 export interface SetUi {
   source: SourceKind;
   /** One payload per line (lists and case changes). */
@@ -59,6 +59,8 @@ export interface SetUi {
   /** Recursive grep: the first payload, which grep extract rule feeds the next request, and the chain's length. */
   /** A wordlist file on the server (see `/intruder/wordlists`) and how many of its first lines to use (null: all). */
   wlName: string; wlLimit: number | null;
+  /** A plugin that supplies the payloads (its `payload_generate` hook); `count` is how many to ask for. */
+  plugin: string;
   /** OAST payloads (`count` of them, each with a tag of its own) and how they are written around the host. */
   oastForm: S['OastForm'];
   recInitial: string; recExtract: number; recCount: number;
@@ -75,10 +77,10 @@ export const blankSet = (): SetUi => ({
   charset: 'abcdefghijklmnopqrstuvwxyz', minLen: 1, maxLen: 3, count: 10,
   dateFrom: '2024-01-01', dateTo: '2024-12-31', stepDays: 1, dateFormat: '', rules: 'a=@\no=0', builtin: 'passwords',
   prevAttack: null, prevField: 'payload', prevIndex: 0, prevStatus: null, prevMatched: null,
-  wlName: '', wlLimit: null, oastForm: 'http_url',
+  wlName: '', wlLimit: null, plugin: '', oastForm: 'http_url',
   recInitial: '', recExtract: 0, recCount: 10, processing: [],
 });
-export const blankProc = (type: ProcKind = 'prefix'): ProcUi => ({ type, value: '', op: 'url_encode', pattern: '', replacement: '' });
+export const blankProc = (type: ProcKind = 'prefix'): ProcUi => ({ type, value: '', op: 'url_encode', pattern: '', replacement: '', plugin: '' });
 export const blankOptions = (): OptionsUi => ({
   concurrency: 5, delayMs: 0, retries: 0, maxRequests: null, updateContentLength: true, verifyTls: false, timeoutSecs: 30,
 });
@@ -106,6 +108,7 @@ export function setBody(s: SetUi): PayloadSet {
     : s.source === 'char_substitution' ? { type: 'char_substitution', items: lines(s.list), rules: parseRules(s.rules) }
     : s.source === 'builtin' ? { type: 'builtin', name: s.builtin }
     : s.source === 'wordlist' ? { type: 'wordlist', name: s.wlName, limit: s.wlLimit }
+    : s.source === 'plugin' ? { type: 'plugin', plugin: s.plugin, limit: s.count }
     : s.source === 'oast' ? { type: 'oast', count: s.count, form: s.oastForm }
     : s.source === 'recursive_grep' ? { type: 'recursive_grep', initial: s.recInitial, extract: s.recExtract, count: s.recCount }
     : s.source === 'previous_attack' ? {
@@ -119,6 +122,7 @@ export function setBody(s: SetUi): PayloadSet {
     : p.type === 'suffix' ? { type: 'suffix', value: p.value }
     : p.type === 'encode' ? { type: 'encode', op: p.op }
     : p.type === 'replace_regex' ? { type: 'replace_regex', pattern: p.pattern, replacement: p.replacement }
+    : p.type === 'plugin' ? { type: 'plugin', plugin: p.plugin }
     : { type: 'skip_if_matches', pattern: p.pattern });
   return { source, processing };
 }
@@ -135,6 +139,7 @@ export function setFromBody(b: PayloadSet): SetUi {
   else if (src.type === 'char_substitution') { s.source = 'char_substitution'; s.list = src.items.join('\n'); s.rules = src.rules.map((r) => `${r.from}=${r.to}`).join('\n'); }
   else if (src.type === 'builtin') { s.source = 'builtin'; s.builtin = src.name; }
   else if (src.type === 'wordlist') { s.source = 'wordlist'; s.wlName = src.name; s.wlLimit = src.limit ?? null; }
+  else if (src.type === 'plugin') { s.source = 'plugin'; s.plugin = src.plugin; s.count = src.limit ?? 10; }
   else if (src.type === 'oast') { s.source = 'oast'; s.count = src.count; s.oastForm = src.form ?? 'http_url'; }
   else if (src.type === 'recursive_grep') { s.source = 'recursive_grep'; s.recInitial = src.initial; s.recExtract = src.extract; s.recCount = src.count; }
   else if (src.type === 'previous_attack') {
@@ -147,6 +152,7 @@ export function setFromBody(b: PayloadSet): SetUi {
     if (p.type === 'prefix' || p.type === 'suffix') u.value = p.value;
     else if (p.type === 'encode') u.op = p.op;
     else if (p.type === 'replace_regex') { u.pattern = p.pattern; u.replacement = p.replacement; }
+    else if (p.type === 'plugin') u.plugin = p.plugin;
     else u.pattern = p.pattern;
     return u;
   });

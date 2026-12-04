@@ -18,8 +18,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use bosun_http::Exchange;
 use bosun_intruder::{
-    Attack, AttackType, Finish, Greps, Options, PayloadSet, PayloadSource, Plan, Progress, Row, Sink, Stop,
-    Template, previous_values,
+    Attack, AttackType, Finish, Greps, Options, PayloadSet, PayloadSource, Plan, Processing, Progress, Row,
+    Sink, Stop, Template, previous_values,
 };
 use bosun_model::{FlowSource, Scheme, Target, now_ms};
 use bosun_oast::Session as _;
@@ -335,6 +335,19 @@ async fn resolve_sets(
             },
             processing: set.processing.clone(),
         });
+    }
+    // Plugin sources and processing last: they run on what everything above resolved.
+    let needs_plugin = out.iter().any(|s| {
+        matches!(s.source, PayloadSource::Plugin { .. })
+            || s.processing
+                .iter()
+                .any(|p| matches!(p, Processing::Plugin { .. }))
+    });
+    if needs_plugin {
+        let inner = st.inner.clone();
+        out = blocking(move || crate::plugin_hooks::expand_sets(&inner, out))
+            .await?
+            .map_err(|m| reject(StatusCode::BAD_REQUEST, &m))?;
     }
     let ctx = oast_view.map(|view| crate::oast::AttackCtx { view, layouts });
     Ok((out, ctx))

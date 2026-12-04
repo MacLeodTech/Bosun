@@ -16,6 +16,79 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Plugin host (WP-61, 2026-12-03)
+
+Owner decision (2026-12-03): the interpreter `wasmi` instead of `wasmtime`, as the better fit.
+
+- **What it does.** `crates/bosun-plugin` loads a package (manifest, WebAssembly module, detached Ed25519 signature)
+  and calls its hooks. No WASI. Host functions `log` and `http_request` only, each behind a capability the user
+  approves. Requests go through `Gate::check` (source `plugin`) before anything is sent. Fuel, memory, output and
+  request caps; the manifest can only lower them. Signatures cover the manifest and the module and are required or
+  not by the user's trust settings. ABI version 1 is documented in the crate docs.
+- **Tests (19).** Input and reply, an unlisted hook, fuel exhaustion, lowering and not raising limits, memory growth
+  and a too-large initial memory, replies past the cap or outside memory, no WASI or undeclared imports, unapproved
+  capabilities, in-scope requests reaching the sender, out-of-scope requests and the stop switch not reaching it,
+  malformed and non-HTTP URLs, the request count cap, signatures (valid, missing, tampered module, swapped manifest,
+  wrong key, garbage, required with no keys), bad packages, traps, no state between calls. A fuzz target,
+  `plugin_package`, is in CI.
+- **In the engine.** `<data>/plugins/<name>/{manifest.json,plugin.wasm,plugin.sig}` is read at start and on reload.
+  `GET /plugins`, `PUT /plugins/trust`, `POST /plugins/reload` and `PUT /plugins/{name}/approval` (admin, audited)
+  and Settings, Plugins. Signatures are required by default with no trusted key, so nothing loads until an admin
+  acts; an approval is bound to the SHA-256 of the manifest and module. Four API tests cover the trust and approval
+  flow, a replaced module becoming unapproved, signatures off but a wrong signature still refused, roles, bad input
+  and plugins off without a directory.
+- **Not done.** The hooks and SDK (WP-62); nothing calls a loaded plugin yet.
+- **Note.** The interpreter is built with `portable-dispatch`: the default tail-call dispatch overflowed the stack in
+  debug builds.
+
+## Dependency review (2026-12-03)
+
+`docs/dependencies.md` records a review of the direct dependencies. One change came out of it: `bosun-import` read
+OpenAPI YAML with `serde_yaml_ng`, a fork of an archived crate, while `bosun-checks` already used `serde-saphyr`; both
+now use `serde-saphyr` and `serde_yaml_ng` is gone. A test covers numeric keys (`200:`) and very deep documents.
+
+## `bosun run` and the no-system-change docs (WP-89, WP-90, 2026-12-03)
+
+Owner brief (2026-12-03): route an app or API's traffic through Bosun "dynamically and without major system
+configurations and changes".
+
+- **What it does.** `bosun run [--proxy ADDR] [--no-proxy LIST] -- <command>` starts the command with the proxy and the
+  CA made visible to that process only: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` (both cases), the CA
+  bundle variables of the common runtimes (`SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`,
+  `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `PIP_CERT`, `npm_config_cafile`,
+  `DENO_CERT`) and the JVM's proxy properties. It uses the proxy already listening, else starts a record-only engine for
+  the run. It prints what it set and exits with the command's exit code. Localhost is proxied (an inherited
+  `NO_PROXY` is replaced). The system trust store and system proxy are not touched.
+- **Not covered.** Programs that ignore these variables, pinned certificates, and the JVM's trust store (it needs a
+  Java key store; the docs give the `keytool` step).
+- **Tests.** The environment the child sees and its exit code, an inherited `NO_PROXY` not bypassing Bosun, a request
+  from the child reaching the proxy rather than the target, a record-only engine started and stopped around the run, a
+  command that cannot start, a proxy nobody listens on. `platforms.yml` runs a real HTTPS request through `bosun run`
+  on macOS, Windows and Linux and compares the system proxy and trust settings before and after.
+- **WP-90.** The proxy page now opens with the ways in, from the least invasive (the bare binary, Open browser,
+  `bosun run`, a reverse listener, your own browser) to local capture, each naming what it changes on the machine;
+  `capture print` is described as the last resort and trusting the CA system-wide as opt-in. The install, first-session
+  and README pages point at `bosun run`. The README line saying Open browser is unverified on Windows and macOS stays
+  until the owner's Windows test and the platform checks cover it.
+
+## Portable mode (WP-88, 2026-12-03)
+
+Owner brief (2026-12-03): Bosun should be usable as a bare binary, nothing installed and no administrator rights.
+
+- **What it does.** `--portable`, or an empty `bosun.portable` file beside the executable, keeps all state in a
+  `bosun-data` folder beside the executable: configuration, projects, the CA, the downloaded browser and its profile,
+  the data key and the logins from `bosun login` (`<data>/client`, no OS keychain). Which folder wins: `--data-dir` or
+  `data_dir`, then `--portable`, then `BOSUN_DATA_DIR`, then the marker file, then the platform directory.
+- **Visible.** The `serve` start-up shows a `portable` line, and `bosun doctor` says which mode is active and where
+  state lives. A read-only program folder gives an error that names `--data-dir`. `data_key_store = keychain` is
+  refused in portable mode.
+- **Tests.** `crates/bosun/src/portable.rs` (the precedence, as a pure function) and `crates/bosun/tests/portable.rs`:
+  the engine run from a copy of the binary in a temporary folder, with the marker, finds the CA, projects and key in
+  the folder and an empty fake profile; the flag does the same; `--data-dir` wins and creates no `bosun-data`; `doctor`
+  names the mode; a read-only folder fails clearly.
+- **Left.** The browser download itself is not run in these tests (it needs the network); it goes to
+  `<data>/browser`, so it follows the data directory. WP-89 and WP-90 build on this.
+
 ## Encrypted projects: sealed fields, decrypt and an unlock e2e (WP-29 leftovers, 2026-12-03)
 
 Owner decisions (2026-12-02): passphrase-only key wrapping, and no body search inside encrypted projects. Batch 9

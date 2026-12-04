@@ -1,0 +1,17 @@
+[package]
+name = "bosun-plugin-sdk"
+description = "Write a Bosun plugin in Rust: implement `Hooks`, call `export_plugin!`, build for wasm32-unknown-unknown."
+version = "0.3.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Not part of the engine's workspace: this code runs only inside the plugin sandbox, and the glue between the
+# module and the host needs `unsafe` (raw memory in and out), which the engine's crates forbid.
+[workspace]
+
+[dependencies]
+bosun-plugin-api = { path = "../../crates/bosun-plugin-api" }
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

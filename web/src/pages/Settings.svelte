@@ -7,6 +7,7 @@
   import TotpPanel from '../components/TotpPanel.svelte';
   import ProxyListeners from '../components/ProxyListeners.svelte';
   import TrackerSettings from '../components/TrackerSettings.svelte';
+  import PluginSettings from '../components/PluginSettings.svelte';
   import type { ApiToken, AuditEntry, BrowserInfo, Role, SessionInfo, User } from '../lib/types';
 
   interface ProxyInfo { listen: string; http2: boolean; invisible: boolean; verify_upstream_tls: boolean; auth_required: boolean; tools_stopped: boolean; tls_passthrough: string[] }
@@ -221,6 +222,11 @@
   <section>
     <h2>Issue trackers</h2>
     <TrackerSettings />
+  </section>
+
+  <section>
+    <h2>Plugins</h2>
+    <PluginSettings />
   </section>
 
   <section>

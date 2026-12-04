@@ -29,6 +29,11 @@ struct Cli {
     /// Data directory (overrides the config file and $BOSUN_DATA_DIR).
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
+    /// Keep all state (config, projects, the CA, the browser download, saved logins) in a `bosun-data` folder beside
+    /// the program, and nothing in your user profile or keychain. The same happens when a file named
+    /// `bosun.portable` sits beside the program. `--data-dir` wins over it.
+    #[arg(long, global = true)]
+    portable: bool,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -112,6 +117,23 @@ enum Cmd {
     Advisory {
         #[command(subcommand)]
         cmd: AdvisoryCmd,
+    },
+    /// Run one command with its traffic routed through Bosun, changing nothing on this machine: the proxy and the CA are
+    /// passed to that process only, through environment variables (HTTP_PROXY, HTTPS_PROXY, SSL_CERT_FILE and the
+    /// like). Uses the proxy that is already listening, else starts a record-only engine for the run. Exits with the
+    /// command's own exit code. Programs that ignore these variables (some native apps, pinned certificates) need
+    /// `serve --reverse-upstream` or `capture print`.
+    Run {
+        /// Use the proxy at this address instead of the configured one or a new engine.
+        #[arg(long, value_name = "ADDR")]
+        proxy: Option<std::net::SocketAddr>,
+        /// Hosts the command should reach directly, not through Bosun (NO_PROXY). Empty by default, so the app under
+        /// test on localhost is captured too.
+        #[arg(long, value_name = "LIST", default_value = "")]
+        no_proxy: String,
+        /// The command and its arguments, after `--`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 1.., required = true)]
+        command: Vec<std::ffi::OsString>,
     },
     /// Per-OS local capture (needs no engine and runs nothing): print the firewall rules or proxy settings that send
     /// this machine's traffic to an invisible listener.
@@ -895,7 +917,23 @@ fn run(cli: Cli) -> Result<ExitCode> {
     if let Some(d) = cli.data_dir {
         cfg.data_dir = Some(d);
     }
-    let paths = Paths::new(cfg.data_dir());
+    cfg.portable = cli.portable;
+    let (data, source) = cfg.data_dir_source();
+    let paths = Paths::new(data);
+    if source.is_portable() {
+        if cfg.data_key_store == Some(bosun::keychain::KeySource::Keychain) {
+            bail!(
+                "portable mode keeps everything in {}, and data_key_store = keychain would put the key in the OS \
+                 keychain. Remove that setting, or use --data-dir to leave portable mode",
+                paths.data.display()
+            );
+        }
+        // Saved logins (`bosun login`) go beside the rest, not to the user's config directory or keychain.
+        client_cmd::use_portable_dir(paths.data.join("client"));
+        if matches!(cli.cmd, Cmd::Serve { .. }) {
+            bosun::private_dir(&paths.data).map_err(|e| bosun::portable::not_writable(&paths.data, &e))?;
+        }
+    }
     match cli.cmd {
         Cmd::Serve {
             project,
@@ -960,6 +998,22 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let r = rt.block_on(scan_cmd::run(a, cfg, explicit_data_dir));
             rt.shutdown_timeout(std::time::Duration::from_secs(2));
             return r;
+        }
+        Cmd::Run {
+            proxy,
+            no_proxy,
+            command,
+        } => {
+            return bosun::run_cmd::run(
+                bosun::run_cmd::RunArgs {
+                    proxy,
+                    no_proxy,
+                    command,
+                    config_file: cli.config.clone(),
+                },
+                &cfg,
+                &paths,
+            );
         }
         Cmd::Healthcheck => {
             return Ok(if bosun::server_mode::healthcheck(cfg.api.listen, cfg.api.tls) {
@@ -1732,6 +1786,15 @@ async fn serve(cfg: Config) -> Result<()> {
     eprintln!("  proxy     http://{}", engine.proxy_addr);
     eprintln!("  web UI    {}", engine.ui_url());
     eprintln!("  project   {}", engine.project_path.display());
+    let (data, source) = cfg.data_dir_source();
+    if source.is_portable() {
+        eprintln!(
+            "  portable  all state is in {} (nothing in your user profile)",
+            data.display()
+        );
+    } else {
+        eprintln!("  data      {}", data.display());
+    }
     if let Some(f) = &engine.ui_fingerprint {
         eprintln!("  UI cert   {f}");
     }

@@ -8,10 +8,12 @@ all-features = false
 yanked = "deny"
 unmaintained = "workspace"
 ignore = [
-  # rsa (Marvin attack, no fixed release): reached only through openidconnect, which uses it to verify RS256
-  # ID-token signatures with the provider's public key. The timing leak is in private-key operations, and Bosun
-  # never decrypts or signs with RSA. Revisit when rsa ships a fix (WP-34).
-  { id = "RUSTSEC-2023-0071", reason = "public-key verification only; no private-key RSA operations" },
+  # rsa (Marvin attack on private-key operations, no fixed release). Two users: openidconnect, which only verifies
+  # RS256 ID-token signatures with the provider's public key; and bosun-oast, which decrypts the interactsh session
+  # key with a private key it generated (RSA-OAEP), against a server the user chose. The second is a private-key
+  # operation, so the exposure is real but small (an attacker would need to time the decrypt of ciphertext they
+  # control). Revisit when rsa ships a fix (WP-34, docs/dependencies.md).
+  { id = "RUSTSEC-2023-0071", reason = "OIDC: public-key verification only. OAST: one OAEP decrypt per poll with a session key, against a user-chosen server; see docs/dependencies.md" },
 ]
 
 [licenses]

@@ -125,7 +125,7 @@ pub fn resolve_source(cfg: &Config, paths: &Paths) -> Resolved {
     match cfg.data_key_store {
         Some(KeySource::File) => Resolved::File,
         Some(KeySource::Keychain) => Resolved::Keychain,
-        None if cfg.keychain_default && !paths.key().exists() => Resolved::Keychain,
+        None if cfg.keychain_default && !cfg.is_portable() && !paths.key().exists() => Resolved::Keychain,
         None => Resolved::File,
     }
 }

@@ -53,6 +53,35 @@ jobs:
       - name: Build the engine
         run: cargo build --locked -p bosun
 
+      # `bosun run -- <cmd>` (WP-89): an HTTPS request from the child goes through a record-only engine and is trusted
+      # through the per-run CA, and the machine's own proxy and trust settings are the same afterwards.
+      - name: bosun run (HTTPS through the proxy, nothing changed on the machine)
+        run: |
+          set -euo pipefail
+          export MSYS2_ARG_CONV_EXCL='*'
+          snap() {
+            case "$RUNNER_OS" in
+              Windows)
+                netsh winhttp show proxy
+                reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyEnable || true
+                reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyServer || true
+                powershell -NoProfile -Command "(Get-ChildItem Cert:\CurrentUser\Root | Measure-Object).Count";;
+              macOS)
+                scutil --proxy
+                security dump-trust-settings -d 2>&1 || true;;
+              *)
+                ls /usr/local/share/ca-certificates 2>&1 || true
+                (grep -il bosun /etc/ssl/certs/* 2>/dev/null || true) | wc -l;;
+            esac
+          }
+          snap > before.txt 2>&1
+          data="$RUNNER_TEMP/run-data"
+          code="$(target/debug/bosun run --data-dir "$data" -- curl -sS -m 60 -o /dev/null -w '%{http_code}' https://example.com)"
+          echo "status through the proxy: $code"
+          test "$code" = 200
+          snap > after.txt 2>&1
+          diff before.txt after.txt
+
       # The real download from Google's bucket, the pinned size and SHA-256 check, the unpack and the layout check,
       # then the downloaded browser itself is asked for its version.
       - name: Chrome for Testing (download, unpack, run)

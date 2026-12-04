@@ -56,6 +56,8 @@ export function startTarget(port: number): Promise<http.Server> {
       );
     } else if (url.pathname === '/spider/a') {
       res.writeHead(200, { 'content-type': 'text/html' }).end('<title>Spider A</title><a href="/spider/c">c</a>');
+    } else if (url.pathname === '/.git/HEAD') {
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('ref: refs/heads/main\n');
     } else if (url.pathname === '/echo') {
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(req.headers));
     } else {

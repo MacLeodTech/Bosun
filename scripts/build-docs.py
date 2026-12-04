@@ -60,7 +60,8 @@ NAV = [
     ("Project", [
         ("releases.md", "releases", "Release notes"),
         ("desktop-updates.md", "desktop-updates", "Desktop updates (design)"),
-        ("site/plugins.md", "plugins", "Plugins (planned design)"),
+        ("site/plugins.md", "plugins", "Plugins"),
+        ("site/plugin-sdk.md", "plugin-sdk", "Plugin SDK"),
     ]),
 ]
 
@@ -447,7 +448,7 @@ PATHS = [
     ("Burp or ZAP user", "I know the other tools", "What you know, mapped to where it lives in Bosun, and what behaves differently.", "migration"),
     ("Labs and teams", "I want to run it on a server", "Docker, Podman, TLS for the UI, and running behind a reverse proxy.", "containers"),
     ("Pipelines", "I want it in CI", "Crawl and scan from a pipeline, fail the build on a severity, write SARIF.", "ci-scan"),
-    ("Extending", "I want my own checks", "Write passive checks in YAML. Plugins are planned, not built yet.", "writing-checks"),
+    ("Extending", "I want my own checks", "Write checks in YAML, or write a plugin in Rust and run it as a check, a payload source or a panel.", "writing-checks"),
     ("Integrating", "I want to script it", "Every front end uses the same authenticated API, and it is all documented.", "api-reference"),
 ]
 SAFE = [

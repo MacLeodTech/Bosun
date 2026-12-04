@@ -1,6 +1,60 @@
 # Configuring the proxy and installing the CA
 
-## The proxy
+## Ways in, from the least to the most invasive
+
+Pick the first one that works for what you are testing. Each says what it changes on the machine.
+
+| Way in | What it changes | Use it for |
+| --- | --- | --- |
+| **The bare binary** (`bosun --portable serve`, see [portable mode](desktop-and-cli.md)) | Nothing but a `bosun-data` folder beside the program | Running Bosun at all, with no install and no administrator rights |
+| **Open browser** (top bar) | One browser profile, inside Bosun's data folder | Web apps and sites, in a browser |
+| **`bosun run -- <command>`** | One process, for as long as it runs | Command-line tools, scripts, language runtimes, API clients, anything that reads proxy variables |
+| **A reverse listener** (`serve --reverse-upstream`) | Nothing: you point the client at Bosun | Apps that ignore proxy settings but let you change the server address |
+| **Your own browser's proxy settings** | That browser profile | A browser you already set up |
+| **Local capture** (`bosun capture print`) | The system: a firewall rule or the system proxy | Last resort, for apps that ignore proxy variables and flags |
+
+Trusting the Bosun CA for the whole system is a separate, opt-in step with its own risk: see [The CA](#the-ca).
+
+## Run one command through Bosun
+
+```sh
+bosun run -- curl https://example.com
+bosun run -- python3 client.py
+bosun run --no-proxy internal.example -- npm test
+```
+
+`bosun run` starts the command with the proxy and the CA made visible to that process and nothing else. It sets
+`HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` (and the lower-case forms), `NO_PROXY`, and the CA bundle variables the
+common runtimes read (`SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`,
+`GIT_SSL_CAINFO`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `PIP_CERT`, `npm_config_cafile`, `DENO_CERT`) pointing at
+Bosun's CA. It prints what it set, and exits with the command's own exit code (128 plus the signal number when a
+signal ended it). Ctrl-C goes to the command.
+
+- **Which proxy.** `--proxy ADDR` if given; else the proxy already listening at the configured address (a running
+  `bosun serve`, so you watch the traffic in the UI as it happens); else Bosun starts a record-only engine for the
+  length of the run and stops it afterwards. Its traffic is recorded in the project, to look at later with
+  `bosun serve`.
+- **Localhost is proxied too.** `NO_PROXY` is empty unless you pass `--no-proxy`, and one inherited from your shell is
+  replaced, so the app under test on `localhost` is captured. (Go and the JVM skip the proxy for localhost on their
+  own; the JVM's default is cleared here, Go's cannot be.)
+- **The CA is trusted only by that process.** Most of these variables replace the program's built-in list of
+  authorities with Bosun's CA alone, which is fine because every certificate it sees comes from the proxy. Nothing is
+  put in the system trust store and no system proxy changes.
+- **The rules still apply.** The command's requests are made through the proxy, so scope, the stop switch and the
+  rest apply to them as to any other client.
+
+What it cannot do:
+
+- **Programs that ignore these variables** (some native apps, programs with their own proxy setting) are not
+  captured. Try their own proxy setting, a [reverse listener](#reverse-proxy-mode), or, last, local capture.
+- **Pinned certificates** fail, as with any interception.
+- **Java** is given the proxy properties through `JAVA_TOOL_OPTIONS` but not a trust store, because that has to be a
+  Java key store. Import the CA into a copy: `keytool -importcert -alias bosun -file "<data>/run/bosun-ca.pem"
+  -keystore bosun.jks -storepass changeit -noprompt`, then add `-Djavax.net.ssl.trustStore=bosun.jks
+  -Djavax.net.ssl.trustStorePassword=changeit` to `JAVA_TOOL_OPTIONS`.
+- **A program that starts others** passes the variables on to them, which is usually what you want.
+
+## Pointing a browser at the proxy
 
 `bosun serve` listens as an HTTP proxy on `127.0.0.1:8080`. Change it with `--proxy ADDR` or in the configuration
 file (`--config FILE` or `BOSUN_CONFIG`; `bosun example-config` prints an annotated one, and
@@ -37,6 +91,14 @@ CA, and the listener's traffic to an `https` upstream is a separate TLS connecti
 - It is not a general proxy: `CONNECT` is refused and a client cannot steer a request to another host.
 - It cannot be combined with `invisible` or `[proxy.auth]`. Outside loopback it needs `allow_clients`.
 - Everything is recorded in History like any other traffic, with the client's original `Host` in the request.
+
+## Local capture: the last resort
+
+For an app that ignores proxy variables and flags and cannot be pointed at a reverse listener, `bosun capture print
+--os linux|macos|windows` prints (and runs nothing) the firewall rules or the system proxy settings that send this
+machine's traffic to the proxy, with the commands that undo them. It changes the system and needs administrator
+rights, so read the plan before you run it and run the teardown when you are done.
+
 
 ## TLS key log (for Wireshark)
 

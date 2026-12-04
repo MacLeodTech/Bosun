@@ -98,7 +98,8 @@ cargo build --release -p bosun
 
 The first run prints a link with a one-time setup code. Open it to create the admin account. Then:
 
-- point a browser at the proxy, `127.0.0.1:8080`, or use **Open browser** in the top bar;
+- use **Open browser** in the top bar (its own profile, nothing installed), or route one command through Bosun with
+  `bosun run -- <command>` (that process only), or point a browser at the proxy, `127.0.0.1:8080`;
 - for your own browser, download the CA from `http://bosun/` (through the proxy) and import it **into a
   separate browser profile only**.
 
@@ -183,6 +184,8 @@ replace the installed copy (`bosun ca export`). The old certificate stays in `ca
 
 Configuration: `--config FILE` or `BOSUN_CONFIG`. Data: `--data-dir`, `BOSUN_DATA_DIR`, else the platform data
 directory. The data key: `BOSUN_DATA_KEY` (base64) or `BOSUN_DATA_KEY_FILE`, else `<data>/data.key`.
+Portable mode (`--portable`, or a file named `bosun.portable` beside the program) keeps all state in a `bosun-data`
+folder beside the program and nothing in your user profile.
 
 Server mode (containers):
 

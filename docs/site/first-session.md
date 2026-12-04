@@ -24,7 +24,9 @@ Use **Settings, Open browser**. It starts Chromium or Chrome with its own profil
 trusting Bosun's CA, so you install nothing and your everyday browser is not touched. If no browser is found, an admin
 can download Chrome for Testing from the Browser row on the same page.
 
-To use your own browser or a device instead, follow [Configuring the proxy and installing the CA](proxy-and-ca.md).
+To capture a command-line tool or script, run it as `bosun run -- <command>`: only that process is routed through
+Bosun. To use your own browser or a device instead, follow
+[Configuring the proxy and installing the CA](proxy-and-ca.md).
 
 ## 4. Say what is in scope
 

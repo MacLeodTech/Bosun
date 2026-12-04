@@ -384,6 +384,20 @@ This document says what is protected, from whom, and how. Code comments refer ba
   is checked on load. Windows has no such modes; Bosun relies on the data directory being inside the user's profile
   (`%LOCALAPPDATA%`), which other standard users cannot read, and does not rewrite ACLs. Keep the data directory
   there (or somewhere only you can read) and use disk encryption.
+- *`bosun run` (WP-89).* The command gets the proxy address and the CA's public certificate (written to
+  `<data>/run/bosun-ca.pem`) through its own environment. Nothing is added to the system trust store or the system
+  proxy, so the CA can impersonate sites only to that process and what it starts. Its requests are ordinary proxy
+  requests: scope, the stop switch and the audit rules apply. A record-only engine started for the run listens on
+  loopback only and exits when the command does. The key never leaves the data directory. A shell history entry or
+  process list shows the command line, as for any command. Inherited `NO_PROXY` is replaced, so the run cannot be
+  quietly bypassed by the environment.
+- *Portable mode (WP-88).* `--portable`, or a `bosun.portable` file beside the program, puts the data directory in
+  `bosun-data` beside the executable. Nothing then goes to the user's profile or the OS keychain (the data key is a
+  file in that folder, and saved logins are in `<data>/client`; `data_key_store = keychain` is refused). The cost:
+  the folder is as private as the folder the program sits in. Unix modes (0700/0600) are still set on it, but on
+  Windows it inherits the program folder's ACL, so a program kept on a shared drive, a USB stick or in a folder other
+  users can read exposes the data key, the CA key's sealed file and the projects. Keep a portable copy somewhere only
+  you can read, or on an encrypted volume. An explicit `--data-dir` always wins over the marker file.
 - *The CA's reach.* One CA per install, never shared. The launched browser trusts it by SPKI pin
   (`--ignore-certificate-errors-spki-list`) in its own profile, so it never needs installing system-wide.
   `doctor` warns if it finds the CA in a system bundle.
@@ -1121,6 +1135,74 @@ nftables, macOS pf) or system proxy settings (Windows) that send this machine's 
 - **Windows is an explicit proxy only.** Applications that ignore the system proxy are not captured, and none is
   exempt; transparent capture would need a WFP driver, which is not planned.
 - **Not tested against a live firewall.** The generated rules need root (and macOS for pf); tests check the text.
+
+## The plugin host (WP-61)
+
+`bosun-plugin` runs third-party code (WebAssembly modules) inside the engine process. A plugin is untrusted; the host
+is what keeps it from doing more than the user allowed.
+
+- **No ambient authority.** A plugin is a core WebAssembly module with no WASI: no files, clock, environment or
+  sockets. It may import only the `bosun` host functions `log` and `http_request`, and only those its manifest
+  declares; any other import (WASI, a made-up host function) stops it loading.
+- **Capabilities are approved by the user.** A manifest that asks for a capability that was not approved does not
+  load. Approval is the caller's decision and is not stored by the plugin.
+- **The network goes through the scope gate.** `http_request` calls `Gate::check` with source `plugin` before the
+  `Net` sender is reached, and the sender gets only the pinned address. Out-of-scope targets, the stop switch, the
+  rate limit and the private-address rule all apply. Only `http` and `https` URLs are accepted. A fuzz target
+  (`plugin_package`) panics if a plugin reaches the sender through an empty scope.
+- **Resource caps.** Each call gets a fuel budget (a runaway loop is stopped), a linear-memory ceiling (also the
+  initial size, so a module that starts large does not run), a table cap, one instance, a cap on the reply size, and
+  caps on the number and size of its requests and on the size of the response it is given. A manifest may lower
+  these, never raise them. Each call is a fresh instance, so nothing leaks between calls.
+- **Signed packages.** The Ed25519 signature covers a domain tag, the manifest and the module together, so a manifest
+  cannot be swapped over a signed module. When signatures are required, an unsigned package does not load; a
+  signature that is present must always verify, even when none is required. Keys are the user's choice.
+- **Plugin output is untrusted.** It is parsed as JSON with a size cap and used as data. It is never executed, and
+  anything it proposes (a request, a check) goes through the same gate and parsers as one the user wrote.
+- **Installing and approving (in the engine).** Packages come only from `<data>/plugins` (one level, links not
+  followed, size-capped); nothing is uploaded or fetched, so an API caller cannot put code on the server. Trusting
+  keys, approving capabilities and reloading are admin-only and audited. By default signatures are required and no key
+  is trusted, so nothing loads until an admin acts. An approval is stored with the SHA-256 of the manifest and module
+  and counts only for those bytes; the API refuses an approval whose hash is not the one on disk, so what an admin
+  saw is what they approved.
+- **Not covered.** The interpreter is a dependency (`wasmi`): a sandbox escape in it would be a flaw in Bosun's
+  boundary, so it is kept current and fuzzed at the package boundary. A plugin can still waste its fuel budget on
+  every call, and can leak what it is given to a target the scope allows (the scope is the limit on that). The plugin
+  log lines are written to Bosun's log, escaped and cut at 4 KiB.
+
+### Hooks (WP-62)
+
+What a hook returns is untrusted input, like anything else a plugin produces. The host parses it into the contract
+types in `bosun-plugin-api` (unknown fields are refused), caps its size, and truncates every field that is stored (an
+issue's title, detail and remediation; at most 16 findings a call). An issue from a plugin always has the rule
+`plugin:<name>`, so a plugin cannot pose as a built-in rule or overwrite another rule's issues (the fingerprint
+includes the rule). A hook that fails, traps or runs out of fuel is logged and skipped for that flow. Plugin text is
+shown as text, never as HTML.
+
+**Sending.** A plugin approved for `http` sends through the engine (`EngineNet`), not through a socket of its own.
+The scope gate decides twice: when the plugin asks (it returns the pinned addresses) and again in the engine's send,
+which also applies the stop switch, rate limits and the private-address rule. The engine builds the request itself:
+it sets `Host` from the gated target, drops the plugin's `Host`, `Content-Length`, `Transfer-Encoding` and
+`Connection` headers and any header with a control character, so a plugin cannot smuggle a second request or aim a
+`Host` header at another site. The exchange is not recorded as a flow, has a total timeout and a response cap, and
+runs on the scanner's own thread or a blocking thread, never on an async worker. A plugin's hooks are called with the
+`http` capability only if an admin approved it for those exact bytes; the passive hook runs on every recorded flow, so
+a plugin approved for `http` can send for each flow it reads (the scope and rate limits are the limit; the admin
+approved that when approving `http`). `active_check` runs only when a person starts it on a flow.
+
+**Routes.** The routes that run a hook for the UI (`/plugins/view`, `/plugins/edit`, `/plugins/action`, `/plugins/scan`,
+`/plugins/panel`, and the Intruder preview and start when a set uses a plugin) take the caller's role like every other
+route: viewer for a view or a panel, tester for an edit, an action, a scan or an attack. They name a plugin only by its
+folder name and a hook only by the fixed names in the contract; a plugin that is not loaded, or does not list the hook,
+or lists no such action or panel, is refused before anything runs. `message_edit` returns a message and the tool
+decides whether to send it (the Repeater puts it in the editor; nothing goes out until the user sends). Payload hooks
+only supply strings, which go through the same scope gate as any payload, and a request is limited to 20,000 plugin
+calls. `plugins/scan` records issues, not flows, and each one names the plugin.
+
+**Panels.** A plugin's HTML is untrusted, like a target's. It is returned as a string (cut at 256 KiB), and the UI
+shows it only in an `iframe` with `sandbox=""` (no scripts, no forms, no popups, an opaque origin), which also
+inherits the UI's content security policy, so inline style, remote loads and script do not run, and it cannot read the
+UI's storage or call the API. It is never inserted into the UI's own document.
 
 ## Out of scope
 

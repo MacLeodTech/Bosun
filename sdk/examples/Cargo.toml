@@ -1,0 +1,20 @@
+# Example plugins, one per group of hooks. Built for wasm32-unknown-unknown; the engine's tests build and run them
+# (crates/bosun-plugin/tests/examples.rs). Its own workspace: see ../rust/Cargo.toml for why.
+[workspace]
+resolver = "3"
+members = ["header-audit", "payload-tools", "message-tools", "exposed-files"]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+bosun-plugin-sdk = { path = "../rust" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

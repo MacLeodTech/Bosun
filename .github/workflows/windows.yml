@@ -36,7 +36,7 @@ jobs:
       - name: Toolchain
         run: |
           # GitHub-hosted Windows images ship rustup; the exact toolchain version is pinned.
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
           rustup default "$RUST_TOOLCHAIN"
       # Same cache layout as the Rust jobs in ci.yml: per job and per lockfile.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0

@@ -14,8 +14,20 @@ use bosun_client::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// Where the profiles live: `$BOSUN_CLIENT_DIR`, else the platform's config directory.
+/// Set in portable mode: the profiles live here, in the data folder, and tokens stay out of the OS keychain.
+static PORTABLE_CLIENT_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keep the profiles in `dir` (portable mode) instead of the user's config directory.
+pub fn use_portable_dir(dir: PathBuf) {
+    let _ = PORTABLE_CLIENT_DIR.set(dir);
+}
+
+/// Where the profiles live: the data folder in portable mode, else `$BOSUN_CLIENT_DIR`, else the platform's config
+/// directory.
 pub fn client_dir() -> Result<PathBuf> {
+    if let Some(d) = PORTABLE_CLIENT_DIR.get() {
+        return Ok(d.clone());
+    }
     if let Some(d) = std::env::var_os("BOSUN_CLIENT_DIR") {
         return Ok(d.into());
     }
@@ -79,6 +91,9 @@ impl TokenStore for OsKeychain {
 
 /// The keychain to use, unless `BOSUN_KEYCHAIN=off` (or `file`) asks for the profiles file only.
 fn default_store() -> Option<OsKeychain> {
+    if PORTABLE_CLIENT_DIR.get().is_some() {
+        return None;
+    }
     match std::env::var("BOSUN_KEYCHAIN").as_deref() {
         Ok("off" | "file" | "0") => None,
         _ => Some(OsKeychain),

@@ -7,6 +7,7 @@
   import DiffView from '../components/DiffView.svelte';
   import { stashForIntruder } from '../lib/flowactions';
   import { workspace } from '../lib/workspace.svelte';
+  import { plugins } from '../lib/plugins.svelte';
   import MessageEditor from '../components/MessageEditor.svelte';
   import type { RepeaterSendBody, RepeaterSendReply, RepeaterSendResult, RepeaterWsBody, RepeaterWsReply } from '../lib/types';
 
@@ -62,6 +63,7 @@
   });
 
   onMount(() => {
+    void plugins.load();
     // The panel stays mounted in the background, so requests sent from History arrive as an event, not a mount.
     window.addEventListener(INBOX_EVENT, takeInbox);
     window.addEventListener(RELOAD_EVENT, start);
@@ -154,6 +156,25 @@
     workspace.open('intruder');
   }
 
+  /** Bumped when a plugin rewrites the request, so the editor starts again from the new text. */
+  let editRev = $state(0);
+  async function editWith(plugin: string) {
+    const t = tab;
+    if (!t || t.kind !== 'http' || !plugin) return;
+    error = '';
+    try {
+      const r = await api.post<{ message: string | null }>('/plugins/edit', {
+        plugin, direction: 'request', message: bytesToB64(requestBytes(t)),
+      });
+      if (r.message) {
+        const d = bytesToText(b64ToBytes(r.message));
+        t.request = d.text;
+        t.mode = d.mode;
+        editRev++;
+      }
+    } catch (e) { error = e instanceof Error ? e.message : String(e); }
+  }
+
   async function send() {
     const t = tab;
     if (!t) return;
@@ -230,6 +251,12 @@
     <label><input type="checkbox" bind:checked={tab.verifyTls} /> Verify certificate</label>
     <label><input type="checkbox" bind:checked={tab.follow} disabled={tab.protocol === 'h2'} /> Follow redirects</label>
     <label title="Old servers (SSLv3, TLS 1.0 and 1.1, weak ciphers) through OpenSSL; needs a build with the legacy-tls feature. HTTP/1.1 only."><input type="checkbox" bind:checked={tab.legacyTls} disabled={tab.protocol === 'h2'} /> Legacy TLS</label>
+    {#if plugins.editors.length && canSend}
+      <select aria-label="Edit with a plugin" onchange={(e) => { void editWith(e.currentTarget.value); e.currentTarget.value = ''; }}>
+        <option value="">Edit with a plugin…</option>
+        {#each plugins.editors as n (n)}<option value={n}>{n}</option>{/each}
+      </select>
+    {/if}
     <span class="spacer"></span>
     <label>Send <input class="count" type="number" min="1" max="100" bind:value={tab.count} aria-label="Count" /> time(s)</label>
     <select bind:value={tab.sendMode} aria-label="Mode">
@@ -248,7 +275,7 @@
   <div class="panes">
     <div class="pane">
       <div class="small muted pad">Request: sent as written. In the text view line endings become CRLF; the hex view is exact.</div>
-      {#key tab.id}
+      {#key `${tab.id}-${editRev}`}
         <MessageEditor text={tab.request} mode={tab.mode} label="Request" onchange={(t, m) => { const x = tab!; x.request = t; x.mode = m; }} />
       {/key}
       {#if tab.kind === 'ws'}

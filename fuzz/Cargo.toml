@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 bosun-model = { path = "../crates/bosun-model" }
 bosun-scope = { path = "../crates/bosun-scope" }
+bosun-plugin = { path = "../crates/bosun-plugin" }
 bosun-store = { path = "../crates/bosun-store" }
 bosun-proxy = { path = "../crates/bosun-proxy" }
 bosun-http = { path = "../crates/bosun-http" }
@@ -215,6 +216,13 @@ bench = false
 [[bin]]
 name = "oast_interactsh"
 path = "fuzz_targets/oast_interactsh.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_package"
+path = "fuzz_targets/plugin_package.rs"
 test = false
 doc = false
 bench = false

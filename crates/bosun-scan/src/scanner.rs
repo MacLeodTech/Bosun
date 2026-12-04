@@ -19,7 +19,33 @@ const IDLE: Duration = Duration::from_millis(500);
 /// The pause after a batch, so the recorder's writes and the API's reads get their turn.
 const BREATHER: Duration = Duration::from_millis(15);
 
-/// A running scanner. Dropping it stops the thread (after the batch in hand).
+/// A check the scanner runs on every flow besides its own rules (the plugin host installs one). It may be slow and
+/// may fail; a panic in it is caught and costs only that flow's results from it.
+pub type FlowCheck = dyn Fn(&bosun_model::FlowDetail, i64) -> Vec<bosun_store::NewIssue> + Send + Sync;
+
+/// Where an extra check is installed. Clones share one slot, so the proxy can hold it and hand it to each scanner
+/// it starts (a project switch starts a new one), and whoever owns the check can set or clear it at any time.
+#[derive(Clone, Default)]
+pub struct ExtraChecks(Arc<std::sync::RwLock<Option<Arc<FlowCheck>>>>);
+
+impl std::fmt::Debug for ExtraChecks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ExtraChecks")
+    }
+}
+
+impl ExtraChecks {
+    pub fn set(&self, check: Option<Arc<FlowCheck>>) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = check;
+    }
+
+    fn get(&self) -> Option<Arc<FlowCheck>> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// A running scanner. Dropping it stops the thread and waits for it (it finishes the batch in hand first), so the
+/// project is no longer held by the scanner when the drop returns.
 #[derive(Debug)]
 pub struct Scanner {
     stop: Arc<AtomicBool>,
@@ -36,12 +62,21 @@ impl Scanner {
     /// As [`Scanner::start`], and `changed` is called (on the scanner's thread, so keep it quick) after a batch
     /// that found something, and once when the scanner runs dry after working, so a front end can look again.
     pub fn start_notify(project: &Arc<Project>, changed: impl Fn() + Send + 'static) -> Self {
+        Self::start_with(project, changed, ExtraChecks::default())
+    }
+
+    /// As [`Scanner::start_notify`], and the scanner also runs whatever check is in `extra` on each flow.
+    pub fn start_with(
+        project: &Arc<Project>,
+        changed: impl Fn() + Send + 'static,
+        extra: ExtraChecks,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let weak = Arc::downgrade(project);
         let s = stop.clone();
         let thread = thread::Builder::new()
             .name("bosun-scanner".into())
-            .spawn(move || run(&weak, &s, &changed))
+            .spawn(move || run(&weak, &s, &changed, &extra))
             .map_err(|e| tracing::error!(error = %e, "cannot start the passive scanner"))
             .ok();
         Self { stop, thread }
@@ -51,8 +86,14 @@ impl Scanner {
 impl Drop for Scanner {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(t) = &self.thread {
+        if let Some(t) = self.thread.take() {
             t.thread().unpark();
+            // Without the wait, the thread can still hold the project (it upgrades its weak handle for each
+            // batch), and opening the same file straight after the drop fails as "open in another process".
+            // A drop on the scanner's own thread (from a change callback) must not wait for itself.
+            if t.thread().id() != thread::current().id() {
+                let _ = t.join();
+            }
         }
     }
 }
@@ -120,7 +161,7 @@ struct Context {
     advisories: Advisories,
 }
 
-fn run(project: &Weak<Project>, stop: &AtomicBool, changed: &dyn Fn()) {
+fn run(project: &Weak<Project>, stop: &AtomicBool, changed: &dyn Fn(), extra: &ExtraChecks) {
     let mut custom = Context {
         custom: Custom::default(),
         advisories: Advisories::default(),
@@ -128,7 +169,7 @@ fn run(project: &Weak<Project>, stop: &AtomicBool, changed: &dyn Fn()) {
     let mut worked = false;
     while !stop.load(Ordering::Relaxed) {
         let Some(p) = project.upgrade() else { return };
-        match step(&p, &mut custom) {
+        match step(&p, &mut custom, extra) {
             Ok((0, _)) => {
                 drop(p);
                 if std::mem::take(&mut worked) {
@@ -154,11 +195,16 @@ fn run(project: &Weak<Project>, stop: &AtomicBool, changed: &dyn Fn()) {
 }
 
 /// Read one batch. Returns how many flows it covered and whether any issue was found in them.
-fn step(p: &Project, ctx: &mut Context) -> Result<(usize, bool), bosun_store::StoreError> {
+fn step(
+    p: &Project,
+    ctx: &mut Context,
+    extra: &ExtraChecks,
+) -> Result<(usize, bool), bosun_store::StoreError> {
     let ids = p.scan_pending(BATCH)?;
     let now = now_ms();
     let custom = ctx.custom.get(p);
     let db = ctx.advisories.get(p);
+    let extra = extra.get();
     let mut found = Vec::new();
     for id in &ids {
         // A flow that cannot be read (deleted meanwhile, damaged) or that trips a rule is skipped, not retried
@@ -172,6 +218,12 @@ fn step(p: &Project, ctx: &mut Context) -> Result<(usize, bool), bosun_store::St
                 })) {
                     Ok(v) => found.extend(v),
                     Err(_) => tracing::error!(flow = id, "a passive rule panicked"),
+                }
+                if let Some(x) = &extra {
+                    match std::panic::catch_unwind(AssertUnwindSafe(|| x(&f, now))) {
+                        Ok(v) => found.extend(v),
+                        Err(_) => tracing::error!(flow = id, "an extra passive check panicked"),
+                    }
                 }
             }
             Ok(None) => {}
@@ -232,6 +284,70 @@ mod tests {
                 "the scanner did not catch up"
             );
             thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn an_extra_check_runs_on_each_flow_and_a_panic_in_it_costs_only_its_own_results() {
+        let p = Arc::new(Project::open_in_memory().unwrap());
+        let extra = ExtraChecks::default();
+        extra.set(Some(Arc::new(|f, now| {
+            assert!(f.summary.path != "/boom", "a broken check");
+            let mut i = bosun_checks::issue::make(
+                f,
+                &bosun_checks::issue::Spec {
+                    rule: "extra",
+                    title: "Seen",
+                    severity: bosun_store::Severity::Info,
+                    confidence: bosun_store::Confidence::Certain,
+                    remediation: "",
+                    cwe: &[],
+                    owasp: &[],
+                },
+                &f.summary.path,
+                String::new(),
+                Vec::new(),
+                now,
+            );
+            i.path = f.summary.path.clone();
+            vec![i]
+        })));
+        let _s = Scanner::start_with(&p, || {}, extra);
+        p.write_batch(&[flow(&p, "a.test", "/boom"), flow(&p, "a.test", "/fine")], &[])
+            .unwrap();
+        wait_until_read(&p);
+        let mut paths: Vec<String> = p
+            .issues(&IssueFilter::default())
+            .unwrap()
+            .iter()
+            .filter(|i| i.rule == "extra")
+            .map(|i| i.path.clone())
+            .collect();
+        paths.sort();
+        assert_eq!(paths, ["/fine"]);
+        // The built-in rules still ran on the flow whose extra check panicked.
+        assert!(
+            p.issues(&IssueFilter::default())
+                .unwrap()
+                .iter()
+                .any(|i| i.rule != "extra")
+        );
+    }
+
+    #[test]
+    fn dropping_the_scanner_lets_go_of_the_project() {
+        // The scanner is dropped while it is in the middle of a big backlog. The file must be openable at once.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.bosun");
+        for _ in 0..20 {
+            let p = Arc::new(Project::open(&path).unwrap());
+            let flows: Vec<_> = (0..300).map(|i| flow(&p, "a.test", &format!("/p{i}"))).collect();
+            p.write_batch(&flows, &[]).unwrap();
+            let s = Scanner::start(&p);
+            thread::sleep(Duration::from_millis(5));
+            drop(s);
+            drop(p);
+            drop(Project::open(&path).expect("the scanner still held the project after it was dropped"));
         }
     }
 

@@ -29,6 +29,8 @@ pub mod maprules;
 pub mod notify;
 pub mod oast;
 pub mod openapi;
+pub mod plugin_hooks;
+pub mod plugins;
 pub mod projects;
 pub mod repeater;
 pub mod scan;
@@ -111,6 +113,9 @@ pub struct ApiConfig {
     pub sso: Option<sso::SsoConfig>,
     /// A directory of wordlist files (SecLists, say) the Intruder may read by name. Off when unset.
     pub wordlist_dir: Option<std::path::PathBuf>,
+    /// Where plugin packages live (`<dir>/<name>/manifest.json`, `plugin.wasm`, `plugin.sig`). Set by the engine to
+    /// `<data>/plugins`; plugins are off when unset.
+    pub plugin_dir: Option<std::path::PathBuf>,
     /// Serve the embedded web UI. Off for an engine driven only through the API (`bosun scan`): every path outside
     /// `/api/v1` is then a 404. Not a setting of `bosun.toml`.
     #[serde(skip)]
@@ -138,6 +143,7 @@ impl Default for ApiConfig {
             header_timeout_secs: 30,
             sso: None,
             wordlist_dir: None,
+            plugin_dir: None,
             no_web_ui: false,
             cheap_project_kdf: false,
         }
@@ -211,6 +217,9 @@ pub struct Inner {
     /// The Intruder attacks running now.
     pub intruder: intruder::Attacks,
     pub wordlist_dir: Option<std::path::PathBuf>,
+    pub plugin_dir: Option<std::path::PathBuf>,
+    /// The plugins that loaded: approved, verified, ready for hooks (WP-62).
+    pub plugins: plugins::Registry,
     pub ca: Arc<CertificateAuthority>,
     pub events: EventSender,
     pub limiter: auth::Limiter,
@@ -386,6 +395,8 @@ impl AppState {
                 .with_connector(d.proxy.tool_connector()),
             intruder: intruder::Attacks::default(),
             wordlist_dir: cfg.wordlist_dir.clone(),
+            plugin_dir: cfg.plugin_dir.clone(),
+            plugins: plugins::Registry::default(),
             proxy: d.proxy,
             gate: d.gate,
             ca: d.ca,
@@ -429,12 +440,12 @@ impl AppState {
             },
             tracker_push: tokio::sync::Mutex::new(()),
         };
-        Ok((
-            Self {
-                inner: Arc::new(inner),
-            },
-            setup_code,
-        ))
+        let state = Self {
+            inner: Arc::new(inner),
+        };
+        plugins::reload(&state.inner);
+        plugin_hooks::install(&state.inner);
+        Ok((state, setup_code))
     }
 }
 
@@ -559,6 +570,15 @@ pub fn router(st: AppState) -> Router {
             "/advisories/feed",
             post(advisories::post_feed).delete(advisories::delete_feed),
         )
+        .route("/plugins", get(plugins::list))
+        .route("/plugins/trust", put(plugins::put_trust))
+        .route("/plugins/reload", post(plugins::reload_now))
+        .route("/plugins/view", post(plugin_hooks::view))
+        .route("/plugins/edit", post(plugin_hooks::edit))
+        .route("/plugins/action", post(plugin_hooks::action))
+        .route("/plugins/scan", post(plugin_hooks::scan))
+        .route("/plugins/panel", post(plugin_hooks::panel))
+        .route("/plugins/{name}/approval", put(plugins::put_approval))
         .route("/discover/runs", get(discover::list).post(discover::start))
         .route("/discover/runs/{id}", get(discover::get))
         .route("/discover/runs/{id}/stop", post(discover::stop))

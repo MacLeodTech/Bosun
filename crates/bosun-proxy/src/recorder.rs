@@ -80,12 +80,21 @@ fn flow_bytes(f: &NewFlow) -> usize {
 }
 
 impl Recorder {
-    pub fn start(project: Arc<Project>, events: EventSender, budget: MemoryBudget) -> Self {
+    pub fn start(
+        project: Arc<Project>,
+        events: EventSender,
+        budget: MemoryBudget,
+        extra: bosun_scan::ExtraChecks,
+    ) -> Self {
         let p = project.clone();
         let bus = events.clone();
-        let scanner = Arc::new(bosun_scan::Scanner::start_notify(&project, move || {
-            bus.send(crate::events::ProxyEvent::IssuesChanged);
-        }));
+        let scanner = Arc::new(bosun_scan::Scanner::start_with(
+            &project,
+            move || {
+                bus.send(crate::events::ProxyEvent::IssuesChanged);
+            },
+            extra,
+        ));
         let mut r = Self::spawn(
             QUEUE,
             budget,
@@ -470,7 +479,12 @@ mod load {
         let dir = tempfile::tempdir().unwrap();
         let project = Arc::new(Project::open(&dir.path().join("p.bosun")).unwrap());
         let (events, _rx) = crate::events::EventBus::channel(1024);
-        let rec = Recorder::start(project.clone(), events, MemoryBudget::new(256 << 20));
+        let rec = Recorder::start(
+            project.clone(),
+            events,
+            MemoryBudget::new(256 << 20),
+            Default::default(),
+        );
         let (rate, n) = (7000.0_f64, 14_000_i64);
         let t = std::time::Instant::now();
         for i in 0..n {
@@ -499,7 +513,12 @@ mod load {
         let dir = tempfile::tempdir().unwrap();
         let project = Arc::new(Project::open(&dir.path().join("p.bosun")).unwrap());
         let (events, _rx) = crate::events::EventBus::channel(1024);
-        let rec = Recorder::start(project.clone(), events, MemoryBudget::new(256 << 20));
+        let rec = Recorder::start(
+            project.clone(),
+            events,
+            MemoryBudget::new(256 << 20),
+            Default::default(),
+        );
         let n = 50_000_i64;
         for i in 0..n {
             rec.flow(flow(i + 1));

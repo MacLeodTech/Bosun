@@ -73,7 +73,7 @@ jobs:
                 | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
             fi
           fi
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
           rustup default "$RUST_TOOLCHAIN"
       # The registry, git checkouts and `target` are kept per job and per lockfile. Only a change to Cargo.lock or the
       # toolchain makes a new entry; the newest older one is the starting point for it. (Only GitHub's own actions may run
@@ -861,7 +861,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [http_messages, ws_frames, decode_body, scope_rules, rewrite_rules, import_project, raw_framing, codec, history_query, engage, sequencer, intruder_plan, crawl_html, active_targets, active_bodies, check_language, import_formats, client_cert, advisory_feed, grpc_graphql, components, lookout_dns, lookout_smtp, cdp_messages, tracker_answer, oast_interactsh, cron_expr]
+        target: [http_messages, ws_frames, decode_body, scope_rules, rewrite_rules, import_project, raw_framing, codec, history_query, engage, sequencer, intruder_plan, crawl_html, active_targets, active_bodies, check_language, import_formats, client_cert, advisory_feed, grpc_graphql, components, lookout_dns, lookout_smtp, cdp_messages, tracker_answer, oast_interactsh, cron_expr, plugin_package]
     env:
       FUZZ_SECONDS: ${{ github.event_name == 'schedule' && 600 || 30 }}
       NIGHTLY: nightly-2026-11-22

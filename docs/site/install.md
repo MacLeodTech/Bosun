@@ -90,8 +90,8 @@ cargo build --release -p bosun
 3. Use **Open browser** in the top bar. It starts Chromium or Chrome with its own profile, already using the proxy and
    trusting Bosun's CA, so nothing needs installing. The Browser row on the same page shows which browser is used;
    with none installed, an admin can download Chrome for Testing there (or run `bosun install-browser`), and it
-   offers an update when a newer one is pinned in this version of Bosun. To use your own browser or a device, see
-   [Configuring the proxy and installing the CA](proxy-and-ca.md).
+   offers an update when a newer one is pinned in this version of Bosun. For a command-line tool or script, use `bosun run -- <command>`. To use your own browser or a device, see
+   [Configuring the proxy and installing the CA](proxy-and-ca.md), which lists the ways in from the least invasive.
 4. Add the site you are allowed to test to the scope (**Target**). Active tools send only to in-scope targets.
 5. Browse the site. Requests appear in the history; send one to the Repeater, or set up interception.
 6. Run `bosun doctor` to check permissions, keys, CA trust and what is exposed.

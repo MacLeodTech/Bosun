@@ -37,11 +37,12 @@ fn mode(_: &Path) -> Option<u32> {
 
 pub fn run(cfg: &Config) -> Vec<Finding> {
     let mut out = Vec::new();
-    let paths = Paths::new(cfg.data_dir());
+    let (data, source) = cfg.data_dir_source();
+    let paths = Paths::new(data);
     push(
         &mut out,
         Level::Ok,
-        format!("data directory: {}", paths.data.display()),
+        format!("data directory: {} ({})", paths.data.display(), source.describe()),
     );
     if let Some(m) = mode(&paths.data)
         && m & 0o077 != 0

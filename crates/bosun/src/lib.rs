@@ -4,7 +4,9 @@
 pub mod config;
 pub mod doctor;
 pub mod keychain;
+pub mod portable;
 pub mod provision;
+pub mod run_cmd;
 pub mod server_mode;
 
 use std::net::SocketAddr;
@@ -232,6 +234,11 @@ impl Engine {
             };
             let api_cfg = bosun_api::ApiConfig {
                 listen: api_addr,
+                plugin_dir: cfg
+                    .api
+                    .plugin_dir
+                    .clone()
+                    .or_else(|| Some(paths.data.join("plugins"))),
                 ..cfg.api.clone()
             };
             let ui_tls = if cfg.api.tls {

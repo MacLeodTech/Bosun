@@ -7024,6 +7024,251 @@
         }
       }
     },
+    "/plugins": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "The plugin packages in the server's plugin directory: what each asks for, what an admin approved (bound to the package's SHA-256), whether it loaded and why not, plus the trusted signing keys and whether signatures are required. Needs the viewer role or above.",
+        "operationId": "plugins_list",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins/reload": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "Read the plugin directory again and load what verifies and is approved. Needs the admin role; audited.",
+        "operationId": "plugins_reload",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins/trust": {
+      "put": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "Set the Ed25519 public keys (base64, at most 5) whose signatures plugins may carry, and whether signatures are required (default yes). Reloads the plugins. Needs the admin role; audited.",
+        "operationId": "plugins_trust",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginTrustBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A key is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins/{name}/approval": {
+      "put": {
+        "tags": [
+          "plugins"
+        ],
+        "description": "Approve a plugin to use some of the capabilities its manifest asks for, or withdraw approval with an empty list. The body carries the `sha256` the list showed: the approval is for exactly that package and is refused if the files changed. Needs the admin role; audited.",
+        "operationId": "plugins_approve",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The plugin's folder name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginApprovalBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown capability, or one the plugin does not ask for",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such plugin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The plugin changed since it was listed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The manifest is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/projects": {
       "get": {
         "tags": [
@@ -17007,6 +17252,141 @@
           }
         }
       },
+      "PluginApprovalBody": {
+        "type": "object",
+        "required": [
+          "sha256",
+          "capabilities"
+        ],
+        "properties": {
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What to allow, a subset of what the manifest asks for. An empty list withdraws the approval."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "The `sha256` the list showed. The approval applies to exactly that package, so it is refused if the files\nchanged since."
+          }
+        }
+      },
+      "PluginInfo": {
+        "type": "object",
+        "required": [
+          "name",
+          "hooks",
+          "requested",
+          "approved",
+          "signed",
+          "loaded"
+        ],
+        "properties": {
+          "approved": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What an admin approved for this exact package."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it did not load."
+          },
+          "hooks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "loaded": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "description": "The folder name, which must equal the manifest's name to load."
+          },
+          "requested": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the manifest asks for (`http`, `log`)."
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SHA-256 (hex) of the manifest and module together: what an approval is bound to."
+          },
+          "signed": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PluginList": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "plugins",
+          "trusted_keys",
+          "require_signature"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False when the server has no plugin directory."
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginInfo"
+            }
+          },
+          "require_signature": {
+            "type": "boolean",
+            "description": "When true (the default) an unsigned plugin does not load."
+          },
+          "trusted_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Base64 Ed25519 public keys whose signatures are accepted."
+          }
+        }
+      },
+      "PluginTrustBody": {
+        "type": "object",
+        "required": [
+          "keys",
+          "require_signature"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Base64 Ed25519 public keys (32 bytes each), at most 5."
+          },
+          "require_signature": {
+            "type": "boolean",
+            "description": "Turning this off lets unsigned plugins load once approved. Leave it on unless you wrote the plugin."
+          }
+        }
+      },
       "PollReply": {
         "type": "object",
         "required": [
@@ -20518,6 +20898,9 @@
     },
     {
       "name": "advisories"
+    },
+    {
+      "name": "plugins"
     },
     {
       "name": "scan"

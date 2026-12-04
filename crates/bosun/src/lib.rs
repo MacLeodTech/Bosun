@@ -234,6 +234,11 @@ impl Engine {
             };
             let api_cfg = bosun_api::ApiConfig {
                 listen: api_addr,
+                plugin_dir: cfg
+                    .api
+                    .plugin_dir
+                    .clone()
+                    .or_else(|| Some(paths.data.join("plugins"))),
                 ..cfg.api.clone()
             };
             let ui_tls = if cfg.api.tls {

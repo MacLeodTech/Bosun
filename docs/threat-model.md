@@ -1159,6 +1159,12 @@ is what keeps it from doing more than the user allowed.
   signature that is present must always verify, even when none is required. Keys are the user's choice.
 - **Plugin output is untrusted.** It is parsed as JSON with a size cap and used as data. It is never executed, and
   anything it proposes (a request, a check) goes through the same gate and parsers as one the user wrote.
+- **Installing and approving (in the engine).** Packages come only from `<data>/plugins` (one level, links not
+  followed, size-capped); nothing is uploaded or fetched, so an API caller cannot put code on the server. Trusting
+  keys, approving capabilities and reloading are admin-only and audited. By default signatures are required and no key
+  is trusted, so nothing loads until an admin acts. An approval is stored with the SHA-256 of the manifest and module
+  and counts only for those bytes; the API refuses an approval whose hash is not the one on disk, so what an admin
+  saw is what they approved.
 - **Not covered.** The interpreter is a dependency (`wasmi`): a sandbox escape in it would be a flaw in Bosun's
   boundary, so it is kept current and fuzzed at the package boundary. A plugin can still waste its fuel budget on
   every call, and can leak what it is given to a target the scope allows (the scope is the limit on that). The plugin

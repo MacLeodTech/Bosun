@@ -87,6 +87,7 @@ bosun-import = { path = "crates/bosun-import" }
 bosun-api = { path = "crates/bosun-api" }
 bosun-client = { path = "crates/bosun-client" }
 bosun-oast = { path = "crates/bosun-oast" }
+bosun-plugin = { path = "crates/bosun-plugin" }
 
 anyhow = "1"
 thiserror = "2"

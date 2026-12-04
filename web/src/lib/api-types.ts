@@ -1453,6 +1453,74 @@ export interface paths {
         patch: operations["update_organizer_item"];
         trace?: never;
     };
+    "/plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The plugin packages in the server's plugin directory: what each asks for, what an admin approved (bound to the package's SHA-256), whether it loaded and why not, plus the trusted signing keys and whether signatures are required. Needs the viewer role or above. */
+        get: operations["plugins_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Read the plugin directory again and load what verifies and is approved. Needs the admin role; audited. */
+        post: operations["plugins_reload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Set the Ed25519 public keys (base64, at most 5) whose signatures plugins may carry, and whether signatures are required (default yes). Reloads the plugins. Needs the admin role; audited. */
+        put: operations["plugins_trust"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/{name}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Approve a plugin to use some of the capabilities its manifest asks for, or withdraw approval with an empty list. The body carries the `sha256` the list showed: the approval is for exactly that package and is refused if the files changed. Needs the admin role; audited. */
+        put: operations["plugins_approve"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects": {
         parameters: {
             query?: never;
@@ -4103,6 +4171,46 @@ export interface components {
              * @description Requests the attack would make (after the maximum, before skipped payloads are left out).
              */
             total: number;
+        };
+        PluginApprovalBody: {
+            /** @description What to allow, a subset of what the manifest asks for. An empty list withdraws the approval. */
+            capabilities: string[];
+            /**
+             * @description The `sha256` the list showed. The approval applies to exactly that package, so it is refused if the files
+             *     changed since.
+             */
+            sha256: string;
+        };
+        PluginInfo: {
+            /** @description What an admin approved for this exact package. */
+            approved: string[];
+            /** @description Why it did not load. */
+            error?: string | null;
+            hooks: string[];
+            loaded: boolean;
+            /** @description The folder name, which must equal the manifest's name to load. */
+            name: string;
+            /** @description What the manifest asks for (`http`, `log`). */
+            requested: string[];
+            /** @description SHA-256 (hex) of the manifest and module together: what an approval is bound to. */
+            sha256?: string | null;
+            signed: boolean;
+            version?: string | null;
+        };
+        PluginList: {
+            /** @description False when the server has no plugin directory. */
+            enabled: boolean;
+            plugins: components["schemas"]["PluginInfo"][];
+            /** @description When true (the default) an unsigned plugin does not load. */
+            require_signature: boolean;
+            /** @description Base64 Ed25519 public keys whose signatures are accepted. */
+            trusted_keys: string[];
+        };
+        PluginTrustBody: {
+            /** @description Base64 Ed25519 public keys (32 bytes each), at most 5. */
+            keys: string[];
+            /** @description Turning this off lets unsigned plugins load once approved. Leave it on unless you wrote the plugin. */
+            require_signature: boolean;
         };
         PollReply: {
             /** Format: int64 */
@@ -10891,6 +10999,214 @@ export interface operations {
             };
             /** @description No such item */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    plugins_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginList"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    plugins_reload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginList"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    plugins_trust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginTrustBody"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginList"];
+                };
+            };
+            /** @description A key is not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    plugins_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The plugin's folder name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginApprovalBody"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginList"];
+                };
+            };
+            /** @description Unknown capability, or one the plugin does not ask for */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such plugin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The plugin changed since it was listed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The manifest is not valid */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

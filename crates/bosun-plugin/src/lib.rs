@@ -77,6 +77,21 @@ pub enum Capability {
     Log,
 }
 
+impl Capability {
+    pub const ALL: [Capability; 2] = [Capability::Http, Capability::Log];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::Log => "log",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.as_str() == s)
+    }
+}
+
 /// The ceilings for one call. The manifest may ask for less than the host's limits, never more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

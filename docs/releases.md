@@ -31,9 +31,21 @@ Owner decision (2026-12-03): the interpreter `wasmi` instead of `wasmtime`, as t
   malformed and non-HTTP URLs, the request count cap, signatures (valid, missing, tampered module, swapped manifest,
   wrong key, garbage, required with no keys), bad packages, traps, no state between calls. A fuzz target,
   `plugin_package`, is in CI.
-- **Not done.** Loading plugins in the engine, the approval flow in settings, and the hooks and SDK (WP-62).
+- **In the engine.** `<data>/plugins/<name>/{manifest.json,plugin.wasm,plugin.sig}` is read at start and on reload.
+  `GET /plugins`, `PUT /plugins/trust`, `POST /plugins/reload` and `PUT /plugins/{name}/approval` (admin, audited)
+  and Settings, Plugins. Signatures are required by default with no trusted key, so nothing loads until an admin
+  acts; an approval is bound to the SHA-256 of the manifest and module. Four API tests cover the trust and approval
+  flow, a replaced module becoming unapproved, signatures off but a wrong signature still refused, roles, bad input
+  and plugins off without a directory.
+- **Not done.** The hooks and SDK (WP-62); nothing calls a loaded plugin yet.
 - **Note.** The interpreter is built with `portable-dispatch`: the default tail-call dispatch overflowed the stack in
   debug builds.
+
+## Dependency review (2026-12-03)
+
+`docs/dependencies.md` records a review of the direct dependencies. One change came out of it: `bosun-import` read
+OpenAPI YAML with `serde_yaml_ng`, a fork of an archived crate, while `bosun-checks` already used `serde-saphyr`; both
+now use `serde-saphyr` and `serde_yaml_ng` is gone. A test covers numeric keys (`200:`) and very deep documents.
 
 ## `bosun run` and the no-system-change docs (WP-89, WP-90, 2026-12-03)
 

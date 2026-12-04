@@ -53,9 +53,9 @@ fn load(input: &[u8]) -> Result<Value, ImportError> {
             "YAML anchors and aliases are not accepted; expand them or use JSON".into(),
         ));
     }
-    let y: serde_yaml_ng::Value =
-        serde_yaml_ng::from_str(text).map_err(|e| ImportError::Syntax(format!("invalid YAML: {e}")))?;
-    Ok(yaml_to_json(&y, 0))
+    let y: Loose =
+        serde_saphyr::from_str(text).map_err(|e| ImportError::Syntax(format!("invalid YAML: {e}")))?;
+    Ok(y.0)
 }
 
 /// True when a YAML node starts with `&anchor` or `*alias` (or a `<<` merge key is used).
@@ -77,31 +77,122 @@ fn has_alias(text: &str) -> bool {
     text.contains("<<:")
 }
 
-fn yaml_to_json(y: &serde_yaml_ng::Value, depth: u8) -> Value {
-    use serde_yaml_ng::Value as Y;
-    if depth > 64 {
-        return Value::Null;
+/// A YAML document read as JSON. OpenAPI documents key responses by number (`200:`), which `serde_json::Value`
+/// refuses, so keys that are numbers or booleans become their text. Tags are ignored and a key that is not a scalar
+/// becomes the empty string. Nesting deeper than 64 reads as null.
+struct Loose(Value);
+
+impl<'de> serde::Deserialize<'de> for Loose {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        serde::de::DeserializeSeed::deserialize(Node(0), d).map(Loose)
     }
-    match y {
-        Y::Null => Value::Null,
-        Y::Bool(b) => Value::Bool(*b),
-        Y::Number(n) => serde_json::to_value(n).unwrap_or(Value::Null),
-        Y::String(s) => Value::String(s.clone()),
-        Y::Sequence(s) => Value::Array(s.iter().map(|v| yaml_to_json(v, depth + 1)).collect()),
-        Y::Mapping(m) => Value::Object(
-            m.iter()
-                .map(|(k, v)| {
-                    let k = match k {
-                        Y::String(s) => s.clone(),
-                        Y::Number(n) => n.to_string(),
-                        Y::Bool(b) => b.to_string(),
-                        _ => String::new(),
-                    };
-                    (k, yaml_to_json(v, depth + 1))
-                })
-                .collect(),
-        ),
-        Y::Tagged(t) => yaml_to_json(&t.value, depth + 1),
+}
+
+#[derive(Clone, Copy)]
+struct Node(u8);
+
+impl<'de> serde::de::DeserializeSeed<'de> for Node {
+    type Value = Value;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+/// A map key of any scalar type, as text.
+struct KeyText(String);
+
+impl<'de> serde::Deserialize<'de> for KeyText {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = KeyText;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a map key")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<KeyText, E> {
+                Ok(KeyText(v.to_string()))
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<KeyText, E> {
+                Ok(KeyText(v.to_string()))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<KeyText, E> {
+                Ok(KeyText(v.to_string()))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<KeyText, E> {
+                Ok(KeyText(v.to_string()))
+            }
+            fn visit_f64<E>(self, v: f64) -> Result<KeyText, E> {
+                Ok(KeyText(v.to_string()))
+            }
+            fn visit_unit<E>(self) -> Result<KeyText, E> {
+                Ok(KeyText(String::new()))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Node {
+    type Value = Value;
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a YAML value")
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_none<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(Value::Bool(v))
+    }
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+        Ok(serde_json::Number::from_f64(v).map_or(Value::Null, Value::Number))
+    }
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(Value::String(v.to_string()))
+    }
+    fn visit_string<E>(self, v: String) -> Result<Value, E> {
+        Ok(Value::String(v))
+    }
+    fn visit_some<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        self.deserialize_inner(d)
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let deeper = Node(self.0.saturating_add(1));
+        let mut out = Vec::new();
+        while let Some(v) = seq.next_element_seed(deeper)? {
+            out.push(v);
+        }
+        Ok(if self.0 > 64 {
+            Value::Null
+        } else {
+            Value::Array(out)
+        })
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let deeper = Node(self.0.saturating_add(1));
+        let mut out = serde_json::Map::new();
+        while let Some(k) = map.next_key::<KeyText>()? {
+            out.insert(k.0, map.next_value_seed(deeper)?);
+        }
+        Ok(if self.0 > 64 {
+            Value::Null
+        } else {
+            Value::Object(out)
+        })
+    }
+}
+
+impl Node {
+    fn deserialize_inner<'de, D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_any(self)
     }
 }
 

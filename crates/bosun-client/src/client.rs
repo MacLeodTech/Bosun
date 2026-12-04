@@ -915,6 +915,39 @@ impl Client {
             .await
     }
 
+    /// The plugin packages found on the server, what each asks for and what is approved, and the trust settings.
+    pub async fn plugins(&self) -> Result<serde_json::Value> {
+        self.json(self.req(Method::GET, "/plugins")).await
+    }
+
+    /// Set the Ed25519 public keys (base64) plugins may be signed with, and whether a signature is required.
+    pub async fn plugins_trust(&self, keys: &[String], require_signature: bool) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::PUT, "/plugins/trust")
+                .json(&serde_json::json!({ "keys": keys, "require_signature": require_signature })),
+        )
+        .await
+    }
+
+    /// Read the plugin folder again.
+    pub async fn plugins_reload(&self) -> Result<serde_json::Value> {
+        self.json(self.req(Method::POST, "/plugins/reload")).await
+    }
+
+    /// Approve a plugin's capabilities (an empty list withdraws the approval). `sha256` is the one `plugins` showed.
+    pub async fn plugins_approve(
+        &self,
+        name: &str,
+        sha256: &str,
+        capabilities: &[String],
+    ) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::PUT, &format!("/plugins/{name}/approval"))
+                .json(&serde_json::json!({ "sha256": sha256, "capabilities": capabilities })),
+        )
+        .await
+    }
+
     /// The advisory database in force (built-in or a loaded feed), with the trusted feed keys.
     pub async fn advisories_status(&self) -> Result<serde_json::Value> {
         self.json(self.req(Method::GET, "/advisories")).await

@@ -105,7 +105,7 @@ Work goes in batches of work packages that touch different files, run in paralle
   4. **Desktop pop-out and shortcuts.** Pop-out windows work in the browser only; the page cannot tell it is in the
      desktop shell. `Alt+1..9` and `Ctrl+Alt+I` replace `Ctrl+1..9` and `Ctrl+Shift+I`, which browsers reserve.
 - **Batch 9 (PR #63), then `wp-29-leftovers` (2026-12-03):** WP-70 publishing workflow, WP-71 migration guide, WP-83 leftovers and stage 0, WP-78 reverse mode and key log, WP-29 encrypted projects (leftovers closed on the branch: sealed text fields, decrypt, e2e). Owner decisions (2026-12-02): WP-29 keeps passphrase-only key wrapping and no body search inside encrypted projects; WP-83 keeps the narrowed `WAITFOR DELAY '0:0:N'` rule (N up to 2); build caching starts with the dev-profile change only (sccache and mold wait). Owner step left: enable Pages (Settings > Pages > Source: GitHub Actions).
-- **Decided (owner, 2026-12-03):** new dependencies approved for WP-61/62 (`wasmtime`), WP-74 (HTTP/3 stack) and the desktop updater (`tauri-plugin-updater`; `tauri-cli` as a build tool). WP-86 proposal: remote and local endpoints both allowed; helpers in the order explain-response, check drafting, test ideas; a per-project call cap in the first slice. Signing accounts (Apple, Windows) are not a concern for now.
+- **Decided (owner, 2026-12-03):** new dependencies approved for WP-61/62 (`wasmtime`, then changed to `wasmi` by the owner, see WP-61), WP-74 (HTTP/3 stack) and the desktop updater (`tauri-plugin-updater`; `tauri-cli` as a build tool). WP-86 proposal: remote and local endpoints both allowed; helpers in the order explain-response, check drafting, test ideas; a per-project call cap in the first slice. Signing accounts (Apple, Windows) are not a concern for now.
 - **Decided (owner, 2026-12-02):**
   - Feed and release signing stays as it is (cosign for releases, the existing key for the advisory feed); no minisign-format signatures, so no BLAKE2b dependency.
   - The docs site is published on GitHub Pages (WP-70). The repo is public, so Pages is available on the free plan; the publish workflow is still to write.
@@ -247,7 +247,7 @@ valid in the "Depends on" column.
 | [~] | WP-58 | Lookout, the OAST server (ACME done with an in-house client; rest: release publishing of the image, a real-VM run, NS/SOA answers; see the details) | 7 | L | WP-23, WP-24 |
 | [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; done also: JWT `jku`/`x5u`; done also: Repeater/Intruder payloads on one shared project session, interactsh client behind a trait; interactsh crypto done (`rsa`, `aes`, `rand_core` approved); done also: `bosun oast` CLI group and the DNS rebinding probe; interactsh run against a real server done (v1.4.1) and in CI (`interactsh-live` job)) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
 | [x] | WP-85 | Issue tracker export (settings form, push button, `bosun issue push`, kept links, bearer and OAuth-refresh authentication, atomic push) | 7 | S | WP-49, WP-51 |
-| [ ] | WP-61 | Plugin host | 8 | L | WP-05, WP-10, WP-69 |
+| [~] | WP-61 | Plugin host (`bosun-plugin`: sandbox, caps, gate, signed packages, fuzz target done; left: loading plugins in the engine and the user's approval flow) | 8 | L | WP-05, WP-10, WP-69 |
 | [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
 | [x] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri, OIDC document, a race check (h2 single-packet), H2.TE and H2.CL downgrade smuggling, the TLS+h2 testbed, DOM XSS and client-side desync through the browser; all done on `batch-6`, leftovers listed in the WP-63 section) | 8 | L | WP-40, WP-53, WP-54 |
 | [~] | WP-83 | SQL injection exploitation helper (opt-in; proof only: fingerprint by error, boolean and time techniques done; tamper transforms, Oracle, the SQL Server time technique, the UI e2e test, stage 0 differentials, DBMS hint ordering and a per-point request budget done; the WP-82 fingerprint as a DBMS hint (via `Options::dbms_hints`) and a trial against DVWA and Juice Shop done; left: a UI e2e test) | 8 | L | WP-55 |
@@ -622,6 +622,11 @@ Open packages only; finished ones are in `docs/releases.md`.
 
 #### WP-61 Plugin host · Phase 8 · L
 
+- **Status (2026-12-03):** `crates/bosun-plugin` is built and tested. Decisions: the engine is `wasmi` (an interpreter),
+  not `wasmtime` (the owner agreed: much lighter, and plugins run short hooks), so the interface is a versioned
+  core-module ABI (JSON in and out, documented in the crate docs) rather than a component-model WIT; the ABI does not
+  depend on the engine. Left: loading plugins from the data directory in the engine, the approval flow and trusted
+  keys in settings, and the hooks (WP-62).
 - **Do:**
   - `bosun-plugin`: a wasmtime component-model host, a WIT interface, fuel and memory caps (memory counts against
     WP-05), no WASI filesystem or network. All I/O goes through host calls that use the scope gate (WP-10).

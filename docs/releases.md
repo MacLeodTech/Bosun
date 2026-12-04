@@ -16,6 +16,25 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## Plugin host (WP-61, 2026-12-03)
+
+Owner decision (2026-12-03): the interpreter `wasmi` instead of `wasmtime`, as the better fit.
+
+- **What it does.** `crates/bosun-plugin` loads a package (manifest, WebAssembly module, detached Ed25519 signature)
+  and calls its hooks. No WASI. Host functions `log` and `http_request` only, each behind a capability the user
+  approves. Requests go through `Gate::check` (source `plugin`) before anything is sent. Fuel, memory, output and
+  request caps; the manifest can only lower them. Signatures cover the manifest and the module and are required or
+  not by the user's trust settings. ABI version 1 is documented in the crate docs.
+- **Tests (19).** Input and reply, an unlisted hook, fuel exhaustion, lowering and not raising limits, memory growth
+  and a too-large initial memory, replies past the cap or outside memory, no WASI or undeclared imports, unapproved
+  capabilities, in-scope requests reaching the sender, out-of-scope requests and the stop switch not reaching it,
+  malformed and non-HTTP URLs, the request count cap, signatures (valid, missing, tampered module, swapped manifest,
+  wrong key, garbage, required with no keys), bad packages, traps, no state between calls. A fuzz target,
+  `plugin_package`, is in CI.
+- **Not done.** Loading plugins in the engine, the approval flow in settings, and the hooks and SDK (WP-62).
+- **Note.** The interpreter is built with `portable-dispatch`: the default tail-call dispatch overflowed the stack in
+  debug builds.
+
 ## `bosun run` and the no-system-change docs (WP-89, WP-90, 2026-12-03)
 
 Owner brief (2026-12-03): route an app or API's traffic through Bosun "dynamically and without major system

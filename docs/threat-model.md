@@ -1136,6 +1136,34 @@ nftables, macOS pf) or system proxy settings (Windows) that send this machine's 
   exempt; transparent capture would need a WFP driver, which is not planned.
 - **Not tested against a live firewall.** The generated rules need root (and macOS for pf); tests check the text.
 
+## The plugin host (WP-61)
+
+`bosun-plugin` runs third-party code (WebAssembly modules) inside the engine process. A plugin is untrusted; the host
+is what keeps it from doing more than the user allowed.
+
+- **No ambient authority.** A plugin is a core WebAssembly module with no WASI: no files, clock, environment or
+  sockets. It may import only the `bosun` host functions `log` and `http_request`, and only those its manifest
+  declares; any other import (WASI, a made-up host function) stops it loading.
+- **Capabilities are approved by the user.** A manifest that asks for a capability that was not approved does not
+  load. Approval is the caller's decision and is not stored by the plugin.
+- **The network goes through the scope gate.** `http_request` calls `Gate::check` with source `plugin` before the
+  `Net` sender is reached, and the sender gets only the pinned address. Out-of-scope targets, the stop switch, the
+  rate limit and the private-address rule all apply. Only `http` and `https` URLs are accepted. A fuzz target
+  (`plugin_package`) panics if a plugin reaches the sender through an empty scope.
+- **Resource caps.** Each call gets a fuel budget (a runaway loop is stopped), a linear-memory ceiling (also the
+  initial size, so a module that starts large does not run), a table cap, one instance, a cap on the reply size, and
+  caps on the number and size of its requests and on the size of the response it is given. A manifest may lower
+  these, never raise them. Each call is a fresh instance, so nothing leaks between calls.
+- **Signed packages.** The Ed25519 signature covers a domain tag, the manifest and the module together, so a manifest
+  cannot be swapped over a signed module. When signatures are required, an unsigned package does not load; a
+  signature that is present must always verify, even when none is required. Keys are the user's choice.
+- **Plugin output is untrusted.** It is parsed as JSON with a size cap and used as data. It is never executed, and
+  anything it proposes (a request, a check) goes through the same gate and parsers as one the user wrote.
+- **Not covered.** The interpreter is a dependency (`wasmi`): a sandbox escape in it would be a flaw in Bosun's
+  boundary, so it is kept current and fuzzed at the package boundary. A plugin can still waste its fuel budget on
+  every call, and can leak what it is given to a target the scope allows (the scope is the limit on that). The plugin
+  log lines are written to Bosun's log, escaped and cut at 4 KiB.
+
 ## Out of scope
 
 - An attacker who already controls the machine, the data directory or the data key.

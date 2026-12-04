@@ -1,0 +1,26 @@
+[package]
+name = "bosun-plugin"
+description = "The plugin host: runs WebAssembly plugins in a sandbox with fuel and memory caps, no ambient file or network access, signed packages and capabilities the user approves. Network access goes through the scope gate."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bosun-model.workspace = true
+bosun-scope.workspace = true
+base64.workspace = true
+http.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+wasmi.workspace = true
+
+[dev-dependencies]
+wat = "1"
+
+[lints]
+workspace = true

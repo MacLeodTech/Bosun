@@ -24,6 +24,7 @@ members = [
   "crates/bosun-client",
   "crates/bosun-lookout",
   "crates/bosun-oast",
+  "crates/bosun-plugin",
   "crates/bosun",
   "crates/bosun-desktop",
 ]
@@ -53,6 +54,7 @@ default-members = [
   "crates/bosun-client",
   "crates/bosun-lookout",
   "crates/bosun-oast",
+  "crates/bosun-plugin",
   "crates/bosun",
 ]
 
@@ -125,6 +127,10 @@ md-5 = "0.11"
 sha1 = "0.11"
 base64 = "0.23"
 ring = { version = "0.17", default-features = false }
+# The WebAssembly interpreter that runs plugins (WP-61). No text-format parser in the shipped build.
+# `portable-dispatch` keeps the interpreter loop flat: the default tail-call dispatch needs an optimised build, and a
+# debug build (every `cargo test`) overflows the stack in a long-running plugin.
+wasmi = { version = "2", default-features = false, features = ["std", "validate", "portable-dispatch"] }
 rand = "0.10"
 chacha20poly1305 = "0.11"
 argon2 = "0.6"

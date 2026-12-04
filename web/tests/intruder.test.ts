@@ -80,3 +80,19 @@ test('CSV quotes what needs it and defuses formulas', () => {
   assert.equal(csv.split('\r\n')[0], 'request,position,payloads,status,length,time_ms,flow,error,match: needle,extract: tok');
   assert.equal(csv.split('\r\n')[1], "1,,p0,200,100,0,1,,yes,'=x");
 });
+
+test('a plugin source and a plugin processing step make the API body and read back', () => {
+  const s = blankSet();
+  s.source = 'plugin'; s.plugin = 'payload-tools'; s.count = 25;
+  const p = blankProc('plugin'); p.plugin = 'payload-tools';
+  s.processing = [blankProc('prefix'), p];
+  const body = setBody(s);
+  assert.deepEqual(body.source, { type: 'plugin', plugin: 'payload-tools', limit: 25 });
+  assert.deepEqual(body.processing?.[1], { type: 'plugin', plugin: 'payload-tools' });
+  const back = setFromBody(body);
+  assert.equal(back.source, 'plugin');
+  assert.equal(back.plugin, 'payload-tools');
+  assert.equal(back.count, 25);
+  assert.equal(back.processing[1]?.type, 'plugin');
+  assert.equal(back.processing[1]?.plugin, 'payload-tools');
+});

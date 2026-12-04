@@ -948,6 +948,68 @@ impl Client {
         .await
     }
 
+    /// What every loaded plugin that answers `message_view` makes of one message of a flow (`direction` is
+    /// `request` or `response`).
+    pub async fn plugins_view(&self, flow_id: i64, direction: &str) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::POST, "/plugins/view")
+                .json(&serde_json::json!({ "flow_id": flow_id, "direction": direction })),
+        )
+        .await
+    }
+
+    /// Run one plugin's `message_edit` over a raw message (base64). Nothing is sent.
+    pub async fn plugins_edit(
+        &self,
+        plugin: &str,
+        direction: &str,
+        message_b64: &str,
+    ) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::POST, "/plugins/edit").json(
+                &serde_json::json!({ "plugin": plugin, "direction": direction, "message": message_b64 }),
+            ),
+        )
+        .await
+    }
+
+    /// Run a plugin's menu action on a flow.
+    pub async fn plugins_action(
+        &self,
+        plugin: &str,
+        action: &str,
+        flow_id: i64,
+    ) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::POST, "/plugins/action")
+                .json(&serde_json::json!({ "plugin": plugin, "action": action, "flow_id": flow_id })),
+        )
+        .await
+    }
+
+    /// Draw a plugin's panel: static HTML for a sandboxed frame.
+    pub async fn plugins_panel(
+        &self,
+        plugin: &str,
+        panel: &str,
+        flow_id: Option<i64>,
+    ) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::POST, "/plugins/panel")
+                .json(&serde_json::json!({ "plugin": plugin, "panel": panel, "flow_id": flow_id })),
+        )
+        .await
+    }
+
+    /// Run a plugin's active check from a flow; the findings become issues.
+    pub async fn plugins_scan(&self, plugin: &str, flow_id: i64) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::POST, "/plugins/scan")
+                .json(&serde_json::json!({ "plugin": plugin, "flow_id": flow_id })),
+        )
+        .await
+    }
+
     /// The advisory database in force (built-in or a loaded feed), with the trusted feed keys.
     pub async fn advisories_status(&self) -> Result<serde_json::Value> {
         self.json(self.req(Method::GET, "/advisories")).await

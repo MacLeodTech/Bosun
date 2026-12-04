@@ -6,6 +6,7 @@
   import { css } from '../lib/style';
   import { commands, currentCtx } from '../lib/commands.svelte';
   import { contextMenu } from '../lib/contextmenu.svelte';
+  import { plugins, runPluginAction, runPluginScan } from '../lib/plugins.svelte';
   import { changeTags, deleteFlows } from '../lib/flowactions';
   import { colOf, highlightOf, HL_COLORS, HL_PREFIX, COLS, nextSort, plainTags, template, type ColKey } from '../lib/histcols';
   import { historyView as v } from '../lib/historyView.svelte';
@@ -245,6 +246,11 @@
       ...(canEdit ? [{ kind: 'sep' } as MenuItem, { kind: 'heading', label: 'Highlight' } as MenuItem, ...HL_COLORS.map((c): MenuItem => ({ label: c[0]!.toUpperCase() + c.slice(1), run: () => void highlight(c) })), { label: 'No highlight', run: () => void highlight(null) } as MenuItem, { label: 'Add a tag…', run: () => { tagging = true; setTimeout(() => tagBox?.focus(), 0); } } as MenuItem] : []),
       { kind: 'sep' }, { kind: 'heading', label: 'Scope' }, c('flow.scope.include', 'Add host to scope'), c('flow.scope.exclude', 'Exclude host from scope'),
       { kind: 'sep' }, { kind: 'heading', label: 'Engage' }, c('flow.findings', 'Comments, scripts and references'), c('flow.analyse-host', 'Analyse this host…'), c('flow.csrf-poc', 'CSRF proof of concept…'), c('flow.csrf-poc-auto', 'CSRF proof of concept, auto-submit…'),
+      ...(canEdit && (plugins.actions.length || plugins.scanners.length) && v.ids.length === 1
+        ? [{ kind: 'sep' } as MenuItem, { kind: 'heading', label: 'Plugins' } as MenuItem,
+           ...plugins.scanners.map((n): MenuItem => ({ label: `Scan with ${n} (sends requests)`, run: () => void runPluginScan(n, v.ids[0]!) })),
+           ...plugins.actions.map((a): MenuItem => ({ label: `${a.label} (${a.plugin})`, run: () => void runPluginAction(a.plugin, a.id, v.ids[0]!) }))]
+        : []),
       { kind: 'sep' }, c('flow.export-har', 'Export as HAR…'), c('flow.delete', 'Delete'),
     ]);
   }
@@ -330,6 +336,7 @@
   }
 
   onMount(() => {
+    void plugins.load();
     reload();
     const off = session.on((e) => {
       if (e.type === 'reload') {

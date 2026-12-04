@@ -6,6 +6,7 @@
   import { api } from '../lib/api';
   import { session } from '../lib/session.svelte';
   import { toasts } from '../lib/toasts.svelte';
+  import { plugins } from '../lib/plugins.svelte';
   import type { components } from '../lib/api-types';
 
   type List = components['schemas']['PluginList'];
@@ -39,6 +40,7 @@
     busy = true;
     try {
       take(await f());
+      void plugins.load(true);
       toasts.push({ text: done });
     } catch (e) {
       toasts.push({ text: `Could not do that: ${e instanceof Error ? e.message : e}` });

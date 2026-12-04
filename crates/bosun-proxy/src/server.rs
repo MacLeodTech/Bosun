@@ -255,6 +255,8 @@ pub(crate) struct Shared {
     /// with, so switching projects never sends half a flow to each.
     pub active: RwLock<Arc<Active>>,
     pub events: EventSender,
+    /// Extra passive checks for each scanner (the plugin host installs one).
+    pub extra_checks: bosun_scan::ExtraChecks,
     pub intercept: Arc<InterceptController>,
     pub rules: RwLock<Arc<RuleSet>>,
     pub maps: RwLock<Arc<MapRules>>,
@@ -514,12 +516,19 @@ impl Proxy {
             cfg.memory_budget_mib
                 .map_or_else(MemoryBudget::default_cap, |m| m.saturating_mul(1 << 20)),
         );
+        let extra_checks = bosun_scan::ExtraChecks::default();
         let active = Arc::new(Active {
-            recorder: Recorder::start(project.clone(), events.clone(), budget.clone()),
+            recorder: Recorder::start(
+                project.clone(),
+                events.clone(),
+                budget.clone(),
+                extra_checks.clone(),
+            ),
             project,
         });
         Ok(Self {
             shared: Arc::new(Shared {
+                extra_checks,
                 intercept: Arc::new(InterceptController::with_limits(
                     events.clone(),
                     cfg.max_intercept_items,
@@ -655,6 +664,12 @@ impl Proxy {
         self.shared.tcp.client_certs().clone()
     }
 
+    /// Where an extra passive check is installed; it applies to the project being recorded to now and after any
+    /// switch.
+    pub fn extra_checks(&self) -> bosun_scan::ExtraChecks {
+        self.shared.extra_checks.clone()
+    }
+
     /// The project flows are being recorded to.
     pub fn project(&self) -> Arc<Project> {
         self.shared.active().project.clone()
@@ -668,6 +683,7 @@ impl Proxy {
                 project.clone(),
                 self.shared.events.clone(),
                 self.shared.budget.clone(),
+                self.shared.extra_checks.clone(),
             ),
             project,
         });

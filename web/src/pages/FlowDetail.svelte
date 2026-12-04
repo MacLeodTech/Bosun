@@ -13,6 +13,7 @@
   import { b64ToBytes, bytesToB64, bytesToText, flowUrl, fmtTime } from '../lib/bytes';
   import { bodyUrl, loadMore, loadPart, type Loaded, type PartName } from '../lib/flowbody';
   import type { FlowMeta, WsMessage } from '../lib/types';
+  import { plugins, pluginViews } from '../lib/plugins.svelte';
   import MessageView from '../components/MessageView.svelte';
   import DiffView from '../components/DiffView.svelte';
 
@@ -28,6 +29,19 @@
   let req = $state<Loaded | null>(null);
   let resp = $state<Loaded | null>(null);
   let loadError = $state('');
+  /** What plugins make of the two messages (their tabs, as text), when any plugin does views. */
+  let views = $state<{ part: string; plugin: string; title: string; text: string }[]>([]);
+  $effect(() => {
+    const id = selected?.id;
+    const tab = v.detailTab;
+    void plugins.load();
+    if (id === undefined || tab === 'ws' || tab === 'diff' || !plugins.hasViews) { views = []; return; }
+    let live = true;
+    void Promise.all([pluginViews(id, 'request'), pluginViews(id, 'response')]).then(([a, b]) => {
+      if (live) views = [...a.map((x) => ({ part: 'Request', ...x })), ...b.map((x) => ({ part: 'Response', ...x }))];
+    });
+    return () => { live = false; };
+  });
   let wsMessages = $state<WsMessage[]>([]);
   /** The "Changes" tab: what the client and server first sent, against what went on after edits. */
   let changes = $state<{ reqA: string; reqB: string; resA: string; resB: string } | null>(null);
@@ -255,6 +269,16 @@
         {/key}
       </div>
     {/if}
+    {#if views.length}
+      <div class="small pad" data-testid="plugin-views">
+        {#each views as w, i (i)}
+          <details>
+            <summary>{w.part}: {w.title} <span class="muted">({w.plugin})</span></summary>
+            <pre class="pview">{w.text}</pre>
+          </details>
+        {/each}
+      </div>
+    {/if}
     {#if callbacks.length}
       <div class="small pad" data-testid="flow-callbacks">
         <strong>Out-of-band callbacks ({callbacks.length})</strong>: the target (or something behind it) contacted the OAST server because of this request.
@@ -282,6 +306,7 @@
     .pair { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
     .pair > :global(*) { border-right: 0; border-bottom: 1px solid var(--border-subtle); }
   }
+  .pview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; margin: .25rem 0 0; }
   .dpane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   .dh { padding: .2rem .5rem; font-size: var(--fs-sm); border-bottom: 1px solid var(--border-subtle); }
   .url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }

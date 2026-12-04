@@ -1,0 +1,14 @@
+[package]
+name = "bosun-plugin-api"
+description = "The plugin contract: hook names and the JSON each hook takes and returns. Shared by the plugin host and the plugin SDK, so the two cannot drift apart."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true

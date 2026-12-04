@@ -23,6 +23,7 @@ import Target from '../pages/Target.svelte';
 import Projects from '../pages/Projects.svelte';
 import AuthMatrix from '../pages/AuthMatrix.svelte';
 import Vault from '../pages/Vault.svelte';
+import PluginPanels from '../pages/PluginPanels.svelte';
 import Settings from '../pages/Settings.svelte';
 import { shell } from './shell.svelte';
 
@@ -59,6 +60,7 @@ export const panels: PanelDef[] = [
   { id: 'projects', title: 'Projects', component: Projects },
   { id: 'authmatrix', title: 'Access matrix', component: AuthMatrix },
   { id: 'vault', title: 'Vault', component: Vault },
+  { id: 'plugins', title: 'Plugins', component: PluginPanels },
   { id: 'settings', title: 'Settings', component: Settings },
 ];
 

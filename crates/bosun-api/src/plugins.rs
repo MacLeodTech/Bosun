@@ -169,12 +169,30 @@ fn digest(pkg: &Package) -> String {
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
+#[schema(as = PluginAction)]
+pub struct PluginAction {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[schema(as = PluginPanel)]
+pub struct PluginPanel {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[schema(as = PluginInfo)]
 pub struct Info {
     /// The folder name, which must equal the manifest's name to load.
     pub name: String,
     pub version: Option<String>,
     pub hooks: Vec<String>,
+    /// The flow menu entries it adds (`id`, `label`).
+    pub actions: Vec<PluginAction>,
+    /// The panels it draws (`id`, `title`).
+    pub panels: Vec<PluginPanel>,
     /// What the manifest asks for (`http`, `log`).
     pub requested: Vec<String>,
     /// What an admin approved for this exact package.
@@ -216,6 +234,8 @@ fn evaluate(inner: &Inner, store: bool) -> Vec<Info> {
             name: pkg.dir.clone(),
             version: None,
             hooks: Vec::new(),
+            actions: Vec::new(),
+            panels: Vec::new(),
             requested: Vec::new(),
             approved: approved_caps.clone(),
             sha256: Some(sha),
@@ -228,6 +248,22 @@ fn evaluate(inner: &Inner, store: bool) -> Vec<Info> {
             Ok(m) => {
                 info.version = Some(m.version.clone());
                 info.hooks = m.hooks.clone();
+                info.actions = m
+                    .actions
+                    .iter()
+                    .map(|a| PluginAction {
+                        id: a.id.clone(),
+                        label: a.label.clone(),
+                    })
+                    .collect();
+                info.panels = m
+                    .panels
+                    .iter()
+                    .map(|a| PluginPanel {
+                        id: a.id.clone(),
+                        title: a.title.clone(),
+                    })
+                    .collect();
                 info.requested = m.capabilities.iter().map(|c| c.as_str().to_string()).collect();
                 if m.name != pkg.dir {
                     info.error = Some(format!(
@@ -263,6 +299,8 @@ fn evaluate(inner: &Inner, store: bool) -> Vec<Info> {
             name,
             version: None,
             hooks: Vec::new(),
+            actions: Vec::new(),
+            panels: Vec::new(),
             requested: Vec::new(),
             approved: Vec::new(),
             sha256: None,

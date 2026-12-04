@@ -1470,6 +1470,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/plugins/action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Run a menu action a plugin's manifest lists on a flow (the `context_action` hook). Returns the plugin's message, as text. Needs the tester role or above. */
+        post: operations["plugins_action"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Run one plugin's `message_edit` hook over a raw message (base64) the user is about to send. Returns the message to send instead, or null to leave it. Nothing is sent. Needs the tester role or above. */
+        post: operations["plugins_edit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/panel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Draw a panel a plugin's manifest lists (the `ui_panel` hook). Returns static HTML that the UI shows in a sandboxed frame without scripts; it is never rendered in the UI's own page. Needs the viewer role or above. */
+        post: operations["plugins_panel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plugins/reload": {
         parameters: {
             query?: never;
@@ -1487,6 +1538,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/plugins/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Run a plugin's `active_check` from a flow. The plugin sends requests of its own, each through the scope gate, and what it reports becomes issues named `plugin:<name>`. Needs the tester role or above, and the plugin must be approved for the `http` capability. */
+        post: operations["plugins_scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plugins/trust": {
         parameters: {
             query?: never;
@@ -1498,6 +1566,23 @@ export interface paths {
         /** @description Set the Ed25519 public keys (base64, at most 5) whose signatures plugins may carry, and whether signatures are required (default yes). Reloads the plugins. Needs the admin role; audited. */
         put: operations["plugins_trust"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Ask every loaded plugin that answers the `message_view` hook to render one message of a flow as text. A plugin with nothing to show, or that fails, is left out. The text is for display as text. Needs the viewer role or above. */
+        post: operations["plugins_view"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4136,6 +4221,12 @@ export interface components {
             type: "oast";
         } | {
             /** Format: int64 */
+            limit?: number | null;
+            plugin: string;
+            /** @enum {string} */
+            type: "plugin";
+        } | {
+            /** Format: int64 */
             attack_id: number;
             field?: components["schemas"]["PreviousField"];
             /**
@@ -4172,6 +4263,21 @@ export interface components {
              */
             total: number;
         };
+        PluginAction: {
+            id: string;
+            label: string;
+        };
+        PluginActionBody: {
+            /** @description One of the `actions` ids the plugin's manifest lists. */
+            action: string;
+            /** Format: int64 */
+            flow_id: number;
+            plugin: string;
+        };
+        PluginActionResult: {
+            /** @description Plain text to show the user. */
+            message: string;
+        };
         PluginApprovalBody: {
             /** @description What to allow, a subset of what the manifest asks for. An empty list withdraws the approval. */
             capabilities: string[];
@@ -4181,7 +4287,24 @@ export interface components {
              */
             sha256: string;
         };
+        /**
+         * @description Which way a message went.
+         * @enum {string}
+         */
+        PluginDirection: "request" | "response";
+        PluginEditBody: {
+            direction: components["schemas"]["PluginDirection"];
+            /** @description The raw message, base64. */
+            message: string;
+            plugin: string;
+        };
+        PluginEdited: {
+            /** @description The message the plugin wants sent instead (base64), or null to leave it as it is. */
+            message?: string | null;
+        };
         PluginInfo: {
+            /** @description The flow menu entries it adds (`id`, `label`). */
+            actions: components["schemas"]["PluginAction"][];
             /** @description What an admin approved for this exact package. */
             approved: string[];
             /** @description Why it did not load. */
@@ -4190,6 +4313,8 @@ export interface components {
             loaded: boolean;
             /** @description The folder name, which must equal the manifest's name to load. */
             name: string;
+            /** @description The panels it draws (`id`, `title`). */
+            panels: components["schemas"]["PluginPanel"][];
             /** @description What the manifest asks for (`http`, `log`). */
             requested: string[];
             /** @description SHA-256 (hex) of the manifest and module together: what an approval is bound to. */
@@ -4206,11 +4331,58 @@ export interface components {
             /** @description Base64 Ed25519 public keys whose signatures are accepted. */
             trusted_keys: string[];
         };
+        PluginPanel: {
+            id: string;
+            title: string;
+        };
+        PluginPanelBody: {
+            /**
+             * Format: int64
+             * @description The flow the user has open, when there is one.
+             */
+            flow_id?: number | null;
+            /** @description One of the `panels` ids the plugin's manifest lists. */
+            panel: string;
+            plugin: string;
+        };
+        PluginPanelPage: {
+            /**
+             * @description Static markup for a frame that runs no script and reaches nothing (see the contract's `PanelOutput`).
+             *     Never insert it into the page itself.
+             */
+            html: string;
+        };
+        PluginScanBody: {
+            /** Format: int64 */
+            flow_id: number;
+            plugin: string;
+        };
+        PluginScanResult: {
+            /**
+             * @description How many findings the plugin reported (each is an issue named `plugin:<name>`; one already known is counted
+             *     again, not duplicated).
+             */
+            findings: number;
+        };
         PluginTrustBody: {
             /** @description Base64 Ed25519 public keys (32 bytes each), at most 5. */
             keys: string[];
             /** @description Turning this off lets unsigned plugins load once approved. Leave it on unless you wrote the plugin. */
             require_signature: boolean;
+        };
+        PluginView: {
+            plugin: string;
+            /** @description Plain text: show it as text. */
+            text: string;
+            title: string;
+        };
+        PluginViewBody: {
+            direction: components["schemas"]["PluginDirection"];
+            /** Format: int64 */
+            flow_id: number;
+        };
+        PluginViews: {
+            views: components["schemas"]["PluginView"][];
         };
         PollReply: {
             /** Format: int64 */
@@ -4270,6 +4442,10 @@ export interface components {
             pattern: string;
             /** @enum {string} */
             type: "skip_if_matches";
+        } | {
+            plugin: string;
+            /** @enum {string} */
+            type: "plugin";
         };
         ProjectInfo: {
             current: boolean;
@@ -11046,6 +11222,186 @@ export interface operations {
             };
         };
     };
+    plugins_action: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginActionBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginActionResult"];
+                };
+            };
+            /** @description The plugin is not loaded, has no such action, or failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such flow */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    plugins_edit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginEditBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginEdited"];
+                };
+            };
+            /** @description The plugin is not loaded, does not answer the hook, or failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The message is too large for a plugin */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    plugins_panel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginPanelBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginPanelPage"];
+                };
+            };
+            /** @description The plugin is not loaded, has no such panel, or failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such flow */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     plugins_reload: {
         parameters: {
             query?: never;
@@ -11075,6 +11431,66 @@ export interface operations {
             };
             /** @description Not allowed */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    plugins_scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginScanBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginScanResult"];
+                };
+            };
+            /** @description The plugin is not loaded, has no active check, or failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such flow */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11126,6 +11542,57 @@ export interface operations {
             };
             /** @description Not allowed */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    plugins_view: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginViewBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginViews"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such flow */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

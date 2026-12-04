@@ -1170,6 +1170,40 @@ is what keeps it from doing more than the user allowed.
   every call, and can leak what it is given to a target the scope allows (the scope is the limit on that). The plugin
   log lines are written to Bosun's log, escaped and cut at 4 KiB.
 
+### Hooks (WP-62)
+
+What a hook returns is untrusted input, like anything else a plugin produces. The host parses it into the contract
+types in `bosun-plugin-api` (unknown fields are refused), caps its size, and truncates every field that is stored (an
+issue's title, detail and remediation; at most 16 findings a call). An issue from a plugin always has the rule
+`plugin:<name>`, so a plugin cannot pose as a built-in rule or overwrite another rule's issues (the fingerprint
+includes the rule). A hook that fails, traps or runs out of fuel is logged and skipped for that flow. Plugin text is
+shown as text, never as HTML.
+
+**Sending.** A plugin approved for `http` sends through the engine (`EngineNet`), not through a socket of its own.
+The scope gate decides twice: when the plugin asks (it returns the pinned addresses) and again in the engine's send,
+which also applies the stop switch, rate limits and the private-address rule. The engine builds the request itself:
+it sets `Host` from the gated target, drops the plugin's `Host`, `Content-Length`, `Transfer-Encoding` and
+`Connection` headers and any header with a control character, so a plugin cannot smuggle a second request or aim a
+`Host` header at another site. The exchange is not recorded as a flow, has a total timeout and a response cap, and
+runs on the scanner's own thread or a blocking thread, never on an async worker. A plugin's hooks are called with the
+`http` capability only if an admin approved it for those exact bytes; the passive hook runs on every recorded flow, so
+a plugin approved for `http` can send for each flow it reads (the scope and rate limits are the limit; the admin
+approved that when approving `http`). `active_check` runs only when a person starts it on a flow.
+
+**Routes.** The routes that run a hook for the UI (`/plugins/view`, `/plugins/edit`, `/plugins/action`, `/plugins/scan`,
+`/plugins/panel`, and the Intruder preview and start when a set uses a plugin) take the caller's role like every other
+route: viewer for a view or a panel, tester for an edit, an action, a scan or an attack. They name a plugin only by its
+folder name and a hook only by the fixed names in the contract; a plugin that is not loaded, or does not list the hook,
+or lists no such action or panel, is refused before anything runs. `message_edit` returns a message and the tool
+decides whether to send it (the Repeater puts it in the editor; nothing goes out until the user sends). Payload hooks
+only supply strings, which go through the same scope gate as any payload, and a request is limited to 20,000 plugin
+calls. `plugins/scan` records issues, not flows, and each one names the plugin.
+
+**Panels.** A plugin's HTML is untrusted, like a target's. It is returned as a string (cut at 256 KiB), and the UI
+shows it only in an `iframe` with `sandbox=""` (no scripts, no forms, no popups, an opaque origin), which also
+inherits the UI's content security policy, so inline style, remote loads and script do not run, and it cannot read the
+UI's storage or call the API. It is never inserted into the UI's own document.
+
 ## Out of scope
 
 - An attacker who already controls the machine, the data directory or the data key.

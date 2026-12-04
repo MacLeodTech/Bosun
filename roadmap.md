@@ -27,11 +27,26 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 - **Latest (2026-12-03): PR #68 (`portable-run-plugins`) bundles WP-88/89/90, WP-61, the scanner-drop fix and the
   dependency review; it is open and not merged.** Merge it first (the owner), then pick up in this order:
-  1. **WP-62** (plugin SDK and hooks). `bosun-plugin` loads and sandboxes plugins and the engine approves them, but
-     nothing calls a plugin. Needed: a Rust guest SDK crate (wraps `bosun_alloc`/`bosun_call` and the `bosun` imports),
-     one example plugin per hook kind with a test, the hook dispatch in the engine (passive check, message
-     editor/view, payload generator/processor, context menu action, sandboxed-iframe UI panel), and a rewrite of
-     `docs/site/plugins.md` ("What is still planned"). The ABI is v1 (JSON); add hooks as new names, not a new ABI.
+  1. **WP-62, first slice done on branch `wp-62-sdk-hooks` (2026-12-04, not pushed):** the contract crate
+     `bosun-plugin-api` (seven hooks after the third slice: `passive_check`, `payload_generate`, `payload_process`, `message_edit`,
+     `message_view`, `context_action`), the Rust SDK in `sdk/rust` (outside the workspace, because its glue needs
+     `unsafe`), three example plugins in `sdk/examples` (every hook has one, with a test in
+     `crates/bosun-plugin/tests/examples.rs`), `Plugin::hook` (typed calls), `passive_check` wired into the engine
+     (`bosun-api/src/plugin_hooks.rs`, through `bosun_scan::ExtraChecks`; issues get the rule `plugin:<name>`), and
+     `docs/site/plugins.md` rewritten. CI and `rust-toolchain.toml` now install `wasm32-unknown-unknown` (the tests
+     skip locally without it and fail when `CI` is set). **Second slice (2026-12-04):** the five other hooks are used by the tools:
+     Intruder (`payload_generate` as a payload source, `payload_process` as a processing step, both resolved by
+     `plugin_hooks::expand_sets` before the plan is built; capped at 20,000 plugin calls a request), the routes
+     `/plugins/view`, `/plugins/edit` and `/plugins/action` (client methods, OpenAPI, tests), the manifest `actions`
+     list, and the web UI (History menu "Plugins", a views block in the flow viewer, "Edit with a plugin…" in the
+     Repeater, plugin options in Intruder). **Third slice (2026-12-04): WP-62 is done.** `EngineNet`
+     (`plugin_hooks.rs`) sends a plugin's `http` requests through the Repeater's engine (gate asked twice, hop headers
+     dropped, not recorded as flows); `active_check` (route `/plugins/scan`, History menu "Scan with …", example
+     `exposed-files`); `ui_panel` (route `/plugins/panel`, manifest `panels`, a "Plugins" tab that draws the HTML in a
+     `sandbox=""` iframe, example in `message-tools`); `docs/site/plugin-sdk.md`; the threat model's Hooks section
+     (sending, routes, panels); `e2e/tests/plugins.spec.ts` (7 tests: Settings approval, views, menu action, Repeater
+     edit, panel, scan, Intruder). Not done, by choice: scripts in panels with a message channel to the plugin (a
+     panel is static markup today); an instance pool (measure first); SDKs for other languages. Decide before more hooks: whether a hook's per-call cost needs an instance pool (see item 2).
   2. **WP-61 loose ends** (small): run the new `plugin_package` fuzz target for real (needs nightly; it is in the CI
      matrix); an e2e test for Settings, Plugins (the panel is only type-checked and built; no browser test); a CLI
      command for the plugin endpoints (the client methods exist: `plugins`, `plugins_trust`, `plugins_reload`,
@@ -257,7 +272,7 @@ valid in the "Depends on" column.
 | [x] | WP-19 | Tauri shell on the child-process model (done 2026-12-03, see `docs/releases.md`) | 3 | M | WP-15 |
 | [~] | WP-22 | Desktop packaging and updates (Linux/macOS/Windows bundles and the winget template are built unsigned; left: signing, notarisation, MSIX, auto-update, updater: `tauri-plugin-updater` approved 2026-12-03, not started; `tauri-cli` approved 2026-12-03) | 3 | L | WP-18, WP-19, WP-21 |
 | [x] | WP-69 | Release workflow (done in v0.2.0; Windows signing deferred, see WP-22) | 3 | M | WP-09, WP-24 |
-| [~] | WP-70 | Docs site (pages, the CI build, writing checks and a reverse-proxy walkthrough done, plugins as a marked design stub; rest: publishing with each release, hosting, search, plugin docs when WP-62 ships) | 3 | M | WP-13 |
+| [~] | WP-70 | Docs site (pages, the CI build, writing checks and a reverse-proxy walkthrough done, plugins and the plugin SDK documented; rest: publishing with each release, hosting, search) | 3 | M | WP-13 |
 | [x] | WP-29 | Encrypted projects (bodies, header blocks, payloads and the text fields that carry secrets sealed under a passphrase-wrapped key; decrypt; see `docs/releases.md`) | 5 | L | WP-20, WP-27 |
 | [~] | WP-73 | Accessibility and keyboard shortcuts (rest: a screen-reader pass) | 5 | M | WP-44 |
 | [ ] | WP-80 | Command palette and one shared message viewer | 5 | M | WP-44, WP-73 |
@@ -270,7 +285,7 @@ valid in the "Depends on" column.
 | [~] | WP-59 | OAST client, payloads and checks (client crate, blind-SSRF check, testbed target, scan API, vault key, CLI flags and Scans panel done; done also: JWT `jku`/`x5u`; done also: Repeater/Intruder payloads on one shared project session, interactsh client behind a trait; interactsh crypto done (`rsa`, `aes`, `rand_core` approved); done also: `bosun oast` CLI group and the DNS rebinding probe; interactsh run against a real server done (v1.4.1) and in CI (`interactsh-live` job)) | 7 | M | WP-58, WP-41, WP-47, WP-54 |
 | [x] | WP-85 | Issue tracker export (settings form, push button, `bosun issue push`, kept links, bearer and OAuth-refresh authentication, atomic push) | 7 | S | WP-49, WP-51 |
 | [x] | WP-61 | Plugin host (`bosun-plugin`; loaded by the engine, trusted keys and approvals in Settings; see `docs/releases.md`) | 8 | L | WP-05, WP-10, WP-69 |
-| [ ] | WP-62 | Plugin SDK and hooks | 8 | L | WP-61 |
+| [~] | WP-62 | Plugin SDK and hooks (done: contract, Rust SDK, examples, all seven hooks in the engine and the UI, `http` for hooks, e2e; open: scripts in panels, other SDK languages) | 8 | L | WP-61 |
 | [x] | WP-63 | Advanced checks (cache poisoning, cache deception, CL.TE and TE.CL smuggling by timing, OAuth redirect_uri, OIDC document, a race check (h2 single-packet), H2.TE and H2.CL downgrade smuggling, the TLS+h2 testbed, DOM XSS and client-side desync through the browser; all done on `batch-6`, leftovers listed in the WP-63 section) | 8 | L | WP-40, WP-53, WP-54 |
 | [~] | WP-83 | SQL injection exploitation helper (opt-in; proof only: fingerprint by error, boolean and time techniques done; tamper transforms, Oracle, the SQL Server time technique, the UI e2e test, stage 0 differentials, DBMS hint ordering and a per-point request budget done; the WP-82 fingerprint as a DBMS hint (via `Options::dbms_hints`) and a trial against DVWA and Juice Shop done; left: a UI e2e test) | 8 | L | WP-55 |
 | [x] | WP-84 | Scheduled scans and scan diff (schedules, timer, runs and diff, cron-style times, notifications to configured destinations, CLI and Scans panel) | 8 | M | WP-51, WP-57 |

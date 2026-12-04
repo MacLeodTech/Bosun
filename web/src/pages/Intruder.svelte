@@ -40,6 +40,9 @@
   let attacks = $state<AttackInfo[]>([]);
   /** Wordlist files the server offers (none unless it has `api.wordlist_dir`). */
   let wordlists = $state<S['WordlistList']>({ enabled: false, wordlists: [], truncated: false });
+  /** Loaded plugins that answer the payload hooks. */
+  let generators = $state<string[]>([]);
+  let processors = $state<string[]>([]);
   let current = $state<number | null>(null);
   let rows = $state.raw<Row[]>([]);
   let loadedFor = $state<number | null>(null);
@@ -115,6 +118,11 @@
     window.addEventListener(INBOX_EVENT, takeInbox);
     void loadAttacks();
     api.get<S['WordlistList']>('/intruder/wordlists').then((w) => { wordlists = w; }, () => {});
+    api.get<S['PluginList']>('/plugins').then((l) => {
+      const loaded = l.plugins.filter((p) => p.loaded);
+      generators = loaded.filter((p) => p.hooks.includes('payload_generate')).map((p) => p.name);
+      processors = loaded.filter((p) => p.hooks.includes('payload_process')).map((p) => p.name);
+    }, () => {});
     let pending: Row[] = [];
     let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
@@ -347,6 +355,7 @@
               <option value="previous_attack">Earlier attack</option><option value="recursive_grep">Recursive grep</option>
               {#if wordlists.enabled}<option value="wordlist">Wordlist file</option>{/if}
               <option value="oast">OAST payloads</option>
+              {#if generators.length}<option value="plugin">From a plugin</option>{/if}
             </select>
           </label>
           {#if set.source === 'numbers'}
@@ -377,6 +386,14 @@
             </label>
             <label>First lines <input type="number" min="1" bind:value={set.wlLimit} placeholder="all" aria-label="Wordlist line limit {i + 1}" /></label>
             {#if wordlists.truncated}<span class="muted">The list of files is cut short.</span>{/if}
+          {:else if set.source === 'plugin'}
+            <label>Plugin
+              <select bind:value={set.plugin} aria-label="Payload plugin {i + 1}">
+                <option value="">Choose…</option>
+                {#each generators as n (n)}<option value={n}>{n}</option>{/each}
+              </select>
+            </label>
+            <label>At most <input type="number" min="1" bind:value={set.count} aria-label="Plugin payload limit {i + 1}" /></label>
           {:else if set.source === 'oast'}
             <label>Count <input type="number" min="1" bind:value={set.count} aria-label="OAST payload count {i + 1}" /></label>
             <label>Written as
@@ -418,11 +435,17 @@
             <select bind:value={p.type} aria-label="Rule type">
               <option value="prefix">Add prefix</option><option value="suffix">Add suffix</option><option value="encode">Encode or hash</option>
               <option value="replace_regex">Replace (regex)</option><option value="skip_if_matches">Skip if it matches</option>
+              {#if processors.length}<option value="plugin">Plugin</option>{/if}
             </select>
             {#if p.type === 'prefix' || p.type === 'suffix'}
               <input class="code grow" bind:value={p.value} aria-label="Text" />
             {:else if p.type === 'encode'}
               <select bind:value={p.op} aria-label="Operation">{#each OPS as o (o.id)}<option value={o.id}>{o.label}</option>{/each}</select>
+            {:else if p.type === 'plugin'}
+              <select bind:value={p.plugin} aria-label="Processing plugin">
+                <option value="">Choose…</option>
+                {#each processors as n (n)}<option value={n}>{n}</option>{/each}
+              </select>
             {:else}
               <input class="code grow" bind:value={p.pattern} placeholder="regex" aria-label="Pattern" />
               {#if p.type === 'replace_regex'}<input class="code grow" bind:value={p.replacement} placeholder="replacement" aria-label="Replacement" />{/if}
@@ -435,6 +458,7 @@
             <option value="">Add processing rule…</option>
             <option value="prefix">Add prefix</option><option value="suffix">Add suffix</option><option value="encode">Encode or hash</option>
             <option value="replace_regex">Replace (regex)</option><option value="skip_if_matches">Skip if it matches</option>
+            {#if processors.length}<option value="plugin">Plugin</option>{/if}
           </select>
         </div>
       </fieldset>

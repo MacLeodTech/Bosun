@@ -29,6 +29,7 @@ pub mod maprules;
 pub mod notify;
 pub mod oast;
 pub mod openapi;
+pub mod plugin_hooks;
 pub mod plugins;
 pub mod projects;
 pub mod repeater;
@@ -443,6 +444,7 @@ impl AppState {
             inner: Arc::new(inner),
         };
         plugins::reload(&state.inner);
+        plugin_hooks::install(&state.inner);
         Ok((state, setup_code))
     }
 }
@@ -571,6 +573,11 @@ pub fn router(st: AppState) -> Router {
         .route("/plugins", get(plugins::list))
         .route("/plugins/trust", put(plugins::put_trust))
         .route("/plugins/reload", post(plugins::reload_now))
+        .route("/plugins/view", post(plugin_hooks::view))
+        .route("/plugins/edit", post(plugin_hooks::edit))
+        .route("/plugins/action", post(plugin_hooks::action))
+        .route("/plugins/scan", post(plugin_hooks::scan))
+        .route("/plugins/panel", post(plugin_hooks::panel))
         .route("/plugins/{name}/approval", put(plugins::put_approval))
         .route("/discover/runs", get(discover::list).post(discover::start))
         .route("/discover/runs/{id}", get(discover::get))

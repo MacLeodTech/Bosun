@@ -29,6 +29,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use wasmi::{Caller, Engine, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc};
 
+/// The hook contract: names and the JSON each takes and returns (shared with the SDK).
+pub use bosun_plugin_api as hooks;
+
 pub const ABI_VERSION: u32 = 1;
 /// The import module a plugin's host calls live in.
 pub const IMPORT_MODULE: &str = "bosun";
@@ -63,6 +66,8 @@ pub enum PluginError {
     OutOfFuel,
     #[error("the plugin trapped: {0}")]
     Trap(String),
+    #[error("the plugin reported an error: {0}")]
+    Failed(String),
     #[error("the plugin's reply is not usable: {0}")]
     BadOutput(String),
 }
@@ -145,6 +150,32 @@ pub struct Manifest {
     /// Lower limits than the host's, if the plugin wants them.
     #[serde(default)]
     pub limits: Option<Limits>,
+    /// The entries this plugin adds to a flow's menu (for the `context_action` hook).
+    #[serde(default)]
+    pub actions: Vec<Action>,
+    /// The panels this plugin draws (for the `ui_panel` hook).
+    #[serde(default)]
+    pub panels: Vec<Panel>,
+}
+
+/// A panel a plugin draws in the "Plugins" tab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Panel {
+    /// What the plugin is told when it is drawn: lower-case letters, digits, `-` and `_`.
+    pub id: String,
+    /// What the tab shows (plain text, at most 64 characters).
+    pub title: String,
+}
+
+/// A menu entry a plugin adds to flows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Action {
+    /// What the plugin is told when the entry is chosen: lower-case letters, digits, `-` and `_`.
+    pub id: String,
+    /// What the menu shows (plain text, at most 64 characters).
+    pub label: String,
 }
 
 /// Who may sign plugins, and whether a signature is needed.
@@ -282,6 +313,28 @@ impl Plugin {
                 "the name is 1 to 64 characters: lower-case letters, digits, '-' and '_'".into(),
             ));
         }
+        if manifest.actions.len() > 16
+            || manifest
+                .actions
+                .iter()
+                .any(|a| !valid_name(&a.id) || a.label.is_empty() || a.label.chars().count() > 64)
+        {
+            return Err(PluginError::BadManifest(
+                "at most 16 actions, each with an id like a plugin name and a label of 1 to 64 characters"
+                    .into(),
+            ));
+        }
+        if manifest.panels.len() > 8
+            || manifest
+                .panels
+                .iter()
+                .any(|a| !valid_name(&a.id) || a.title.is_empty() || a.title.chars().count() > 64)
+        {
+            return Err(PluginError::BadManifest(
+                "at most 8 panels, each with an id like a plugin name and a title of 1 to 64 characters"
+                    .into(),
+            ));
+        }
         if manifest.abi != ABI_VERSION {
             return Err(PluginError::UnsupportedAbi(manifest.abi));
         }
@@ -336,6 +389,28 @@ impl Plugin {
     /// The limits in force (the host's, lowered by the manifest).
     pub fn limits(&self) -> Limits {
         self.limits
+    }
+
+    /// Run one hook with typed input and output (the contract in [`hooks`]). A reply of `{"error": "..."}` is an
+    /// error; any other reply must parse as `O` (unknown fields are refused). Blocks like [`Plugin::call`].
+    pub fn hook<I: Serialize, O: serde::de::DeserializeOwned>(
+        &self,
+        hook: &str,
+        input: &I,
+        host: &Host<'_>,
+    ) -> Result<O, PluginError> {
+        let input = serde_json::to_value(input).map_err(|e| PluginError::BadOutput(e.to_string()))?;
+        let reply = self.call(hook, &input, host)?;
+        if let Some(e) = reply
+            .as_object()
+            .filter(|o| o.len() == 1)
+            .and_then(|o| o.get("error"))
+        {
+            return Err(PluginError::Failed(
+                e.as_str().unwrap_or("an error").chars().take(500).collect(),
+            ));
+        }
+        serde_json::from_value(reply).map_err(|e| PluginError::BadOutput(e.to_string()))
     }
 
     /// Run one hook. Blocks (the scope gate resolves names): call it from `spawn_blocking`.

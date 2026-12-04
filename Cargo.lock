@@ -1013,6 +1013,7 @@ version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "bosun-model",
+ "bosun-plugin-api",
  "bosun-scope",
  "http",
  "ring",
@@ -1022,6 +1023,13 @@ dependencies = [
  "tracing",
  "wasmi",
  "wat",
+]
+
+[[package]]
+name = "bosun-plugin-api"
+version = "0.3.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

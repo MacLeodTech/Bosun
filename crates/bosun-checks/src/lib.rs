@@ -9,7 +9,7 @@
 pub mod advisory;
 pub mod components;
 pub mod head;
-mod issue;
+pub mod issue;
 pub mod lang;
 pub mod nuclei;
 pub mod passive;

@@ -24,6 +24,7 @@ members = [
   "crates/bosun-client",
   "crates/bosun-lookout",
   "crates/bosun-oast",
+  "crates/bosun-plugin-api",
   "crates/bosun-plugin",
   "crates/bosun",
   "crates/bosun-desktop",
@@ -54,6 +55,7 @@ default-members = [
   "crates/bosun-client",
   "crates/bosun-lookout",
   "crates/bosun-oast",
+  "crates/bosun-plugin-api",
   "crates/bosun-plugin",
   "crates/bosun",
 ]
@@ -67,6 +69,7 @@ publish = false
 
 [workspace.dependencies]
 bosun-model = { path = "crates/bosun-model" }
+bosun-plugin-api = { path = "crates/bosun-plugin-api" }
 bosun-ca = { path = "crates/bosun-ca" }
 bosun-store = { path = "crates/bosun-store" }
 bosun-scope = { path = "crates/bosun-scope" }

@@ -115,7 +115,7 @@ webpki-roots = "1"
 openssl = "0.10"
 # Only for `legacy-tls-vendored`: names the OpenSSL source crate so its `ssl3` and `weak-crypto` features can be
 # switched on (`openssl-sys` builds it when `openssl/vendored` is on; Cargo unifies the features).
-openssl-src = "300"
+openssl-src = "400"
 x509-parser = "0.18"
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto", "x509-parser"] }
 utoipa = { version = "6", default-features = false, features = ["macros"] }

@@ -1235,7 +1235,8 @@ impl Shared {
                 Ok(t) => t,
                 Err(e) => {
                     // Usually the client does not trust our CA yet.
-                    self.client_tls_failures.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    self.client_tls_failures
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     tracing::info!(error = %e, host, "TLS handshake with the client failed (is the Bosun CA trusted?)");
                     return;
                 }

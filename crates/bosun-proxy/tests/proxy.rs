@@ -1460,12 +1460,18 @@ async fn a_client_that_does_not_trust_the_ca_is_counted() {
         .with_root_certificates(rustls::RootCertStore::empty())
         .with_no_client_auth();
     let name = rustls::pki_types::ServerName::try_from("localhost".to_string()).unwrap();
-    let res = tokio_rustls::TlsConnector::from(Arc::new(cfg)).connect(name, tcp).await;
+    let res = tokio_rustls::TlsConnector::from(Arc::new(cfg))
+        .connect(name, tcp)
+        .await;
     assert!(res.is_err(), "the handshake must be refused by the client");
     let mut n = 0;
     while h.proxy.stats().client_tls_failures == 0 && n < 50 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         n += 1;
     }
-    assert_eq!(h.proxy.stats().client_tls_failures, 1, "the failed handshake is counted");
+    assert_eq!(
+        h.proxy.stats().client_tls_failures,
+        1,
+        "the failed handshake is counted"
+    );
 }

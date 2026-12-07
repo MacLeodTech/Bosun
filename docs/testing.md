@@ -37,6 +37,9 @@ random walks over every layout operation, and random and pathological input for 
 must give back exactly the text it was given, and must stay linear. The tokeniser parses untrusted input, but it is
 TypeScript, so these tests stand in for a `cargo-fuzz` target; a Rust port would need a real fuzz target.
 
+`follow.test.ts` pins when History may show new rows by itself (`lib/follow.ts`): never under the pointer, while paused,
+while scrolled away from the newest end, or while sorted.
+
 ## End-to-end
 
 The suite starts the `bosun` binary (`BOSUN_BIN` overrides the path) with a throw-away data directory and a small

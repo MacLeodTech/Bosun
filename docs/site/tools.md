@@ -23,7 +23,7 @@ ZAP feature it replaces.
 - **Findings** lists the comments, scripts, links, forms and parameters found in a message. **Host analysis** counts
   the distinct endpoints and parameters of a host across the whole history, and **Technology** lists the products and
   versions seen, with known vulnerabilities where Bosun has an advisory for them.
-- **Target** holds the site map and the scope editor.
+- **Target** holds the site map and the scope editor. The scope also has a name and a colour, shown in the header.
 
 ## Probe by hand
 
@@ -55,8 +55,9 @@ ZAP feature it replaces.
 - **Projects** saves, exports, imports and backs up your work.
 - **Vault** stores named secrets (passwords, tokens, API keys) for scans and tools to use by name. They are sealed with
   the data key and never sent back to the page; you see only a masked hint.
-- **Settings** is for accounts, the browser, the CA, trackers and the memory budget. Admins manage users and tokens
-  here.
+- **Settings** has a list of sections down its left side (appearance, shortcuts, proxy, browser, certificates,
+  trackers, plugins, tokens, password, second factor). Admins manage users and tokens here.
 
 Panels can be arranged in the workspace as you like, and a request can be sent from one to another from the History
-menu.
+menu. [Finding your way around](desktop-and-cli.md#finding-your-way-around) covers the rail, the header and the
+shortcuts.

@@ -8,6 +8,28 @@ Every front end is a client of the same engine and API; none has a private back 
 Served by `bosun serve` on loopback (default `http://127.0.0.1:8090/`). It needs an account even on localhost. To
 reach it from another machine, put TLS in front of it: [HTTPS for the web UI](../ui-tls.md).
 
+### Finding your way around
+
+- **The rail** down the left side lists the panels by group; click one to open it, and it opens in the workspace
+  next to what you have. Panels are tabs in panes you can split, move and pop out into their own window. Tabs can be
+  pinned, and the tab strip scrolls when there are more than fit.
+- **The header** holds the project name, the **scope chip**, Open browser, the command palette (**Ctrl+K**), the Layout
+  menu and the **account menu**. The account menu has the theme and Sign out.
+- **The scope chip** shows the scope's name and colour (the colour is also written as text) and whether any scope is
+  set. Click the name to open Target; the pencil beside it renames the scope and picks its colour (testers and
+  admins). The same name and colour appear in `bosun scope get`.
+- **The request switcher** is **Alt+P** (browsers keep Ctrl+P for print): type to find a request by its method or URL
+  and jump to it.
+- **Shortcuts** are listed under the keyboard help, and every one can be changed in **Settings, Shortcuts**. A key the
+  browser keeps for itself is flagged, and a key already used by another command is reported as a conflict.
+- **Settings** has a list of sections down its left side; click one to go to it. Appearance (theme, density, font
+  sizes, row heights, reduced motion) is stored with your account, so it follows you to another browser.
+- **Paste a curl command** onto a Repeater panel (or use the palette) and Bosun reads it into one tab per request. It
+  shows what it dropped and why (headers the sender sets itself, flags it ignores) and sends nothing until you do. A
+  command that reads a file (`-d @file`) is not followed: the file is never read.
+- **Params** is a tab on a Repeater request: the query as a table you can edit, with a toggle to switch a parameter
+  off without deleting it. Editing the table or the request line updates the other.
+
 ## The desktop app
 
 `bosun-desktop` is a Tauri 2 shell that starts the engine as a child process (`bosun serve --embedded`), signs in

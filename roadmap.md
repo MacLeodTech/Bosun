@@ -25,7 +25,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 
 ### Starting point for the next session
 
-- **UI overhaul, round 2 (2026-12-07): built on branch `ui-overhaul`, uncommitted, not pushed.** What was built is
+- **UI overhaul, round 2 (2026-12-07): merged to `main` in PR #75 (2026-12-07), not yet in a release.** What was built is
   recorded in `docs/releases.md` ("UI overhaul, round 2"); what is left is in `docs/ui-overhaul-plan.md` ("Progress"):
   the owner's UI-0 baseline (task times and "before" screenshots) and a look at the new UI in a browser, `ErrorState`
   in the few panels that still only show an inline error, the split of `e2e/tests/ui.spec.ts`, then commit in pieces,

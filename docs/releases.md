@@ -16,7 +16,7 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
-## UI overhaul, round 2 (2026-12-07, built on branch `ui-overhaul`, not merged or released)
+## UI overhaul, round 2 (2026-12-07, merged in PR #75, not yet in a release)
 
 Plan: `docs/ui-overhaul-plan.md`. It replaces the open items of `docs/ui-ux-upgrade-plan.md`. Eight of the ten
 packages are built; UI-0 is the owner's and UI-9 is half the owner's.

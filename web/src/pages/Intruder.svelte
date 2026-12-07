@@ -6,6 +6,9 @@
   import { historyView } from '../lib/historyView.svelte';
   import { css } from '../lib/style';
   import VirtualList from '../components/VirtualList.svelte';
+  import Toolbar from '../components/Toolbar.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
+  import type { MenuItem } from '../lib/menu';
   import { bytesToText, b64ToBytes } from '../lib/bytes';
   import type { components } from '../lib/api-types';
   import { appearance } from '../lib/appearance.svelte';
@@ -304,6 +307,12 @@
   }
   const exportCsv = () => save(rowsToCsv(shown, matchLabels, extractLabels), `bosun-intruder-${current}.csv`, 'text/csv');
   const exportJson = () => save(JSON.stringify({ attack: info, rows: shown }, null, 2), `bosun-intruder-${current}.json`, 'application/json');
+  const exportItems = $derived<MenuItem[]>([
+    { label: 'Download CSV (every result)', disabled: current == null, run: () => void exportServer('csv') },
+    { label: 'Download NDJSON (every result)', disabled: current == null, run: () => void exportServer('ndjson') },
+    { label: 'Export CSV (shown rows)', disabled: !shown.length, run: exportCsv },
+    { label: 'Export JSON (shown rows)', disabled: !shown.length, run: exportJson },
+  ]);
 
   /** Load payloads from a file on this machine, into a list set. */
   async function loadFile(set: SetUi, e: Event) {
@@ -321,7 +330,7 @@
 
 <div class="page">
   <section class="setup">
-    <div class="toolbar">
+    <Toolbar label="Target">
       <label>Scheme
         <select bind:value={scheme} onchange={() => (port = scheme === 'https' ? 443 : 80)} disabled={!canRun}>
           <option value="https">https</option><option value="http">http</option>
@@ -335,21 +344,21 @@
         </select>
       </label>
       <label>Name <input bind:value={name} maxlength="200" placeholder="optional" disabled={!canRun} aria-label="Attack name" /></label>
-    </div>
+    </Toolbar>
     <p class="muted small hint">{ATTACK_TYPES.find((t) => t.id === attackType)?.help} Positions are marked with § around the text to replace.</p>
 
-    <div class="toolbar">
+    <Toolbar label="Positions">
       <button disabled={!canRun} onclick={addMarks} title="Put § around the selected text">Add §</button>
       <button disabled={!canRun} onclick={() => (request = autoMark(request))} title="Mark query parameter and form values">Auto §</button>
       <button disabled={!canRun} onclick={() => (request = clearMarks(request))}>Clear §</button>
       <span class="muted small tnum" data-testid="intruder-positions">{positions} position{positions === 1 ? '' : 's'}</span>
-    </div>
+    </Toolbar>
     <textarea class="code edit" bind:this={editor} bind:value={request} spellcheck="false" disabled={!canRun} aria-label="Request with positions"></textarea>
 
     {#each sets.slice(0, setCount) as set, i (i)}
       <fieldset>
         <legend>Payload set{setCount > 1 ? ` ${i + 1} (position ${i + 1})` : ''}</legend>
-        <div class="toolbar">
+        <Toolbar label="Payload source">
           <label>Source
             <select bind:value={set.source} disabled={!canRun} aria-label="Payload source {i + 1}">
               <option value="list">List</option><option value="numbers">Numbers</option><option value="brute_force">Brute force</option>
@@ -426,7 +435,7 @@
           {:else}
             <label class="filebtn">Load file… <input type="file" onchange={(e) => loadFile(set, e)} /></label>
           {/if}
-        </div>
+        </Toolbar>
         {#if set.source === 'list' || set.source === 'case_changes' || set.source === 'char_substitution'}
           <textarea class="code list" bind:value={set.list} spellcheck="false" disabled={!canRun} placeholder="One payload per line" aria-label="Payloads {i + 1}"></textarea>
         {/if}
@@ -456,44 +465,44 @@
             <button class="ghost" onclick={() => set.processing.splice(j, 1)} aria-label="Remove rule">Remove</button>
           </div>
         {/each}
-        <div class="toolbar">
+        <Toolbar label="Payload processing">
           <select onchange={(e) => { const v = e.currentTarget.value as ProcKind; if (v) set.processing.push(blankProc(v)); e.currentTarget.value = ''; }} aria-label="Add a processing rule" disabled={!canRun}>
             <option value="">Add processing rule…</option>
             <option value="prefix">Add prefix</option><option value="suffix">Add suffix</option><option value="encode">Encode or hash</option>
             <option value="replace_regex">Replace (regex)</option><option value="skip_if_matches">Skip if it matches</option>
             {#if processors.length}<option value="plugin">Plugin</option>{/if}
           </select>
-        </div>
+        </Toolbar>
       </fieldset>
     {/each}
 
     <fieldset>
       <legend>Grep</legend>
       {#each matchRules as m, i (i)}
-        <div class="toolbar">
+        <Toolbar label="Match rule">
           <span class="muted small">Match</span>
           <input class="code grow" bind:value={m.pattern} aria-label="Match text {i + 1}" />
           <label><input type="checkbox" bind:checked={m.regex} /> regex</label>
           <label><input type="checkbox" bind:checked={m.caseInsensitive} /> ignore case</label>
           <button class="ghost" onclick={() => matchRules.splice(i, 1)}>Remove</button>
-        </div>
+        </Toolbar>
       {/each}
       {#each extractRules as _, i (i)}
-        <div class="toolbar">
+        <Toolbar label="Extract rule">
           <span class="muted small">Extract</span>
           <input class="code grow" bind:value={extractRules[i]} placeholder="regex; the first group is kept" aria-label="Extract pattern {i + 1}" />
           <button class="ghost" onclick={() => extractRules.splice(i, 1)}>Remove</button>
-        </div>
+        </Toolbar>
       {/each}
-      <div class="toolbar">
+      <Toolbar label="Add rules">
         <button disabled={!canRun} onclick={() => matchRules.push({ pattern: '', regex: false, caseInsensitive: true })}>Add match rule</button>
         <button disabled={!canRun} onclick={() => extractRules.push('')}>Add extract rule</button>
-      </div>
+      </Toolbar>
     </fieldset>
 
     <fieldset>
       <legend>Options</legend>
-      <div class="toolbar">
+      <Toolbar label="Attack options">
         <label>Concurrency <input type="number" min="1" max="64" bind:value={options.concurrency} aria-label="Concurrency" /></label>
         <label>Delay (ms) <input type="number" min="0" bind:value={options.delayMs} aria-label="Delay" /></label>
         <label>Retries <input type="number" min="0" max="10" bind:value={options.retries} aria-label="Retries" /></label>
@@ -501,15 +510,15 @@
         <label>Timeout (s) <input type="number" min="1" bind:value={options.timeoutSecs} aria-label="Timeout" /></label>
         <label><input type="checkbox" bind:checked={options.updateContentLength} /> update Content-Length</label>
         <label><input type="checkbox" bind:checked={options.verifyTls} /> verify TLS</label>
-      </div>
+      </Toolbar>
       <p class="muted small">Requests go through the scope gate: the host must be in scope, and the per-host rate limit applies on top of these settings.</p>
     </fieldset>
 
-    <div class="toolbar">
-      <button disabled={!canRun || busy || !host.trim()} onclick={() => preview()}>Preview</button>
+    <Toolbar label="Attack">
       <button class="primary" disabled={!canRun || busy || !host.trim()} onclick={start} data-testid="intruder-start">Start attack</button>
+      <button class="ghost" disabled={!canRun || busy || !host.trim()} onclick={() => preview()}>Preview</button>
       {#if plan}<span class="tnum small" data-testid="intruder-plan">{plan.total} requests, {plan.positions} position{plan.positions === 1 ? '' : 's'}</span>{/if}
-    </div>
+    </Toolbar>
     {#if plan?.preview.length}
       <ul class="preview small code">
         {#each plan.preview as p (p.index)}<li>{p.index + 1}: {p.payloads.join(' | ')}</li>{/each}
@@ -524,7 +533,7 @@
   </section>
 
   <section class="results">
-    <div class="toolbar">
+    <Toolbar label="Attack results" overflow={exportItems}>
       <label>Attack
         <select value={current ?? ''} onchange={(e) => { const v = e.currentTarget.value; if (v) void show(Number(v)); }} aria-label="Attack">
           <option value="">{attacks.length ? 'Choose an attack…' : 'No attacks yet'}</option>
@@ -535,18 +544,13 @@
         <progress max="100" value={pct(info)} aria-label="Progress"></progress>
         <span class="tnum small" data-testid="intruder-state">{info.state}: {info.done} of {info.total}{info.errors ? `, ${info.errors} failed` : ''}{info.skipped ? `, ${info.skipped} skipped` : ''}</span>
         {#if info.error}<span class="error small">{info.error}</span>{/if}
-        <button disabled={!canRun || !running} onclick={stop}>Stop</button>
+        <button class="ghost" disabled={!canRun || !running} onclick={stop}>Stop</button>
         <button disabled={!canRun || running} class="danger" onclick={remove}>Delete</button>
-        <button disabled={!canRun} onclick={reuse}>Load request</button>
+        <button class="ghost" disabled={!canRun} onclick={reuse}>Load request</button>
       {/if}
-      <span class="spacer"></span>
       <input class="grow" bind:value={filter} placeholder="Filter: words, status:404, length:>1000, time:>500, match, error" aria-label="Filter results" />
       <input class="grow" bind:value={serverQuery} onkeydown={(e) => { if (e.key === 'Enter') void applyQuery(); }} placeholder="Query: status:5xx header:set-cookie path:/admin payload:admin length:>1000 (Enter)" aria-label="Server query" data-testid="intruder-query" />
-      <button disabled={current == null} onclick={() => exportServer('csv')} title="The engine writes every result, or the ones the query keeps">Download CSV</button>
-      <button disabled={current == null} onclick={() => exportServer('ndjson')}>Download NDJSON</button>
-      <button disabled={!shown.length} onclick={exportCsv}>Export CSV</button>
-      <button disabled={!shown.length} onclick={exportJson}>Export JSON</button>
-    </div>
+    </Toolbar>
 
     {#if current != null}
       <div class="grid head" role="row" use:css={{ '--cols': String(cols) }}>
@@ -576,6 +580,10 @@
         </VirtualList>
       </div>
       <p class="muted small count tnum">{shown.length} of {rows.length} shown</p>
+    {:else}
+      <EmptyState title={attacks.length ? 'No attack chosen.' : 'No attack has run yet.'}>
+        {attacks.length ? 'Choose one above to see its results.' : 'Mark positions in the request, pick payloads and press "Start attack". Results appear here as they arrive.'}
+      </EmptyState>
     {/if}
   </section>
 </div>

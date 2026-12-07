@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EmptyState from '../components/EmptyState.svelte';
+  import ErrorState from '../components/ErrorState.svelte';
   // The Organizer: requests kept for follow-up, each with a status and a note. Saving one stores no copy; it points at
   // the flow in the history (and goes when that flow is deleted). Everything from the target is shown as text.
   import { onMount, untrack } from 'svelte';
@@ -25,6 +27,7 @@
   let items = $state<Item[]>([]);
   let show = $state<'all' | Status>('all');
   let loaded = $state(false);
+  let loadError = $state('');
   const canEdit = $derived(session.can('tester'));
   const shown = $derived(show === 'all' ? items : items.filter((i) => i.status === show));
   const counts = $derived(Object.fromEntries(STATUSES.map((s) => [s.id, items.filter((i) => i.status === s.id).length])) as Record<Status, number>);
@@ -32,8 +35,9 @@
   async function load() {
     try {
       items = await api.get<Item[]>('/organizer');
+      loadError = '';
     } catch (e) {
-      toasts.push({ text: `Could not load the Organizer: ${e instanceof Error ? e.message : e}` });
+      loadError = e instanceof Error ? e.message : String(e);
     }
     loaded = true;
   }
@@ -113,7 +117,12 @@
           </td>
         </tr>
       {:else}
-        <tr><td colspan="6" class="muted">{loaded ? (items.length ? `Nothing is ${labelOf(show as Status).toLowerCase()}.` : 'Nothing saved yet.') : 'Loading…'}</td></tr>
+        <tr><td colspan="6">
+          {#if !loaded}<EmptyState title="Loading…" busy />
+          {:else if loadError}<ErrorState title="Could not load the Organizer." detail={loadError} retry={load} />
+          {:else if items.length}<EmptyState title="Nothing is {labelOf(show as Status).toLowerCase()}.">Change the status filter to see the rest.</EmptyState>
+          {:else}<EmptyState title="Nothing saved yet.">Save a request here from History (right-click, or the selection bar) to keep notes and a status on it.</EmptyState>{/if}
+        </td></tr>
       {/each}
     </tbody>
   </table>

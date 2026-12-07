@@ -30,7 +30,9 @@ input:focus, select:focus, textarea:focus { outline: 1px solid var(--focus-ring)
 a { color: var(--info); }
 
 .toolbar { display: flex; gap: var(--sp-2); align-items: center; padding: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
-.toolbar button, .toolbar input, .toolbar select { min-height: calc(var(--ctl-h) - 6px); }
+/* At least 24 px (WCAG 2.2, 2.5.8) even at the compact density. */
+.toolbar button, .toolbar input, .toolbar select { min-height: max(24px, calc(var(--ctl-h) - 6px)); }
+.toolbar button { min-width: 24px; }
 .toolbar .grow { flex: 1; min-width: 12rem; }
 .spacer { flex: 1; }
 .seg { display: inline-flex; gap: 1px; }

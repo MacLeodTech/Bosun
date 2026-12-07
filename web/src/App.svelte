@@ -4,12 +4,11 @@
   import { api, onLockedDo } from './lib/api';
   import { session } from './lib/session.svelte';
   import TotpPanel from './components/TotpPanel.svelte';
-  import { theme } from './lib/theme.svelte';
   import { historyView } from './lib/historyView.svelte';
   import { shell } from './lib/shell.svelte';
   import { workspace, builtinPresets, POPOUT_ID } from './lib/workspace.svelte';
   import { windows } from './lib/windows.svelte';
-  import { panels } from './lib/panels';
+  import { scopeInfo } from './lib/scopeinfo.svelte';
   import { isPanelId } from './lib/panelids';
   import { commands, currentCtx } from './lib/commands.svelte';
   import { registerBuiltins } from './lib/builtin';
@@ -19,6 +18,9 @@
   import Auth from './pages/Auth.svelte';
   import Dock from './components/dock/Dock.svelte';
   import Menu from './components/Menu.svelte';
+  import Rail from './components/Rail.svelte';
+  import ScopeChip from './components/ScopeChip.svelte';
+  import AccountMenu from './components/AccountMenu.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import LayoutDialog from './components/LayoutDialog.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
@@ -28,10 +30,10 @@
   import EncryptionPanel from './components/EncryptionPanel.svelte';
   import type { EncryptionInfo } from './lib/types';
 
-  /** Show a panel and record it in the address, so a link or a reload opens the same one. */
-  function go(p: string) {
-    workspace.open(p);
-    history.replaceState(null, '', buildHash(p, historyView.openId));
+  /** The skip link: focus the main area without touching the address (which names the open panel). */
+  function skipToMain(e: Event) {
+    e.preventDefault();
+    document.getElementById('main')?.focus();
   }
 
   /** Open what an address names: a panel, and a request in it. */
@@ -50,6 +52,7 @@
     try {
       const l = await api.get<{ current: { name?: string | null; temporary: boolean } }>('/projects');
       shell.project = l.current.temporary ? 'temporary project' : (l.current.name ?? '');
+      shell.temporary = l.current.temporary;
       shell.encryption = await api.get<EncryptionInfo>('/encryption');
     } catch {
       // Not signed in yet.
@@ -60,12 +63,25 @@
     if (session.me) loadProject();
   });
 
+  // The scope chip and status bar: loaded once signed in, then every 30 s while visible. Leaving Target (where scope is
+  // edited) refreshes it at once.
+  $effect(() => {
+    if (!session.me) return;
+    return scopeInfo.start();
+  });
+  let wasOnTarget = false;
+  $effect(() => {
+    const on = workspace.isActive('target');
+    if (wasOnTarget && !on) void scopeInfo.refresh();
+    wasOnTarget = on;
+  });
+
   // The address follows the open request: #history?flow=1234.
   $effect(() => {
     const id = historyView.openId;
     if (!session.me || POPOUT_ID) return;
-    const cur = parseHash(location.hash, isPanelId).panel ?? 'history';
-    const next = buildHash(cur, id);
+    const link = parseHash(location.hash, isPanelId);
+    const next = buildHash(link.panel ?? 'history', id, link.section);
     if (location.hash !== next) history.replaceState(null, '', next);
   });
 
@@ -99,6 +115,12 @@
       ? [{ kind: 'sep' } as MenuItem, ...Object.keys(workspace.presets).sort().map((n): MenuItem => ({ label: n, checked: workspace.applied === n, run: () => workspace.applyUser(n) }))]
       : []),
     { kind: 'sep' },
+    {
+      label: workspace.pairDir() === 'col' ? 'Side by side' : 'Stack top and bottom',
+      hint: 'Flip the focused pair',
+      disabled: workspace.pairDir() === null,
+      run: () => workspace.flipPair(),
+    },
     { label: 'Save or manage layouts…', run: () => (shell.layoutDialog = true) },
     { label: 'Reset layout', run: () => workspace.reset() },
   ]);
@@ -124,6 +146,8 @@
         shell.generation++;
         historyView.reset();
         shell.project = e.temporary ? 'temporary project' : (e.name ?? '');
+        shell.temporary = !!e.temporary;
+        void scopeInfo.refresh(true);
         shell.held = 0;
         void loadProject();
       } else if (e.type === 'intercept_state') shell.held = (e.requests ? 1 : 0) + (e.responses ? 1 : 0);
@@ -152,18 +176,13 @@
     <p><button onclick={() => session.logout()}>Sign out</button></p>
   </div>
 {:else}
+  <a class="skip" href="#main" onclick={skipToMain}>Skip to main content</a>
   <div class="app">
     <header>
       <h1 class="brand"><img src="/apple-touch-icon.png" alt="" width="24" height="24" />Bosun</h1>
       {#if !POPOUT_ID}
-        <nav aria-label="Open a panel">
-          {#each panels as p (p.id)}
-            {@const n = p.badge?.() ?? 0}
-            <button class:active={workspace.isActive(p.id)} onclick={() => go(p.id)}>
-              {p.title}{#if n}<span class="count">{n}</span>{/if}
-            </button>
-          {/each}
-        </nav>
+        <span class="project" title="The open project">{shell.project || 'no project'}</span>
+        <ScopeChip />
       {/if}
       <span class="spacer"></span>
       {#if session.can('tester') && !POPOUT_ID}
@@ -174,11 +193,7 @@
         <button onclick={() => windows.returnToMain()} title="Close this window and put its panels back in the main window">Return to main window</button>
       {:else}
         <Menu label="Layout" title="Arrange the panels" items={layoutItems} />
-      {/if}
-      <button class="ghost" title="Colour theme: system, dark or light" onclick={() => theme.cycle()}>Theme: {theme.pref}</button>
-      {#if !POPOUT_ID}
-        <span class="small muted">{session.me.user.username} ({session.me.user.role})</span>
-        <button onclick={() => session.logout()}>Sign out</button>
+        <AccountMenu />
       {/if}
     </header>
     {#if shell.lost}
@@ -188,11 +203,14 @@
       </div>
     {/if}
     <EncryptionPanel compact />
-    <main>
-      <Dock />
-      <!-- Inside <main> so the menu is in a landmark; it is position: fixed, so it still opens at the pointer. -->
-      <ContextMenu />
-    </main>
+    <div class="body">
+      {#if !POPOUT_ID}<Rail />{/if}
+      <main id="main" tabindex="-1">
+        <Dock />
+        <!-- Inside <main> so the menu is in a landmark; it is position: fixed, so it still opens at the pointer. -->
+        <ContextMenu />
+      </main>
+    </div>
     <StatusBar />
   </div>
   <LayoutDialog />
@@ -206,12 +224,12 @@
   header { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); padding: var(--sp-1) var(--sp-3); min-height: calc(var(--ctl-h) + 2 * var(--sp-1)); background: var(--surface-1); border-bottom: 1px solid var(--border-subtle); }
   .brand { margin: 0; font-size: inherit; display: inline-flex; align-items: center; gap: .45rem; font-weight: 700; color: var(--accent); letter-spacing: .02em; }
   .brand img { border-radius: 5px; }
-  nav { display: flex; gap: var(--sp-1); flex-wrap: wrap; }
-  nav button { background: none; padding: 0 var(--sp-3); min-height: var(--ctl-h); white-space: nowrap; }
-  nav button:hover:not(:disabled) { background: var(--surface-2); border-color: transparent; }
-  nav button.active { background: var(--surface-sel); box-shadow: inset 0 -2px 0 var(--accent); }
-  main { flex: 1; display: flex; min-height: 0; }
-  .count { margin-left: .35rem; background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 0 var(--sp-2); font-size: var(--fs-badge); }
+  .project { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+  .body { flex: 1; display: flex; min-height: 0; }
+  main { flex: 1; display: flex; min-height: 0; min-width: 0; }
+  main:focus { outline: none; }
+  .skip { position: absolute; left: var(--sp-2); top: -100px; z-index: 100; padding: var(--sp-2) var(--sp-3); background: var(--surface-1); color: var(--text-1); border-radius: var(--radius); box-shadow: var(--elev-menu); }
+  .skip:focus { top: var(--sp-2); }
   .lost { padding: .3rem .75rem; background: var(--bad); color: var(--on-accent); display: flex; gap: .75rem; align-items: center; }
   .setup { max-width: 34rem; margin: 3rem auto; padding: 0 1rem; }
   .loading { padding: 2rem; color: var(--muted); }

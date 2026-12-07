@@ -1,7 +1,10 @@
 <script lang="ts">
+  import EmptyState from '../components/EmptyState.svelte';
+  import ErrorState from '../components/ErrorState.svelte';
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { session } from '../lib/session.svelte';
+  import { scopeInfo } from '../lib/scopeinfo.svelte';
   import type { ScopeRule, ScopeSpec, SiteMapEntry } from '../lib/types';
 
   let entries = $state<SiteMapEntry[]>([]);
@@ -25,10 +28,16 @@
     return [...m.entries()];
   });
 
+  let loadError = $state('');
   async function load() {
-    [entries, scope] = await Promise.all([api.get<SiteMapEntry[]>('/sitemap'), api.get<ScopeSpec>('/scope')]);
-    scope.include ??= [];
-    scope.exclude ??= [];
+    loadError = '';
+    try {
+      [entries, scope] = await Promise.all([api.get<SiteMapEntry[]>('/sitemap'), api.get<ScopeSpec>('/scope')]);
+      scope.include ??= [];
+      scope.exclude ??= [];
+    } catch (e) {
+      loadError = e instanceof Error ? e.message : String(e);
+    }
   }
 
   async function save() {
@@ -39,6 +48,7 @@
     try {
       scope = await api.put<ScopeSpec>('/scope', { include: clean(scope.include), exclude: clean(scope.exclude) });
       msg = 'Scope saved.';
+      void scopeInfo.refresh(true);
       entries = await api.get<SiteMapEntry[]>('/sitemap');
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -53,6 +63,9 @@
   onMount(load);
 </script>
 
+{#if loadError}
+  <ErrorState title="Could not load the target." detail={loadError} retry={load} />
+{/if}
 <div class="cols">
   <section class="map">
     <div class="toolbar">
@@ -83,7 +96,7 @@
           </table>
         {/if}
       {:else}
-        <p class="muted pad">Nothing recorded yet. Browse through the proxy.</p>
+        <EmptyState title="Nothing recorded yet.">Browse the target through the proxy; its hosts and paths appear here.</EmptyState>
       {/each}
     </div>
   </section>

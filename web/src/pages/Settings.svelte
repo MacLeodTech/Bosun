@@ -1,18 +1,50 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { api } from '../lib/api';
   import { openBrowser } from '../lib/browser';
   import { session } from '../lib/session.svelte';
+  import { usePanel } from '../lib/panelctx';
+  import { parseHash } from '../lib/deeplink';
+  import { isPanelId } from '../lib/panelids';
+  import { firstRun } from '../lib/firstrun.svelte';
   import { fmtTime } from '../lib/bytes';
   import TotpPanel from '../components/TotpPanel.svelte';
   import ProxyListeners from '../components/ProxyListeners.svelte';
   import TrackerSettings from '../components/TrackerSettings.svelte';
   import PluginSettings from '../components/PluginSettings.svelte';
+  import ShortcutSettings from '../components/ShortcutSettings.svelte';
   import { appearance, UI_FONT, EDITOR_FONT } from '../lib/appearance.svelte';
   import type { ApiToken, AuditEntry, BrowserInfo, Role, SessionInfo, User } from '../lib/types';
 
   interface ProxyInfo { listen: string; http2: boolean; invisible: boolean; verify_upstream_tls: boolean; auth_required: boolean; tools_stopped: boolean; tls_passthrough: string[] }
   interface CaInfo { fingerprint_sha256: string; spki_sha256: string; days_left: number; expiring: boolean; permitted_domains: string[] }
+
+  /** The sections, in page order. Which ones a person sees depends on their role: presentation only, the server decides. */
+  const SECTIONS = [
+    { id: 'appearance', label: 'Appearance' },
+    { id: 'shortcuts', label: 'Shortcuts' },
+    { id: 'proxy', label: 'Proxy' },
+    { id: 'browser', label: 'Browser' },
+    { id: 'certificates', label: 'Certificates' },
+    { id: 'trackers', label: 'Trackers' },
+    { id: 'plugins', label: 'Plugins' },
+    { id: 'tokens', label: 'Tokens' },
+    { id: 'account', label: 'Account' },
+    { id: 'admin', label: 'Admin' },
+  ] as const;
+  const panel = usePanel();
+  let current = $state<string>('appearance');
+  let page = $state<HTMLElement | undefined>();
+  const shownSections = $derived(SECTIONS.filter((x) => (x.id === 'browser' ? session.can('tester') && !!browser : x.id === 'admin' ? session.can('admin') : true)));
+
+  /** Scroll to the section an address names (`#settings?section=proxy`), if it exists. */
+  async function goToSection(id: string | null) {
+    if (!id || !SECTIONS.some((x) => x.id === id)) return;
+    current = id;
+    await tick();
+    if (panel.visible) page?.querySelector(`#settings-${id}`)?.scrollIntoView({ block: 'start' });
+  }
+  const onHash = () => void goToSection(parseHash(location.hash, isPanelId).section);
 
   let proxy = $state<ProxyInfo | null>(null);
   let browser = $state<BrowserInfo | null>(null);
@@ -121,17 +153,42 @@
   const delUser = (id: number) => run(async () => { await api.del(`/users/${id}`); await load(); });
 
   onMount(() => {
-    load();
+    load().then(onHash, onHash);
     loadBrowser();
     return () => clearInterval(browserPoll);
   });
+
+  // The section the page is at: the one whose top is in the upper quarter of the page. Sections that appear later (the
+  // Browser one, once it has loaded) are picked up because this re-runs when the list of sections changes.
+  $effect(() => {
+    void shownSections;
+    if (!page || typeof IntersectionObserver === 'undefined') return;
+    const spy = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) if (e.isIntersecting) current = (e.target as HTMLElement).dataset.section ?? current;
+      },
+      { root: page, rootMargin: '0px 0px -75% 0px' },
+    );
+    for (const el of page.querySelectorAll('[data-section]')) spy.observe(el);
+    return () => spy.disconnect();
+  });
 </script>
 
-<div class="settings">
+<svelte:window onhashchange={onHash} />
+
+<div class="shell">
+<nav class="sections" aria-label="Settings sections">
+  <ul>
+    {#each shownSections as x (x.id)}
+      <li><a href="#settings?section={x.id}" aria-current={current === x.id ? 'location' : undefined} class:on={current === x.id}>{x.label}</a></li>
+    {/each}
+  </ul>
+</nav>
+<div class="settings" bind:this={page}>
   {#if error}<p class="error">{error}</p>{/if}
   {#if note}<p class="ok">{note}</p>{/if}
 
-  <section data-testid="appearance">
+  <section id="settings-appearance" data-section="appearance" data-testid="appearance">
     <h2>Appearance</h2>
     <p class="row">
       <label>Density
@@ -158,7 +215,9 @@
     <p class="muted small">These scale Bosun's own sizes; browser or desktop-app zoom still scales everything on top.</p>
   </section>
 
-  <section>
+  <section id="settings-shortcuts" data-section="shortcuts" data-testid="shortcuts"><h2>Shortcuts</h2><ShortcutSettings /></section>
+
+  <section id="settings-proxy" data-section="proxy">
     <h2>Proxy</h2>
     {#if proxy}
       <p>Listening on <code>{proxy.listen}</code>{proxy.auth_required ? ' (authentication required)' : ''}. HTTP/2 {proxy.http2 ? 'on' : 'off'}; upstream TLS verification {proxy.verify_upstream_tls ? 'on' : 'off'}.</p>
@@ -180,7 +239,7 @@
   </section>
 
   {#if session.can('tester') && browser}
-    <section data-testid="browser-row">
+    <section id="settings-browser" data-section="browser" data-testid="browser-row">
       <h2>Browser</h2>
       {#if browser.source}
         <p>
@@ -214,6 +273,7 @@
     </section>
   {/if}
 
+  <div id="settings-certificates" data-section="certificates">
   <section>
     <h2>Certificate authority</h2>
     {#if ca}
@@ -224,7 +284,7 @@
       {#if ca.permitted_domains.length > 0}
         <p class="small">Name-constrained to: <code>{ca.permitted_domains.join(', ')}</code></p>
       {/if}
-      <p><a href="/api/v1/ca/cert.pem" download>Download CA certificate (PEM)</a> or browse to <code>http://bosun/</code> through the proxy.</p>
+      <p><a href="/api/v1/ca/cert.pem" download onclick={() => firstRun.caSeen()}>Download CA certificate (PEM)</a> or browse to <code>http://bosun/</code> through the proxy.</p>
       <p class="small muted">This CA is unique to this install. Install it only in a separate browser profile, never system-wide; anyone with the data key could impersonate any site to a device that trusts it.</p>
     {/if}
   </section>
@@ -247,17 +307,19 @@
     {/if}
   </section>
 
-  <section>
+  </div>
+
+  <section id="settings-trackers" data-section="trackers">
     <h2>Issue trackers</h2>
     <TrackerSettings />
   </section>
 
-  <section>
+  <section id="settings-plugins" data-section="plugins">
     <h2>Plugins</h2>
     <PluginSettings />
   </section>
 
-  <section>
+  <section id="settings-tokens" data-section="tokens">
     <h2>API tokens</h2>
     <p class="small muted">For scripts and the CLI: send <code>Authorization: Bearer &lt;token&gt;</code>. A token has your role.</p>
     {#if shownToken}<p class="ok">New token (shown once): <code class="sel">{shownToken}</code></p>{/if}
@@ -274,6 +336,7 @@
     </form>
   </section>
 
+  <div id="settings-account" data-section="account">
   <section>
     <h2>Password</h2>
     <form class="row" onsubmit={(e) => { e.preventDefault(); changePw(); }}>
@@ -298,8 +361,10 @@
     </tbody></table>
     <div class="row"><button class="danger" onclick={revokeOthers}>End all sessions</button></div>
   </section>
+  </div>
 
   {#if session.can('admin')}
+    <div id="settings-admin" data-section="admin">
     <section>
       <h2>Users</h2>
       <table class="grid"><tbody>
@@ -326,11 +391,25 @@
         </tbody></table>
       </div>
     </section>
+    </div>
   {/if}
+</div>
 </div>
 
 <style>
-  .settings { overflow: auto; padding: 1rem 1.5rem; flex: 1; max-width: 70rem; }
+  .shell { display: flex; flex: 1; min-height: 0; container-type: inline-size; }
+  .sections { flex: none; width: 11rem; padding: var(--sp-3) var(--sp-2); border-right: 1px solid var(--border-subtle); overflow-y: auto; }
+  .sections ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; }
+  .sections a { display: flex; align-items: center; min-height: 28px; padding: 0 var(--sp-3); border-radius: var(--radius); color: var(--text-1); text-decoration: none; border-left: 3px solid transparent; }
+  .sections a:hover { background: var(--surface-2); }
+  .sections a.on { background: var(--surface-sel); border-left-color: var(--accent); font-weight: 600; }
+  @container (max-width: 42rem) {
+    .shell { flex-direction: column; }
+    .sections { width: auto; border-right: 0; border-bottom: 1px solid var(--border-subtle); padding: var(--sp-1) var(--sp-2); }
+    .sections ul { flex-direction: row; flex-wrap: wrap; position: static; }
+  }
+  .settings { overflow: auto; padding: 1rem 1.5rem; flex: 1; min-width: 0; max-width: 70rem; }
+  [data-section] { scroll-margin-top: var(--sp-2); }
   section { margin-bottom: 1.5rem; }
   .row { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); margin: 0 0 var(--sp-2); }
   .row label { display: flex; flex-direction: column; gap: var(--sp-1); }

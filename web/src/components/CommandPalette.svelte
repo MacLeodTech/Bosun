@@ -1,20 +1,23 @@
 <script lang="ts">
-  // Ctrl+K. One box, four modes by first character: commands and panels (default, or ">"), a request by number ("#"),
-  // a host or text to look for in History ("/"), and panels only ("@"). A native <dialog>, so focus stays inside it.
+  // Ctrl+K. One box, five modes by first character: commands and panels (default, or ">"), a request by number ("#"),
+  // a host or text to look for in History ("/"), panels only ("@"), and the request switcher ("~"), which searches
+  // recorded requests by URL, host, method and note (its own key, Alt+P by default, opens the palette there).
+  // A native <dialog>, so focus stays inside it.
   import { tick } from 'svelte';
-  import { api } from '../lib/api';
+  import { api, qs } from '../lib/api';
   import { commands, currentCtx } from '../lib/commands.svelte';
   import { fuzzy } from '../lib/fuzzy';
   import { searchHistory } from '../lib/flowactions';
+  import { flowLabel, rankFlows, SWITCH_DEBOUNCE_MS, SWITCHER_LIMIT, SWITCHER_PREFIX, switcherQueries } from '../lib/switcher';
   import { historyView as v } from '../lib/historyView.svelte';
   import { panels } from '../lib/panels';
   import { format } from '../lib/shortcuts';
   import { shell } from '../lib/shell.svelte';
   import { withTerm } from '../lib/query';
   import { workspace } from '../lib/workspace.svelte';
-  import type { SiteMapEntry } from '../lib/types';
+  import type { FlowSummary, SiteMapEntry } from '../lib/types';
 
-  interface Item { key: string; label: string; group: string; keys?: string; idx: number[]; run: () => void }
+  interface Item { key: string; label: string; group: string; keys?: string; idx: number[]; score?: number; run: () => void }
 
   let dlg = $state<HTMLDialogElement | undefined>();
   let input = $state<HTMLInputElement | undefined>();
@@ -35,8 +38,32 @@
     } else if (!shell.palette && dlg.open) dlg.close();
   });
 
-  const mode = $derived(text[0] === '#' || text[0] === '/' || text[0] === '@' || text[0] === '>' ? text[0] : '');
+  const mode = $derived(text[0] === '#' || text[0] === '/' || text[0] === '@' || text[0] === '>' || text[0] === SWITCHER_PREFIX ? text[0] : '');
   const q = $derived(mode ? text.slice(1).trim() : text.trim());
+
+  // The request switcher: a debounced search on the server, the newest requests first while the box is empty.
+  let found = $state.raw<FlowSummary[][]>([]);
+  let searching = $state(false);
+  let seq = 0;
+  $effect(() => {
+    if (!shell.palette || mode !== SWITCHER_PREFIX) {
+      found = [];
+      searching = false;
+      return;
+    }
+    const lines = switcherQueries(q);
+    const mine = ++seq;
+    searching = true;
+    const t = setTimeout(() => {
+      Promise.all(lines.map((line) => api.get<FlowSummary[]>(`/flows${qs({ q: line || undefined, limit: SWITCHER_LIMIT })}`).catch(() => [] as FlowSummary[])))
+        .then((r) => {
+          if (mine !== seq) return;
+          found = r;
+          searching = false;
+        });
+    }, SWITCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  });
 
   function openFlow(id: number) {
     v.select([id], id);
@@ -46,18 +73,21 @@
 
   function rank(list: Omit<Item, 'idx'>[], query: string): Item[] {
     if (!query) return list.map((i) => ({ ...i, idx: [] }));
-    const out: (Item & { s: number })[] = [];
+    const out: (Item & { score: number })[] = [];
     for (const i of list) {
       const m = fuzzy(query, i.label);
-      if (m) out.push({ ...i, idx: m.idx, s: m.score });
+      if (m) out.push({ ...i, idx: m.idx, score: m.score });
     }
-    return out.sort((a, b) => b.s - a.s);
+    return out.sort((a, b) => b.score - a.score);
   }
 
   const items = $derived.by((): Item[] => {
     const ctx = currentCtx();
-    const panelItems = panels.map((p) => ({ key: `p:${p.id}`, label: `Open ${p.title}`, group: 'Panels', run: () => workspace.open(p.id) }));
+    const panelItems = panels.map((p) => ({ key: `p:${p.id}`, label: `Open ${p.title}`, group: 'Panels', keys: commands.keyLabel(commands.find(`panel.open.${p.id}`)), run: () => workspace.open(p.id) }));
     const userLayouts = Object.keys(workspace.presets).sort().map((n) => ({ key: `u:${n}`, label: `Layout: ${n}`, group: 'Layout', run: () => workspace.applyUser(n) }));
+    if (mode === SWITCHER_PREFIX) {
+      return rankFlows(found, q).map(({ flow, idx }) => ({ key: `f:${flow.id}`, label: flowLabel(flow), group: flow.status ? String(flow.status) : '#' + flow.id, idx, run: () => openFlow(flow.id) }));
+    }
     if (mode === '#') {
       return /^\d+$/.test(q) ? [{ key: 'flow', label: `Open request #${Number(q)}`, group: 'Requests', idx: [], run: () => openFlow(Number(q)) }] : [];
     }
@@ -70,7 +100,7 @@
       ];
     }
     if (mode === '@') return rank(panelItems, q.replace(/^open\s+/i, '')).slice(0, 50);
-    const cmds = commands.enabled(ctx).map((c) => ({ key: `c:${c.id}`, label: c.title, group: c.group, keys: c.keys, run: () => void commands.run(c.id, ctx) }));
+    const cmds = commands.enabled(ctx).map((c) => ({ key: `c:${c.id}`, label: c.title, group: c.group, keys: commands.keyLabel(c), run: () => void commands.run(c.id, ctx) }));
     // Panel-opening commands exist in both the registry and the panel list; show each once.
     const seen = new Set(cmds.map((c) => c.label));
     const all = [...cmds, ...panelItems.filter((p) => !seen.has(p.label)), ...userLayouts];
@@ -105,8 +135,12 @@
     tick().then(() => document.getElementById(`pal-opt-${active}`)?.scrollIntoView({ block: 'nearest' }));
   }
 
+  // A substring match is worth 1000 or more (fuzzy.ts). When the best result is one, say so: it may belong to a group
+  // that the reader would not scroll to, and the label "Top result" replaces the group name on its row.
+  const topStrong = $derived(mode === '' || mode === '>' ? (items.length > 1 && q.length >= 2 && (items[0]?.score ?? 0) >= 1000) : false);
+
   const hint = $derived(
-    mode === '#' ? 'Type a request number, e.g. #1234' : mode === '/' && !q ? 'Type a host or some text to find in History' : mode === '@' ? 'Panels' : 'Commands, panels and layouts',
+    mode === SWITCHER_PREFIX ? 'Find a request by URL, host, method or note' : mode === '#' ? 'Type a request number, e.g. #1234' : mode === '/' && !q ? 'Type a host or some text to find in History' : mode === '@' ? 'Panels' : 'Commands, panels and layouts',
   );
 </script>
 
@@ -122,7 +156,7 @@
         aria-expanded="true"
         aria-controls="pal-list"
         aria-activedescendant={items.length ? `pal-opt-${active}` : undefined}
-        placeholder="Type a command…   # request   / host or text   @ panel"
+        placeholder="Type a command…   # request   / host or text   @ panel   ~ find request"
         autocomplete="off"
         spellcheck="false"
         onkeydown={onKey}
@@ -132,12 +166,20 @@
         {#each items as it, i (it.key)}
           <!-- Keyboard use is on the input (aria-activedescendant); the click is for the mouse. -->
           <div id="pal-opt-{i}" class="opt" class:active={i === active} role="option" aria-selected={i === active} tabindex="-1" onclick={() => run(it)} onkeydown={null} onpointermove={() => (active = i)}>
-            <span class="grp small muted">{it.group}</span>
+            <span class="grp small muted" class:top={i === 0 && topStrong}>{i === 0 && topStrong ? 'Top result' : it.group}</span>
             <span class="lbl">{#each [...it.label] as ch, k (k)}<span class:m={it.idx.includes(k)}>{ch}</span>{/each}</span>
             {#if it.keys}<kbd>{format(it.keys)}</kbd>{/if}
           </div>
         {:else}
-          <div class="none muted">Nothing matches.</div>
+          <div class="none muted" role="status">
+            {#if mode === SWITCHER_PREFIX}
+              {searching ? 'Searching…' : q ? `No request matches “${q}”.` : 'No requests yet.'}
+            {:else if q}
+              Nothing matches “{q}”.
+            {:else}
+              Nothing to show.
+            {/if}
+          </div>
         {/each}
       </div>
     </div>
@@ -154,6 +196,7 @@
   .opt { display: flex; align-items: center; gap: .6rem; padding: .25rem .7rem; cursor: default; }
   .opt.active { background: var(--surface-sel); }
   .grp { width: 4.5rem; flex: none; }
+  .grp.top { color: var(--accent); font-weight: 600; }
   .lbl { flex: 1; min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
   .lbl .m { color: var(--accent); font-weight: 600; }
   .none { padding: .6rem .7rem; }

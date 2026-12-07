@@ -8,7 +8,7 @@
 //   - a split never has a child split with the same direction (those are merged);
 //   - tab ids and group ids are unique across the tree.
 
-export interface Tab { id: string; panel: string }
+export interface Tab { id: string; panel: string; /** Shown as an icon only; closed from its menu, not by middle-click, Delete or the close button. */ pinned?: boolean }
 export interface Group { kind: 'group'; id: string; active: string; tabs: Tab[] }
 export interface Split { kind: 'split'; id: string; dir: 'row' | 'col'; sizes: number[]; children: Node[] }
 export type Node = Group | Split;
@@ -125,6 +125,23 @@ export function removeTab(root: Node, tabId: string): Node | null {
   return normalize(next);
 }
 
+/**
+ * Pin or unpin a tab. Pinned tabs sit together at the start of their group: pinning moves the tab to the end of the
+ * pinned block, unpinning moves it to just after that block.
+ */
+export function setPinned(root: Node, tabId: string, pinned: boolean): Node {
+  const src = groupOfTab(root, tabId);
+  const cur = src?.tabs.find((t) => t.id === tabId);
+  if (!src || !cur || (cur.pinned === true) === pinned) return root;
+  return mapNode(root, (g) => {
+    if (g.id !== src.id) return g;
+    const rest = g.tabs.filter((t) => t.id !== tabId);
+    const edge = rest.filter((t) => t.pinned).length;
+    const moved: Tab = pinned ? { id: cur.id, panel: cur.panel, pinned: true } : { id: cur.id, panel: cur.panel };
+    return { ...g, tabs: [...rest.slice(0, edge), moved, ...rest.slice(edge)] };
+  });
+}
+
 function splitAround(target: Node, moving: Tab, zone: Exclude<Zone, 'center'>): Split {
   const fresh = group([moving]);
   const first = zone === 'left' || zone === 'top';
@@ -177,6 +194,36 @@ export function moveTab(root: Node, tabId: string, groupId: string | null, zone:
     placed = replaceGroup(without, groupId, (g) => splitAround(g, moving, zone as Exclude<Zone, 'center'>));
   }
   return normalize(placed) ?? root;
+}
+
+/**
+ * The direction of the split that holds a group (the request/response pair when History and a request sit side by
+ * side or one above the other), or null when the group is the whole layout.
+ */
+export function pairDir(root: Node, groupId: string): 'row' | 'col' | null {
+  const parent = (n: Node): Split | undefined => {
+    if (n.kind === 'group') return undefined;
+    if (n.children.some((c) => c.kind === 'group' && c.id === groupId)) return n;
+    for (const c of n.children) {
+      const r = parent(c);
+      if (r) return r;
+    }
+    return undefined;
+  };
+  return parent(root)?.dir ?? null;
+}
+
+/**
+ * Flip the split that holds a group between side by side and stacked. Sizes are kept. A split that was nested
+ * inside one of the new direction merges into it, as `normalize` always does. No change when the group is alone.
+ */
+export function flipPair(root: Node, groupId: string): Node {
+  const dir = pairDir(root, groupId);
+  if (!dir) return root;
+  const holds = (n: Node): boolean => n.kind === 'split' && n.children.some((c) => (c.kind === 'group' ? c.id === groupId : false));
+  const rec = (n: Node): Node =>
+    n.kind === 'group' ? n : holds(n) ? { ...n, dir: dir === 'row' ? 'col' : 'row' } : { ...n, children: n.children.map(rec) };
+  return normalize(rec(root)) ?? root;
 }
 
 /** Set the sizes of one split from a drag or key press. Sizes are clamped to MIN_SIZE and renormalised. */
@@ -259,7 +306,7 @@ export function validate(input: unknown, known: (panel: string) => boolean): Nod
         if (!isObj(t) || !str(t.id) || !str(t.panel) || !known(t.panel) || tabIds.has(t.id)) return null;
         if (++tabCount > MAX_TABS) return null;
         tabIds.add(t.id);
-        ts.push({ id: t.id, panel: t.panel });
+        ts.push(t.pinned === true ? { id: t.id, panel: t.panel, pinned: true } : { id: t.id, panel: t.panel });
       }
       return { kind: 'group', id: x.id, tabs: ts, active: typeof x.active === 'string' ? x.active : (ts[0]?.id ?? '') };
     }
@@ -279,4 +326,30 @@ export function validate(input: unknown, known: (panel: string) => boolean): Nod
   };
   const tree = rec(input, 0);
   return tree ? normalize(tree) : null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The stored form
+
+/** Schema of the persisted workspace payload. 1: tabs have an id and a panel. 2: tabs may also be `pinned`. */
+export const LAYOUT_VERSION = 2;
+
+/**
+ * Read a stored workspace payload (`{ version, root, presets }`) of the current or an older schema. A version 1
+ * payload has no pinned tabs and loads as is; the next save writes it back as version 2. `undefined` for `root`
+ * means "nothing usable" (the caller then shows its default); presets are read independently, so one bad preset
+ * never costs the others.
+ */
+export function readStored(data: unknown, known: (panel: string) => boolean): { root: Node | null; presets: Record<string, Node> } {
+  const d = typeof data === 'object' && data !== null ? (data as { version?: unknown; root?: unknown; presets?: unknown }) : {};
+  const supported = d.version === 1 || d.version === LAYOUT_VERSION;
+  const root = supported ? validate(d.root, known) : null;
+  const presets: Record<string, Node> = {};
+  if (supported && typeof d.presets === 'object' && d.presets !== null && !Array.isArray(d.presets)) {
+    for (const [name, p] of Object.entries(d.presets as Record<string, unknown>)) {
+      const v = validate(p, known);
+      if (v && name.length <= 60) presets[name] = v;
+    }
+  }
+  return { root, presets };
 }

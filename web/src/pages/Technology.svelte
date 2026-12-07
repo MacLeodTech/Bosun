@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EmptyState from '../components/EmptyState.svelte';
+  import ErrorState from '../components/ErrorState.svelte';
   // Technology: what the servers' own responses say about their stack (servers, frameworks, libraries) and which
   // known-vulnerable versions that matches. The passive scanner reads the recorded traffic and matches versions
   // against an advisory database held on this machine (the built-in one, or a signed feed the admin loaded):
@@ -22,6 +24,7 @@
   let full = $state<components['schemas']['Issue'][]>([]);
   let db = $state<Status | null>(null);
   let loaded = $state(false);
+  let loadError = $state('');
   let text = $state('');
   let onlyVulnerable = $state(false);
   let selectedId = $state<number | null>(null);
@@ -50,8 +53,9 @@
       full = [...a.issues, ...b.issues];
       issues = full;
       db = s;
+      loadError = '';
     } catch (e) {
-      toasts.push({ text: `Could not load the technologies: ${e instanceof Error ? e.message : e}` });
+      loadError = e instanceof Error ? e.message : String(e);
     }
     loaded = true;
   }
@@ -169,7 +173,12 @@
             </td>
           </tr>
         {:else}
-          <tr><td colspan="4" class="muted">{loaded ? (all.length ? 'Nothing matches these filters.' : 'No technology seen yet. It is read from the Server and X-Powered-By headers, framework cookies, generator tags and versioned script files of recorded traffic.') : 'Loading…'}</td></tr>
+          <tr><td colspan="4">
+            {#if !loaded}<EmptyState title="Loading…" busy />
+            {:else if loadError}<ErrorState title="Could not load the technologies." detail={loadError} retry={load} />
+            {:else if all.length}<EmptyState title="Nothing matches these filters.">Loosen a filter.</EmptyState>
+            {:else}<EmptyState title="No technology seen yet.">It is read from the Server and X-Powered-By headers, framework cookies, generator tags and versioned script files of recorded traffic. Browse the target through the proxy.</EmptyState>{/if}
+          </td></tr>
         {/each}
       </tbody>
     </table>

@@ -16,7 +16,7 @@ export interface Col {
 
 export const COLS: Col[] = [
   { key: 'id', title: '#', width: '3rem', sort: 'id' },
-  { key: 'method', title: 'Method', width: '4.6rem', sort: 'method' },
+  { key: 'method', title: 'Method', width: '5.4rem', sort: 'method' },
   { key: 'marks', title: 'Marks', width: '2.4rem' },
   { key: 'host', title: 'Host', width: '13rem', sort: 'host' },
   { key: 'path', title: 'Path', width: 'minmax(8rem, 1fr)', sort: 'path', required: true },

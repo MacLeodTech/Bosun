@@ -7,6 +7,7 @@
   import { sendToRepeater } from '../../lib/flowactions';
   import { toasts } from '../../lib/toasts.svelte';
   import DockNode from './DockNode.svelte';
+  import EmptyState from '../EmptyState.svelte';
 
   let el = $state<HTMLElement | undefined>();
   $effect(() => {
@@ -70,15 +71,15 @@
   {#if workspace.root}
     <DockNode node={workspace.root} />
   {:else}
-    <div class="empty">
-      <p>No panels are open.</p>
-      <p class="actions">
+    <EmptyState title="No panels are open">
+      Open one to start working, or put the layout back to its default.
+      {#snippet actions()}
         {#each panels.slice(0, 4) as p (p.id)}
           <button onclick={() => workspace.open(p.id)}>{p.title}</button>
         {/each}
         <button class="primary" onclick={() => workspace.reset()}>Reset layout</button>
-      </p>
-    </div>
+      {/snippet}
+    </EmptyState>
   {/if}
   {#if (dockDrag.active || dockDrag.flowOver) && hl}
     <div class="drop" use:css={hl}></div>
@@ -90,8 +91,6 @@
 
 <style>
   .dock { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; }
-  .empty { margin: auto; text-align: center; color: var(--text-2); }
-  .empty .actions { display: flex; gap: .4rem; justify-content: center; }
   .drop { position: absolute; left: var(--l); top: var(--t); width: var(--w); height: var(--h); z-index: 30; pointer-events: none; background: color-mix(in srgb, var(--accent) 18%, transparent); border: 1px solid var(--accent); }
   .ghost { position: fixed; left: calc(var(--x) + 12px); top: calc(var(--y) + 8px); z-index: 40; pointer-events: none; padding: .1rem .5rem; background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--radius); font-size: var(--fs-sm); }
 </style>

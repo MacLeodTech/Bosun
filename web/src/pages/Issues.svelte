@@ -10,6 +10,9 @@
   import { toasts } from '../lib/toasts.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import IssueEvidence from '../components/IssueEvidence.svelte';
+  import Toolbar from '../components/Toolbar.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
+  import ErrorState from '../components/ErrorState.svelte';
   import type { components } from '../lib/api-types';
 
   type Issue = components['schemas']['Issue'];
@@ -39,6 +42,7 @@
   let rules = $state<string[]>([]);
   let pending = $state(0);
   let loaded = $state(false);
+  let loadError = $state('');
   let status = $state<'all' | Status>('all');
   let severity = $state<'all' | Severity>('all');
   let rule = $state('all');
@@ -115,8 +119,9 @@
       issues = r.issues;
       rules = r.rules;
       pending = r.pending;
+      loadError = '';
     } catch (e) {
-      toasts.push({ text: `Could not load the issues: ${e instanceof Error ? e.message : e}` });
+      loadError = e instanceof Error ? e.message : String(e);
     }
     loaded = true;
   }
@@ -191,7 +196,7 @@
   }
 </script>
 
-<div class="toolbar">
+<Toolbar label="Issue filters and report">
   <label class="small" for="iss-status">Status</label>
   <select id="iss-status" bind:value={status}>
     <option value="all">All</option>
@@ -225,9 +230,9 @@
     <option value="junit">JUnit</option>
     <option value="markdown">Markdown</option>
   </select>
-  <button onclick={saveReport} title="Save a report of all issues, secrets redacted">Save report</button>
-  {#if canEdit}<button onclick={rescan} title="Scan the whole history again with the current checks">Rescan</button>{/if}
-</div>
+  <button class="primary" onclick={saveReport} title="Save a report of all issues, secrets redacted">Save report</button>
+  {#if canEdit}<button class="ghost" onclick={rescan} title="Scan the whole history again with the current checks">Rescan</button>{/if}
+</Toolbar>
 <div class="body">
   <div class="scroll">
     <table class="grid">
@@ -251,7 +256,19 @@
           {/each}
         </tbody>
       {:else}
-        <tbody><tr><td colspan="6" class="muted">{loaded ? (issues.length ? 'No issue matches these filters.' : pending > 0 ? 'Scanning…' : 'No issues found yet.') : 'Loading…'}</td></tr></tbody>
+        <tbody><tr><td colspan="6">
+          {#if !loaded}
+            <EmptyState title="Loading issues…" busy />
+          {:else if loadError}
+            <ErrorState title="Could not load the issues." detail={loadError} retry={load} />
+          {:else if issues.length}
+            <EmptyState title="No issue matches these filters.">Loosen a filter, or clear the search box.</EmptyState>
+          {:else if pending > 0}
+            <EmptyState title="Scanning…" busy>{pending} request{pending === 1 ? '' : 's'} still to read. Findings appear here as they are found.</EmptyState>
+          {:else}
+            <EmptyState title="No issues found yet.">The passive scanner reads recorded traffic. Browse the target through the proxy, or run a scan from the Scans panel.</EmptyState>
+          {/if}
+        </td></tr></tbody>
       {/each}
     </table>
   </div>

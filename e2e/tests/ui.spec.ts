@@ -58,8 +58,38 @@ test('Open browser is in the top bar and starts the browser without a trip to Se
   await page.unroute('**/api/v1/browser/launch');
 });
 
+test('first-run guide: shows until hidden and comes back from the palette; Settings sections are deep links', async () => {
+  const guide = page.getByRole('region', { name: 'Getting started' });
+  await expect(guide).toBeVisible();
+  await guide.getByRole('button', { name: 'Hide this guide' }).click();
+  await expect(guide).toHaveCount(0);
+
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Control+k');
+  const dlg = page.getByRole('dialog', { name: 'Command palette' });
+  await dlg.getByRole('combobox').fill('first-run guide');
+  await page.keyboard.press('Enter');
+  await expect(guide).toBeVisible();
+  await guide.getByRole('button', { name: 'Hide this guide' }).click();
+  await expect(guide).toHaveCount(0);
+
+  await page.goto('/#settings?section=tokens');
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(nav.getByRole('link', { name: 'Tokens' })).toHaveAttribute('aria-current', 'location');
+  await expect(page.getByRole('heading', { name: 'API tokens' })).toBeInViewport();
+  await nav.getByRole('link', { name: 'Proxy' }).click();
+  await expect(nav.getByRole('link', { name: 'Proxy' })).toHaveAttribute('aria-current', 'location');
+  await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: 'HTTP history' }).click();
+});
+
+/** Sign out lives in the account menu (the button labelled with the user name). */
+async function signOut(p: Page = page) {
+  await p.getByRole('banner').getByRole('button', { name: /\(admin\)|\(tester\)|\(viewer\)/ }).click();
+  await p.getByRole('menuitem', { name: 'Sign out' }).click();
+}
+
 test('sign out, a wrong password is refused, the right one signs in', async () => {
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut();
   await page.getByLabel('Username').fill(USER);
   await page.getByLabel('Password').fill('not the password at all');
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -260,7 +290,7 @@ test('repeater: send by hand, again with a change, diff the two, and the sends a
   await rp.getByLabel('Count').fill('1');
   await rp.getByLabel('Mode').selectOption('sequential');
   await rp.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(rp.getByText('refused')).toBeVisible();
+  await expect(rp.getByText('refused').first()).toBeVisible();
 });
 
 test('message editor: CodeMirror runs under the unchanged CSP, pretty-prints, edits as hex, and the edit is what is sent', async () => {
@@ -362,6 +392,38 @@ test('repeater: the tabs are saved in the project, not just in the page', async 
     .toBe(true);
 });
 
+test('repeater: params keep untouched bytes, a disabled param leaves the request, and pasted curl makes tabs without sending', async () => {
+  const nav = page.getByRole('navigation');
+  await nav.getByRole('button', { name: 'Repeater' }).click();
+  const rp = page.getByRole('tabpanel', { name: 'Repeater', exact: true });
+  await rp.getByRole('button', { name: '+', exact: true }).click(); // a fresh HTTP tab: earlier tests leave the active one in another state
+  await rp.getByLabel('Request').fill('GET /p?a=1&b=x+y%zz&a=2 HTTP/1.1\nHost: 127.0.0.1\n\n');
+  await rp.getByRole('button', { name: /^Params/ }).click();
+  await rp.getByLabel('Parameter 1 value').fill('9');
+  await rp.getByLabel('Send parameter 2').uncheck();
+  await rp.getByRole('button', { name: 'Message' }).click();
+  await expect(rp.getByLabel('Request')).toContainText('GET /p?a=9&a=2 HTTP/1.1');
+  await rp.getByRole('button', { name: /^Params/ }).click();
+  await rp.getByLabel('Send parameter 2').check();
+  await rp.getByRole('button', { name: 'Message' }).click();
+  await expect(rp.getByLabel('Request')).toContainText('GET /p?a=9&b=x+y%zz&a=2 HTTP/1.1');
+
+  // Paste curl: notes are listed, a refused command is not created, nothing is sent.
+  const before = await rp.locator('.tabs button').count();
+  await rp.getByRole('button', { name: 'Paste curl' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Paste curl' });
+  await dlg.getByLabel('curl command').fill("curl -k -X POST https://example.test:8443/x?y=1 -H 'X-A: b' -d 'k=v'\ncurl -d @/etc/passwd https://example.test/");
+  await dlg.getByRole('button', { name: 'Read command' }).click();
+  await expect(dlg.getByText('was not created')).toBeVisible();
+  await expect(dlg.locator('.note[data-kind="ignored"]').first()).toBeVisible();
+  await dlg.getByRole('button', { name: /^Create 1 tab/ }).click();
+  await expect(dlg.getByRole('status')).toContainText('1 tab created, not sent');
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  await expect(rp.locator('.tabs button')).toHaveCount(before + 1);
+  await expect(rp.getByLabel('Host', { exact: true })).toHaveValue('example.test');
+  await expect(rp.getByLabel('Port')).toHaveValue('8443');
+});
+
 test('decoder and comparer: a chain decodes, smart decode peels layers, and the diff marks what changed', async () => {
   const nav = page.getByRole('navigation');
   await nav.getByRole('button', { name: 'Decoder' }).click();
@@ -392,7 +454,7 @@ test('projects: a new project starts empty, and the first one comes back with it
 
   await page.getByLabel('Project name').fill('second');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(page.locator('tbody tr', { hasText: 'second' })).toBeVisible();
+  await expect(page.getByRole('tabpanel', { name: 'Projects', exact: true }).locator('tbody tr', { hasText: 'second' })).toBeVisible();
   // "open it" is on by default.
   await expect(page.getByText('Open: second')).toBeVisible();
 
@@ -453,6 +515,88 @@ test('dock: the keyboard moves a tab into a split of its own and resizes the div
   await expect.poll(async () => Number(await sep.getAttribute('aria-valuenow'))).toBeGreaterThan(before);
   await page.keyboard.press('Enter');
   await expect(sep).toHaveAttribute('aria-valuenow', '50');
+});
+
+const TWELVE = ['history', 'repeater', 'intruder', 'organizer', 'issues', 'checks', 'findings', 'technology', 'decoder', 'comparer', 'sequencer', 'spider'];
+
+/** Replaces the stored layout (a version 1 payload, as older builds wrote it) with one group of these panels, then reloads. */
+async function seedOneGroup(panels: string[]) {
+  await page.waitForTimeout(400); // a debounced save must not overwrite what is injected
+  const root = { kind: 'group', id: 'g1', active: panels[0], tabs: panels.map((p) => ({ id: p, panel: p })) };
+  await page.evaluate((r) => localStorage.setItem('bosun.u1.workspace.v2', JSON.stringify({ version: 1, root: r, presets: {} })), root);
+  await page.reload();
+  await signedIn();
+}
+
+test('tab strip: 12 tabs at 900px stay on one row, never overlap the rail, and every tab is reachable', async () => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await seedOneGroup(TWELVE); // also shows a stored version 1 layout still loads
+  const tablist = page.getByRole('tablist', { name: 'Panels' });
+  await expect(page.getByRole('tab')).toHaveCount(12);
+  const strip = (await tablist.boundingBox())!;
+  const rail = (await page.getByRole('navigation').first().boundingBox())!;
+  expect(strip.x).toBeGreaterThanOrEqual(rail.x + rail.width - 1);
+  const first = (await page.getByRole('tab').first().boundingBox())!;
+  const last = (await page.getByRole('tab').last().boundingBox())!;
+  expect(Math.abs(first.y - last.y)).toBeLessThan(2); // one row
+
+  // By keyboard: End moves to the last tab and scrolls it into view.
+  await page.getByRole('tab', { name: 'HTTP history' }).focus();
+  await page.keyboard.press('End');
+  await expect(page.getByRole('tab', { name: 'Spider' })).toBeFocused();
+  const box = (await page.getByRole('tab', { name: 'Spider' }).boundingBox())!;
+  const view = (await tablist.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(view.x + view.width + 1);
+
+  // By mouse: the all-tabs menu lists every tab with the active one marked, and picks one.
+  await page.getByRole('button', { name: 'All tabs' }).click();
+  const menu = page.getByRole('menu', { name: 'All tabs' });
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(12);
+  await expect(menu.getByRole('menuitemradio', { name: 'Spider' })).toHaveAttribute('aria-checked', 'true');
+  await menu.getByRole('menuitemradio', { name: 'Repeater' }).click();
+  await expect(page.getByRole('tab', { name: 'Repeater' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Repeater' })).toBeInViewport();
+  expect(await axeViolations()).toEqual([]);
+  await page.setViewportSize({ width: 1280, height: 720 });
+});
+
+test('tab strip: a pinned tab shows no label, ignores Delete and middle-click, and closes from its menu', async () => {
+  await seedOneGroup(['history', 'repeater', 'decoder']);
+  await page.getByRole('tab', { name: 'Decoder' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Pin' }).click();
+  const pinned = page.getByRole('tab', { name: 'Decoder' });
+  await expect(pinned).toHaveText('');
+  await expect(page.getByRole('tab').first()).toHaveAttribute('id', 'tab-decoder'); // pinned tabs lead
+  await pinned.focus();
+  await page.keyboard.press('Delete');
+  await pinned.click({ button: 'middle' });
+  await expect(page.getByRole('tab')).toHaveCount(3);
+  await pinned.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Close' }).click();
+  await expect(page.getByRole('tab')).toHaveCount(2);
+});
+
+test('tab strip: the context menu stays on screen near the bottom right, and a panel switch closes it', async () => {
+  await seedOneGroup(['history', 'repeater']);
+  await page.getByRole('tab', { name: 'Repeater' }).click({ button: 'right', position: { x: 10, y: 10 } });
+  const menu = page.getByRole('menu', { name: 'Tab actions' });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  // Open it with the pointer in the bottom right corner (dispatched, since no tab is there).
+  await page.evaluate(() => {
+    const t = document.getElementById('tab-repeater')!;
+    t.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: innerWidth - 2, clientY: innerHeight - 2 }));
+  });
+  await expect(menu).toBeVisible();
+  const m = (await menu.boundingBox())!;
+  const vp = page.viewportSize()!;
+  expect(m.x).toBeGreaterThanOrEqual(0);
+  expect(m.y).toBeGreaterThanOrEqual(0);
+  expect(m.x + m.width).toBeLessThanOrEqual(vp.width);
+  expect(m.y + m.height).toBeLessThanOrEqual(vp.height);
+  // Opening another panel from the rail closes the menu.
+  await page.getByRole('navigation').getByRole('button', { name: 'Decoder' }).click();
+  await expect(menu).toHaveCount(0);
 });
 
 test('dock: dragging a tab onto the lower edge of a pane splits it, and Escape cancels a drag', async () => {
@@ -686,6 +830,49 @@ test('palette: Ctrl+K runs a command, opens a request by number, and Escape clos
   await expect(dlg).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dlg).toBeHidden();
+});
+
+test('shortcuts: Alt+H opens History, Alt+P is the request switcher, a nonsense search shows the term', async () => {
+  await layoutMenu('Reset layout');
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Alt+h');
+  await expect(page.getByRole('tab', { name: /history/i }).first()).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Alt+p');
+  const dlg = page.getByRole('dialog', { name: 'Command palette' });
+  await expect(dlg).toBeVisible();
+  await expect(dlg.getByRole('combobox')).toHaveValue('~');
+  await dlg.getByRole('combobox').fill('~zzqxnomatch');
+  await expect(dlg.getByRole('status')).toContainText('No request matches “zzqxnomatch”');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');
+  await dlg.getByRole('combobox').fill('qqzzxx');
+  await expect(dlg.getByRole('status')).toContainText('Nothing matches “qqzzxx”');
+  await page.keyboard.press('Escape');
+});
+
+test('shortcuts: a bare-key binding does not fire while typing; Settings rebinds with the keyboard and resets', async () => {
+  await page.keyboard.press('Control+k');
+  const dlg = page.getByRole('dialog', { name: 'Command palette' });
+  await dlg.getByRole('combobox').fill('open settings');
+  await page.keyboard.press('Enter');
+  const sec = page.getByTestId('shortcuts');
+  await sec.getByLabel('Filter shortcuts').fill('Open Intruder');
+  await sec.getByRole('button', { name: 'Add a binding for Open Intruder' }).click();
+  await page.keyboard.press('Alt+g');
+  await expect(sec.getByRole('status')).toContainText('Bound Alt+G to Open Intruder');
+  await expect(sec.locator('kbd', { hasText: 'Alt+G' })).toBeVisible();
+  // Typing in the filter box (a text field) with a modifier chord still reaches the app.
+  await sec.getByLabel('Filter shortcuts').focus();
+  await page.keyboard.press('Alt+g');
+  await expect(page.getByRole('tab', { name: 'Intruder' })).toBeVisible();
+  await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click(); // the chord opened Intruder over Settings
+  await sec.getByRole('button', { name: 'Reset Open Intruder to default' }).click();
+  await expect(sec.getByRole('status')).toContainText('back to its default');
+  // A key the browser keeps is refused.
+  await sec.getByRole('button', { name: 'Add a binding for Open Intruder' }).click();
+  await page.keyboard.press('Control+t');
+  await expect(sec.getByRole('status')).toContainText('would never reach Bosun');
+  await page.keyboard.press('Escape');
 });
 
 test('filter bar: terms become chips, a bad term is explained, and filters can be saved', async () => {
@@ -1233,7 +1420,7 @@ async function a11yIssues(): Promise<string[]> {
   });
 }
 
-for (const theme of ['dark', 'light'] as const) {
+for (const theme of ['dark', 'dark-hc', 'light'] as const) {
   test(`accessibility (${theme}): controls have names, references resolve, dialogs and menus are labelled`, async () => {
     await page.evaluate((t) => localStorage.setItem('bosun.theme', t), theme);
     await page.reload();
@@ -1277,6 +1464,54 @@ for (const theme of ['dark', 'light'] as const) {
   });
 }
 
+test('themes: the account menu offers every theme, an unknown stored value reads as system, and forced colors still render', async () => {
+  const pick = async (name: string) => {
+    await page.getByRole('banner').getByRole('button', { name: /\(admin\)/ }).click();
+    await page.getByRole('menuitemradio', { name, exact: true }).click();
+  };
+  await pick('Dark, high contrast');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark-hc');
+  expect(await page.evaluate(() => localStorage.getItem('bosun.theme'))).toBe('dark-hc');
+  await page.reload();
+  await signedIn();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark-hc');
+
+  // Forced colors replace the palette; the chrome must still be there.
+  for (const t of ['Dark, high contrast', 'Light']) {
+    await pick(t);
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect(page.getByRole('navigation', { name: 'Panels' })).toBeVisible();
+    await expect(page.getByRole('tab').first()).toBeVisible();
+    await expect(page.getByRole('banner')).toBeVisible(); // axe cannot judge colour contrast here: the browser owns the palette
+    await page.emulateMedia({ forcedColors: 'none' });
+  }
+
+  // A value this build does not know (from a newer one) falls back to the system theme instead of breaking.
+  await page.evaluate(() => localStorage.setItem('bosun.theme', 'solarized'));
+  await page.reload();
+  await signedIn();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', /^(dark|light)$/);
+  await pick('Dark');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});
+
+test('layout: Triage, stacked, and the flip in the Layout menu, survive a reload', async () => {
+  const dir = async () => (await page.locator('.split').first().getAttribute('class')) ?? '';
+  await layoutMenu('Reset layout');
+  expect(await dir()).toContain('horiz');
+  await layoutMenu('Stack top and bottom');
+  expect(await dir()).not.toContain('horiz');
+  await page.waitForTimeout(600);
+  await page.reload();
+  await signedIn();
+  expect(await dir()).not.toContain('horiz');
+  await layoutMenu('Side by side');
+  expect(await dir()).toContain('horiz');
+  await layoutMenu('Triage, stacked');
+  expect(await dir()).not.toContain('horiz');
+  await layoutMenu('Reset layout');
+});
+
 /** The axe-core scan: WCAG 2.0 to 2.2 A and AA plus axe's best practices, on whatever is on screen now. */
 async function axeViolations(): Promise<string[]> {
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
@@ -1288,7 +1523,7 @@ async function scan(found: string[], label: string) {
   for (const v of await axeViolations()) found.push(`${label}: ${v}`);
 }
 
-for (const theme of ['dark', 'light'] as const) {
+for (const theme of ['dark', 'dark-hc', 'light'] as const) {
   test(`axe-core (${theme}): no violations on the main views, menus and dialogs`, async () => {
     test.setTimeout(180_000); // about twenty full-page scans
     const found: string[] = [];
@@ -1325,13 +1560,14 @@ for (const theme of ['dark', 'light'] as const) {
     await scan(found, 'layouts dialog');
     await page.keyboard.press('Escape');
 
-    // Every panel the header offers, so a new panel is scanned without touching this test.
-    const nav = page.getByRole('navigation', { name: 'Open a panel' }).getByRole('button');
+    // Every panel the rail offers, so a new panel is scanned without touching this test.
+    const nav = page.getByRole('navigation', { name: 'Panels' }).locator('button[data-panel]');
     const count = await nav.count();
     expect(count).toBeGreaterThan(8);
     for (let i = 0; i < count; i++) {
-      const name = ((await nav.nth(i).textContent()) ?? '').trim();
+      const name = (await nav.nth(i).getAttribute('aria-label')) ?? '';
       await nav.nth(i).click();
+      if (name === 'Repeater') await expect(page.getByRole('tabpanel', { name: 'Repeater', exact: true }).locator('.cm-content').first()).toBeVisible(); // the editor loads lazily
       await scan(found, name);
     }
     await page.evaluate(() => localStorage.removeItem('bosun.theme'));
@@ -1412,7 +1648,7 @@ test('second factor: enrol in Settings, sign in with a code, a wrong code is ref
   const codes = await recovery.allInnerTexts();
 
   // Sign in again: the password alone gives no session, a wrong code is refused, the right code signs in.
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut();
   await page.getByLabel('Username').fill(USER);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -2334,8 +2570,8 @@ test('appearance: no row overlaps and the header does not clip, at both densitie
   const app = page.getByTestId('appearance');
   const apply = async (density: string, table: string, ui: string, editor: string) => {
     await nav.getByRole('button', { name: 'Settings' }).click();
-    await app.getByLabel('Density', { exact: true }).selectOption({ label: density });
-    await app.getByLabel('Table density').selectOption({ label: table });
+    await app.getByRole('combobox', { name: 'Density', exact: true }).selectOption({ label: density });
+    await app.getByRole('combobox', { name: 'Table density' }).selectOption({ label: table });
     await app.getByLabel('Interface font size (px)').fill(ui);
     await app.getByLabel('Interface font size (px)').blur();
     await app.getByLabel('Editor and table font size (px)').fill(editor);
@@ -2376,6 +2612,8 @@ test('appearance: no row overlaps and the header does not clip, at both densitie
   }
   await apply('Comfortable', 'Compact', '13', '13');
   await page.setViewportSize({ width: 1280, height: 720 });
+});
+
 test('two accounts in one browser keep separate layouts and preferences', async ({ browser }) => {
   // A second account, made from Settings in the shared page.
   await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
@@ -2383,7 +2621,7 @@ test('two accounts in one browser keep separate layouts and preferences', async 
   await page.getByLabel('New user password (8 or more characters)').fill('another long password');
   await page.getByLabel('New user role').selectOption('tester');
   await page.getByRole('button', { name: 'Add user' }).click();
-  await expect(page.getByRole('cell', { name: 'second', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'second', exact: true }).first()).toBeVisible();
 
   // One browser context (one localStorage) for both people.
   const ctx = await browser.newContext();
@@ -2399,20 +2637,84 @@ test('two accounts in one browser keep separate layouts and preferences', async 
     await signIn(USER, PASSWORD);
     await p.getByRole('navigation').getByRole('button', { name: 'Target' }).click();
     await expect(p.getByRole('tab', { name: 'Target' })).toBeVisible();
-    await p.getByRole('button', { name: /Theme:/ }).click(); // system -> dark, a person setting
+    await p.getByRole('banner').getByRole('button', { name: /\(admin\)/ }).click(); // account menu: theme system -> dark, a person setting
+    await p.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
     await p.waitForTimeout(600); // the layout save is debounced, and so is the server write
-    await p.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(p);
 
     // The other person starts from the default layout, not the admin's.
     await signIn('second', 'another long password');
     await expect(p.getByRole('tab', { name: 'Target' })).toHaveCount(0);
-    await p.getByRole('button', { name: 'Sign out' }).click();
+    await p.getByRole('banner').getByRole('button', { name: /\(/ }).click();
+    await p.getByRole('menuitem', { name: 'Sign out' }).click();
 
     // And the admin's own state is still there, from the cache and the server.
     await signIn(USER, PASSWORD);
     await expect(p.getByRole('tab', { name: 'Target' })).toBeVisible();
-    await expect(p.getByRole('button', { name: 'Theme: dark' })).toBeVisible();
+    await expect(p.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await p.getByRole('banner').getByRole('button', { name: /\(admin\)/ }).click();
+    await expect(p.getByRole('menuitemradio', { name: 'Dark', exact: true })).toHaveAttribute('aria-checked', 'true');
   } finally {
     await ctx.close();
   }
+});
+
+test('a panel that cannot load says so and offers to try again', async ({ browser }) => {
+  const ctx = await browser.newContext();
+  const p = await ctx.newPage();
+  try {
+    let fail = true;
+    await p.route('**/api/v1/organizer', async (route) => {
+      if (fail && route.request().method() === 'GET') await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"disk is full"}' });
+      else await route.continue();
+    });
+    await p.goto('/');
+    await p.getByLabel('Username').fill(USER);
+    await p.getByLabel('Password').fill(PASSWORD);
+    await p.getByRole('button', { name: 'Sign in' }).click();
+    await expect(p.getByText(`${USER} (`)).toBeVisible();
+    await p.getByRole('navigation').getByRole('button', { name: 'Organizer' }).click();
+    const alert = p.getByRole('alert').filter({ hasText: 'Could not load the Organizer' });
+    await expect(alert).toBeVisible();
+    fail = false;
+    await alert.getByRole('button', { name: 'Try again' }).click();
+    await expect(alert).toHaveCount(0);
+    await expect(p.getByText('Nothing saved yet.')).toBeVisible();
+  } finally {
+    await ctx.close();
+  }
+});
+
+// Review artefacts, not a gate: `BOSUN_E2E_SHOTS=1 npm test` writes screenshots of the main views at the desktop minimum
+// and a roomy size, in both themes and both densities, to `e2e/review/` (see docs/ui-overhaul-plan.md, UI-9).
+test('review screenshots: main views at two sizes, both themes and both densities', async () => {
+  test.skip(!process.env.BOSUN_E2E_SHOTS, 'set BOSUN_E2E_SHOTS=1 to take the review screenshots');
+  test.setTimeout(240_000);
+  const dir = path.join(process.cwd(), 'review');
+  fs.mkdirSync(dir, { recursive: true });
+  const nav = page.getByRole('navigation');
+  for (const theme of ['dark', 'light'] as const) {
+    await page.getByRole('banner').getByRole('button', { name: /\(admin\)/ }).click();
+    await page.getByRole('menuitemradio', { name: theme === 'dark' ? 'Dark' : 'Light', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    for (const density of ['Comfortable', 'Compact'] as const) {
+      await nav.getByRole('button', { name: 'Settings' }).click();
+      await page.getByTestId('appearance').getByRole('combobox', { name: 'Density', exact: true }).selectOption({ label: density });
+      for (const [w, h] of [[900, 600], [1440, 900]] as const) {
+        await page.setViewportSize({ width: w, height: h });
+        for (const view of ['HTTP history', 'Settings', 'Repeater', 'Issues'] as const) {
+          await nav.getByRole('button', { name: view }).click();
+          await page.waitForTimeout(250);
+          await page.screenshot({ path: path.join(dir, `${view.toLowerCase().replace(/\W+/g, '-')}-${theme}-${density.toLowerCase()}-${w}x${h}.png`) });
+        }
+      }
+    }
+  }
+  await nav.getByRole('button', { name: 'Settings' }).click();
+  await page.getByTestId('appearance').getByRole('combobox', { name: 'Density', exact: true }).selectOption({ label: 'Comfortable' });
+  await page.getByRole('banner').getByRole('button', { name: /\(admin\)/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1280, height: 720 });
 });

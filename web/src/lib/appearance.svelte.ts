@@ -5,6 +5,7 @@
 // Applied as `data-density` / `data-table-density` attributes plus the custom properties --ui-fs, --editor-fs and
 // --row-h (see tokens.css). Setting properties through the CSSOM is allowed by the strict CSP, like the `css` action.
 import { rowHeight, type TableDensity } from './rowheight';
+import { person } from './store';
 
 export type Density = 'comfortable' | 'compact';
 export interface AppearanceValues {
@@ -40,6 +41,10 @@ class Appearance {
 
   constructor() {
     this.apply();
+    // Person tier: one key per field. A stored value is re-validated over the current one, so a bad value is dropped.
+    for (const key of Object.keys(DEFAULTS) as (keyof AppearanceValues)[]) {
+      person.subscribe(key, (raw) => this.assign(validate({ [key]: raw }, { ...this.snapshot(), [key]: DEFAULTS[key] })));
+    }
   }
 
   /** Row height in px for tables at the current settings: pass to VirtualList's `rowHeight` and to `--row-h`. */
@@ -53,7 +58,10 @@ class Appearance {
 
   /** Change some fields (validated; bad values are ignored) and apply. */
   set(partial: Partial<AppearanceValues>) {
-    this.assign(validate(partial, this.snapshot()));
+    const before = this.snapshot();
+    this.assign(validate(partial, before));
+    const after = this.snapshot();
+    for (const key of Object.keys(after) as (keyof AppearanceValues)[]) if (after[key] !== before[key]) person.set(key, after[key]);
   }
 
   /** Replace everything from stored data: each field over the defaults, bad values dropped. */

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EmptyState from './EmptyState.svelte';
   // Plugins: the packages in the server's plugin folder, who may sign them, and what an admin lets each one do.
   // Everyone can see the list; trusting keys and approving are for admins (the server checks and audits them).
   // An approval is for the exact files shown (their SHA-256): if a plugin changes on disk it is unapproved again.
@@ -82,7 +83,7 @@
     listed here and nothing is allowed until an admin approves it. Put packages in the server's plugin folder.
   </p>
   {#if list.plugins.length === 0}
-    <p class="small muted">No plugins found.</p>
+    <EmptyState title="No plugins found.">Plugins are read from the plugins folder of the data directory.</EmptyState>
   {/if}
   {#each list.plugins as p (p.name)}
     <div class="plugin">

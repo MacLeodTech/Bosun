@@ -2,6 +2,7 @@
 
 import type { Me } from './types';
 import type { Transport } from './store';
+import type { components } from './api-types';
 
 let csrf: string | null = null;
 
@@ -68,6 +69,13 @@ export const api = {
   patch: <T>(p: string, b: unknown) => call<T>('PATCH', p, b),
   del: <T>(p: string, b?: unknown) => call<T>('DELETE', p, b),
 };
+
+export type CurlParseReply = components['schemas']['CurlParseReply'];
+export type CurlRequest = components['schemas']['CurlRequest'];
+export type CurlNote = components['schemas']['Note'];
+
+/** Read pasted curl commands into request drafts. Parse only: the server sends nothing and reads no file. */
+export const parseCurl = (command: string) => api.post<CurlParseReply>('/tools/curl/parse', { command });
 
 /** The person tier of the preference store: `GET /me/prefs`, `PUT` and `DELETE /me/prefs/{key}` (own account only). */
 export const prefsApi: Transport = {

@@ -9,6 +9,9 @@
   import { css } from '../lib/style';
   import { session } from '../lib/session.svelte';
   import type { components } from '../lib/api-types';
+  import Toolbar from '../components/Toolbar.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
+  import ErrorState from '../components/ErrorState.svelte';
 
   type Info = components['schemas']['ScanInfo'];
   type Detail = components['schemas']['ScanDetail'];
@@ -75,13 +78,15 @@
   const live = (s: Info) => s.state === 'queued' || s.state === 'running' || s.state === 'paused';
   const pct = (s: Info) => (s.units_total > 0 ? Math.min(100, Math.round((s.units_done / s.units_total) * 100)) : s.state === 'done' ? 100 : 0);
 
+  let loadError = $state('');
   async function refresh() {
     try {
       scans = (await api.get<{ scans: Info[] }>('/scan/scans')).scans;
+      loadError = '';
       await refreshSchedules();
       if (selected !== null) detail = await api.get<Detail>(`/scan/scans/${selected}`).catch(() => null);
     } catch (e) {
-      fail(e);
+      loadError = e instanceof Error ? e.message : String(e);
     }
   }
 
@@ -235,7 +240,7 @@
   onDestroy(() => { clearInterval(timer); off(); });
 </script>
 
-<div class="toolbar">
+<Toolbar label="Scan options">
   <label class="small">Strength
     <select aria-label="Strength" bind:value={strength}>
       <option value="low">low</option><option value="medium">medium</option><option value="high">high</option>
@@ -243,11 +248,11 @@
   </label>
   <label class="small">Requests <input class="num" type="number" min="1" max="200000" aria-label="Request limit" bind:value={maxRequests} /></label>
   <button class="primary" data-testid="scans-start" disabled={!canSend || urls.trim().length < 8 || (intrusiveNamed && !confirmIntrusive)} onclick={start}>Queue scan</button>
-</div>
-<div class="toolbar">
+</Toolbar>
+<Toolbar label="Scan targets">
   <textarea class="mono grow" rows="3" aria-label="URLs to scan" placeholder="One URL per line; its query values are tested" bind:value={urls}></textarea>
-</div>
-<div class="toolbar">
+</Toolbar>
+<Toolbar label="Scan login">
   <label class="small"><input type="checkbox" aria-label="Sign in first" bind:checked={signIn} /> Sign in first</label>
   {#if signIn}
     <input class="mono grow" aria-label="Login URL" placeholder="https://host/login" bind:value={loginUrl} />
@@ -257,15 +262,15 @@
       {#each vault as v (v.id)}<option value={String(v.id)}>{v.name}</option>{/each}
     </select>
   {/if}
-</div>
-<div class="toolbar">
+</Toolbar>
+<Toolbar label="OAST options for this scan">
   <label class="small"><input type="checkbox" aria-label="Out-of-band checks" disabled={!oast?.settings} bind:checked={useOast} /> Out-of-band checks (the project's OAST server)</label>
   <label class="small">Wait (s) <input class="num" type="number" min="1" max="300" aria-label="OAST wait seconds" bind:value={oastWait} /></label>
-</div>
+</Toolbar>
 <details class="small pad" data-testid="oast-panel" open={!!oast?.settings || editOast}>
   <summary>OAST server: {oast?.settings ? `${oast.settings.api_url} (${oast.running ? `session running, ${oast.zone ?? ''}` : 'session starts on first use'})` : 'none set'}</summary>
   <p class="muted">One session per project, shared by scans, Repeater (<span class="mono">{'{{oast}}'}</span>, <span class="mono">{'{{oast:http}}'}</span>, <span class="mono">{'{{oast:https}}'}</span>, <span class="mono">{'{{oast:email}}'}</span>) and Intruder (an OAST payload set). Every payload has a tag of its own; a callback is matched to the request that carried it and becomes an issue.</p>
-  <div class="toolbar">
+  <Toolbar label="OAST server">
     <input class="mono grow" aria-label="OAST server API address" placeholder="https://oast.example:8443" oninput={() => (editOast = true)} bind:value={oastUrl} />
     <select aria-label="OAST key" onchange={() => (editOast = true)} bind:value={oastKey}>
       <option value="">key from the vault…</option>
@@ -274,7 +279,7 @@
     <button disabled={!canSend || !oastKey || oastUrl.trim().length < 8} onclick={saveOast}>Save</button>
     <button disabled={!canSend || !oast?.settings} onclick={clearOast}>Remove</button>
     <button disabled={!canSend || !oast?.running} onclick={checkNow}>Check now</button>
-  </div>
+  </Toolbar>
   {#if callbacks.length}
     <table class="grid" aria-label="OAST callbacks" data-testid="oast-callbacks">
       <thead><tr><th>Time</th><th>From</th><th>Protocol</th><th>Name</th><th>Seen</th><th>Request</th></tr></thead>
@@ -292,7 +297,7 @@
       </tbody>
     </table>
   {:else if oast?.settings}
-    <p class="muted">No callbacks yet.</p>
+    <EmptyState title="No callbacks yet.">A callback appears here when a target contacts the OAST server with the token of a request that Bosun sent.</EmptyState>
   {/if}
 </details>
 {#if checks.length}
@@ -309,7 +314,7 @@
 <details class="small pad" data-testid="schedules-panel" bind:open={schedOpen}>
   <summary>Schedules ({schedules.length}) and runs ({runs.length})</summary>
   <p class="muted">Run the scan in the form above every so often. A schedule never starts a scan while its last one is still running. Every finished scan, scheduled or not, is kept as a run that can be compared with another.</p>
-  <div class="toolbar">
+  <Toolbar label="Schedule">
     <input aria-label="Schedule name" placeholder="Name" bind:value={schedName} />
     <label class="small">Repeat
       <select aria-label="How the schedule repeats" bind:value={repeat}>
@@ -323,7 +328,7 @@
       <label class="small">Every (minutes) <input class="num" type="number" min="5" max="43200" aria-label="Minutes between runs" bind:value={everyMins} /></label>
     {/if}
     <button disabled={!canSend || !schedName.trim() || urls.trim().length < 8} onclick={addSchedule}>Schedule this scan</button>
-  </div>
+  </Toolbar>
   {#if schedules.length}
     <table class="grid" aria-label="Schedules" data-testid="schedules">
       <thead><tr><th>Name</th><th>When</th><th>Targets</th><th>Next run</th><th>Last run</th><th><span class="sr-only">Actions</span></th></tr></thead>
@@ -350,15 +355,15 @@
       <summary>Notifications ({notifyNames.length || 'admin'})</summary>
       <p class="muted">Webhooks told when a scheduled scan ends. <code>when</code> is <code>new_findings</code> (findings the previous finished run lacked) or <code>every_run</code>; <code>format</code> is <code>json</code> or <code>slack</code>; <code>vault_id</code> is a secret sent as a bearer token. Only these hosts are ever contacted, through the scope gate, and each message and failure is audited.</p>
       <textarea class="mono" rows="8" aria-label="Notification destinations (JSON)" bind:value={notifyText}></textarea>
-      <div class="toolbar">
+      <Toolbar label="Notification destinations">
         <button onclick={saveNotify}>Save destinations</button>
         {#each notifyNames as n (n)}<button onclick={() => testNotify(n)}>Test {n}</button>{/each}
-      </div>
+      </Toolbar>
       {#if notifyNote}<p class="small" role="status">{notifyNote}</p>{/if}
     </details>
   {/if}
   {#if runs.length > 1}
-    <div class="toolbar">
+    <Toolbar label="Compare runs">
       <label class="small">Compare
         <select aria-label="Earlier run" bind:value={diffFrom}>
           <option value="">earlier run…</option>
@@ -372,7 +377,7 @@
         </select>
       </label>
       <button disabled={!diffFrom || !diffTo} onclick={compare}>Compare</button>
-    </div>
+    </Toolbar>
   {/if}
   {#if diff}
     <div data-testid="scan-diff">
@@ -392,8 +397,12 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <div class="body">
-  {#if scans.length === 0}
-    <p class="small muted pad">Two scans run at once and the rest wait here, oldest first. Every request goes through the scope gate, so nothing outside the scope is requested, and is recorded in the history. Findings become issues.</p>
+  {#if loadError}
+    <ErrorState title="Could not load the scans." detail={loadError} retry={refresh} />
+  {:else if scans.length === 0}
+    <EmptyState title="No scans queued.">
+      Paste URLs above and press "Queue scan". Two scans run at once and the rest wait here, oldest first. Every request goes through the scope gate, so nothing outside the scope is requested, and is recorded in the history. Findings become issues.
+    </EmptyState>
   {:else}
     <table class="grid" aria-label="Scans" data-testid="scans-list">
       <thead><tr><th>#</th><th>State</th><th>Progress</th><th>Requests</th><th>Findings</th><th><span class="sr-only">Actions</span></th></tr></thead>

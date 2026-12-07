@@ -7,6 +7,8 @@
   import type { InterceptItem, InterceptSettings, InterceptSummary } from '../lib/types';
   import type { components } from '../lib/api-types';
   import MessageView from '../components/MessageView.svelte';
+  import Toolbar from '../components/Toolbar.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
 
   const panel = usePanel();
   let settings = $state<InterceptSettings>({ requests: false, responses: false, in_scope_only: true });
@@ -111,14 +113,14 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="toolbar">
+<Toolbar label="Interception">
   <label><input type="checkbox" checked={settings.requests} disabled={!canEdit} onchange={(e) => save({ ...settings, requests: e.currentTarget.checked })} /> Intercept requests</label>
   <label><input type="checkbox" checked={settings.responses} disabled={!canEdit} onchange={(e) => save({ ...settings, responses: e.currentTarget.checked })} /> Intercept responses</label>
   <label><input type="checkbox" checked={settings.in_scope_only} disabled={!canEdit} onchange={(e) => save({ ...settings, in_scope_only: e.currentTarget.checked })} /> Only in-scope</label>
   <label>Auto-forward after <input type="number" min="0" max="3600" class="num" value={settings.timeout_secs ?? 0} disabled={!canEdit} onchange={(e) => save({ ...settings, timeout_secs: Number(e.currentTarget.value) || null })} /> s (0 = hold)</label>
-</div>
+</Toolbar>
 {#if settings.responses}
-  <div class="toolbar" aria-label="Response filter">
+  <div class="toolbar" role="group" aria-label="Response filter">
     <span class="muted">Hold only responses where</span>
     <label>status <input class="txt" placeholder="5xx, 404" aria-label="Status filter" value={(filter.statuses ?? []).join(', ')} disabled={!canEdit} onchange={(e) => saveFilter({ ...filter, statuses: list(e.currentTarget.value) })} /></label>
     <label>MIME <input class="txt" placeholder="json, html" aria-label="MIME filter" value={(filter.mime_contains ?? []).join(', ')} disabled={!canEdit} onchange={(e) => saveFilter({ ...filter, mime_contains: list(e.currentTarget.value) })} /></label>
@@ -137,16 +139,22 @@
         </button>
       </li>
     {:else}
-      <li class="muted pad">Nothing held. {settings.requests || settings.responses ? 'Waiting for traffic…' : 'Interception is off.'}</li>
+      <li>
+        <EmptyState title={settings.requests || settings.responses ? 'Nothing held yet.' : 'Interception is off.'}>
+          {#if settings.requests || settings.responses}Requests that match are held here until you forward or drop them. Waiting for traffic…{:else}Turn on "Intercept requests" or "Intercept responses" above to hold traffic here for editing.{/if}
+          {#snippet actions()}{#if canEdit && !settings.requests && !settings.responses}<button type="button" onclick={() => save({ ...settings, requests: true })}>Intercept requests</button>{/if}{/snippet}
+        </EmptyState>
+      </li>
     {/each}
   </ul>
   <div class="pane">
-    <div class="toolbar actions">
+    <Toolbar label="Decision">
       <button class="primary" aria-keyshortcuts="F" disabled={!current || !canEdit} onclick={() => decide('forward')}>Forward <kbd aria-hidden="true">F</kbd></button>
-      <button aria-keyshortcuts="D" disabled={!current || !canEdit} onclick={() => decide('drop')}>Drop <kbd aria-hidden="true">D</kbd></button>
-      <span class="spacer"></span>
-      <button aria-keyshortcuts="Shift+F" disabled={!queue.length || !canEdit} onclick={forwardAll}>Forward all ({queue.length}) <kbd aria-hidden="true">Shift+F</kbd></button>
-    </div>
+      <button class="ghost" aria-keyshortcuts="D" disabled={!current || !canEdit} onclick={() => decide('drop')}>Drop <kbd aria-hidden="true">D</kbd></button>
+      {#snippet end()}
+        <button class="ghost" aria-keyshortcuts="Shift+F" disabled={!queue.length || !canEdit} onclick={forwardAll}>Forward all ({queue.length}) <kbd aria-hidden="true">Shift+F</kbd></button>
+      {/snippet}
+    </Toolbar>
     {#if current}
       {#key current.id}
         <MessageView role="intercept" raw={current.raw} editable={canEdit} onEdit={(b) => (edited = b)} title={`${current.phase} #${current.flow_id}`} />
@@ -160,7 +168,6 @@
   .list { list-style: none; margin: 0; padding: 0; overflow: auto; border-right: 1px solid var(--border-subtle); }
   .list button { width: 100%; text-align: left; border-radius: 0; background: transparent; font-family: var(--font-mono); font-size: var(--fs-data); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pane { min-height: 0; display: flex; flex-direction: column; }
-  .pad { padding: 1rem; }
   .txt { width: 9rem; }
   .list button:hover:not(:disabled) { background: var(--surface-2); border-color: transparent; }
   .list button.active { background: var(--surface-sel); }

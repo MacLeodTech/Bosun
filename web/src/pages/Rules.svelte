@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EmptyState from '../components/EmptyState.svelte';
+  import ErrorState from '../components/ErrorState.svelte';
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { session } from '../lib/session.svelte';
@@ -19,10 +21,17 @@
   // Map Local serves files from the machine the engine runs on, so changing a list that has one needs an admin.
   const canEditMaps = $derived(session.can(maps.some((m) => m.kind === 'map_local') ? 'admin' : 'tester'));
 
-  onMount(async () => {
-    rules = await api.get<MatchRule[]>('/rules');
-    maps = await api.get<MapRule[]>('/map-rules');
-  });
+  let loadError = $state('');
+  async function load() {
+    try {
+      rules = await api.get<MatchRule[]>('/rules');
+      maps = await api.get<MapRule[]>('/map-rules');
+      loadError = '';
+    } catch (e) {
+      loadError = e instanceof Error ? e.message : String(e);
+    }
+  }
+  onMount(load);
 
   function add() {
     rules = [...rules, { enabled: true, target: 'request_header', match: '', replace: '', regex: false, comment: '', operation: '' }];
@@ -65,6 +74,7 @@
   <span class="spacer"></span>
   {#if canEdit}<button onclick={add}>Add rule</button><button class="primary" onclick={save}>Save</button>{/if}
 </div>
+{#if loadError}<ErrorState title="Could not load the rules." detail={loadError} retry={load} />{/if}
 {#if error}<p class="error">{error}</p>{/if}
 {#if msg}<p class="ok">{msg}</p>{/if}
 <div class="scroll">
@@ -91,7 +101,7 @@
           <td>{#if canEdit}<button aria-label="Remove rule {i + 1}" onclick={() => (rules = rules.filter((_, j) => j !== i))}>Remove</button>{/if}</td>
         </tr>
       {:else}
-        <tr><td colspan="8" class="muted">No rules.</td></tr>
+        <tr><td colspan="8"><EmptyState title="No rules.">A rule rewrites matching requests or responses as they pass through the proxy. Add one below.</EmptyState></td></tr>
       {/each}
     </tbody>
   </table>
@@ -133,7 +143,7 @@
           <td>{#if canEditMaps}<button aria-label="Remove map rule {i + 1}" onclick={() => (maps = maps.filter((_, j) => j !== i))}>Remove</button>{/if}</td>
         </tr>
       {:else}
-        <tr><td colspan="7" class="muted">No map rules.</td></tr>
+        <tr><td colspan="7"><EmptyState title="No map rules.">A map rule rewrites matching responses as they pass through the proxy.</EmptyState></td></tr>
       {/each}
     </tbody>
   </table>

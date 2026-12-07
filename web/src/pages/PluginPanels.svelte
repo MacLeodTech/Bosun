@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EmptyState from '../components/EmptyState.svelte';
   // Plugins: the panels that plugins draw (the `ui_panel` hook). A plugin returns a page of static HTML; it is shown
   // in a frame with no scripts, no network and an opaque origin, under the UI's own content security policy, so it can
   // show markup and nothing else. It is never put into this page. The panel follows the request open in the history.
@@ -47,7 +48,7 @@
 
   /** Only a <meta>: the policy bars inline <style>, and a doctype must stay first (as in the render view). */
   const srcdoc = $derived.by(() => {
-    const meta = `<meta name="color-scheme" content="${theme.resolved}">`;
+    const meta = `<meta name="color-scheme" content="${theme.scheme}">`;
     const d = /^\s*<!doctype[^>]*>/i.exec(html);
     return d ? d[0] + meta + html.slice(d[0].length) : meta + html;
   });
@@ -65,7 +66,10 @@
   <span class="small muted">Follows the request open in the history. Shown without scripts; a plugin cannot reach Bosun from here.</span>
 </div>
 {#if all.length === 0}
-  <p class="small muted pad">No loaded plugin draws a panel. Plugins are approved in Settings.</p>
+  <EmptyState title="No loaded plugin draws a panel.">
+    Plugins are approved in Settings.
+    {#snippet actions()}<a href="#settings?section=plugins">Open plugin settings</a>{/snippet}
+  </EmptyState>
 {:else if error}
   <p class="error" role="alert">{error}</p>
 {:else}
@@ -74,5 +78,4 @@
 
 <style>
   .plugin { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--bg-1); }
-  .pad { padding: .5rem; }
 </style>

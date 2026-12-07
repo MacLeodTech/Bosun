@@ -20,3 +20,13 @@ export function tidyMenu(items: (MenuItem | null | undefined | false)[]): MenuIt
   while (out.length && out[out.length - 1]!.kind === 'sep') out.pop();
   return out;
 }
+
+/**
+ * Where to draw a menu of size w x h opened at (x, y) in a viewport of vw x vh: at the pointer, pushed left to fit,
+ * and flipped above the pointer near the bottom edge. Always at least `pad` from every edge (a taller menu scrolls).
+ */
+export function clampMenu(x: number, y: number, w: number, h: number, vw: number, vh: number, pad = 4): { x: number; y: number } {
+  const left = Math.max(pad, Math.min(x, vw - w - pad));
+  const top = y + h > vh - pad ? y - h : y;
+  return { x: left, y: Math.max(pad, Math.min(top, vh - h - pad)) };
+}

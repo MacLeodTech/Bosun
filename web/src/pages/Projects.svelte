@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EmptyState from '../components/EmptyState.svelte';
+  import ErrorState from '../components/ErrorState.svelte';
   import { onMount } from 'svelte';
   import { api, upload } from '../lib/api';
   import { session } from '../lib/session.svelte';
@@ -17,14 +19,20 @@
   const admin = $derived(session.can('admin'));
   const enc = encodeURIComponent;
 
+  let loadError = $state('');
   async function load() {
-    list = await api.get<ProjectList>('/projects');
+    try {
+      list = await api.get<ProjectList>('/projects');
+      loadError = '';
+    } catch (e) {
+      loadError = e instanceof Error ? e.message : String(e);
+    }
   }
   onMount(() => {
-    load().catch((e) => (error = String(e)));
+    void load();
     // The list changes when another user switches or when we do.
     return session.on((e) => {
-      if (e.type === 'project_switched') load().catch(() => {});
+      if (e.type === 'project_switched') void load();
     });
   });
 
@@ -88,6 +96,9 @@
 </div>
 {#if error}<p class="error">{error}</p>{/if}
 {#if msg}<p class="ok">{msg}</p>{/if}
+{#if loadError && !list}
+  <ErrorState title="Could not load the projects." detail={loadError} retry={load} />
+{/if}
 <div class="scroll">
   {#if list}
     <table class="grid">
@@ -118,7 +129,7 @@
             </td>
           </tr>
         {:else}
-          <tr><td colspan="4" class="muted">No saved projects yet. What you capture now is kept in memory only; create a project to keep it.</td></tr>
+          <tr><td colspan="4"><EmptyState title="No saved projects yet.">What you capture now is kept in memory only; create a project to keep it.</EmptyState></td></tr>
         {/each}
       </tbody>
     </table>

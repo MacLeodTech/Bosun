@@ -1,8 +1,8 @@
 /*
  * Design tokens. Components use these (or the legacy aliases in app.css), never raw colours.
- * Two blocks only: dark (default) and light. `main.ts` sets data-theme to "dark" or "light" (resolving "system"
- * itself), so there is no prefers-color-scheme duplicate to keep in step.
- * `web/scripts/contrast.mjs` parses this file and fails `npm run check` when a text token drops below 4.5:1.
+ * One block per named theme: dark (default), dark-hc (higher-contrast dark) and light. `theme.svelte.ts` sets
+ * data-theme to one of those (resolving "system" itself), so there is no prefers-color-scheme duplicate to keep in step.
+ * `web/scripts/contrast.mjs` parses this file and fails `npm run check` when a text token drops below 4.5:1 (7:1 for body text in dark-hc), in every theme block.
  */
 :root,
 :root[data-theme='dark'] {
@@ -105,6 +105,58 @@
   --df-del-bg: #f8dcda;
   --df-add-word: #b5e2c1;
   --df-del-word: #f2b4b0;
+}
+
+/* Higher-contrast dark: black surfaces, white text, brighter accents and borders. Body text is held to 7:1 (AAA). */
+:root[data-theme='dark-hc'] {
+  color-scheme: dark;
+
+  --surface-0: #000000;
+  --surface-1: #080b0f;
+  --surface-2: #121820;
+  --surface-sel: #12294f;
+  --border-subtle: #5d6e84;
+  --border-strong: #9aabc0;
+
+  --text-1: #ffffff;
+  --text-2: #cfd8e3;
+  --on-accent: #000000;
+  --accent: #ffb454;
+  --focus-ring: #ffd27a;
+
+  --ok: #7ee493;
+  --info: #7cc0ff;
+  --warn: #ffd45e;
+  --bad: #ff9a94;
+
+  --m-get: #7cc0ff;
+  --m-post: #7ee493;
+  --m-put: #ffd45e;
+  --m-patch: #6fe0cc;
+  --m-delete: #ff9a94;
+  --m-other: #cfd8e3;
+
+  --st-2xx: #7ee493;
+  --st-3xx: #7cc0ff;
+  --st-4xx: #ffd45e;
+  --st-5xx: #ff9a94;
+  --st-err: #ff9a94;
+
+  --sx-key: #9bd0ff;
+  --sx-string: #b9eea5;
+  --sx-number: #ffcf8f;
+  --sx-bool: #ffb394;
+  --sx-punct: #cfd8e3;
+  --sx-hname: #ffc66e;
+  --sx-hvalue: #e6ecf3;
+  --sx-tag: #86e2da;
+  --sx-attr: #ffd877;
+  --sx-comment: #c3cdda;
+
+  --df-add-bg: #0e2a17;
+  --df-del-bg: #35161a;
+  --df-add-word: #17502b;
+  --df-del-word: #6a2428;
 }
 
 :root {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EmptyState from './EmptyState.svelte';
   // Shows one HTTP message. Target content is hostile: it is only ever shown as text (tokens rendered as spans, never
   // as markup), or rendered in a fully sandboxed iframe (no scripts, opaque origin, and it inherits this page's CSP).
   import { prefs, type PaneRole, type MessageViewMode } from '../lib/prefs.svelte';
@@ -142,7 +143,7 @@
   /** The body to show in the render view, with the page told which colour scheme this UI is in. */
   const srcdoc = $derived.by(() => {
     // Only a <meta>: the CSP bars inline <style>, and a doctype must stay first or the page falls into quirks mode.
-    const meta = `<meta name="color-scheme" content="${theme.resolved}">`;
+    const meta = `<meta name="color-scheme" content="${theme.scheme}">`;
     const d = /^\s*<!doctype[^>]*>/i.exec(renderBody);
     return d ? d[0] + meta + renderBody.slice(d[0].length) : meta + renderBody;
   });
@@ -204,7 +205,7 @@
     {#if downloadHref}<a class="small" href={downloadHref} download>download body</a>{/if}
   </div>
   {#if raw === null}
-    <div class="empty">No message.</div>
+    <EmptyState title="No message.">This request has no stored message of this kind.</EmptyState>
   {:else if view === 'raw' || view === 'pretty'}
     {#if editable}
       <MessageEditor text={draft} mode={draftMode} label={title || 'Message'} onchange={edited} />
@@ -219,7 +220,7 @@
           {#each headers as [k, v], i (i)}
             <tr>
               <td>{k}</td>
-              <td>{v}</td>
+              <td><span class="copyval" role="presentation" title="Click to copy the value" onclick={() => { if (!window.getSelection()?.toString()) void copy(k!, v!); }}>{v}</span></td>
               <td class="acts">
                 <button class="ghost small" aria-label="Copy value of {k}" title="Copy the value" onclick={() => copy(k!, v!)}>copy</button>
                 {#if onFilterHeader}<button class="ghost small" aria-label="Filter history by {k}" title="Show history entries with this header" onclick={() => onFilterHeader(k!, v!)}>filter</button>{/if}
@@ -247,12 +248,14 @@
 <style>
   .msg { display: flex; flex-direction: column; min-height: 0; height: 100%; }
   .msg-bar { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; padding: .2rem .4rem; border-bottom: 1px solid var(--border-subtle); }
+  .msg-bar a, .msg-bar :global(.seg button) { min-height: 24px; display: inline-flex; align-items: center; }
   .code { flex: 1; margin: 0; overflow: auto; padding: .5rem; white-space: pre-wrap; word-break: break-all; }
   .scroll { overflow: auto; flex: 1; }
+  .copyval { cursor: copy; }
+  .copyval:hover { background: var(--surface-sel); }
   .acts { white-space: nowrap; text-align: right; width: 1%; }
   /* The page inside is told the UI's colour scheme (see srcdoc), so a page without its own colours is not a white slab. */
   .render { flex: 1; border: 0; }
-  .empty { padding: 1rem; color: var(--text-2); }
   .pad { padding: .15rem .5rem; }
   .more { display: flex; gap: .6rem; align-items: center; padding: .25rem .5rem; border-top: 1px solid var(--border-subtle); }
   button[aria-pressed='true'] { background: var(--surface-sel); }

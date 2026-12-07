@@ -23,6 +23,9 @@
   import VirtualList from '../components/VirtualList.svelte';
   import FilterBar from '../components/FilterBar.svelte';
   import Menu from '../components/Menu.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
+  import ContextStrip from '../components/ContextStrip.svelte';
+  import { mayFollow } from '../lib/follow';
 
   /** Row height in px: the one source for the list maths and the row CSS (--row-h); see lib/rowheight.ts. */
   const rowH = $derived(appearance.rowH);
@@ -64,11 +67,13 @@
     return qs({ q: v.query.trim() || undefined, sort: v.sort.key === 'id' ? undefined : v.sort.key, asc: v.sort.asc || undefined, limit: 500, ...extra });
   }
 
+  let loaded = $state(false);
   async function reload() {
     held = [];
     unmatched = 0;
     exhausted = false;
     flows = await api.get<FlowSummary[]>(`/flows${params()}`);
+    loaded = true;
   }
 
   async function more() {
@@ -85,7 +90,7 @@
     }
   }
 
-  const canFollow = () => !paused && !hovering && (list?.atTop() ?? true);
+  const canFollow = () => mayFollow({ paused, hovering, atTop: list?.atTop() ?? true, sorted: v.sort.key !== 'id' || v.sort.asc });
 
   /** Show what has been waiting. */
   function flush() {
@@ -363,6 +368,7 @@
 <svelte:window onkeydown={onWindowKey} />
 
 <div class="hist" bind:this={root}>
+  <ContextStrip />
   <FilterBar bind:this={bar}>
     {#if waiting}<button type="button" onclick={() => { flush(); list?.scrollToTop(); }}>{waiting} new</button>{/if}
     <button type="button" class:active={paused} aria-pressed={paused} title="Hold new requests back so the list stays still (Space)" onclick={() => { paused = !paused; follow(); }}>
@@ -406,6 +412,12 @@
         <span class="c-pick" role="cell"><Menu label="Columns" title="Choose the columns" items={colItems} /></span>
       </div>
     </div>
+    {#if loaded && !shown.length}
+      <EmptyState title={v.query.trim() ? 'No request matches this filter.' : 'No requests recorded yet.'}>
+        {#if v.query.trim()}The filter may be too narrow, or the project may not have such traffic.{:else}Point a browser at the proxy and browse the target; requests appear here as they pass through.{/if}
+        {#snippet actions()}{#if v.query.trim()}<button type="button" onclick={() => v.setQuery('')}>Clear the filter</button>{/if}{/snippet}
+      </EmptyState>
+    {/if}
     <div class="body" role="presentation" onpointerenter={() => (hovering = true)} onpointerleave={() => { hovering = false; follow(); }} oncontextmenu={onContext}>
       <VirtualList
         bind:this={list}

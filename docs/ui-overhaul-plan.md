@@ -6,7 +6,7 @@ Supersedes the open items of `docs/ui-ux-upgrade-plan.md` (2026-11-25), whose ph
 (dock, tokens, palette, pop-out, shared selection, axe scan). Work through the packages below in order; each one
 ends with something usable. Tick boxes as they land.
 
-## Progress (2026-12-07, branch `ui-overhaul`, uncommitted)
+## Progress (2026-12-07, merged to `main` in PR #75)
 
 Built and passing: `npm run check` (no warnings), 141 web unit tests, 92 e2e tests, clippy on the touched crates.
 - **Done:** UI-1 (preference storage on the server and client, tokens, density, font sizes, row heights, reduced
@@ -33,8 +33,7 @@ Built and passing: `npm run check` (no warnings), 141 web unit tests, 92 e2e tes
      width raised), and the History "METHOD" header was clipped (column widened).
   4. **Small:** the Rust fuzz target has not run in CI yet;
      `cargo deny` fails on advisories (not from this work); the e2e `ui.spec.ts` (2700 lines) is not split: its tests share one signed-in page and the history the earlier ones record, so a split means a shared sign-in helper and numbered file names, and the order matters.
-  5. **Ship:** branch is uncommitted. Commit in logical pieces (storage, rail and tabs, shortcuts, curl, themes), run
-     `scripts/preflight.sh --full`, open one PR (or one per piece) once the owner confirms.
+  5. **Ship:** done. PR #75 merged with all CI checks green. Not yet in a tagged release.
 - **Decisions made along the way:** the request switcher default is Alt+P (Ctrl+P is the print chord); Ctrl+R "send to
   Repeater" stays and is listed under "Keys a browser also uses", not as a conflict; no scope editing UI in Target
   (the chip popover does it); first-run progress and strip dismissals live inside the `firstRun` person key because the

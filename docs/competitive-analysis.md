@@ -5,7 +5,7 @@ the roadmap does not yet cover. Sources for the first four tools were read onlin
 sqlmap and Nessus the notes come from general knowledge of those tools, not from a fresh look.
 
 How to read it: **Covered** means a work package in `roadmap.md` delivers it. **Gap** means no work package does.
-The gaps became work packages WP-75 to WP-86 in `roadmap.md` (index, phase plan, details and milestone checklists).
+The gaps became work packages WP-75 to WP-86 in `roadmap.md` (index, details and the "Next" list).
 
 ## Proxies: Burp, Caido, mitmproxy, Proxyman
 

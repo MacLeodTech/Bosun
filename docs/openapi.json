@@ -6239,6 +6239,203 @@
         }
       }
     },
+    "/me/prefs": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "description": "The signed-in user's interface preferences. Needs the viewer role or above.",
+        "operationId": "get_prefs",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrefsReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/prefs/{key}": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "description": "Store one preference of the signed-in user. Only known keys (theme, density, tableDensity, uiFontSize, editorFontSize, prefs, bindings, rail, firstRun, historyView); a value is up to 16 KiB and 16 levels deep, all of a user's preferences up to 64 KiB (413 otherwise). Not audited. Not allowed for read-only API tokens. Needs the viewer role or above.",
+        "operationId": "put_pref",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrefBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "description": "Remove one preference of the signed-in user. Not allowed for read-only API tokens. Needs the viewer role or above.",
+        "operationId": "delete_pref",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/notifications": {
       "get": {
         "tags": [
@@ -10689,6 +10886,197 @@
         }
       }
     },
+    "/scope/label": {
+      "get": {
+        "tags": [
+          "scope"
+        ],
+        "description": "The project's scope label (empty name when unset). Needs the viewer role or above.",
+        "operationId": "get_scope_label",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeLabel"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "scope"
+        ],
+        "description": "Set the scope label: a name of 1 to 60 characters and an optional colour (red, orange, yellow, green, teal, blue, purple, grey). Audited. Needs the tester role or above.",
+        "operationId": "put_scope_label",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScopeLabel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeLabel"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scope/summary": {
+      "get": {
+        "tags": [
+          "scope"
+        ],
+        "description": "The scope label, the number of include and exclude rules, and how many distinct hosts in history the scope covers. Needs the viewer role or above.",
+        "operationId": "scope_summary",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sequencer/analyze": {
       "post": {
         "tags": [
@@ -11332,6 +11720,87 @@
           },
           "404": {
             "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/curl/parse": {
+      "post": {
+        "tags": [
+          "repeater"
+        ],
+        "description": "Turn pasted curl commands into request drafts. Parse only: nothing is sent, no file is read and no proxy or TLS option from the text is honoured. The text may hold several commands (separated by newlines, `;`, `&&` or `|`; other commands such as echo are skipped). Honoured: -X, --url, -H, -d and the other data options (joined with `&`), --json, -F as a multipart body, -G, -I, -u (Authorization Basic, unless an explicit Authorization header is given), -b with a cookie string, -A, -e, --url-query, --compressed, --next. Ignored and listed: proxies, TLS options, --resolve, --connect-to, redirects, output files and unknown options. Hop-by-hop headers and the ones the sender sets itself (Host, Content-Length, Connection, Transfer-Encoding, Keep-Alive, TE, Upgrade, Proxy-*) are dropped with a reason. A command that would read a file or stdin (-d @file, -F name=@file, -T, -K, --netrc, -b file, < file) or use another protocol (file://, ftp://) is refused and listed under `rejected`. The command is at most 256 KiB. A draft is sent later through the Repeater, which passes the scope gate. Needs the viewer role or above.",
+        "operationId": "curl_parse",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CurlParseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurlParseReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed quotes, or no curl command in the text",
             "content": {
               "application/json": {
                 "schema": {
@@ -14191,6 +14660,116 @@
           }
         }
       },
+      "CurlParseBody": {
+        "type": "object",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The pasted shell text: one or more `curl` commands (at most 256 KiB)."
+          }
+        }
+      },
+      "CurlParseReply": {
+        "type": "object",
+        "required": [
+          "requests",
+          "rejected"
+        ],
+        "properties": {
+          "rejected": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CurlRejected"
+            },
+            "description": "Commands (or URLs) refused, for example because they would read a file."
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CurlRequest"
+            }
+          }
+        }
+      },
+      "CurlRejected": {
+        "type": "object",
+        "description": "A `curl` command that yielded no request.",
+        "required": [
+          "command",
+          "notes"
+        ],
+        "properties": {
+          "command": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            }
+          }
+        }
+      },
+      "CurlRequest": {
+        "type": "object",
+        "description": "One request read from a `curl` command.",
+        "required": [
+          "command",
+          "method",
+          "url",
+          "headers",
+          "body_base64",
+          "notes"
+        ],
+        "properties": {
+          "body_base64": {
+            "type": "string",
+            "description": "The body as base64 (empty when there is none)."
+          },
+          "body_text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The body as text when it is valid UTF-8, otherwise null."
+          },
+          "command": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Which `curl` command of the paste it came from, from 1.",
+            "minimum": 0
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Header name and value pairs, in the order given."
+          },
+          "method": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "description": "What was left out and why."
+          },
+          "url": {
+            "type": "string",
+            "description": "An absolute `http` or `https` URL."
+          }
+        }
+      },
       "CurrentProject": {
         "type": "object",
         "description": "The project that is open.",
@@ -16563,6 +17142,35 @@
           }
         }
       },
+      "Note": {
+        "type": "object",
+        "description": "Why something in the pasted command was not carried over.",
+        "required": [
+          "kind",
+          "flag",
+          "reason"
+        ],
+        "properties": {
+          "flag": {
+            "type": "string",
+            "description": "The option as typed (`-k`, `--proxy`, `-H`), or an empty string when no option is involved."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NoteKind"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "NoteKind": {
+        "type": "string",
+        "enum": [
+          "ignored",
+          "dropped",
+          "refused"
+        ]
+      },
       "NotificationConfig": {
         "type": "object",
         "description": "The notification settings of the open project.",
@@ -18066,6 +18674,30 @@
           }
         }
       },
+      "PrefBody": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "type": "object",
+            "description": "Any JSON value, up to 16 KiB and 16 levels deep."
+          }
+        }
+      },
+      "PrefsReply": {
+        "type": "object",
+        "required": [
+          "prefs"
+        ],
+        "properties": {
+          "prefs": {
+            "type": "object",
+            "description": "Each stored key with its JSON value."
+          }
+        }
+      },
       "PreviousField": {
         "oneOf": [
           {
@@ -19035,6 +19667,7 @@
           "memory_used",
           "memory_refused",
           "connections_refused",
+          "client_tls_failures",
           "recorder_bodies_dropped",
           "recorder_records_dropped",
           "recorder_write_failures",
@@ -19043,6 +19676,12 @@
           "intercept_queued_bytes"
         ],
         "properties": {
+          "client_tls_failures": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Client TLS handshakes that failed (usually a client that does not trust the Bosun CA).",
+            "minimum": 0
+          },
           "connections_refused": {
             "type": "integer",
             "format": "int64",
@@ -19993,6 +20632,24 @@
           "https"
         ]
       },
+      "ScopeLabel": {
+        "type": "object",
+        "description": "A name and colour for the project's target, shown in the header. Empty name means unset.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "colour": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "ScopeRule": {
         "type": "object",
         "description": "One include or exclude rule, as the user writes it.",
@@ -20051,6 +20708,39 @@
             "items": {
               "$ref": "#/components/schemas/ScopeRule"
             }
+          }
+        }
+      },
+      "ScopeSummary": {
+        "type": "object",
+        "required": [
+          "label",
+          "include_rules",
+          "exclude_rules",
+          "hosts_in_scope",
+          "hosts_out_of_scope"
+        ],
+        "properties": {
+          "exclude_rules": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hosts_in_scope": {
+            "type": "integer",
+            "description": "Distinct hosts seen in history that the scope covers.",
+            "minimum": 0
+          },
+          "hosts_out_of_scope": {
+            "type": "integer",
+            "description": "Distinct hosts seen in history that it does not.",
+            "minimum": 0
+          },
+          "include_rules": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "label": {
+            "$ref": "#/components/schemas/ScopeLabel"
           }
         }
       },

@@ -3,7 +3,8 @@
 
 import { historyView as v } from './historyView.svelte';
 import { tabs } from './layout';
-import { CHANNEL, idFromKey, newWindowId, parseMsg, popoutHash, windowKey, type Msg } from './popout';
+import { CHANNEL, idFromName, newWindowId, parseMsg, popoutHash, windowName, type Msg } from './popout';
+import { device } from './store';
 import { toasts } from './toasts.svelte';
 import { POPOUT_ID, seedWindow, takeWindow, workspace } from './workspace.svelte';
 import { panelById } from './panels';
@@ -56,8 +57,8 @@ class Windows {
       this.send({ type: 'alive', id: SELF });
     } else {
       // Pop-outs left over from before this page loaded: give them a moment to say they are alive.
-      for (let i = 0; i < localStorage.length; i++) {
-        const id = idFromKey(localStorage.key(i) ?? '');
+      for (const name of device.names('window.')) {
+        const id = idFromName(name);
         if (id) this.known.set(id, { ref: null, lastSeen: Date.now(), greeted: false });
       }
       timers.push(setInterval(() => this.sweep(), POLL_MS));
@@ -94,7 +95,7 @@ class Windows {
     } else if (!this.isPopout) {
       if (m.type === 'alive') {
         let k = this.known.get(m.id);
-        if (!k && localStorage.getItem(windowKey(m.id))) {
+        if (!k && device.get(windowName(m.id)) !== undefined) {
           k = { ref: null, lastSeen: Date.now(), greeted: false };
           this.known.set(m.id, k);
         }

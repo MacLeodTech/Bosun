@@ -31,12 +31,14 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> Response {
     )
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, Response> {
+pub(crate) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Response> {
     tokio::task::spawn_blocking(f).await.map_err(internal)
 }
 
 /// Store a project setting without blocking an async worker.
-async fn save_setting<T: Serialize + Send + 'static>(
+pub(crate) async fn save_setting<T: Serialize + Send + 'static>(
     st: &AppState,
     key: &'static str,
     value: T,

@@ -102,6 +102,8 @@
         ],
       }),
     });
+    // A scrollable region must be reachable by keyboard (WCAG 2.1.1); axe cannot see into the shadow root's editable content.
+    view.scrollDOM.tabIndex = 0;
     return () => { view?.destroy(); view = undefined; };
   });
 

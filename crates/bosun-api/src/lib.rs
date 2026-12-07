@@ -16,6 +16,7 @@ pub mod child;
 pub mod clientcerts;
 pub mod codec;
 pub mod crawl;
+pub mod curlparse;
 pub mod discover;
 pub mod encryption;
 pub mod engage;
@@ -41,6 +42,7 @@ pub mod sessionspec;
 pub mod sso;
 pub mod totp;
 pub mod trackers;
+pub mod uiprefs;
 pub mod vault;
 pub mod web;
 pub mod wordlists;
@@ -68,6 +70,7 @@ pub use browser::{BrowserInfo, BrowserInstaller, BrowserLauncher, InstallState, 
 pub const MAX_PROJECT_UPLOAD: u64 = 2 << 30;
 
 pub const SETTING_SCOPE: &str = "scope";
+pub const SETTING_SCOPE_LABEL: &str = "scope_label";
 pub const SETTING_RULES: &str = "match_replace";
 pub const SETTING_SAVED_FILTERS: &str = "saved_filters";
 pub const SETTING_INTERCEPT: &str = "intercept";
@@ -488,6 +491,13 @@ pub fn router(st: AppState) -> Router {
         .route("/flows/{id}/{part}/body", get(h::flow_body))
         .route("/sitemap", get(h::site_map))
         .route("/scope", get(h::get_scope).put(h::put_scope))
+        .route("/scope/label", get(uiprefs::get_label).put(uiprefs::put_label))
+        .route("/scope/summary", get(uiprefs::scope_summary))
+        .route("/me/prefs", get(uiprefs::get_prefs))
+        .route(
+            "/me/prefs/{key}",
+            axum::routing::put(uiprefs::put_pref).delete(uiprefs::delete_pref),
+        )
         .route("/rules", get(h::get_rules).put(h::put_rules))
         .route("/map-rules", get(maprules::get).put(maprules::put))
         .route("/intercept", get(h::get_intercept).put(h::put_intercept))
@@ -549,6 +559,10 @@ pub fn router(st: AppState) -> Router {
         .route("/decoder/smart", post(codec::smart))
         .route("/comparer/diff", post(codec::compare))
         .route("/import", post(imports::import_requests))
+        .route(
+            "/tools/curl/parse",
+            post(curlparse::parse).layer(curlparse::body_limit()),
+        )
         .route("/repeater/send", post(repeater::send))
         .route(
             "/repeater/settings",

@@ -861,7 +861,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [http_messages, ws_frames, decode_body, scope_rules, rewrite_rules, import_project, raw_framing, codec, history_query, engage, sequencer, intruder_plan, crawl_html, active_targets, active_bodies, check_language, import_formats, client_cert, advisory_feed, grpc_graphql, components, lookout_dns, lookout_smtp, cdp_messages, tracker_answer, oast_interactsh, cron_expr, plugin_package]
+        target: [http_messages, ws_frames, decode_body, scope_rules, rewrite_rules, import_project, raw_framing, codec, history_query, engage, sequencer, intruder_plan, crawl_html, active_targets, active_bodies, check_language, import_formats, client_cert, advisory_feed, grpc_graphql, components, lookout_dns, lookout_smtp, cdp_messages, tracker_answer, oast_interactsh, cron_expr, plugin_package, curl_parse]
     env:
       FUZZ_SECONDS: ${{ github.event_name == 'schedule' && 600 || 30 }}
       NIGHTLY: nightly-2026-11-22
@@ -897,7 +897,14 @@ jobs:
           restore-keys: fuzz-corpus-${{ matrix.target }}-
       - name: Fuzz
         working-directory: fuzz
-        run: cargo +"$NIGHTLY" fuzz run ${{ matrix.target }} -- -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=2048
+        # A target with a directory of seed inputs in fuzz/seeds/<target> starts from those too (copied into the
+        # corpus without replacing anything the restored corpus already has).
+        run: |
+          if [ -d "seeds/${{ matrix.target }}" ]; then
+            mkdir -p "corpus/${{ matrix.target }}"
+            cp --update=none seeds/${{ matrix.target }}/* "corpus/${{ matrix.target }}/"
+          fi
+          cargo +"$NIGHTLY" fuzz run ${{ matrix.target }} -- -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=2048
       - name: Save the corpus
         if: ${{ success() && github.event_name != 'pull_request' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0

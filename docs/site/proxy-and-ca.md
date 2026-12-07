@@ -7,7 +7,7 @@ Pick the first one that works for what you are testing. Each says what it change
 | Way in | What it changes | Use it for |
 | --- | --- | --- |
 | **The bare binary** (`bosun --portable serve`, see [portable mode](desktop-and-cli.md)) | Nothing but a `bosun-data` folder beside the program | Running Bosun at all, with no install and no administrator rights |
-| **Open browser** (top bar) | One browser profile, inside Bosun's data folder | Web apps and sites, in a browser |
+| **Open browser** (header) | One browser profile, inside Bosun's data folder | Web apps and sites, in a browser |
 | **`bosun run -- <command>`** | One process, for as long as it runs | Command-line tools, scripts, language runtimes, API clients, anything that reads proxy variables |
 | **A reverse listener** (`serve --reverse-upstream`) | Nothing: you point the client at Bosun | Apps that ignore proxy settings but let you change the server address |
 | **Your own browser's proxy settings** | That browser profile | A browser you already set up |
@@ -120,7 +120,7 @@ for your install. The CA is never shared between installs, and its key is encryp
 
 **Anyone who holds the CA key can impersonate any site to a browser that trusts the CA.** So:
 
-- The easiest and safest way is **Open browser** in the top bar. The launched browser trusts the CA by pinning its
+- The easiest and safest way is **Open browser** in the header. The launched browser trusts the CA by pinning its
   public key and only for that profile. The CA is not installed anywhere.
   Chrome shows a bar there, "You are using an unsupported command-line flag: --ignore-certificate-errors-spki-list".
   That is expected: the flag is how it trusts only Bosun's CA. Use that profile for testing only.

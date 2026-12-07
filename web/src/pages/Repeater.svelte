@@ -5,10 +5,18 @@
   import { b64ToBytes, bytesToB64, bytesToText, textToBytes, wireBytes, type TextMode } from '../lib/bytes';
   import { diffLines, type Op } from '../lib/diff';
   import DiffView from '../components/DiffView.svelte';
-  import { stashForIntruder } from '../lib/flowactions';
+  import { revealInHistory, stashForIntruder } from '../lib/flowactions';
+  import { applyParams, reconcile, type Param, type ParamState } from '../lib/params';
+  import ParamsEditor from '../components/ParamsEditor.svelte';
+  import CurlPaste from '../components/CurlPaste.svelte';
+  import { looksLikeCurl, openCurlPaste } from '../lib/curlpaste.svelte';
+  import { draftToTab } from '../lib/curlimport';
+  import type { CurlRequest } from '../lib/api';
   import { workspace } from '../lib/workspace.svelte';
   import { plugins } from '../lib/plugins.svelte';
   import MessageEditor from '../components/MessageEditor.svelte';
+  import Toolbar from '../components/Toolbar.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
   import type { RepeaterSendBody, RepeaterSendReply, RepeaterSendResult, RepeaterWsBody, RepeaterWsReply } from '../lib/types';
 
   type Mode = 'sequential' | 'parallel' | 'single_packet';
@@ -20,6 +28,8 @@
     id: number; scheme: 'http' | 'https'; host: string; port: number; protocol: 'http1' | 'h2';
     request: string; mode: TextMode; updateLength: boolean; verifyTls: boolean; legacyTls: boolean; follow: boolean;
     count: number; sendMode: Mode; history: Sent[]; shown: number;
+    /** Query parameters including the disabled ones, which are not in `request` (see lib/params.ts). */
+    ps?: ParamState;
   }
 
   const INBOX = 'bosun.repeater.inbox';
@@ -34,6 +44,7 @@
   let busy = $state(false);
   let allowOut = $state(false);
   let showDiff = $state(false);
+  let reqView = $state<'message' | 'params'>('message');
 
   const tab = $derived(tabs.find((t) => t.id === active) ?? null);
 
@@ -101,6 +112,42 @@
       for (const i of inbox) { const t = { ...blank(), ...i }; tabs = [...tabs, t]; active = t.id; }
     } catch { /* ignore */ }
   }
+
+  const pr = $derived(tab && tab.kind === 'http' ? reconcile(tab.request, tab.ps) : null);
+  function setParams(p: Param[]) {
+    const t = tab;
+    if (!t || !pr) return;
+    const a = applyParams(t.request, pr.target, p);
+    if (a) { t.request = a.request; t.ps = a.state; }
+  }
+
+  /** Tabs from parsed curl commands. Nothing is sent. Returns how many were created. */
+  function fromCurl(reqs: CurlRequest[]): number {
+    let n = 0;
+    for (const r of reqs) {
+      const f = draftToTab(r);
+      if (!f) continue;
+      const t = { ...blank(), ...f };
+      tabs = [...tabs, t];
+      active = t.id;
+      n++;
+    }
+    if (n) reqView = 'message';
+    return n;
+  }
+  function onPaste(e: ClipboardEvent) {
+    // Pasting into an input or the editor is text; only a paste onto the panel itself is offered as curl.
+    if (e.composedPath().some((el) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)))) return;
+    const text = e.clipboardData?.getData('text') ?? '';
+    if (!canSend || !looksLikeCurl(text)) return;
+    e.preventDefault();
+    openCurlPaste(text);
+  }
+
+  const sendStatus = (s: Sent): string => (s.ws ? (s.ws.refused ? 'refused' : String(s.ws.status ?? 'no response')) : s.results[0] ? summary(s.results[0]) : '');
+  const sendTime = (s: Sent) => new Date(s.at).toLocaleTimeString();
+  function compareWith(i: number) { if (tab && i > 0) { tab.shown = i; showDiff = true; } }
+  const flowOf = (s: Sent | null) => s?.ws?.flow_id ?? s?.results[0]?.flow_id ?? null;
 
   function addTab() { const t = blank(); tabs = [...tabs, t]; active = t.id; }
   function closeTab(id: number) {
@@ -212,21 +259,25 @@
   }
 </script>
 
-<div class="toolbar">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="rp" onpaste={onPaste}>
+<Toolbar label="Tabs">
   <div class="seg tabs">
     {#each tabs as t (t.id)}
       <button class:active={t.id === active} onclick={() => (active = t.id)}>{t.host || 'new'}<span class="x" role="presentation" onclick={(e) => { e.stopPropagation(); closeTab(t.id); }}>×</span></button>
     {/each}
   </div>
-  <button onclick={addTab}>+</button>
-  <span class="spacer"></span>
-  <label class="small" title="Off by default. Goes back off when a project is opened. Audited."><input type="checkbox" checked={allowOut} disabled={!canSend} onchange={toggleOut} /> Allow out-of-scope targets</label>
-</div>
+  <button class="ghost" onclick={addTab} title="New tab">+</button>
+  <button class="ghost" disabled={!canSend} title="Read curl commands into tabs. Nothing is sent. Pasting a curl command onto this panel does the same." onclick={() => openCurlPaste()}>Paste curl</button>
+  {#snippet end()}
+    <label class="small" title="Off by default. Goes back off when a project is opened. Audited."><input type="checkbox" checked={allowOut} disabled={!canSend} onchange={toggleOut} /> Allow out-of-scope targets</label>
+  {/snippet}
+</Toolbar>
 {#if error}<p class="error">{error}</p>{/if}
 {#if saveFailed}<p class="error" role="status">The tabs could not be saved in the project.</p>{/if}
 
 {#if tab}
-  <div class="toolbar">
+  <Toolbar label="Where to send">
     <select bind:value={tab.kind} aria-label="Kind"><option value="http">HTTP</option><option value="ws">WebSocket</option></select>
     <select bind:value={tab.scheme} onchange={() => setScheme(tab!, tab!.scheme)} aria-label="Scheme"><option>http</option><option>https</option></select>
     <input class="grow mono" placeholder="host" bind:value={tab.host} aria-label="Host" />
@@ -244,7 +295,7 @@
     {/if}
     {#if tab.kind === 'http'}<button disabled={!canSend || !tab.host.trim()} title="Mark positions in this request and attack them with payloads" onclick={toIntruder}>Send to Intruder</button>{/if}
     <button class="primary" disabled={!canSend || busy || !tab.host.trim()} onclick={send}>{busy ? 'Sending…' : 'Send'}</button>
-  </div>
+  </Toolbar>
   {#if tab.kind === 'http'}
   <div class="toolbar small">
     <label><input type="checkbox" bind:checked={tab.updateLength} /> Update Content-Length</label>
@@ -275,9 +326,19 @@
   <div class="panes">
     <div class="pane">
       <div class="small muted pad">Request: sent as written. In the text view line endings become CRLF; the hex view is exact.</div>
+      {#if tab.kind === 'http'}
+        <div class="seg small pad" role="group" aria-label="Message or params">
+          <button class:active={reqView === 'message'} aria-pressed={reqView === 'message'} onclick={() => (reqView = 'message')}>Message</button>
+          <button class:active={reqView === 'params'} aria-pressed={reqView === 'params'} disabled={!pr} title={pr ? '' : 'The first line is not METHOD target VERSION'} onclick={() => (reqView = 'params')}>Params{pr ? ` (${pr.params.length})` : ''}</button>
+        </div>
+      {/if}
+      {#if reqView === 'params' && tab.kind === 'http' && pr}
+        <ParamsEditor params={pr.params} readOnly={!canSend} onchange={setParams} />
+      {:else}
       {#key `${tab.id}-${editRev}`}
         <MessageEditor text={tab.request} mode={tab.mode} label="Request" onchange={(t, m) => { const x = tab!; x.request = t; x.mode = m; }} />
       {/key}
+      {/if}
       {#if tab.kind === 'ws'}
         <div class="frames">
           <div class="toolbar small"><b>Frames</b> <span class="muted">sent in order once the server answers 101</span><span class="spacer"></span><button onclick={addFrame}>Add frame</button></div>
@@ -305,7 +366,18 @@
           <button disabled={tab.shown >= tab.history.length - 1} onclick={() => tab && tab.shown++}>›</button>
           {#if prev}<label><input type="checkbox" bind:checked={showDiff} /> Diff with previous{#if diff} ({changed} changed){/if}</label>{/if}
         {:else}<span class="muted">Nothing sent yet.</span>{/if}
+        {#if flowOf(sent)}<button class="ghost small" title="Select this send in HTTP history" onclick={() => revealInHistory(flowOf(sent)!)}>Reveal in History</button>{/if}
       </div>
+      {#if tab.history.length > 1}
+        <ol class="sends" aria-label="Sends">
+          {#each tab.history as h, i (i)}
+            <li class:active={i === tab.shown}>
+              <button class="ghost small" aria-current={i === tab.shown} onclick={() => { tab!.shown = i; }}>#{i + 1} {sendTime(h)} <b class:bad={!/^[23]/.test(sendStatus(h))}>{sendStatus(h)}</b></button>
+              {#if i > 0}<button class="ghost small" title="Show what changed from send {i} to send {i + 1}" onclick={() => compareWith(i)}>compare with previous</button>{/if}
+            </li>
+          {/each}
+        </ol>
+      {/if}
       {#if sent?.ws}
         {@const w = sent.ws}
         <div class="small pad">
@@ -322,7 +394,7 @@
               <span class="op">{OPCODES.find((o) => o[0] === f.opcode)?.[1] ?? `opcode ${f.opcode}`}{f.fin ? '' : ' (more)'}{f.rsv ? ` rsv ${f.rsv}` : ''}{f.direction === 'client_to_server' && !f.masked ? ' unmasked' : ''}</span>
               <span class="pl mono">{bytesToText(b64ToBytes(f.payload)).text}</span>
             </div>
-          {:else}<span class="muted">No frames.</span>{/each}
+          {:else}<EmptyState title="No frames received.">The server sent nothing during the listen time. Raise "Listen" above, or check the frames you sent.</EmptyState>{/each}
         </div>
         <pre class="code out hs">{sent.text[0] ?? ''}</pre>
       {:else if sent}
@@ -352,15 +424,23 @@
         {:else}
           <pre class="code out">{sent.text[0] ?? ''}</pre>
         {/if}
+      {:else}
+        <EmptyState title="No response yet.">Send the request to see the response here. Nothing leaves Bosun until you do.</EmptyState>
       {/if}
     </div>
   </div>
 {/if}
+<CurlPaste oncreate={fromCurl} />
+</div>
 
 <style>
+  .rp { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; }
+  .sends { list-style: none; margin: 0; padding: .1rem .4rem; display: flex; flex-wrap: wrap; gap: .1rem .6rem; max-height: 5.5rem; overflow: auto; border-bottom: 1px solid var(--border-subtle); }
+  .sends li { display: inline-flex; align-items: center; gap: .1rem; }
+  .sends li.active { background: var(--surface-sel); }
   .diffbox { display: flex; flex-direction: column; min-height: 8rem; max-height: 60vh; border-top: 1px solid var(--border-subtle); }
   .tabs button { display: inline-flex; gap: .4rem; align-items: center; }
-  .x { opacity: .6; }
+  .x { opacity: .6; display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; }
   .x:hover { opacity: 1; color: var(--bad); }
   .port { width: 5rem; }
   .mask { width: 8rem; }

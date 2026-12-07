@@ -571,6 +571,28 @@ This document says what is protected, from whom, and how. Code comments refer ba
   (`import_formats`). The UI's Import panel shows the pasted text, the hosts and the request lines only as text
   (never as HTML) and previews with a dry run first; the hosts are listed so the scope can be checked before a tab
   is sent, which still passes `Gate::check`.
+- *Pasted curl commands.* `POST /tools/curl/parse` (`bosun_import::parse_curl`, shared by the UI and the CLI) turns
+  pasted shell text into request drafts. The text is attacker-influenced (a "copy as cURL" from a hostile page, a
+  command from a write-up), so the parser only parses: it sends nothing (a draft is sent later from the Repeater
+  or the CLI, through `Gate::check`, like any other request), expands nothing (`$VAR`, `$(...)` and backticks stay
+  literal text) and **never opens a file**. A command that would make curl read one is refused whole and listed
+  under `rejected`: `-d`/`--data`/`--data-binary`/`--json @file` (and `@-`), `--data-urlencode @file` and
+  `name@file`, `-F name=@file` and `name=<file`, `-T`, `-K/--config`, `-n/--netrc`, `--netrc-file`, `-H @file`,
+  `-b file`, `< file`, and every URL that is not `http` or `https` (`file://`, `ftp://`, `gopher://`...);
+  `--data-raw @x` and `--form-string` are literal text, as in curl. Options that would change how or where a
+  request travels are ignored and listed, never applied: proxies, TLS verification, client certificates,
+  `--resolve`, `--connect-to`, interfaces, protocol versions, redirects, and options that write files (`-o`, `-c`,
+  `-D`); unknown options are ignored and listed too. Headers that describe the connection or that the sender sets
+  itself (`Host`, `Content-Length`, `Connection`, `Keep-Alive`, `Transfer-Encoding`, `TE`, `Upgrade`, `Trailer`,
+  `Proxy-*`), HTTP/2 pseudo-headers, and names or values with control characters are dropped with a reason, so a
+  pasted line break cannot split a header. An explicit `Authorization`/`Cookie`/`User-Agent` header beats the
+  option that would set the same header; `-u` with `--digest`/`--ntlm` is not downgraded to Basic. URLs are
+  validated (no whitespace or control characters, http/https, a host) and shown in the parser's own form when it
+  reads them differently from how they were typed; query data is percent-encoded where it cannot be sent. The
+  input is capped at 256 KiB (the route's body limit too), a request body at 1 MiB, all bodies of one paste at
+  16 MiB and the requests at 100, because a short `-F` field grows when written out. The route needs only the
+  viewer role (it computes on the text and touches no state) and writes no audit entry. The parser has a fuzz
+  target (`curl_parse`) with the ported curl test corpus as seed inputs, and a property test that it never panics.
 
 ### Elevation of privilege
 
@@ -579,6 +601,17 @@ This document says what is protected, from whom, and how. Code comments refer ba
   needs. API tokens carry their owner's role. Settings that cannot change safely while running (upstream proxy,
   upstream TLS verification, memory budget, intercept queue limits, the configured address) are refused with 409
   rather than half applied; removing a listener leaves connections it already accepted to finish.
+- *Interface preferences and the scope label.* `GET /me/prefs`, `PUT` and `DELETE /me/prefs/{key}` need the viewer
+  role and always act on the caller's own account (there is no user id in the path, so one user cannot read or change
+  another's; the rows are deleted with the account). A read-only API token cannot write (every non-GET request from
+  one is refused). Preferences are data, not configuration: they change none of scope, rules, accounts or tokens, so
+  they are not audited. Only ten fixed keys are stored (anything else is a 400); a value is at most 16 KiB of JSON and
+  16 levels deep and one user's set at most 64 KiB, so a user cannot fill the account database. The web page reads
+  a value only through a validator that keeps known types and clamps numbers and picks from fixed lists, and a
+  preference reaches the page as a design-token choice via the `css` action, never as markup or raw CSS, so a hostile
+  stored value (for example from an API token) cannot inject script or style. The scope label (`PUT /scope/label`,
+  tester, audited as `scope.label`) is a name of 1 to 60 characters without control characters and one of eight fixed
+  colours; it is a project setting beside the scope, rendered as text. `GET /scope/summary` reads counts only.
 - *Out-of-scope traffic from tools.* Every request from Repeater, Intruder, the scanner, the crawler and plugins
   goes through one gate (`bosun-scope`) that refuses out-of-scope targets and honours a global stop switch. The
   proxy itself is exempt: it forwards what the user's own browser asks for. The exception is a reverse listener

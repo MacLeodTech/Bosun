@@ -5,6 +5,7 @@
 // target (a group and a zone, or the window edge) and a rectangle to highlight.
 
 import { groupOfTab, type Zone } from './layout';
+import { edgeSpeed } from './tabstrip';
 import { workspace } from './workspace.svelte';
 
 interface Rect { left: number; top: number; width: number; height: number }
@@ -61,6 +62,8 @@ class DockDrag {
     };
     const finish = (drop: boolean) => {
       cleanup();
+      speed = 0;
+      if (raf) cancelAnimationFrame(raf);
       if (this.active) {
         this.justDragged = true;
         setTimeout(() => (this.justDragged = false), 0);
@@ -69,6 +72,32 @@ class DockDrag {
       }
       this.active = false;
       this.target = null;
+    };
+    let raf = 0;
+    let speed = 0;
+    let scroller: HTMLElement | null = null;
+    // While the pointer rests near an end of a tab strip the strip keeps scrolling, so a far tab can be reached.
+    const tick = () => {
+      raf = 0;
+      if (!scroller || !speed || !this.active) return;
+      scroller.scrollLeft += speed;
+      this.target = this.locate(this.x, this.y, tabId);
+      raf = requestAnimationFrame(tick);
+    };
+    const edge = (x: number, y: number) => {
+      scroller = null;
+      speed = 0;
+      for (const { strip } of this.groups.values()) {
+        const r = strip.getBoundingClientRect();
+        if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+        const el = strip.querySelector<HTMLElement>('[role="tablist"]');
+        if (!el) break;
+        const t = el.getBoundingClientRect();
+        scroller = el;
+        speed = edgeSpeed(x, t.left, t.right);
+        break;
+      }
+      if (speed && !raf) raf = requestAnimationFrame(tick);
     };
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== startPointer) return;
@@ -80,6 +109,7 @@ class DockDrag {
       this.x = ev.clientX;
       this.y = ev.clientY;
       this.target = this.locate(ev.clientX, ev.clientY, tabId);
+      edge(ev.clientX, ev.clientY);
     };
     const up = (ev: PointerEvent) => {
       if (ev.pointerId === startPointer) finish(true);

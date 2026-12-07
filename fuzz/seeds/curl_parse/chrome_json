@@ -1,0 +1,1 @@
+curl 'https://yaak.app' -H 'Content-Type: application/json' --data-raw $'{\n  "foo": "bar"\n}' -X POST

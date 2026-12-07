@@ -1,5 +1,5 @@
-// Fails when a text token is below 4.5:1 against the surfaces it is drawn on, in either theme.
-// Reads web/src/tokens.css (two blocks: dark and light), so there is nothing to keep in step by hand.
+// Fails when a text token is below 4.5:1 against the surfaces it is drawn on, in every theme.
+// Reads web/src/tokens.css (one block per theme), so there is nothing to keep in step by hand.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -14,7 +14,12 @@ function block(selectorStart) {
   return out;
 }
 
-const themes = { dark: block(":root[data-theme='dark']"), light: block(":root[data-theme='light']") };
+// Every `:root[data-theme='x']` block is a theme; adding one to tokens.css adds it here.
+const names = [...css.matchAll(/:root\[data-theme='([\w-]+)'\]\s*\{/g)].map((m) => m[1]);
+if (names.length < 3) throw new Error(`tokens.css: expected at least three themes, found ${names.join(', ')}`);
+const themes = Object.fromEntries(names.map((n) => [n, block(`:root[data-theme='${n}'] {`)]));
+// Body text in the higher-contrast theme is held to AAA.
+const strict = { 'dark-hc': ['text-1', 'text-2', 'accent'] };
 
 const lum = (hex) => {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -45,9 +50,23 @@ for (const [name, t] of Object.entries(themes)) {
   for (const [fg, bg] of pairs) {
     if (!t[fg] || !t[bg]) throw new Error(`${name}: token --${fg} or --${bg} missing`);
     const r = ratio(t[fg], t[bg]);
-    if (r < 4.5) {
+    const need = strict[name]?.includes(fg) && surfaces.includes(bg) ? 7 : 4.5;
+    if (r < need) {
       failed++;
-      console.error(`${name}: --${fg} on --${bg} is ${r.toFixed(2)}:1 (needs 4.5)`);
+      console.error(`${name}: --${fg} on --${bg} is ${r.toFixed(2)}:1 (needs ${need})`);
+    }
+  }
+}
+// Non-text: the focus ring and the strong border must be visible on every surface (3:1).
+for (const [name, t] of Object.entries(themes)) {
+  for (const s of surfaces) {
+    for (const tok of ['focus-ring', 'border-strong']) {
+      if (tok === 'border-strong' && name !== 'dark-hc') continue;
+      const r = ratio(t[tok], t[s]);
+      if (r < 3) {
+        failed++;
+        console.error(`${name}: --${tok} on --${s} is ${r.toFixed(2)}:1 (needs 3)`);
+      }
     }
   }
 }
@@ -55,4 +74,4 @@ if (failed) {
   console.error(`${failed} contrast failure(s)`);
   process.exit(1);
 }
-console.log('contrast ok');
+console.log(`contrast ok (${names.join(', ')})`);

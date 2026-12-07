@@ -2,6 +2,7 @@
 :root {
   --bg: var(--surface-0); --bg2: var(--surface-1); --line: var(--border-subtle); --fg: var(--text-1);
   --muted: var(--text-2); --sel: var(--surface-sel); --hover: var(--surface-2);
+  /* rem is --fs-sm, so rem-based padding scales with the interface font size setting. */
   font: var(--fs-sm)/1.4 var(--font-ui);
 }
 * { box-sizing: border-box; }
@@ -12,7 +13,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
 
 /* Flat buttons: a quiet fill, no border. Outlines are kept for the primary and destructive actions only. */
-button { background: var(--surface-2); border: 1px solid transparent; border-radius: var(--radius); padding: .2rem .6rem; cursor: pointer; }
+button { background: var(--surface-2); border: 1px solid transparent; border-radius: var(--radius); padding: .2rem var(--sp-2); cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--border-strong); }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
@@ -23,12 +24,15 @@ button.ghost:hover:not(:disabled) { background: var(--surface-2); border-color: 
 button.active { background: var(--surface-sel); }
 kbd { font: var(--fs-xs) var(--font-mono); padding: 0 .3rem; border: 1px solid var(--border-strong); border-radius: 3px; color: var(--text-2); }
 
-input, select { background: var(--surface-0); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: .2rem .4rem; }
+input, select { background: var(--surface-0); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: .2rem var(--sp-2); }
 input:hover, select:hover { border-color: var(--border-strong); }
 input:focus, select:focus, textarea:focus { outline: 1px solid var(--focus-ring); outline-offset: 0; }
 a { color: var(--info); }
 
-.toolbar { display: flex; gap: .4rem; align-items: center; padding: .25rem .5rem; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
+.toolbar { display: flex; gap: var(--sp-2); align-items: center; padding: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
+/* At least 24 px (WCAG 2.2, 2.5.8) even at the compact density. */
+.toolbar button, .toolbar input, .toolbar select { min-height: max(24px, calc(var(--ctl-h) - 6px)); }
+.toolbar button { min-width: 24px; }
 .toolbar .grow { flex: 1; min-width: 12rem; }
 .spacer { flex: 1; }
 .seg { display: inline-flex; gap: 1px; }
@@ -39,10 +43,10 @@ a { color: var(--info); }
 .muted { color: var(--text-2); }
 .error { color: var(--bad); margin: .4rem .5rem; }
 .ok { color: var(--ok); margin: .4rem .5rem; }
-.badge { display: inline-block; padding: 0 .4rem; border: 1px solid var(--border-subtle); border-radius: 8px; font-size: .9em; color: var(--text-2); }
+.badge { display: inline-block; padding: 0 var(--sp-2); border: 1px solid var(--border-subtle); border-radius: 8px; font-size: var(--fs-badge); color: var(--text-2); }
 .badge.bad { color: var(--bad); border-color: var(--bad); }
 table.grid, table.kv { border-collapse: collapse; width: 100%; }
-table.grid td, table.grid th, table.kv td { padding: .15rem .4rem; border-bottom: 1px solid var(--border-subtle); text-align: left; vertical-align: top; }
+table.grid td, table.grid th, table.kv td { padding: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--border-subtle); text-align: left; vertical-align: top; }
 table.kv td:first-child { font-weight: 600; white-space: nowrap; width: 1%; }
 table.kv td { font-family: var(--font-mono); font-size: var(--fs-data); word-break: break-all; }
 
@@ -60,4 +64,4 @@ button.primary kbd { color: inherit; border-color: color-mix(in srgb, currentCol
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* WCAG 2.2 target size (2.5.8): a disclosure heading is at least 24 px tall. */
-summary { min-height: 24px; display: list-item; padding-block: .2rem; cursor: pointer; }
+summary { min-height: 24px; display: list-item; padding-block: var(--sp-1); cursor: pointer; }

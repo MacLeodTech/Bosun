@@ -1,5 +1,8 @@
 # UI/UX upgrade plan
 
+> **Superseded** by [ui-overhaul-plan.md](ui-overhaul-plan.md) (2026-12-05), which carries the open items forward.
+> Kept for the audit and the record of what shipped.
+
 Status: proposal. Audit date 2026-11-25, branch `branding`.
 
 **Basis.** This audit comes from reading the code: `App.svelte`, `app.css`, `History`, `Intercept`, `Target`,

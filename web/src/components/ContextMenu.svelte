@@ -3,6 +3,7 @@
   import { tick } from 'svelte';
   import { contextMenu } from '../lib/contextmenu.svelte';
   import { css } from '../lib/style';
+  import { clampMenu } from '../lib/menu';
   import MenuList from './MenuList.svelte';
 
   let host = $state<HTMLElement | undefined>();
@@ -15,7 +16,7 @@
     tick().then(() => {
       if (!host) return;
       const r = host.getBoundingClientRect();
-      pos = { x: Math.max(4, Math.min(m.x, innerWidth - r.width - 4)), y: Math.max(4, m.y + r.height > innerHeight - 4 ? m.y - r.height : m.y) };
+      pos = clampMenu(m.x, m.y, r.width, r.height, innerWidth, innerHeight);
     });
   });
 

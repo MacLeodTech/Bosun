@@ -1447,3 +1447,31 @@ fn legacy_tls_hosts_are_validated_and_matched_by_name() {
     assert!(c.legacy_tls_for("OLD.EXAMPLE"));
     assert!(!c.legacy_tls_for("new.example"));
 }
+
+#[tokio::test]
+async fn a_client_that_does_not_trust_the_ca_is_counted() {
+    let h = start(ProxyConfig::default(), &[]).await;
+    assert_eq!(h.proxy.stats().client_tls_failures, 0);
+    let tcp = connect_via(h.addr, "localhost:443").await;
+    // A client with no trusted roots: it rejects the certificate the proxy issues for the name.
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
+    let name = rustls::pki_types::ServerName::try_from("localhost".to_string()).unwrap();
+    let res = tokio_rustls::TlsConnector::from(Arc::new(cfg))
+        .connect(name, tcp)
+        .await;
+    assert!(res.is_err(), "the handshake must be refused by the client");
+    let mut n = 0;
+    while h.proxy.stats().client_tls_failures == 0 && n < 50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        n += 1;
+    }
+    assert_eq!(
+        h.proxy.stats().client_tls_failures,
+        1,
+        "the failed handshake is counted"
+    );
+}

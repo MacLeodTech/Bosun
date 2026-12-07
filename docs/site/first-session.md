@@ -34,6 +34,9 @@ Open **Target** and add the site as an include rule. Active tools send only to i
 stray click from attacking something else. The proxy still records everything it sees; scope limits what Bosun
 *sends*, and it is the default filter for what Intercept holds.
 
+Give the scope a name with the pencil on the scope chip in the header (for example the client and month), so the
+right target is visible from every panel.
+
 ## 5. Browse, then read the history
 
 Visit the site in the launched browser, log in, click around. Every request shows up in **HTTP history**. Select one

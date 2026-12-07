@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addTab, groups, group, moveTab, moveTabDirection, neighbour, normalize, nudge, removeTab, setSizes, split, tab, tabs, validate,
+  addTab, flipPair, pairDir, groups, group, moveTab, moveTabDirection, neighbour, normalize, nudge, removeTab, setSizes, split, tab, tabs, validate,
   MIN_SIZE, type Node, type Split,
 } from '../src/lib/layout.ts';
 
@@ -193,4 +193,102 @@ test('random operations never break the invariants', () => {
       assert.ok(validate(JSON.parse(JSON.stringify(root)), () => true), `seed ${seed} step ${step}: does not round-trip`);
     }
   }
+});
+
+// ---- UI-3: pinned tabs, schema v2, strip helpers --------------------------------------------------------------
+import { LAYOUT_VERSION, readStored, setPinned } from '../src/lib/layout.ts';
+import { clampMenu } from '../src/lib/menu.ts';
+import { edgeSpeed, revealOffset } from '../src/lib/tabstrip.ts';
+
+test('pinning moves a tab to the end of the pinned block, unpinning to just after it', () => {
+  const g = group([tab('a'), tab('b'), tab('c'), tab('d')]);
+  const one = setPinned(g, 'c', true) as ReturnType<typeof group>;
+  assert.deepEqual(one.tabs.map((t) => [t.id, !!t.pinned]), [['c', true], ['a', false], ['b', false], ['d', false]]);
+  const two = setPinned(one, 'd', true) as ReturnType<typeof group>;
+  assert.deepEqual(two.tabs.map((t) => t.id), ['c', 'd', 'a', 'b']);
+  const back = setPinned(two, 'c', false) as ReturnType<typeof group>;
+  assert.deepEqual(back.tabs.map((t) => [t.id, !!t.pinned]), [['d', true], ['c', false], ['a', false], ['b', false]]);
+  assert.equal(setPinned(g, 'a', false), g, 'unchanged when already so');
+  assert.equal(broken(two), null);
+});
+
+test('a stored version 1 layout (no pinned field) still loads, and pinned survives a round trip', () => {
+  const v1 = {
+    version: 1,
+    root: { kind: 'split', id: 's1', dir: 'row', sizes: [0.4, 0.6], children: [
+      { kind: 'group', id: 'g1', active: 'a', tabs: [{ id: 'a', panel: 'a' }, { id: 'b', panel: 'b' }] },
+      { kind: 'group', id: 'g2', active: 'c', tabs: [{ id: 'c', panel: 'c' }] },
+    ] },
+    presets: { Mine: { kind: 'group', id: 'p', active: 'd', tabs: [{ id: 'd', panel: 'd' }] }, Bad: { kind: 'nope' } },
+  };
+  const r = readStored(JSON.parse(JSON.stringify(v1)), known);
+  assert.ok(r.root);
+  assert.deepEqual(tabs(r.root!).map((t) => t.id), ['a', 'b', 'c']);
+  assert.ok(tabs(r.root!).every((t) => !t.pinned));
+  assert.deepEqual(Object.keys(r.presets), ['Mine']);
+
+  const pinned = setPinned(r.root!, 'b', true);
+  const again = readStored(JSON.parse(JSON.stringify({ version: LAYOUT_VERSION, root: pinned, presets: r.presets })), known);
+  assert.equal(LAYOUT_VERSION, 2);
+  assert.deepEqual(tabs(again.root!).filter((t) => t.pinned).map((t) => t.id), ['b']);
+});
+
+test('readStored refuses an unknown version, a bad root, and junk pinned values', () => {
+  assert.equal(readStored({ version: 3, root: group([tab('a')]) }, known).root, null);
+  assert.equal(readStored(null, known).root, null);
+  assert.equal(readStored({ version: 2, root: { kind: 'bogus' } }, known).root, null);
+  const r = readStored({ version: 2, root: { kind: 'group', id: 'g', active: 'a', tabs: [{ id: 'a', panel: 'a', pinned: 'yes' }] } }, known);
+  assert.equal(tabs(r.root!)[0]!.pinned, undefined);
+});
+
+test('a context menu stays on screen near the bottom and right edges', () => {
+  const vw = 1000, vh = 700, w = 224, h = 300;
+  for (const [x, y] of [[990, 690], [999, 5], [5, 699], [0, 0], [500, 600], [-20, -20]] as const) {
+    const p = clampMenu(x, y, w, h, vw, vh);
+    assert.ok(p.x >= 4 && p.x + w <= vw - 4, `x ${p.x} for ${x}`);
+    assert.ok(p.y >= 4 && p.y + h <= vh - 4, `y ${p.y} for ${y}`);
+  }
+  assert.deepEqual(clampMenu(100, 100, w, h, vw, vh), { x: 100, y: 100 });
+  assert.equal(clampMenu(100, 650, w, h, vw, vh).y, 350, 'flips above the pointer');
+  // Taller than the window: pinned to the top (the list scrolls).
+  assert.equal(clampMenu(10, 300, w, 900, vw, vh).y, 4);
+});
+
+test('dragging near a strip edge scrolls it, and the active tab is revealed', () => {
+  assert.equal(edgeSpeed(500, 0, 1000), 0);
+  assert.ok(edgeSpeed(5, 0, 1000) < 0);
+  assert.ok(edgeSpeed(995, 0, 1000) > 0);
+  assert.ok(Math.abs(edgeSpeed(0, 0, 1000)) >= Math.abs(edgeSpeed(30, 0, 1000)));
+  assert.equal(edgeSpeed(5, 0, 50), 0, 'a strip too short to have a middle does not scroll');
+  assert.equal(revealOffset(0, 400, 100, 80), 0);
+  assert.equal(revealOffset(0, 400, 380, 80), 60);
+  assert.equal(revealOffset(200, 400, 150, 80), 150);
+});
+
+test('flipPair turns the split that holds a group between row and column, keeping sizes', () => {
+  const h = group([tab('a')]);
+  const f = group([tab('b')]);
+  const root = split('row', [h, f], [0.3, 0.7]);
+  assert.equal(pairDir(root, h.id), 'row');
+  const stacked = flipPair(root, h.id) as Split;
+  assert.equal(stacked.dir, 'col');
+  assert.deepEqual(stacked.sizes, [0.3, 0.7]);
+  assert.equal(broken(stacked), null);
+  const back = flipPair(stacked, f.id) as Split;
+  assert.equal(back.dir, 'row');
+});
+
+test('flipPair leaves a lone group alone and merges into a parent of the new direction', () => {
+  const lone = group([tab('a')]);
+  assert.equal(flipPair(lone, lone.id), lone);
+  assert.equal(pairDir(lone, lone.id), null);
+  const a = group([tab('a')]);
+  const b = group([tab('b')]);
+  const c = group([tab('c')]);
+  const root = split('col', [a, split('row', [b, c])], [0.5, 0.5]);
+  const flipped = flipPair(root, b.id);
+  assert.equal(broken(flipped), null);
+  assert.equal(flipped.kind, 'split');
+  assert.equal((flipped as Split).children.length, 3); // the inner split became a column and merged into the outer one
+  assert.equal(groups(flipped).length, 3);
 });

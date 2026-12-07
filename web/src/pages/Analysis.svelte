@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EmptyState from '../components/EmptyState.svelte';
   // Host analysis: the distinct endpoints and parameters of one host across the whole history, with counts. The
   // server does the counting (`/analysis`); every name, path and value is the target's text and is only shown as text.
   import { onMount, untrack } from 'svelte';
@@ -97,7 +98,7 @@
             <td><button onclick={() => searchHistory(e.path.replace(/\{(n|uuid|hex)\}.*$/, ''))} aria-label="Search the history for {e.path}">History</button></td>
           </tr>
         {:else}
-          <tr><td colspan="6" class="muted">{report.endpoints.length ? 'Nothing matches.' : 'No requests recorded for this host.'}</td></tr>
+          <tr><td colspan="6">{#if report.endpoints.length}<EmptyState title="Nothing matches.">Loosen the filter above.</EmptyState>{:else}<EmptyState title="No requests recorded for this host.">Browse it through the proxy, then analyse it again.</EmptyState>{/if}</td></tr>
         {/each}
       </tbody>
     </table>
@@ -114,7 +115,7 @@
             <td class="val">{p.values.join(' · ')}{p.more_values ? ' · …' : ''}</td>
           </tr>
         {:else}
-          <tr><td colspan="5" class="muted">{report.params.length ? 'Nothing matches.' : 'No parameters seen.'}</td></tr>
+          <tr><td colspan="5">{#if report.params.length}<EmptyState title="Nothing matches.">Loosen the filter above.</EmptyState>{:else}<EmptyState title="No parameters seen.">None of this host's recorded requests carried a query or body parameter.</EmptyState>{/if}</td></tr>
         {/each}
       </tbody>
     </table>

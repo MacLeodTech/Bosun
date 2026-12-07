@@ -4,6 +4,8 @@
   // cannot run code or send anything. The server validates the text and says what is wrong; it is only ever shown
   // as text here.
   import { onMount } from 'svelte';
+  import EmptyState from '../components/EmptyState.svelte';
+  import ErrorState from '../components/ErrorState.svelte';
   import { api } from '../lib/api';
   import { session } from '../lib/session.svelte';
   import { toasts } from '../lib/toasts.svelte';
@@ -28,6 +30,7 @@ passive:
 
   let checks = $state<Check[]>([]);
   let loaded = $state(false);
+  let loadError = $state('');
   /** null: the editor is closed; 0: a new check; otherwise the row being edited. */
   let editing = $state<number | null>(null);
   let yaml = $state('');
@@ -37,7 +40,12 @@ passive:
   const canEdit = $derived(session.can('tester'));
 
   async function load() {
-    checks = (await api.get<{ checks: Check[] }>('/checks')).checks;
+    try {
+      checks = (await api.get<{ checks: Check[] }>('/checks')).checks;
+      loadError = '';
+    } catch (e) {
+      loadError = e instanceof Error ? e.message : String(e);
+    }
     loaded = true;
   }
   onMount(load);
@@ -148,7 +156,7 @@ passive:
             </td>
           </tr>
         {:else}
-          <tr><td colspan="5" class="muted">{loaded ? 'No custom checks.' : 'Loading...'}</td></tr>
+          <tr><td colspan="5">{#if loadError}<ErrorState title="Could not load the checks." detail={loadError} retry={load} />{:else if loaded}<EmptyState title="No custom checks.">A custom check is a pattern that is looked for in recorded traffic. Add one with the form above.</EmptyState>{:else}<EmptyState title="Loading…" busy />{/if}</td></tr>
         {/each}
       </tbody>
     </table>

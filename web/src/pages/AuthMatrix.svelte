@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EmptyState from '../components/EmptyState.svelte';
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { session } from '../lib/session.svelte';
@@ -123,7 +124,7 @@
     <h3>Findings ({result.findings.length})</h3>
     {#if result.issues_saved > 0}<p class="small muted">{result.issues_saved} saved as issues.</p>{/if}
     {#if result.findings.length === 0}
-      <p class="muted">No account reached something it should not.</p>
+      <EmptyState title="No account reached something it should not." />
     {:else}
       <ul aria-label="Matrix findings">
         {#each result.findings as f, i (i)}

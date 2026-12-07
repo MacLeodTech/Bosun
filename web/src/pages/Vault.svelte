@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EmptyState from '../components/EmptyState.svelte';
+  import ErrorState from '../components/ErrorState.svelte';
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { session } from '../lib/session.svelte';
@@ -25,8 +27,14 @@
     }
   }
 
+  let loadError = $state('');
   async function load() {
-    entries = (await api.get<{ entries: Entry[] }>('/vault')).entries;
+    try {
+      entries = (await api.get<{ entries: Entry[] }>('/vault')).entries;
+      loadError = '';
+    } catch (e) {
+      loadError = e instanceof Error ? e.message : String(e);
+    }
   }
 
   const add = () =>
@@ -44,12 +52,13 @@
     }, 'Secret replaced.');
   const remove = (id: number) => run(async () => { await api.del(`/vault/${id}`); await load(); }, 'Deleted.');
 
-  onMount(() => { void run(load); });
+  onMount(() => { void load(); });
 </script>
 
 <div class="vault">
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if note}<p class="ok" role="status">{note}</p>{/if}
+  {#if loadError}<ErrorState title="Could not load the vault." detail={loadError} retry={load} />{/if}
 
   <h2>Credential vault</h2>
   <p class="small muted">Named secrets for scans and tools to refer to by name. They are stored sealed with the data key and are never sent back to this page: you see a masked hint only.</p>
@@ -76,7 +85,7 @@
         {/if}
       </tr>
     {:else}
-      <tr><td class="muted">The vault is empty.</td></tr>
+      <tr><td><EmptyState title="The vault is empty.">Add a named secret below; scans and tools refer to it by name.</EmptyState></td></tr>
     {/each}
   </tbody></table>
   {#if session.can('admin')}

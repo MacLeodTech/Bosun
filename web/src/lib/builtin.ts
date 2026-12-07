@@ -3,18 +3,37 @@
 
 import { api } from './api';
 import { openBrowser } from './browser';
-import { commands, type Command } from './commands.svelte';
+import { openCurlPaste } from './curlpaste.svelte';
+import { rail } from './railprefs.svelte';
+import { commands, currentCtx, type Command } from './commands.svelte';
 import { copyAsCurl, copyMessage, copyRequestAs, copyUrls, deleteFlows, analyseHost, downloadCsrfPoc, exportHar, saveToOrganizer, scopeHosts, sendToComparer, sendToDecoder, sendToIntruder, sendToMatrix, sendToRepeater } from './flowactions';
 import { SNIPPETS } from './export';
+import { SWITCHER_PREFIX } from './switcher';
 import { historyView } from './historyView.svelte';
+import { firstRun } from './firstrun.svelte';
 import { panels } from './panels';
 import { prefs } from './prefs.svelte';
 import { session } from './session.svelte';
+import { eventTarget, isEditable, isReserved } from './shortcuts';
 import { shell } from './shell.svelte';
+import { store } from './store';
 import { theme } from './theme.svelte';
 import { windows } from './windows.svelte';
 import { builtinPresets, workspace } from './workspace.svelte';
 import type { InterceptSettings } from './types';
+
+/**
+ * Direct keys for the main panels. Alt+letter: not in RESERVED, not a browser chord that matters, and a chord with Alt
+ * reaches the app even while an editor has focus. All are rebindable in Settings > Shortcuts.
+ */
+const PANEL_KEYS: Record<string, string> = { history: 'Alt+H', repeater: 'Alt+R', intercept: 'Alt+I', intruder: 'Alt+U', target: 'Alt+T', issues: 'Alt+S' };
+
+/**
+ * The request switcher key. Plan decision 3 tried Ctrl+P first; browsers keep it for print (it is in BROWSER_ONLY, and
+ * a page that takes it hides Print), so the browser build uses Alt+P. This picks whichever the tables allow, so the
+ * answer follows the tables rather than a comment.
+ */
+export const SWITCHER_KEYS = isReserved('Ctrl+P') ? 'Alt+P' : 'Ctrl+P';
 
 const tester = () => session.can('tester');
 const hasFlows = (c: { flows: number[] }) => c.flows.length > 0;
@@ -24,7 +43,7 @@ export function registerBuiltins(): () => void {
 
   // Panels: open one, and Alt+1..9 to go to the nth pane.
   for (const p of panels) {
-    list.push({ id: `panel.open.${p.id}`, title: `Open ${p.title}`, group: 'Panels', run: () => workspace.open(p.id) });
+    list.push({ id: `panel.open.${p.id}`, title: `Open ${p.title}`, group: 'Panels', keys: PANEL_KEYS[p.id], run: () => workspace.open(p.id) });
   }
   for (let n = 1; n <= 9; n++) {
     list.push({ id: `pane.focus.${n}`, title: `Focus pane ${n}`, group: 'Panels', keys: `Alt+${n}`, anywhere: true, when: () => workspace.groupCount() >= n, run: () => workspace.focusGroup(n - 1) });
@@ -37,6 +56,17 @@ export function registerBuiltins(): () => void {
   list.push(
     { id: 'proxy.open-browser', title: 'Open browser (its own profile, using this proxy)', group: 'Proxy', when: () => session.can('tester'), run: () => void openBrowser() },
     { id: 'layout.reset', title: 'Layout: reset to the default', group: 'Layout', run: () => workspace.reset() },
+    {
+      id: 'interface.reset',
+      title: 'Reset interface (layout, pop-outs, recents and history on this screen; settings stay)',
+      group: 'Layout',
+      run: () => {
+        store.resetDevice();
+        location.reload();
+      },
+    },
+    { id: 'repeater.pasteCurl', title: 'Repeater: paste a curl command', group: 'Repeater', run: () => openCurlPaste() },
+    { id: 'rail.toggle', title: 'Navigation rail: expand or collapse', group: 'Layout', run: () => rail.toggle() },
     { id: 'layout.manage', title: 'Layout: save or manage layouts', group: 'Layout', run: () => { shell.layoutDialog = true; } },
     { id: 'layout.split-right', title: 'Move this tab into a pane on the right', group: 'Layout', keys: 'Ctrl+\\', anywhere: true, run: () => workspace.moveActive('right') },
     { id: 'layout.move-left', title: 'Move this tab left', group: 'Layout', keys: 'Alt+Shift+ArrowLeft', anywhere: true, run: () => workspace.moveActive('left') },
@@ -71,6 +101,8 @@ export function registerBuiltins(): () => void {
   // General.
   list.push(
     { id: 'palette.open', title: 'Command palette', group: 'General', keys: 'Ctrl+K', anywhere: true, run: () => { shell.paletteStart = ''; shell.palette = true; } },
+    { id: 'switcher.open', title: 'Go to request (search by URL, host, method or note)', group: 'General', keys: SWITCHER_KEYS, run: () => { shell.paletteStart = SWITCHER_PREFIX; shell.palette = true; } },
+    { id: 'firstrun.show', title: 'Show the first-run guide', group: 'General', run: () => { firstRun.show(); workspace.open('history'); } },
     { id: 'help.shortcuts', title: 'Keyboard shortcuts', group: 'General', run: () => { shell.help = true; } },
     { id: 'theme.cycle', title: 'Change the colour theme', group: 'General', run: () => theme.cycle() },
     {
@@ -165,5 +197,26 @@ export function registerBuiltins(): () => void {
     { id: 'flow.delete', title: 'Delete requests', group: 'Request', when: (c) => tester() && hasFlows(c), run: (c) => deleteFlows(c.flows) },
   );
 
-  return commands.register(list);
+  const unregister = commands.register(list);
+  window.addEventListener('keydown', onKeyCapture, true);
+  return () => {
+    window.removeEventListener('keydown', onKeyCapture, true);
+    unregister();
+  };
+}
+
+/**
+ * The one keydown listener for shortcuts, on the capture phase: a chord with Ctrl, Cmd or Alt reaches the app before a
+ * text editor (CodeMirror, the raw editor's shadow root) can swallow it, and a bare key fires only when focus is not
+ * in a field or editor. A dialog that is open owns the keyboard, and so does a key capture in Settings.
+ */
+function onKeyCapture(e: KeyboardEvent) {
+  if (e.defaultPrevented || e.isComposing || commands.capturing || !session.me) return;
+  if (document.querySelector('dialog[open]')) return;
+  const ctx = currentCtx();
+  const c = commands.forEvent(e, ctx, isEditable(eventTarget(e)));
+  if (!c) return;
+  e.preventDefault();
+  e.stopPropagation();
+  void commands.run(c.id, ctx);
 }

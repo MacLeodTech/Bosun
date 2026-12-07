@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_QUERY, matchesFlow, parseQuery, removeChip, withTerm, withText } from '../src/lib/query.ts';
-import { canonical, conflicts, format, matches, parseKeys } from '../src/lib/shortcuts.ts';
+import { canonical, conflicts, eventToSpec, format, hasModifier, isEditable, isReserved, matches, mayFire, parseKeys, reservedFor, validateBindings } from '../src/lib/shortcuts.ts';
+import { flowLabel, rankFlows, switcherQueries } from '../src/lib/switcher.ts';
 import { fuzzy } from '../src/lib/fuzzy.ts';
 
 function rng(seed: number) {
@@ -122,7 +123,8 @@ test('parseKeys and matches', () => {
 test('the conflict report finds duplicates, browser-reserved keys and unreadable specs', () => {
   const c = conflicts([
     { id: 'a', keys: 'Ctrl+K' }, { id: 'b', keys: 'ctrl+k' }, { id: 'c', keys: 'Ctrl+Shift+I' }, { id: 'd', keys: 'Ctrl+R' }, { id: 'e', keys: 'Bogus+X' }, { id: 'f', keys: 'F5' },
-  ]);
+  ], 'other');
+  assert.deepEqual(c.browserOnly.map((r) => r.id), ['d'], 'Ctrl+R is warned about, not refused');
   assert.deepEqual(c.duplicates, [{ keys: 'ctrl+k', ids: ['a', 'b'] }]);
   assert.deepEqual(c.reserved.map((r) => r.id).sort(), ['c', 'f']);
   assert.deepEqual(c.invalid, [{ id: 'e', keys: 'Bogus+X' }]);
@@ -162,16 +164,16 @@ import { buildHash, parseHash } from '../src/lib/deeplink.ts';
 
 test('deep links: panel and request, and nothing else', () => {
   const isPanel = (p: string) => ['history', 'repeater'].includes(p);
-  assert.deepEqual(parseHash('#history?flow=1234', isPanel), { panel: 'history', flow: 1234 });
-  assert.deepEqual(parseHash('#repeater', isPanel), { panel: 'repeater', flow: null });
-  assert.deepEqual(parseHash('#setup=abc', isPanel), { panel: null, flow: null });
-  assert.deepEqual(parseHash('#history?flow=abc', isPanel), { panel: 'history', flow: null });
-  assert.deepEqual(parseHash('#history?flow=12&x=1', isPanel), { panel: 'history', flow: null });
-  assert.deepEqual(parseHash('#nope?flow=1', isPanel), { panel: null, flow: null });
-  assert.deepEqual(parseHash('', isPanel), { panel: null, flow: null });
+  assert.deepEqual(parseHash('#history?flow=1234', isPanel), { panel: 'history', flow: 1234, section: null });
+  assert.deepEqual(parseHash('#repeater', isPanel), { panel: 'repeater', flow: null, section: null });
+  assert.deepEqual(parseHash('#setup=abc', isPanel), { panel: null, flow: null, section: null });
+  assert.deepEqual(parseHash('#history?flow=abc', isPanel), { panel: 'history', flow: null, section: null });
+  assert.deepEqual(parseHash('#history?flow=12&x=1', isPanel), { panel: 'history', flow: null, section: null });
+  assert.deepEqual(parseHash('#nope?flow=1', isPanel), { panel: null, flow: null, section: null });
+  assert.deepEqual(parseHash('', isPanel), { panel: null, flow: null, section: null });
   assert.equal(buildHash('history', 5), '#history?flow=5');
   assert.equal(buildHash('repeater', null), '#repeater');
-  assert.deepEqual(parseHash(buildHash('history', 99), isPanel), { panel: 'history', flow: 99 });
+  assert.deepEqual(parseHash(buildHash('history', 99), isPanel), { panel: 'history', flow: 99, section: null });
 });
 
 // ---- pop-out windows
@@ -300,4 +302,103 @@ test('clicking a header: descending, ascending, then back to the id order', () =
   assert.deepEqual(s, { key: 'host', asc: false });
   s = nextSort(s, 'path');
   assert.deepEqual(s, { key: 'path', asc: false });
+});
+
+// ---- UI-4: platforms, editors, bindings, the switcher
+
+const kev = (o: object) => ({ key: '', code: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
+
+test('reserved keys differ per platform; browser-only ones warn', () => {
+  assert.equal(reservedFor('ctrl+h', 'mac')?.severity, 'blocked', 'Cmd+H hides the app on a Mac');
+  assert.equal(reservedFor('ctrl+h', 'other')?.severity, 'browser', 'Ctrl+H is browser history elsewhere');
+  for (const k of ['ctrl+m', 'ctrl+q', 'ctrl+,']) assert.equal(reservedFor(k, 'mac')?.severity, 'blocked', k);
+  assert.equal(reservedFor('ctrl+m', 'other'), null);
+  for (const k of ['ctrl+p', 'ctrl+s', 'ctrl+f', 'ctrl+d', 'ctrl+h', 'ctrl+r']) assert.equal(reservedFor(k, 'other')?.severity, 'browser', k);
+  assert.equal(reservedFor('ctrl+t', 'other')?.severity, 'blocked');
+  assert.equal(reservedFor('ctrl+k', 'other'), null, 'the palette key is free');
+  assert.equal(reservedFor('alt+p', 'mac'), null);
+  assert.ok(isReserved('Ctrl+P', 'other'));
+  const c = conflicts([{ id: 'x', keys: 'Cmd+H' }], 'mac');
+  assert.equal(c.reserved.length, 1);
+  assert.equal(conflicts([{ id: 'x', keys: 'Cmd+H' }], 'other').reserved.length, 0);
+});
+
+test('the default panel keys are not reserved on any platform and do not clash', () => {
+  const keys = ['Alt+H', 'Alt+R', 'Alt+I', 'Alt+U', 'Alt+T', 'Alt+S', 'Alt+P', 'Ctrl+K', ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `Alt+${n}`)];
+  for (const platform of ['mac', 'other'] as const) {
+    const c = conflicts(keys.map((k) => ({ id: k, keys: k })), platform);
+    assert.deepEqual([c.reserved, c.browserOnly, c.duplicates, c.invalid], [[], [], [], []], platform);
+  }
+});
+
+test('Alt+letter matches by physical key, for a Mac where Option+H types a dot', () => {
+  const k = parseKeys('Alt+H')!;
+  assert.ok(matches(kev({ key: '˙', code: 'KeyH', altKey: true }), k));
+  assert.ok(!matches(kev({ key: '˙', code: 'KeyJ', altKey: true }), k));
+  assert.ok(!matches(kev({ key: 'h', code: 'KeyH' }), k), 'no Alt, no match');
+});
+
+test('modifier chords fire anywhere; bare keys only outside editors', () => {
+  const node = (tagName: string, extra: object = {}) => ({ tagName, ...extra });
+  const input = node('INPUT');
+  const cm = node('DIV', { closest: (sel: string) => (sel.includes('.cm-editor') ? {} : null) });
+  const plain = node('DIV', { closest: () => null });
+  const ce = node('DIV', { isContentEditable: true });
+  for (const t of [input, node('TEXTAREA'), node('SELECT'), cm, ce]) assert.ok(isEditable(t));
+  assert.ok(!isEditable(plain));
+  assert.ok(!isEditable(null));
+  const alt = parseKeys('Alt+H')!, ctrl = parseKeys('Ctrl+K')!, bare = parseKeys('J')!, shifted = parseKeys('Shift+F')!, f = parseKeys('F2')!;
+  for (const t of [input, cm, ce, plain]) assert.ok(mayFire(alt, t) && mayFire(ctrl, t) && mayFire(f, t));
+  for (const t of [input, cm, ce]) assert.ok(!mayFire(bare, t) && !mayFire(shifted, t), 'typing is never hijacked');
+  assert.ok(mayFire(bare, plain) && mayFire(shifted, plain));
+  assert.ok(!hasModifier(bare) && hasModifier(ctrl));
+  // A target whose closest() throws is treated as not editable rather than crashing the key handler.
+  assert.ok(!isEditable({ tagName: 'DIV', closest: () => { throw new Error('x'); } }));
+});
+
+test('eventToSpec names a key press so that parseKeys reads it back', () => {
+  assert.equal(eventToSpec(kev({ key: 'Control', ctrlKey: true })), null);
+  assert.equal(eventToSpec(kev({ key: 's', ctrlKey: true, shiftKey: true })), 'Ctrl+Shift+S');
+  assert.equal(eventToSpec(kev({ key: '˙', code: 'KeyH', altKey: true })), 'Alt+H');
+  assert.equal(eventToSpec(kev({ key: 'ArrowLeft', altKey: true, shiftKey: true })), 'Alt+Shift+ArrowLeft');
+  assert.equal(eventToSpec(kev({ key: ' ', ctrlKey: true })), 'Ctrl+Space');
+  assert.equal(eventToSpec(kev({ key: '+', ctrlKey: true })), 'Ctrl++');
+  assert.equal(eventToSpec(kev({ key: '+' })), null);
+  assert.equal(eventToSpec(kev({ key: '\\', metaKey: true })), 'Ctrl+\\');
+  for (const o of [{ key: 'k', ctrlKey: true }, { key: 'F5' }, { key: '1', code: 'Digit1', altKey: true }, { key: ',', metaKey: true }, { key: 'Enter', ctrlKey: true }]) {
+    const spec = eventToSpec(kev(o))!;
+    assert.ok(matches(kev(o), parseKeys(spec)!), spec);
+  }
+});
+
+test('stored bindings: unknown ids, unreadable specs, bad shapes dropped; [] means unbound', () => {
+  const known = (id: string) => id !== 'gone';
+  assert.deepEqual(validateBindings(undefined), {});
+  assert.deepEqual(validateBindings([1, 2]), {});
+  assert.deepEqual(validateBindings('x'), {});
+  const v = validateBindings({
+    ok: ['Alt+H', 'alt+h', 'Ctrl+K'], gone: ['Alt+X'], bad: ['Bogus+X', 7, null], none: [], notlist: 'Alt+Z', long: ['x'.repeat(100)],
+    many: ['A', 'B', 'C', 'D', 'E', 'F'],
+  }, known);
+  assert.deepEqual(v.ok, ['Alt+H', 'Ctrl+K'], 'duplicates by meaning are dropped');
+  assert.ok(!('gone' in v) && !('bad' in v) && !('notlist' in v) && !('long' in v));
+  assert.deepEqual(v.none, []);
+  assert.equal(v.many!.length, 4);
+});
+
+test('switcher queries and ranking', () => {
+  assert.deepEqual(switcherQueries(''), ['']);
+  assert.deepEqual(switcherQueries('post'), ['method:post']);
+  assert.deepEqual(switcherQueries('example.com'), ['"example.com"', 'host:example.com']);
+  assert.deepEqual(switcherQueries('POST login "x'), ['method:post "login" "x"', 'method:post host:login']);
+  assert.deepEqual(switcherQueries('/api/v1'), ['"/api/v1"']);
+  const fl = (id: number, o: object = {}) => ({ id, source: 'proxy', started_ms: 0, scheme: 'https', host: 'a.test', port: 443, method: 'GET', path: '/', http_version: '1.1', request_len: 0, in_scope: true, edited: false, tags: [], ...o }) as never;
+  const a = fl(1, { path: '/login' }), b = fl(2, { host: 'b.test', method: 'POST', path: '/x', note: 'password reset flow' }), c = fl(3, { port: 8443, path: '/other' });
+  assert.equal(flowLabel(c), 'GET https://a.test:8443/other');
+  assert.equal(flowLabel(b), 'POST https://b.test/x password reset flow');
+  assert.deepEqual(rankFlows([[a, b], [b, c]], '').map((r) => r.flow.id), [1, 2, 3], 'merged, once each');
+  assert.deepEqual(rankFlows([[a, b, c]], 'password').map((r) => r.flow.id), [2], 'the note is searched');
+  assert.deepEqual(rankFlows([[a, b, c]], 'b.test post').map((r) => r.flow.id), [2], 'host and method');
+  assert.deepEqual(rankFlows([[a, b, c]], 'login').map((r) => r.flow.id), [1]);
+  assert.deepEqual(rankFlows([[a, b, c]], 'zzz'), []);
 });

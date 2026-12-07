@@ -1,0 +1,1 @@
+curl https://yaak.app < in.txt > out.txt 2>&1

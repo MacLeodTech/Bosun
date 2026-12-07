@@ -1,0 +1,1 @@
+curl -H Content-Type:text/plain -d a -d b -d c=ccc https://yaak.app

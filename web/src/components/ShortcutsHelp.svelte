@@ -26,15 +26,17 @@
   const groups = $derived.by(() => {
     const m = new Map<string, { title: string; keys: string }[]>();
     for (const c of commands.all) {
-      if (!c.keys) continue;
+      const keys = commands.keysOf(c);
+      if (!keys.length) continue;
       // Alt+1 to Alt+9 are one idea; list them once.
       if (c.id.startsWith('pane.focus.') && c.id !== 'pane.focus.1') continue;
       const g = m.get(c.group) ?? [];
-      g.push(c.id === 'pane.focus.1' ? { title: 'Focus pane 1 to 9', keys: 'Alt+1…9' } : { title: c.title, keys: c.keys });
+      g.push(c.id === 'pane.focus.1' && !commands.isCustom(c) ? { title: 'Focus pane 1 to 9', keys: 'Alt+1…9' } : { title: c.title, keys: keys.map(format).join(', ') });
       m.set(c.group, g);
     }
     return [...m.entries()];
   });
+  const switcher = $derived(commands.keyLabel(commands.find('switcher.open')));
   const report = $derived(conflicts(commands.bindings()));
   const problems = $derived(report.duplicates.length + report.reserved.length + report.invalid.length);
 </script>
@@ -45,12 +47,12 @@
       <h2 id="help-title">Keyboard shortcuts</h2>
       <button class="ghost" aria-label="Close" onclick={() => (shell.help = false)}>×</button>
     </div>
-    <p class="muted small">Ctrl+K opens the command palette, which can do everything below and more.</p>
+    <p class="muted small">Ctrl+K opens the command palette, which can do everything below and more. Every key here can be changed in Settings, under Shortcuts. {#if switcher === 'Alt+P'}The request switcher is on Alt+P rather than Ctrl+P, because browsers keep Ctrl+P for print.{/if}</p>
     <div class="cols">
       {#each groups as [group, rows] (group)}
         <section>
           <h3>{group}</h3>
-          <dl>{#each rows as r (r.title)}<dt>{r.title}</dt><dd><kbd>{format(r.keys)}</kbd></dd>{/each}</dl>
+          <dl>{#each rows as r (r.title)}<dt>{r.title}</dt><dd><kbd>{r.keys}</kbd></dd>{/each}</dl>
         </section>
       {/each}
       {#each scoped as s (s.area)}
@@ -66,8 +68,14 @@
     {:else}
       <ul class="small">
         {#each report.duplicates as d (d.keys)}<li>{d.keys} is used by {d.ids.join(', ')}.</li>{/each}
-        {#each report.reserved as r (r.id)}<li>{r.id} uses {r.keys}, which the browser keeps ({r.why}); it may not reach this page.</li>{/each}
+        {#each report.reserved as r (r.id)}<li>{r.id} uses {r.keys}, which the browser or system keeps ({r.why}); it may not reach this page.</li>{/each}
         {#each report.invalid as r (r.id)}<li>{r.id} has a key that cannot be read: {r.keys}.</li>{/each}
+      </ul>
+    {/if}
+    {#if report.browserOnly.length}
+      <h3>Keys a browser also uses</h3>
+      <ul class="small">
+        {#each report.browserOnly as r (r.id + r.keys)}<li>{r.id} uses {r.keys}, which a browser uses for {r.why}; here it works, and hides that. The desktop app does not use it.</li>{/each}
       </ul>
     {/if}
   {/if}

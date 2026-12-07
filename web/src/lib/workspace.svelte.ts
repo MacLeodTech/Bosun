@@ -1,21 +1,27 @@
 // The dock's state: which panels are open and how they are arranged. The tree and every operation on it live in
 // layout.ts (pure and tested); this class holds the current tree, remembers it, and keeps the presets.
 //
-// Stored in localStorage under `bosun.workspace.v1`, per browser profile. Anything read back goes through
+// Stored in the device tier of store.ts (localStorage `bosun.u<id>.workspace.v2`, per user and browser; the payload is
+// schema version 2; version 1 is read and rewritten as 2). Anything read back goes through
 // `validate`, and a layout that fails it is replaced by Triage rather than trusted.
 
 import {
-  activate, addTab, findGroup, group, groupOfTab, groups, moveTab, moveTabDirection, newId, removeTab, setSizes, split, tab, tabs, validate,
+  activate, addTab, findGroup, group, groupOfTab, groups, LAYOUT_VERSION, moveTab, moveTabDirection, newId, readStored, removeTab, flipPair, pairDir, setPinned, setSizes, split, tab, tabs, validate,
   type Dir, type Node, type Zone,
 } from './layout';
+import { tick } from 'svelte';
+import { wantFocus } from './tabfocus';
+import { contextMenu } from './contextmenu.svelte';
 import { isPanelId } from './panelids';
-import { parsePopout, windowKey } from './popout';
+import { parsePopout, windowName } from './popout';
+import { device, store } from './store';
 
-const KEY = 'bosun.workspace.v1';
+const NAME = 'workspace';
 
-export type BuiltinPreset = 'triage' | 'intercept' | 'focus';
+export type BuiltinPreset = 'triage' | 'triage-stacked' | 'intercept' | 'focus';
 export const builtinPresets: { id: BuiltinPreset; label: string; hint: string }[] = [
   { id: 'triage', label: 'Triage', hint: 'History on the left, the open request on the right' },
+  { id: 'triage-stacked', label: 'Triage, stacked', hint: 'History on top, the open request below' },
   { id: 'intercept', label: 'Intercept', hint: 'The intercept queue on top, History below' },
   { id: 'focus', label: 'Focus', hint: 'Everything open in one tabbed pane' },
 ];
@@ -24,6 +30,8 @@ function builtin(id: BuiltinPreset, open: string[] = []): Node {
   switch (id) {
     case 'triage':
       return split('row', [group([tab('history')]), group([tab('flow')])], [0.5, 0.5]);
+    case 'triage-stacked':
+      return split('col', [group([tab('history')]), group([tab('flow')])], [0.45, 0.55]);
     case 'intercept':
       return split('col', [group([tab('intercept')]), split('row', [group([tab('history')]), group([tab('flow')])], [0.5, 0.5])], [0.6, 0.4]);
     case 'focus': {
@@ -40,9 +48,12 @@ function reid(n: Node): Node {
     : { ...n, id: newId('s'), sizes: [...n.sizes], children: n.children.map(reid) };
 }
 
+/** What is read back from storage, before `validate`. */
+type Stored = { version?: unknown; root?: unknown; presets?: unknown } | null | undefined;
+
 class Workspace {
-  /** Where this window keeps its layout: the main window and each pop-out have their own. */
-  private key: string;
+  /** Where this window keeps its layout (a device-tier name): the main window and each pop-out have their own. */
+  private name: string;
   /** The layout a window starts with when nothing valid is stored. */
   private fallback: () => Node;
 
@@ -61,10 +72,19 @@ class Workspace {
 
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(key: string = KEY, fallback: () => Node = () => builtin('triage')) {
-    this.key = key;
+  constructor(name: string = NAME, fallback: () => Node = () => builtin('triage')) {
+    this.name = name;
     this.fallback = fallback;
-    this.load();
+    // The layout is the signed-in user's: loaded when the session binds one, put away when it ends.
+    store.onBind((uid) => {
+      if (uid === null) {
+        this.flush();
+        this.root = null;
+        this.presets = {};
+        this.focused = '';
+        this.maximized = null;
+      } else this.load();
+    });
     // The save is debounced while a divider is dragged; make sure a pending one is not lost on reload or close.
     window.addEventListener('pagehide', () => this.flush());
     document.addEventListener('visibilitychange', () => {
@@ -86,26 +106,22 @@ class Workspace {
 
   private load() {
     let ok = false;
+    this.presets = {};
+    this.notice = '';
     try {
-      const raw = localStorage.getItem(this.key);
-      if (raw) {
-        const data = JSON.parse(raw);
-        const root = data?.version === 1 ? validate(data.root, isPanelId) : null;
-        if (root) {
-          this.root = root;
+      const data = device.get(this.name) as Stored;
+      if (data !== undefined) {
+        const read = readStored(data, isPanelId);
+        if (read.root) {
+          this.root = read.root;
           ok = true;
+          // Written back as the current version.
+          if ((data as { version?: unknown } | null)?.version !== LAYOUT_VERSION) this.save();
         } else {
           this.notice = 'The saved layout was not valid, so the default layout is shown.';
           console.warn('bosun: discarded an invalid saved layout');
         }
-        const presets: Record<string, Node> = {};
-        if (data && typeof data.presets === 'object' && data.presets !== null) {
-          for (const [name, p] of Object.entries(data.presets as Record<string, unknown>)) {
-            const v = validate(p, isPanelId);
-            if (v && name.length <= 60) presets[name] = v;
-          }
-        }
-        this.presets = presets;
+        this.presets = read.presets;
       }
     } catch {
       // Unreadable storage: start from the default.
@@ -123,15 +139,14 @@ class Workspace {
     if (this.timer === undefined) return;
     clearTimeout(this.timer);
     this.timer = undefined;
-    try {
-      localStorage.setItem(this.key, JSON.stringify({ version: 1, root: this.root, presets: this.presets }));
-    } catch {
-      // Storage may be full or blocked; the layout then lasts until reload.
-    }
+    // Storage may be full or blocked (set returns false); the layout then lasts until reload.
+    device.set(this.name, { version: LAYOUT_VERSION, root: this.root, presets: this.presets });
   }
 
   private set(root: Node | null, keepApplied = false) {
     this.root = root;
+    // A menu opened over the old arrangement would point at tabs that may have moved or gone.
+    contextMenu.close(false);
     if (!keepApplied) this.applied = '';
     if (this.maximized && (!root || !findGroup(root, this.maximized))) this.maximized = null;
     if (root && !findGroup(root, this.focused)) this.focused = groups(root)[0]?.id ?? '';
@@ -159,7 +174,14 @@ class Workspace {
   /** Move the active tab of the focused group one step in a direction (a keyboard way to dock). */
   moveActive(dir: Dir) {
     const id = this.activeTabId();
-    if (id) this.moveDirection(id, dir);
+    if (!id) return;
+    // Moved from a focused tab (by the key chord): keep focus on that tab, which may be re-created in its new group.
+    const hadFocus = document.activeElement?.id === `tab-${id}`;
+    this.moveDirection(id, dir);
+    if (hadFocus) {
+      wantFocus(id);
+      void tick().then(() => document.getElementById(`tab-${id}`)?.focus());
+    }
   }
 
   /**
@@ -242,6 +264,12 @@ class Workspace {
     if (g) this.focused = g.id;
   }
 
+  pin(tabId: string, pinned: boolean) {
+    if (!this.root) return;
+    const next = setPinned(this.root, tabId, pinned);
+    if (next !== this.root) this.set(next, true);
+  }
+
   move(tabId: string, groupId: string | null, zone: Zone, index?: number) {
     if (!this.root) return;
     const next = moveTab(this.root, tabId, groupId, zone, index);
@@ -284,6 +312,20 @@ class Workspace {
     this.applied = name;
   }
 
+  /** Flip the focused group's pair between side by side and stacked. Saved with the layout, so it survives a reload. */
+  flipPair() {
+    if (!this.root) return;
+    const id = findGroup(this.root, this.focused)?.id ?? groups(this.root)[0]?.id;
+    if (id) this.set(flipPair(this.root, id));
+  }
+
+  /** Whether the focused group has a pair to flip, and which way it lies now. */
+  pairDir(): 'row' | 'col' | null {
+    if (!this.root) return null;
+    const id = findGroup(this.root, this.focused)?.id ?? groups(this.root)[0]?.id;
+    return id ? pairDir(this.root, id) : null;
+  }
+
   reset() {
     this.set(reid(builtin('triage')));
     this.applied = 'triage';
@@ -317,7 +359,7 @@ class Workspace {
 
   /** The user's presets as JSON, to copy or download. */
   exportJson(): string {
-    return JSON.stringify({ version: 1, presets: this.presets }, null, 2);
+    return JSON.stringify({ version: LAYOUT_VERSION, presets: this.presets }, null, 2);
   }
 
   /** Add presets from JSON made by `exportJson`. Returns how many were added, or an error message. */
@@ -329,7 +371,7 @@ class Workspace {
       return { error: 'That is not valid JSON.' };
     }
     const src = (data as { version?: unknown; presets?: unknown } | null);
-    if (!src || src.version !== 1 || typeof src.presets !== 'object' || src.presets === null) return { error: 'That is not a Bosun layout file.' };
+    if (!src || (src.version !== 1 && src.version !== LAYOUT_VERSION) || typeof src.presets !== 'object' || src.presets === null) return { error: 'That is not a Bosun layout file.' };
     const next = { ...this.presets };
     let added = 0;
     for (const [name, p] of Object.entries(src.presets as Record<string, unknown>)) {
@@ -348,13 +390,13 @@ class Workspace {
 
 /** Panels in a pop-out window's stored layout (and forget that layout). Used when a pop-out comes back to the main window. */
 export function takeWindow(id: string): string[] {
-  const key = windowKey(id);
+  const name = windowName(id);
   let panels: string[] = [];
   try {
-    const data = JSON.parse(localStorage.getItem(key) ?? 'null');
-    const root = data?.version === 1 ? validate(data.root, isPanelId) : null;
+    const data = device.get(name) as Stored;
+    const root = readStored(data, isPanelId).root;
     if (root) panels = tabs(root).map((t) => t.panel);
-    localStorage.removeItem(key);
+    device.remove(name);
   } catch {
     // Unreadable: nothing to bring back.
   }
@@ -363,15 +405,10 @@ export function takeWindow(id: string): string[] {
 
 /** Create a pop-out window's layout (one panel), before the window opens. */
 export function seedWindow(id: string, panel: string): boolean {
-  try {
-    localStorage.setItem(windowKey(id), JSON.stringify({ version: 1, root: group([tab(panel)]), presets: {} }));
-    return true;
-  } catch {
-    return false;
-  }
+  return device.set(windowName(id), { version: LAYOUT_VERSION, root: group([tab(panel)]), presets: {} });
 }
 
 /** The pop-out this window is, if it is one. */
 export const POPOUT_ID = typeof location === 'undefined' ? null : parsePopout(location.hash);
 
-export const workspace = POPOUT_ID ? new Workspace(windowKey(POPOUT_ID), () => group([tab('history')])) : new Workspace();
+export const workspace = POPOUT_ID ? new Workspace(windowName(POPOUT_ID), () => group([tab('history')])) : new Workspace();

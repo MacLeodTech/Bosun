@@ -365,3 +365,13 @@ export async function sendToMatrix(ids: number[]) {
   sessionStorage.setItem(MATRIX_STASH, JSON.stringify([...old, ...items]));
   return true;
 }
+
+/**
+ * Select a flow in HTTP history and show that panel. The list scrolls to the selected row by itself (VirtualList's
+ * `activeIndex`); a flow that the current filter hides or that is not loaded yet cannot be scrolled to, so say so.
+ */
+export function revealInHistory(id: number): void {
+  v.select([id]);
+  workspace.open('history');
+  say(`Showing request ${id} in HTTP history, if the current filter and loaded rows include it.`);
+}

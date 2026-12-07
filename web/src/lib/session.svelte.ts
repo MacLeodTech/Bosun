@@ -1,4 +1,5 @@
-import { api, onUnauthorizedDo, setCsrf } from './api';
+import { api, onUnauthorizedDo, prefsApi, setCsrf } from './api';
+import { store } from './store';
 import type { Me, ProxyEvent, Role } from './types';
 
 const rank: Record<Role, number> = { viewer: 0, tester: 1, admin: 2 };
@@ -40,12 +41,15 @@ class Session {
     } catch {
       this.totpSetup = false;
     }
+    // Preferences are this user's: the store reads their cache and device state now, and the server soon.
+    void store.bind(me.user.id, prefsApi);
     this.me = me;
     this.setupRequired = false;
     this.connect();
   }
 
   clear() {
+    store.unbind();
     this.me = null;
     this.totpSetup = false;
     setCsrf(null);

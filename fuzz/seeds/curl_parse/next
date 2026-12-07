@@ -1,0 +1,1 @@
+curl -X POST -d a=1 https://a.test --next https://b.test

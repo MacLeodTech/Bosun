@@ -1,0 +1,1 @@
+curl -d 'a=50%25 and 100%' https://yaak.app

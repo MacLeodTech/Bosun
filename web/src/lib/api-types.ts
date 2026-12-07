@@ -1312,6 +1312,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/prefs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The signed-in user's interface preferences. Needs the viewer role or above. */
+        get: operations["get_prefs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/prefs/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Store one preference of the signed-in user. Only known keys (theme, density, tableDensity, uiFontSize, editorFontSize, prefs, bindings, rail, firstRun, historyView); a value is up to 16 KiB and 16 levels deep, all of a user's preferences up to 64 KiB (413 otherwise). Not audited. Not allowed for read-only API tokens. Needs the viewer role or above. */
+        put: operations["put_pref"];
+        post?: never;
+        /** @description Remove one preference of the signed-in user. Not allowed for read-only API tokens. Needs the viewer role or above. */
+        delete: operations["delete_pref"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notifications": {
         parameters: {
             query?: never;
@@ -2180,6 +2215,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scope/label": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The project's scope label (empty name when unset). Needs the viewer role or above. */
+        get: operations["get_scope_label"];
+        /** @description Set the scope label: a name of 1 to 60 characters and an optional colour (red, orange, yellow, green, teal, blue, purple, grey). Audited. Needs the tester role or above. */
+        put: operations["put_scope_label"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scope/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The scope label, the number of include and exclude rules, and how many distinct hosts in history the scope covers. Needs the viewer role or above. */
+        get: operations["scope_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sequencer/analyze": {
         parameters: {
             query?: never;
@@ -2329,6 +2399,23 @@ export interface paths {
         post?: never;
         /** @description Revoke one of your tokens. Needs the viewer role or above. */
         delete: operations["delete_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tools/curl/parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Turn pasted curl commands into request drafts. Parse only: nothing is sent, no file is read and no proxy or TLS option from the text is honoured. The text may hold several commands (separated by newlines, `;`, `&&` or `|`; other commands such as echo are skipped). Honoured: -X, --url, -H, -d and the other data options (joined with `&`), --json, -F as a multipart body, -G, -I, -u (Authorization Basic, unless an explicit Authorization header is given), -b with a cookie string, -A, -e, --url-query, --compressed, --next. Ignored and listed: proxies, TLS options, --resolve, --connect-to, redirects, output files and unknown options. Hop-by-hop headers and the ones the sender sets itself (Host, Content-Length, Connection, Transfer-Encoding, Keep-Alive, TE, Upgrade, Proxy-*) are dropped with a reason. A command that would read a file or stdin (-d @file, -F name=@file, -T, -K, --netrc, -b file, < file) or use another protocol (file://, ftp://) is refused and listed under `rejected`. The command is at most 256 KiB. A draft is sent later through the Repeater, which passes the scope gate. Needs the viewer role or above. */
+        post: operations["curl_parse"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3103,6 +3190,40 @@ export interface components {
         CrawlStopReply: {
             /** @description False when the crawl was not running. */
             stopped: boolean;
+        };
+        CurlParseBody: {
+            /** @description The pasted shell text: one or more `curl` commands (at most 256 KiB). */
+            command: string;
+        };
+        CurlParseReply: {
+            /** @description Commands (or URLs) refused, for example because they would read a file. */
+            rejected: components["schemas"]["CurlRejected"][];
+            requests: components["schemas"]["CurlRequest"][];
+        };
+        /** @description A `curl` command that yielded no request. */
+        CurlRejected: {
+            /** Format: int32 */
+            command: number;
+            notes: components["schemas"]["Note"][];
+        };
+        /** @description One request read from a `curl` command. */
+        CurlRequest: {
+            /** @description The body as base64 (empty when there is none). */
+            body_base64: string;
+            /** @description The body as text when it is valid UTF-8, otherwise null. */
+            body_text?: string | null;
+            /**
+             * Format: int32
+             * @description Which `curl` command of the paste it came from, from 1.
+             */
+            command: number;
+            /** @description Header name and value pairs, in the order given. */
+            headers: string[][];
+            method: string;
+            /** @description What was left out and why. */
+            notes: components["schemas"]["Note"][];
+            /** @description An absolute `http` or `https` URL. */
+            url: string;
         };
         /** @description The project that is open. */
         CurrentProject: {
@@ -3888,6 +4009,15 @@ export interface components {
             role: components["schemas"]["Role"];
             username: string;
         };
+        /** @description Why something in the pasted command was not carried over. */
+        Note: {
+            /** @description The option as typed (`-k`, `--proxy`, `-H`), or an empty string when no option is involved. */
+            flag: string;
+            kind: components["schemas"]["NoteKind"];
+            reason: string;
+        };
+        /** @enum {string} */
+        NoteKind: "ignored" | "dropped" | "refused";
         /** @description The notification settings of the open project. */
         NotificationConfig: {
             destinations?: components["schemas"]["Destination"][];
@@ -4408,6 +4538,14 @@ export interface components {
             /** Format: double */
             top_share: number;
         };
+        PrefBody: {
+            /** @description Any JSON value, up to 16 KiB and 16 levels deep. */
+            value: Record<string, never>;
+        };
+        PrefsReply: {
+            /** @description Each stored key with its JSON value. */
+            prefs: Record<string, never>;
+        };
         /** @description Which value of an earlier attack's row to take. */
         PreviousField: {
             /** Format: int32 */
@@ -4650,6 +4788,11 @@ export interface components {
         };
         /** @description Resource counters (see [`Proxy::stats`]). */
         ProxyStats: {
+            /**
+             * Format: int64
+             * @description Client TLS handshakes that failed (usually a client that does not trust the Bosun CA).
+             */
+            client_tls_failures: number;
             /**
              * Format: int64
              * @description Connections closed at once because the proxy was at its connection limit.
@@ -4986,6 +5129,11 @@ export interface components {
         };
         /** @enum {string} */
         Scheme: "http" | "https";
+        /** @description A name and colour for the project's target, shown in the header. Empty name means unset. */
+        ScopeLabel: {
+            colour?: string | null;
+            name: string;
+        };
         /** @description One include or exclude rule, as the user writes it. */
         ScopeRule: {
             /**
@@ -5010,6 +5158,15 @@ export interface components {
         ScopeSpec: {
             exclude?: components["schemas"]["ScopeRule"][];
             include?: components["schemas"]["ScopeRule"][];
+        };
+        ScopeSummary: {
+            exclude_rules: number;
+            /** @description Distinct hosts seen in history that the scope covers. */
+            hosts_in_scope: number;
+            /** @description Distinct hosts seen in history that it does not. */
+            hosts_out_of_scope: number;
+            include_rules: number;
+            label: components["schemas"]["ScopeLabel"];
         };
         SecondFactor: {
             /** @description Send this with the code to `POST /auth/login/totp`. Valid for five minutes, from the same address. */
@@ -10523,6 +10680,178 @@ export interface operations {
             };
         };
     };
+    get_prefs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrefsReply"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    put_pref: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrefBody"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    delete_pref: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     get_notifications: {
         parameters: {
             query?: never;
@@ -14265,6 +14594,178 @@ export interface operations {
             };
         };
     };
+    get_scope_label: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeLabel"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    put_scope_label: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScopeLabel"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeLabel"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    scope_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeSummary"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     sequencer_analyze: {
         parameters: {
             query?: never;
@@ -14798,6 +15299,75 @@ export interface operations {
             };
             /** @description No such item */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    curl_parse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CurlParseBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurlParseReply"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Malformed quotes, or no curl command in the text */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

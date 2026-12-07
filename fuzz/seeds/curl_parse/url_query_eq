@@ -1,0 +1,1 @@
+curl --url-query "filter=type=book" --url-query "t=eyJhIjoxfQ==" https://yaak.app

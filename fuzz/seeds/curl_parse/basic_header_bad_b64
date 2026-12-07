@@ -1,0 +1,1 @@
+curl -H "Authorization: Basic not-valid-base64!!!" https://yaak.app

@@ -16,6 +16,31 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## UI overhaul, round 2 (2026-12-07, built on branch `ui-overhaul`, not merged or released)
+
+Plan: `docs/ui-overhaul-plan.md`. It replaces the open items of `docs/ui-ux-upgrade-plan.md`. Eight of the ten
+packages are built; UI-0 is the owner's and UI-9 is half the owner's.
+
+- **UI-1 Preferences, tokens, density.** Person preferences live on the server (`user_prefs`, `/me/prefs`, a fixed
+  key list); device ones in localStorage per user. Density, font sizes, row heights, reduced motion and forced
+  colours are tokens, not per-panel numbers.
+- **UI-2 Rail and header.** A left rail with icons for every panel, a slim header (brand, project, scope chip,
+  palette, layout menu, account menu).
+- **UI-3 Tab strip.** Layout schema v2, pinned tabs, overflow that never covers the rail, a context menu that stays
+  on screen.
+- **UI-4 Shortcuts.** Rebindable, in a capture-phase listener, a request switcher on Alt+P.
+- **UI-5 Toolbars and states.** `Toolbar`, `EmptyState` and `ErrorState`; error states with "Try again" in Issues,
+  Technology, Organizer, Checks, Target, Projects, Vault, Scans and Rules; a "CA not trusted" strip fed by a new
+  proxy counter (`client_tls_failures` in `/proxy` stats and the metrics).
+- **UI-6 Scope label.** A named scope per project, `/scope/label` and `/scope/summary`, the header chip, CLI output.
+- **UI-7 Repeater.** A curl parser (`/tools/curl/parse`, a `curl_parse` fuzz target with Yaak's MIT notice for the
+  ported inputs), a params tab, curl paste, convert body, send history, reveal in History.
+- **UI-8 Themes and layouts.** Dark, higher-contrast dark and light; the "Triage, stacked" preset; flip a pair.
+- **UI-9 (partly).** Docs, History stability, axe in all three themes, and `BOSUN_E2E_SHOTS=1 npm test` in `e2e/`
+  for 32 review screenshots (two fixes came out of them: narrow tabs and a clipped History header).
+- **Tests.** 142 web unit tests and 95 e2e tests; Rust tests for the preference store, curl parser and handshake
+  counter.
+
 ## Plugin host (WP-61, 2026-12-03)
 
 Owner decision (2026-12-03): the interpreter `wasmi` instead of `wasmtime`, as the better fit.

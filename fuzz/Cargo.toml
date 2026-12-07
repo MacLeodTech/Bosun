@@ -226,3 +226,10 @@ path = "fuzz_targets/plugin_package.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "curl_parse"
+path = "fuzz_targets/curl_parse.rs"
+test = false
+doc = false
+bench = false

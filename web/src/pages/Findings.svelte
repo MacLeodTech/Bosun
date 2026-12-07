@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EmptyState from '../components/EmptyState.svelte';
   // Findings: what the open request's response holds that is worth a look (comments, scripts, links, forms, URLs,
   // quoted paths) and the parameters of the request. The server finds them (`/flows/{id}/engage`); every value is the
   // target's text and is only ever shown as text, never as markup or as a link that this page follows.
@@ -105,7 +106,7 @@
             <td><button onclick={() => copy(f.value)} aria-label="Copy this {labelOf(f.kind).toLowerCase()}">Copy</button></td>
           </tr>
         {:else}
-          <tr><td colspan="3" class="muted">{report.findings.length ? 'Nothing matches.' : 'Nothing found in the response.'}</td></tr>
+          <tr><td colspan="3">{#if report.findings.length}<EmptyState title="Nothing matches.">Loosen the filter.</EmptyState>{:else}<EmptyState title="Nothing found in the response." />{/if}</td></tr>
         {/each}
       </tbody>
     </table>
@@ -116,7 +117,7 @@
         {#each report.params as p, n (n)}
           <tr><td class="nowrap">{p.where}</td><td class="val">{p.name}</td><td class="val">{p.value}</td></tr>
         {:else}
-          <tr><td colspan="3" class="muted">The request has no parameters.</td></tr>
+          <tr><td colspan="3"><EmptyState title="The request has no parameters." /></td></tr>
         {/each}
       </tbody>
     </table>

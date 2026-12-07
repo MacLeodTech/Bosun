@@ -433,15 +433,39 @@ fn rule_text(r: &ScopeRule) -> String {
 }
 
 fn print_scope(out: Out, s: &ScopeSpec) -> Result<()> {
-    out.value(&serde_json::to_value(s)?, || {
+    print_scope_labelled(out, s, None)
+}
+
+/// The scope label as one line: `name (colour)`, or `(unnamed)`.
+fn label_text(label: &serde_json::Value) -> String {
+    let name = label["name"].as_str().unwrap_or("").trim();
+    let colour = label["colour"].as_str().filter(|c| !c.is_empty());
+    match (name.is_empty(), colour) {
+        (true, None) => "(unnamed)".into(),
+        (true, Some(c)) => format!("(unnamed) ({c})"),
+        (false, None) => name.into(),
+        (false, Some(c)) => format!("{name} ({c})"),
+    }
+}
+
+/// The rules, and the scope's name and colour when the server has them (`label` in JSON output).
+fn print_scope_labelled(out: Out, s: &ScopeSpec, label: Option<&serde_json::Value>) -> Result<()> {
+    let mut value = serde_json::to_value(s)?;
+    if let (Some(l), Some(obj)) = (label, value.as_object_mut()) {
+        obj.insert("label".into(), l.clone());
+    }
+    out.value(&value, || {
         let mut lines = Vec::new();
+        if let Some(l) = label {
+            lines.push(format!("name     {}", label_text(l)));
+        }
         for r in &s.include {
             lines.push(format!("include  {}", rule_text(r)));
         }
         for r in &s.exclude {
             lines.push(format!("exclude  {}", rule_text(r)));
         }
-        if lines.is_empty() {
+        if s.include.is_empty() && s.exclude.is_empty() {
             lines.push("(empty: nothing is in scope)".into());
         }
         lines.join("\n")
@@ -450,7 +474,11 @@ fn print_scope(out: Out, s: &ScopeSpec) -> Result<()> {
 }
 
 pub async fn scope_get(server: Option<&str>, profile: Option<&str>, out: Out) -> Result<ExitCode> {
-    print_scope(out, &connect(server, profile)?.scope().await?)?;
+    let c = connect(server, profile)?;
+    let spec = c.scope().await?;
+    // An older server has no label: show the rules alone.
+    let label = c.scope_label().await.ok();
+    print_scope_labelled(out, &spec, label.as_ref())?;
     Ok(ExitCode::SUCCESS)
 }
 

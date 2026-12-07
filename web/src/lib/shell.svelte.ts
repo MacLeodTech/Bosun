@@ -8,6 +8,8 @@ class Shell {
   /** Bumped when another project is opened: every panel remounts with the new project's data. */
   generation = $state(0);
   project = $state('');
+  /** The open project is temporary: it is gone when Bosun closes. */
+  temporary = $state(false);
   lost = $state<{ n: number; error: string } | null>(null);
   /** The Layouts dialog is open. */
   layoutDialog = $state(false);

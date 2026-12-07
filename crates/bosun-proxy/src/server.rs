@@ -268,6 +268,8 @@ pub(crate) struct Shared {
     pub tcp: Connector,
     pub guard: LoopGuard,
     pub limit: ConnLimit,
+    /// Client TLS handshakes that failed before a request was read (usually a client that does not trust the CA).
+    pub client_tls_failures: std::sync::atomic::AtomicU64,
     pub budget: MemoryBudget,
     /// Settings that change while running (see [`Proxy::set_live`]).
     pub live: RwLock<Arc<LiveSettings>>,
@@ -423,6 +425,8 @@ pub struct ProxyStats {
     pub memory_refused: u64,
     /// Connections closed at once because the proxy was at its connection limit.
     pub connections_refused: u64,
+    /// Client TLS handshakes that failed (usually a client that does not trust the Bosun CA).
+    pub client_tls_failures: u64,
     pub recorder_bodies_dropped: u64,
     pub recorder_records_dropped: u64,
     pub recorder_write_failures: u64,
@@ -546,6 +550,7 @@ impl Proxy {
                 tcp,
                 guard,
                 limit,
+                client_tls_failures: std::sync::atomic::AtomicU64::new(0),
                 budget,
                 live: RwLock::new(Arc::new(LiveSettings::from_config(&cfg))),
                 listeners: Mutex::new(Listeners::default()),
@@ -564,6 +569,7 @@ impl Proxy {
             memory_used: sh.budget.used(),
             memory_refused: sh.budget.refused(),
             connections_refused: sh.limit.refused(),
+            client_tls_failures: sh.client_tls_failures.load(std::sync::atomic::Ordering::Relaxed),
             recorder_bodies_dropped: active
                 .recorder
                 .stats()
@@ -1229,6 +1235,8 @@ impl Shared {
                 Ok(t) => t,
                 Err(e) => {
                     // Usually the client does not trust our CA yet.
+                    self.client_tls_failures
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     tracing::info!(error = %e, host, "TLS handshake with the client failed (is the Bosun CA trusted?)");
                     return;
                 }

@@ -10,6 +10,8 @@
   import { protoSchema } from '../lib/protoschema.svelte';
   import { detectLang, contentTypeOf, splitText } from '../lib/highlight';
   import { pretty } from '../lib/pretty';
+  import { contextMenu } from '../lib/contextmenu.svelte';
+  import { convertRequest, FORMAT_LABEL, type BodyFormat } from '../lib/convert';
 
   let { text, mode, label, readOnly = false, onchange }: {
     text: string;
@@ -98,6 +100,43 @@
     }, 300);
   }
 
+  // "Convert body format": simple bodies only. It is shown first and applied on confirmation, and can be undone.
+  let pending = $state<{ to: BodyFormat; from: BodyFormat; text: string } | null>(null);
+  let undoText = $state<string | null>(null);
+  function startConvert(to: BodyFormat) {
+    undoText = null;
+    if (mode !== 'utf8') { pending = null; note = 'A binary message is not converted.'; return; }
+    const r = convertRequest(text, to);
+    if (!r.ok) { pending = null; note = `Not converted: ${r.reason}`; return; }
+    note = '';
+    pending = { to, from: r.from, text: r.text };
+  }
+  function applyConvert() {
+    if (!pending) return;
+    undoText = text;
+    onchange?.(pending.text, mode);
+    note = `Body converted to ${FORMAT_LABEL[pending.to]}. Content-Length is not changed: use "Update Content-Length" when you send.`;
+    pending = null;
+  }
+  function undoConvert() {
+    if (undoText === null) return;
+    onchange?.(undoText, mode);
+    undoText = null;
+    note = 'Conversion undone.';
+  }
+  function convertItems() {
+    return (['json', 'form', 'xml'] as BodyFormat[]).map((f) => ({ label: `Convert body to ${FORMAT_LABEL[f]}`, run: () => startConvert(f) }));
+  }
+  function onContext(e: MouseEvent) {
+    if (readOnly || view !== 'text') return;
+    e.preventDefault();
+    contextMenu.show(convertItems(), e.clientX, e.clientY, 'Message editor');
+  }
+  function convertButton(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    contextMenu.show(convertItems(), r.left, r.bottom, 'Convert body format');
+  }
+
   function hex(b: Uint8Array) {
     const d = bytesToText(b);
     onchange?.(d.text, d.mode);
@@ -121,11 +160,25 @@
     {#if view === 'text'}
       <button class="ghost small" disabled={readOnly || tidy === null} title="Re-indent a JSON, XML or HTML body (shown as text, never rendered)" onclick={prettify}>pretty-print body</button>
     {/if}
+    {#if view === 'text'}
+      <button class="ghost small" disabled={readOnly} aria-haspopup="menu" title="Convert a simple form, JSON or XML body to another of those formats (also in the right-click menu)" onclick={convertButton}>convert body…</button>
+    {/if}
     {#if mode === 'latin1'}<span class="badge" title="The message is not valid UTF-8; each character here is one byte.">binary</span>{/if}
     <span class="muted">{bytes.length} bytes</span>
     {#if note}<span class="muted" role="status">{note}</span>{/if}
     {#if decodeNote && view === 'decoded'}<span class="error small" role="alert">{decodeNote}</span>{/if}
   </div>
+  {#if pending}
+    <div class="confirm small" role="alertdialog" aria-label="Convert the body">
+      <span>Convert the body from {FORMAT_LABEL[pending.from]} to {FORMAT_LABEL[pending.to]}? Content-Type changes too.</span>
+      <button class="primary small" onclick={applyConvert}>Convert</button>
+      <button class="small" onclick={() => (pending = null)}>Cancel</button>
+    </div>
+  {:else if undoText !== null}
+    <div class="confirm small"><button class="small" onclick={undoConvert}>Undo conversion</button></div>
+  {/if}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="edwrap" oncontextmenu={onContext}>
   {#if view === 'decoded'}
     <RawEditor value={decoded} label={`${label} (gRPC messages)`} {readOnly} onchange={editDecoded} />
   {:else if view === 'text'}
@@ -133,9 +186,12 @@
   {:else}
     <HexEditor {bytes} {label} onchange={hex} />
   {/if}
+  </div>
 </div>
 
 <style>
   .medit { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+  .edwrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .confirm { display: flex; gap: .5rem; align-items: center; padding: .2rem .4rem; border-bottom: 1px solid var(--border-subtle); }
   .bar { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; padding: .2rem .4rem; border-bottom: 1px solid var(--border-subtle); }
 </style>

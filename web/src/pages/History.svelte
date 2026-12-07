@@ -19,12 +19,16 @@
   import { workspace } from '../lib/workspace.svelte';
   import { flowUrl, fmtSize, fmtTime } from '../lib/bytes';
   import type { FlowSummary } from '../lib/types';
+  import { appearance } from '../lib/appearance.svelte';
   import VirtualList from '../components/VirtualList.svelte';
   import FilterBar from '../components/FilterBar.svelte';
   import Menu from '../components/Menu.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
+  import ContextStrip from '../components/ContextStrip.svelte';
+  import { mayFollow } from '../lib/follow';
 
-  /** Row height in px: the one source for the list maths and the row CSS (--row-h). */
-  const ROW_H = 22;
+  /** Row height in px: the one source for the list maths and the row CSS (--row-h); see lib/rowheight.ts. */
+  const rowH = $derived(appearance.rowH);
   /** The MIME type a dragged selection carries: flow ids only, never message bodies. */
   const FLOW_DND = 'application/x-bosun-flow';
 
@@ -63,11 +67,13 @@
     return qs({ q: v.query.trim() || undefined, sort: v.sort.key === 'id' ? undefined : v.sort.key, asc: v.sort.asc || undefined, limit: 500, ...extra });
   }
 
+  let loaded = $state(false);
   async function reload() {
     held = [];
     unmatched = 0;
     exhausted = false;
     flows = await api.get<FlowSummary[]>(`/flows${params()}`);
+    loaded = true;
   }
 
   async function more() {
@@ -84,7 +90,7 @@
     }
   }
 
-  const canFollow = () => !paused && !hovering && (list?.atTop() ?? true);
+  const canFollow = () => mayFollow({ paused, hovering, atTop: list?.atTop() ?? true, sorted: v.sort.key !== 'id' || v.sort.asc });
 
   /** Show what has been waiting. */
   function flush() {
@@ -362,6 +368,7 @@
 <svelte:window onkeydown={onWindowKey} />
 
 <div class="hist" bind:this={root}>
+  <ContextStrip />
   <FilterBar bind:this={bar}>
     {#if waiting}<button type="button" onclick={() => { flush(); list?.scrollToTop(); }}>{waiting} new</button>{/if}
     <button type="button" class:active={paused} aria-pressed={paused} title="Hold new requests back so the list stays still (Space)" onclick={() => { paused = !paused; follow(); }}>
@@ -389,7 +396,7 @@
       <button type="button" onclick={() => (tagging = false)}>Cancel</button>
     </form>
   {/if}
-  <div class="table" use:css={{ '--row-h': `${ROW_H}px`, '--cols': gridCols }}>
+  <div class="table" use:css={{ '--row-h': `${rowH}px`, '--cols': gridCols }}>
     <div class="head-wrap" role="table" aria-label="Columns">
       <div class="row head" role="row">
         {#each cols as k (k)}
@@ -405,11 +412,17 @@
         <span class="c-pick" role="cell"><Menu label="Columns" title="Choose the columns" items={colItems} /></span>
       </div>
     </div>
+    {#if loaded && !shown.length}
+      <EmptyState title={v.query.trim() ? 'No request matches this filter.' : 'No requests recorded yet.'}>
+        {#if v.query.trim()}The filter may be too narrow, or the project may not have such traffic.{:else}Point a browser at the proxy and browse the target; requests appear here as they pass through.{/if}
+        {#snippet actions()}{#if v.query.trim()}<button type="button" onclick={() => v.setQuery('')}>Clear the filter</button>{/if}{/snippet}
+      </EmptyState>
+    {/if}
     <div class="body" role="presentation" onpointerenter={() => (hovering = true)} onpointerleave={() => { hovering = false; follow(); }} oncontextmenu={onContext}>
       <VirtualList
         bind:this={list}
         items={shown}
-        rowHeight={ROW_H}
+        rowHeight={rowH}
         key={(f) => f.id}
         label="HTTP history"
         idPrefix="hist"
@@ -472,6 +485,7 @@
   /* The header reserves the same scrollbar gutter as the list below it, so their columns always line up. */
   .head-wrap { overflow-y: hidden; scrollbar-gutter: stable; background: var(--surface-1); border-bottom: 1px solid var(--border-subtle); }
   /* The columns come from --cols (the chooser); the last track is the header's Columns button. */
+  .row button { min-height: 0; }
   .row { display: grid; grid-template-columns: var(--cols) 4.8rem; gap: .5rem; align-items: center; height: var(--row-h); width: 100%; padding: 0 .5rem; text-align: left; font-family: var(--font-mono); font-size: var(--fs-data); cursor: default; }
   .row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row.head { font-family: var(--font-ui); font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }

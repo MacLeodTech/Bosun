@@ -1,6 +1,8 @@
 // The API client. Cookie sessions need the CSRF token on every state-changing request.
 
 import type { Me } from './types';
+import type { Transport } from './store';
+import type { components } from './api-types';
 
 let csrf: string | null = null;
 
@@ -66,6 +68,24 @@ export const api = {
   put: <T>(p: string, b: unknown) => call<T>('PUT', p, b),
   patch: <T>(p: string, b: unknown) => call<T>('PATCH', p, b),
   del: <T>(p: string, b?: unknown) => call<T>('DELETE', p, b),
+};
+
+export type CurlParseReply = components['schemas']['CurlParseReply'];
+export type CurlRequest = components['schemas']['CurlRequest'];
+export type CurlNote = components['schemas']['Note'];
+
+/** Read pasted curl commands into request drafts. Parse only: the server sends nothing and reads no file. */
+export const parseCurl = (command: string) => api.post<CurlParseReply>('/tools/curl/parse', { command });
+
+/** The person tier of the preference store: `GET /me/prefs`, `PUT` and `DELETE /me/prefs/{key}` (own account only). */
+export const prefsApi: Transport = {
+  list: async () => (await api.get<{ prefs: Record<string, unknown> }>('/me/prefs')).prefs ?? {},
+  put: async (key, value) => {
+    await api.put<void>(`/me/prefs/${encodeURIComponent(key)}`, { value });
+  },
+  del: async (key) => {
+    await api.del<void>(`/me/prefs/${encodeURIComponent(key)}`);
+  },
 };
 
 /** Send a file as the raw body (a project import). */

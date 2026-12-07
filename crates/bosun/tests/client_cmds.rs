@@ -180,6 +180,17 @@ fn login_status_and_repeater_send_work_against_a_running_engine() {
         })
         .await
         .unwrap();
+        // The label shows with the rules, in the table and in JSON.
+        let get = |args: &[&str]| {
+            let o = bosun(data.path(), cdir.path()).args(args).output().unwrap();
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        };
+        assert!(get(&["scope", "get"]).contains("name     (unnamed)"));
+        c.put_scope_label("Acme external", Some("teal")).await.unwrap();
+        assert!(get(&["scope", "get"]).contains("name     Acme external (teal)"));
+        let j: serde_json::Value = serde_json::from_str(&get(&["scope", "get", "--json"])).unwrap();
+        assert_eq!(j["label"]["name"], "Acme external");
+        assert_eq!(j["include"][0]["host"], "127.0.0.1");
     });
     let ok = send(&[]);
     let err = String::from_utf8_lossy(&ok.stderr);

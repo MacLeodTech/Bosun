@@ -7,6 +7,7 @@
   import { historyView as v } from '../lib/historyView.svelte';
   import { parseQuery } from '../lib/query';
   import { applyCompletion, byteToIndex, complete, remember } from '../lib/querybar';
+  import { device } from '../lib/store';
   import { session } from '../lib/session.svelte';
   import { toasts } from '../lib/toasts.svelte';
   import type { MenuItem } from '../lib/menu';
@@ -17,14 +18,10 @@
   interface Saved { name: string; query: string }
   interface Check { q: string; terms: { key: string; label: string; start: number; end: number }[]; errors: { message: string; start: number; end: number }[] }
 
-  const PAST_KEY = 'bosun.pastQueries.v1';
+  const PAST = 'pastQueries';
   function readPast(): string[] {
-    try {
-      const x = JSON.parse(localStorage.getItem(PAST_KEY) ?? '[]');
-      return Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string').slice(0, 25) : [];
-    } catch {
-      return [];
-    }
+    const x = device.get(PAST);
+    return Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string').slice(0, 25) : [];
   }
 
   let saved = $state<Saved[]>([]);
@@ -108,11 +105,7 @@
     refused = undefined;
     v.setQuery(q.trim());
     past = remember(past, q);
-    try {
-      localStorage.setItem(PAST_KEY, JSON.stringify(past));
-    } catch {
-      // A remembered query is never worth an error.
-    }
+    device.set(PAST, past);
     return true;
   }
 

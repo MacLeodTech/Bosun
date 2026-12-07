@@ -32,3 +32,10 @@ paths = ['''^crates/bosun-scan/src/rules\.rs$''']
 description = "Sample JWT in the testbed"
 targetRules = ["jwt"]
 paths = ['''^crates/bosun-testbed/src/jwtkeys\.rs$''']
+
+# The curl parser's tests and fuzz seeds are ported from Yaak's (MIT) and hold placeholder credentials ("admin:secret",
+# "Bearer token123", "Basic dXNlcjpwYXNzd29yZA==") to prove they are parsed. Only the two curl rules, only in those files.
+[[allowlists]]
+description = "Placeholder credentials in the curl parser's tests and seeds"
+targetRules = ["curl-auth-user", "curl-auth-header"]
+paths = ['''^fuzz/seeds/curl_parse/''', '''^crates/bosun-import/src/curl_tests\.rs$''']

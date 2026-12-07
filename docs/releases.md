@@ -16,6 +16,261 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+**Merged to `main` after v0.3.0 and not yet in a release (2026-12-07):** the plugin host and SDK (WP-61, WP-62), portable mode, `bosun run` and the docs that lead with them (WP-88 to WP-90), the scanner-drop fix, the UI overhaul round 2 (PR #75), and dependency updates (`serde_json` for RUSTSEC-2026-0649 and -0650, dev-tool bumps).
+
+## Work package briefs moved from the roadmap (2026-12-07)
+
+These packages are finished. Their briefs, with the notes written as they landed, were in `roadmap.md` and are kept here unchanged. Headings are one level lower than they were there.
+
+### WP-62 slices, as recorded on 2026-12-04
+
+  1. **WP-62 is done and merged (PR #69, 2026-12-04). Its slices:** the contract crate
+     `bosun-plugin-api` (eight hooks after the third slice: `passive_check`, `payload_generate`, `payload_process`, `message_edit`,
+     `message_view`, `context_action`), the Rust SDK in `sdk/rust` (outside the workspace, because its glue needs
+     `unsafe`), three example plugins in `sdk/examples` (every hook has one, with a test in
+     `crates/bosun-plugin/tests/examples.rs`), `Plugin::hook` (typed calls), `passive_check` wired into the engine
+     (`bosun-api/src/plugin_hooks.rs`, through `bosun_scan::ExtraChecks`; issues get the rule `plugin:<name>`), and
+     `docs/site/plugins.md` rewritten. CI and `rust-toolchain.toml` now install `wasm32-unknown-unknown` (the tests
+     skip locally without it and fail when `CI` is set). **Second slice (2026-12-04):** the five other hooks are used by the tools:
+     Intruder (`payload_generate` as a payload source, `payload_process` as a processing step, both resolved by
+     `plugin_hooks::expand_sets` before the plan is built; capped at 20,000 plugin calls a request), the routes
+     `/plugins/view`, `/plugins/edit` and `/plugins/action` (client methods, OpenAPI, tests), the manifest `actions`
+     list, and the web UI (History menu "Plugins", a views block in the flow viewer, "Edit with a plugin…" in the
+     Repeater, plugin options in Intruder). **Third slice (2026-12-04): WP-62 is done.** `EngineNet`
+     (`plugin_hooks.rs`) sends a plugin's `http` requests through the Repeater's engine (gate asked twice, hop headers
+     dropped, not recorded as flows); `active_check` (route `/plugins/scan`, History menu "Scan with …", example
+     `exposed-files`); `ui_panel` (route `/plugins/panel`, manifest `panels`, a "Plugins" tab that draws the HTML in a
+     `sandbox=""` iframe, example in `message-tools`); `docs/site/plugin-sdk.md`; the threat model's Hooks section
+     (sending, routes, panels); `e2e/tests/plugins.spec.ts` (7 tests: Settings approval, views, menu action, Repeater
+     edit, panel, scan, Intruder). Not done, by choice: scripts in panels with a message channel to the plugin (a
+     panel is static markup today); an instance pool (measure first); SDKs for other languages. Decide before more hooks: whether a hook's per-call cost needs an instance pool (see item 2). Checked before the merge: `scripts/preflight.sh --full` (all tests, 80 e2e), the `plugin_package` and `intruder_plan` fuzz targets (30 s each, no crash), and CI on the PR (53 of 55 passed, 2 skipped by design). Not run: macOS and Windows platform checks.
+
+#### WP-18 Windows desktop app (WinUI 3) · Phase 3 · L
+
+- **Status:** dropped by the owner on 2026-12-02; the Tauri shell (WP-19) runs on Windows. Kept below for the record.
+
+- **Why:** the owner wants a native Windows app built on WinUI 3. WinUI 3 is written in C# or C++; Rust can't host
+  WinUI 3 XAML, and calling the engine as a library would need `unsafe`. So the app is a C# shell around the engine
+  as a child process.
+- **Do:**
+  - A new `desktop/windows/` folder: C# (.NET 8 or later), Windows App SDK, WinUI 3.
+  - The shell starts the `bosun` binary in `--embedded` mode (WP-15), inside a Job Object set to kill it on close,
+    reads the handshake and signs in with the ticket.
+  - **Native parts:** a `NavigationView` shell, title bar, tray icon, toast notifications (for example "request
+    held in intercept"), file pickers for project import and export, the first-run flow, and the project and
+    settings pages (using the C# client from WP-13).
+  - **Feature screens:** the existing Svelte UI in a **WebView2** control. Hardening:
+    - navigation only to the engine's origin (cancel `NavigationStarting` and `NewWindowRequested` for anything
+      else; open external links in the default browser only after asking);
+    - `AreHostObjectsAllowed = false`, `IsWebMessageEnabled = false`;
+    - developer tools and default context menus off in release builds;
+    - its own user-data folder;
+    - make sure the WebView2 itself never goes through the Bosun proxy.
+  - Port individual screens to native WinUI only where it clearly pays off. The Svelte UI stays the one feature UI.
+  - CI: build on `windows-latest`.
+- **Done when:** on Windows 10 and 11, the app starts the engine, signs in without a password, shows history live,
+  launches the proxied browser, and leaves no engine process behind after a crash or close.
+
+#### WP-29 Encrypted projects · Phase 5 · L
+
+- **Why:** project files hold captured credentials in the clear.
+- **Do:**
+  - Encryption inside the app: each project has its own key, wrapped by the data key. Bodies and header blocks are
+    compressed, then sealed with XChaCha20-Poly1305, before they are stored.
+  - Exporting a project asks for a passphrase (argon2id) to wrap the project key, so it can be shared.
+  - No SQLCipher and no OpenSSL.
+  - Searchable text stays unencrypted, or there is an option to skip indexing; this is a decision for the owner.
+- **Done** (see `docs/releases.md`): owner decisions were passphrase-only key wrapping and no body search inside
+  encrypted projects.
+- **Replaces:** M8 "Encrypted projects (SQLCipher feature)".
+
+#### WP-41 Repeater · Phase 3 · L
+
+- **Do:**
+  - Tabs, saved in the project (a migration, WP-35), with per-tab history and back/forward.
+  - HTTP/1.1, HTTP/2 and WebSocket sends through WP-40.
+  - A response diff with the previous send.
+  - Send groups: in order, in parallel, and the single-packet attack for race conditions.
+  - Endpoints in OpenAPI, a `bosun-client` method and `bosun repeater send` in the CLI (WP-26).
+- **Done when:** API and Playwright tests cover tabs, history, diff and send groups; the CLI command sends a raw
+  file.
+- **Progress (2026-11-25):** the first slice is on `main`: connection reuse, HTTP/2 multiplexing, `/repeater/send` and
+  `/repeater/settings`, the `bosun-client` methods and the Repeater page (history, diff, send groups, the out-of-scope
+  toggle) and tabs saved in the project (`/repeater/tabs`, kept in the project's settings table rather than a new
+  table; responses are not saved). WebSocket sends are in the API (`/repeater/ws`: raw handshake, frames with any opcode, flags and mask, a listen window; recorded as a flow with messages). The Repeater page has a WebSocket mode (a frame list per tab, the frames shown as they were sent and
+  received), and `bosun repeater send` sends a raw request file (with `bosun login` and `bosun status` from WP-26 as
+  its base). WP-41 is complete.
+
+#### WP-59 OAST client, payloads and checks · Phase 7 · M
+
+- **Do:**
+  - The client for Lookout and interactsh-compatible servers; its keys live in the vault (WP-68).
+  - An OAST payload generator in Repeater (WP-41) and Intruder (WP-47).
+  - OAST checks in the scanner (WP-54): blind SQL injection, SSRF, XXE, RCE, blind XSS, DNS rebinding probes.
+- **Done when:** the testbed's blind SSRF is found through a local Lookout.
+- **Progress (2026-12-01, branch `wp-59-oast-client`):**
+  - **Done:** crate `bosun-oast` (register, poll with a cursor, delete; payload hosts `<tag>.<token>.<domain>`, with
+    HTTP, HTTPS and email forms; lenient parsing and caps on what a poll returns; the API key never in `Debug`).
+    Every call goes through `Gate::check` and connects to the pinned address, so the Lookout API must be in scope
+    (a rule with `allow_private` for a local one). In `bosun-active`: `Options::oast` (`OastOptions`: the session and
+    how long to wait), check `active-ssrf-oast` (a probe host in every insertion point; at low strength only
+    URL-like names), and a collect step after the units that polls and reports the probes that were called back,
+    keyed by tag (HTTP is `certain`, a name lookup alone is `firm`). `Report::oast_error`. Testbed `GET /fetch?url=`
+    (blind SSRF, fetches in the background) and `/fetch-safe`, with `start_with_fetch`. The done-when is met by
+    `crates/bosun-active/tests/oast.rs` (real Lookout, planted case, safe twin, no callback, out-of-scope server).
+  - **Done (wiring):** `POST /scan/scans` takes `oast {api_url, vault_key, wait_secs}`; the engine opens the key
+    from the vault (kind `oast_key`) when the scan starts, connects through the gate, and a failed connect fails that
+    scan with the reason. Naming the check without a server is a 400. `ScanDetail.oast_error`; audit entry names the
+    server and entry id. `bosun scan --oast-url --oast-key <vault id> --oast-wait`. Scans panel fields.
+    Tests: `crates/bosun-api/tests/scan_oast.rs`. `docs/openapi.json` and the web types are regenerated.
+  - **Done (checks):** `active-cmdi-oast`, `active-sqli-oast`, `active-xxe-oast` (HTTP callback is `certain`) and
+    `active-xss-blind` (destructive, so only when named; `firm`), each with a planted testbed target and a `-safe`
+    twin (`/blind-cmd`, `/blind-sql`, `/blind-xml`, `/blind-note`); tests in `crates/bosun-active/tests/oast.rs`.
+  - **Done (JWT):** `active-jwt-jku-oast` (each token resent with `jku` and `x5u` pointing at the OAST host, original signature kept; HTTP callback is `certain`), testbed `/api/jwt-jku` and `-safe`.
+  - **Done (shared session, Repeater and Intruder; branch `wp-59-oast-payloads`):** one OAST session per project
+    (`PUT/GET/DELETE /oast`, started on first use, shared by Repeater, Intruder and scans through a `Hub` that polls
+    once and gives each user its own cursor). Repeater: `{{oast}}`, `{{oast:http}}`, `{{oast:https}}`,
+    `{{oast:email}}` in a request are each replaced at send time by a host with a tag of its own
+    (`SendResult.oast_tags`). Intruder: an `oast` payload source (`count`, `form`), resolved before the attack starts, so
+    each request has a fresh tag; a preview does not start the session. `POST /oast/payload` gives one by hand. A
+    callback is matched to its flow by tag (tables `oast_probes`, `oast_callbacks`, migration 15), the flow gets the
+    tag `oast-callback`, the callback is listed (`GET /oast/callbacks`, `POST /oast/poll`, event `oast_callback`) in
+    the Scans panel and on the flow, and one issue per callback is raised (`oast-callback`, `certain` for HTTP).
+    Scans use the same session (`oast` in `POST /scan/scans` now only sets or adopts it). Client methods, audit
+    entries `oast.set`, `oast.clear`, `oast.payload`. Tests: `crates/bosun-api/tests/oast_shared.rs` (testbed `/fetch`
+    and `/fetch-safe` through Repeater and Intruder, shared zone, no server set is a 400), plus unit tests in
+    `bosun-oast`, `bosun-store`, `bosun-intruder`. Threat model updated.
+  - **Done (interactsh):** `bosun_oast::interactsh` speaks the protocol (register, poll, deregister, through the gate,
+    host layout, lenient parsing with caps) behind a `Crypto` trait, with a built-in RSA-OAEP-SHA256 and AES-256-CFB
+    implementation (`rsa` 0.9, `aes` 0.8, `rand_core` 0.6; owner approved; CTR as current servers send it, CFB as a
+    fallback). Run against a real interactsh server v1.4.1 (`tests/interactsh_live.rs`, enabled by
+    `BOSUN_INTERACTSH_URL`), which found three bugs the stand-in hid: `"data": null` answers, the tag alphabet it
+    recognises, and CTR instead of CFB. Fuzz target `oast_interactsh`.
+  - **Done (leftovers):** `bosun oast status|set|clear|payload|poll|callbacks` (`--json`; through `bosun-client`);
+    `active-dns-rebinding-oast` (the page fetched under its own `Host` and under two fresh OAST names, same address;
+    reported `low`/`firm` only when all three are the same 2xx page of at least 64 bytes; the first name is also a
+    probe, so a server that connects to its Host header is reported `certain`), testbed `/internal/console` and
+    `-safe` (421 for an unknown Host). Design and limits in `docs/threat-model.md`.
+  - **Done (2026-12-01):** the `interactsh-live` CI job builds interactsh-server v1.4.1 and runs the live test against it.
+
+#### WP-60 Imports: what is left
+
+- **Do:** everything is done, including live introspection and HAR/Burp responses. Nothing left except format
+  additions as people ask for them.
+
+#### WP-61 Plugin host · Phase 8 · L
+
+- **Status (2026-12-03): done.** `crates/bosun-plugin` is built and tested, the engine loads packages from `<data>/plugins`, and Settings, Plugins has the trusted keys and the approval flow. Decisions: the engine is `wasmi` (an interpreter),
+  not `wasmtime` (the owner agreed: much lighter, and plugins run short hooks), so the interface is a versioned
+  core-module ABI (JSON in and out, documented in the crate docs) rather than a component-model WIT; the ABI does not
+  depend on the engine. Nothing calls a plugin yet: the hooks are WP-62.
+- **Built:** `bosun-plugin` (wasmi host, ABI v1, fuel/memory/output/request caps, no WASI, requests through
+  `Gate::check`, Ed25519-signed packages, fuzz target); in the engine `crates/bosun-api/src/plugins.rs` (packages in
+  `<data>/plugins`, trusted keys and approvals bound to the package SHA-256, four audited `/plugins` endpoints,
+  client methods, Settings, Plugins panel). Check feeds are signed separately (advisory feeds, WP-69).
+- **Left (moved to "Starting point", item 2):** the real fuzz run, an e2e test of the panel, a CLI command, a
+  per-call cost measurement, a per-plugin memory budget.
+- **Done when:** tests show a plugin can't exceed its caps, reach the network outside the gate, or load unsigned
+  when signatures are required.
+
+#### WP-62 Plugin SDK and hooks · Phase 8 · L
+
+- **Do:**
+  - A Rust guest SDK, example plugins and docs; later, SDKs for other languages that compile to WASM.
+  - Hooks: passive and active checks, message editors and views, payload generators and processors, context
+    menu actions, and UI panels in a sandboxed iframe (the CSP rules hold).
+- **Done when:** each hook has an example plugin with a test.
+
+#### WP-69 Release workflow · Phase 3 · M
+
+- **Do:**
+  - Tagged builds for Linux, macOS and Windows (x86_64 and aarch64), and multi-arch images for Docker and Podman
+    (WP-24).
+  - A CycloneDX SBOM, cosign-signed images and artifacts, checksums and release notes.
+  - The weekly scheduled CI run publishes a fresh SBOM.
+  - The signing set up here is reused for plugins and check feeds (WP-61).
+- **Done when:** a test tag produces a complete, verifiable release.
+
+#### WP-71 Migration guide from Burp and ZAP · Phase 9 · S
+
+- **Do:** shortcut equivalents, and how to import projects and history (WP-60). No Burp, Collaborator or ZAP
+  branding.
+
+#### WP-84 Scheduled scans and scan diff · Phase 8 · M
+
+- **Do:** recurring scans from a project or saved scan config (server mode), a comparison of two runs (new, fixed and
+  unchanged findings), and notifications only to destinations the user configured.
+- **Done when:** a scheduled run produces a diff in a test; the schedule survives a restart.
+- **Status:** done. Schedules run every N seconds or at UTC cron times; `PUT /notifications` (admin) sets webhook
+  destinations that are told, through a gate restricted to exactly those hosts, when a scheduled scan ends.
+
+#### WP-85 Issue tracker export · Phase 7 · S
+
+- **Do:** the export of a finding as a GitHub, Jira or Linear issue body is done (`GET /issues/{id}/tracker`,
+  redacted by default, audited). Pushing is done too: `PUT /trackers` (admin, audited) sets the allowed hosts and,
+  per tracker, the destination and the vault entry holding the credential (WP-68); `POST /issues/{id}/push` (tester,
+  audited, secrets redacted by default) creates the issue through the raw engine with a gate restricted to the
+  allowed hosts (`Gate::restricted_to`), so the kill switch, rate limit and private-address refusal still apply.
+  Only a key and a link are read from the tracker's answer (fuzz target `tracker_answer`). The created link is kept
+  per issue and tracker (table `issue_links`, project schema 14): a second push sends nothing and returns it
+  (`already: true`); `GET /issues/{id}/links` (viewer) lists them. The Settings page has the tracker form
+  (admin; the credential is picked from the vault) and an issue has a push button per configured tracker;
+  `bosun issue push ID --tracker T` does the same from the CLI. A tracker's `auth` is `token` (its own scheme) or
+  `bearer` (Jira Server/Data Center personal access tokens, OAuth access tokens); an optional `oauth` block (token
+  endpoint on the allowed list, client id, vault entries for the refresh token and client secret) refreshes the
+  access token once on a 401, writes the new secrets back to the vault and audits `trackers.oauth_refresh`. The
+  link check, send and stored link run under one lock, so two simultaneous pushes reach the tracker once.
+- **Done when:** tests against a mock tracker; a host off the allow list is refused. Both are covered
+  (`crates/bosun-api/tests/trackers.rs`).
+
+#### WP-88 Portable mode · Phase 7 · S
+
+- **Status:** done (2026-12-03), see `docs/releases.md`. The brief is kept below.
+
+- **Why (owner, 2026-12-03):** Bosun should be usable as a bare binary: download it, run it, nothing installed and no
+  administrator rights. Today `bosun.exe` is one file and `serve --data-dir <folder>` keeps all state in that folder,
+  but without the flag state goes to the user's profile (`%APPDATA%\Bosun` on Windows).
+- **Do:** a `--portable` flag, and a marker file next to the executable that has the same effect: the data directory
+  (config, projects, the CA, the downloaded browser, logs) is a folder beside the binary, never the user profile.
+  `bosun doctor` and the start-up line say which mode is active and where state lives. An explicit `--data-dir` wins.
+  A read-only location for the binary gives a clear error that names the flag.
+- **Done when:** tests start the engine from a temporary folder with the marker present and find no file written
+  outside it (including the CA and the browser download); the explicit flag still wins; the docs say what is and is
+  not left behind.
+
+#### WP-89 `bosun run -- <cmd>` · Phase 7 · M
+
+- **Status:** done (2026-12-03), see `docs/releases.md`. The platform check in `platforms.yml` has not run yet on macOS and Windows. The brief is kept below.
+
+- **Why (owner, 2026-12-03):** for testing an app or API, route its traffic through Bosun for visibility "dynamically
+  and without major system configurations and changes". The only no-change route today is Open browser (its own
+  profile). Command-line tools, language runtimes and desktop apps have no equivalent, and `capture print` changes
+  the system.
+- **Do:** start a child process with the proxy and the CA made visible to it for that process only:
+  `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` (and lower-case forms), plus the CA bundle variables the common
+  runtimes read (`SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`,
+  `AWS_CA_BUNDLE`, and the Java trust-store options). Start or attach to the engine's proxy listener, print what was set,
+  and exit with the child's exit code. Nothing is installed into the system trust store and no system proxy is
+  changed; system-wide CA trust stays a separate, opt-in step. Say plainly what it cannot do: programs that ignore
+  these variables (some native apps, anything with pinned certificates) need `--reverse-upstream` or
+  `capture print`.
+- **Done when:** tests run a child that prints its environment and a child that makes an HTTPS request through the
+  proxy and trusts only the per-run CA; the exit code passes through; the system settings are unchanged
+  afterwards (checked on the platform CI job, `platforms.yml`); the outbound-request rules still apply.
+
+#### WP-90 Docs: lead with the no-system-change ways in · Phase 7 · S
+
+- **Status:** done (2026-12-03), except the README line on Open browser, which stays until the owner's Windows test and the platform checks cover it.
+
+- **Do:** reorder the install and proxy pages so a new user meets, in this order: the bare binary (WP-88), Open
+  browser, `bosun run -- <cmd>` (WP-89), a reverse listener for apps that ignore proxy settings, and only then the
+  per-OS `capture print` plans, labelled as the last resort for apps that ignore proxy variables and flags. Trusting
+  the CA system-wide is described as opt-in, with what it exposes. The README line saying Open browser is unverified
+  on Windows and macOS is replaced by the result of the platform checks once they are done.
+- **Done when:** the docs-site build passes; each way in names what it changes on the machine (nothing, one browser
+  profile, one process, the system).
+
+
 ## UI overhaul, round 2 (2026-12-07, merged in PR #75, not yet in a release)
 
 Plan: `docs/ui-overhaul-plan.md`. It replaces the open items of `docs/ui-ux-upgrade-plan.md`. Eight of the ten

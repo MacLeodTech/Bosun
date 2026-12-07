@@ -30,26 +30,37 @@ v0.3.0.
 **On `main`, not yet in a release:** the plugin host and SDK (WP-61, WP-62), portable mode, `bosun run` and the
 docs that lead with them (WP-88 to WP-90), the scanner-drop fix, the UI overhaul round 2 (PR #75: rail, tabs,
 rebindable shortcuts, themes, density, scope chip, curl paste, Repeater editing) and the dependency updates. A v0.4.0
-is due; see "Next", item 1.
+is due once `main` is green and the dependency work below is in; see "Next".
 
 **Repo state:** `MacLeodTech/Bosun` is public. `main` is protected with required checks, and CI runs on GitHub-hosted
 runners only (never the homelab pools; no `RUNNER` variable). The working tree is `main` plus one working branch at a
-time; a finished branch is merged and deleted (local, remote and worktree) the same day. Open PRs: #70 (this
-roadmap), #73 and #74 (Dependabot, `aes` 0.9 and `openssl-src` 400, which need code changes: see "Next", item 2).
+time; a finished branch is merged and deleted (local, remote and worktree) the same day. Open PRs: #74 (`openssl-src`
+400 and one more, in the cargo group) and #76 (`sha2`, `ipnet` and `aes` 0.9 in `/fuzz`). Both fail on real code
+changes, not flakes. #73 (`aes`) was closed in favour of #76.
 
-**Waiting on the owner:**
+**CI health (found 2026-12-07):**
+- `main`'s coverage job was red since 2026-12-04: the plugin tests build the wasm example plugins, and
+  `cargo llvm-cov` leaks its flags through `CARGO_ENCODED_RUSTFLAGS`, which the tests did not clear (the wasm target has
+  no profiler runtime). Fixed on branch `roadmap-levelset`, not yet merged.
+- The Dependabot Updates failures are not a bug in our CI: they are three security-update jobs for `rsa`
+  (RUSTSEC-2023-0071, the one ignored in `deny.toml`) that end with `update_not_possible`. Dependabot sees `rsa` 0.10.0
+  as the latest release, but "the latest possible version that can be installed is 0.9.10", because `openidconnect` and
+  the pinned RustCrypto 0.10 crates in `bosun-oast` need 0.9. The jobs re-run on each push to `main`, so the failures
+  repeat until `rsa` moves. They clear when `bosun-oast` and the OIDC stack are on `rsa` 0.10 (see the dependency
+  candidate in item 10); whether 0.10.0 fixes the advisory is not yet checked. Until then they are noise.
+
+**Waiting on the owner (none of these blocks the engineering order below):**
 - Hands-on look at the new UI in a browser, and the UI-0 baseline (task script times; "before" screenshots). Nothing in
   the overhaul has been checked by eye. Screenshots are made by `BOSUN_E2E_SHOTS=1 npm test` in `e2e/`.
 - The screen-reader pass (NVDA, VoiceOver or Orca) on the dock, tabs, rail, menus and tables (WP-73).
 - The Windows install-script test, and a go-ahead to replace the README's "Open browser is unverified" line once the
   platform checks have run on the `bosun run` step (WP-88 to WP-90).
 - Look up the pending BOSUN Class 9 filing (serial 98940487) and pick a domain.
-- Accounts for signing: an Apple Developer ID (notarisation) and a Windows signing route (SignPath Foundation or
-  Azure Trusted Signing). Not a concern for now; unsigned builds ship.
-- A VPS, to run the deferred Lookout live test (below).
 - Confirm that security review 3 (the v0.2 gate) was done and recorded; there is no record of it.
 - Compare the footprint baselines in `footprint-budgets.json` (idle 21.7 MB, image 40.0 MB; budgets 50 and 60) with the
   numbers the CI `footprint` job prints on GitHub's runners, and adjust.
+- Parked until needed: signing accounts (Apple Developer ID, and SignPath Foundation or Azure Trusted Signing; unsigned
+  builds ship) and a VPS for the Lookout live test.
 
 **Deferred on purpose:**
 - The live Let's Encrypt staging run of Lookout (WP-58): waits for a VPS. A home port-forward and a Cloudflare Tunnel
@@ -61,6 +72,8 @@ roadmap), #73 and #74 (Dependabot, `aes` 0.9 and `openssl-src` 400, which need c
 - Assay is on hold (owner). WP-18 (WinUI 3) is dropped: the Tauri shell covers Windows. WireGuard capture is not planned.
 
 **Decisions on record:**
+- 2026-12-07: levelset. Order is: green `main`, dependency ports, release v0.4.0, cheap leftovers, then WP-72 as the
+  first large package (it is a 1.0 gate item and needs no design).
 - 2026-12-05: icons from a set plus drawn ones; one named scope per project (several later); Yaak's curl test inputs
   ported with the MIT notice; request switcher on Alt+P; no scope editing UI in Target (the chip popover does it).
 - 2026-12-03: new dependencies approved for the desktop updater (`tauri-plugin-updater`, `tauri-cli` as a build tool)
@@ -76,40 +89,40 @@ roadmap), #73 and #74 (Dependabot, `aes` 0.9 and `openssl-src` 400, which need c
 
 ### Next: one ordered list
 
-Small and unblocked first; the larger packages after. Items name the work package or doc that holds the detail.
+Unblocked engineering first, in this order. Items name the work package or doc that holds the detail.
 
-1. **Cut v0.4.0.** Everything under "On `main`, not yet in a release" is ready to ship. Before the tag: run `Platform
-   checks` (`platforms.yml`) on `main` so the `bosun run` step has run on macOS and Windows, and check `release.yml`
-   with a `workflow_dispatch` run (the desktop bundles built for v0.3.0; confirm they still do). Release notes come from
-   `docs/releases.md`.
-2. **The `aes` 0.9 and `openssl-src` 400 bumps (PRs #73, #74).** Both fail on `main`'s CI for real: `aes` 0.9 moved the
-   block-cipher traits (`aes::cipher::BlockEncrypt` and `generic_array` are gone), and the interactsh crypto in
-   `bosun-oast` uses them. Port that code (the `oast_interactsh` fuzz target and `interactsh-live` job cover it), then
-   take both PRs. `openssl-src` 400 needs a check of the `legacy-tls-vendored` build (SSLv3, RC4, 3DES).
-3. **CI health.** The Dependabot Updates workflow failed on 2026-12-07; `main`'s coverage job has been red since
-   2026-12-04 and was not investigated. Find both causes.
-4. **UI leftovers** (`docs/ui-overhaul-plan.md`, "Progress"): split `e2e/tests/ui.spec.ts` (about 2,700 lines, tests
-   share one signed-in page, so a shared sign-in helper and numbered file names); the rail clips "Organizer" at 900 px
-   height; decide whether AuthMatrix, Spider and Discover need `ErrorState`; run the new Rust fuzz target
-   (`curl_parse`) in CI once.
-5. **WP-61 loose ends:** a CLI command for the plugin endpoints (the client methods exist); measure the per-call cost
-   (`Plugin::call` makes a fresh instance each time) before more hooks run on every flow, then add an instance pool only
-   if it matters; a per-plugin memory budget counted against WP-05.
-6. **WP-78 leftovers:** a UI form for reverse listeners, the key log for the tool engine, guided phone and emulator
-   setup.
-7. **Scanner leftovers:** WP-54 (run checks written in WP-50's language; the `requests:` section parses but nothing runs
+1. **Green `main`.** Merge the coverage fix (branch `roadmap-levelset`). The Dependabot `rsa` failures are expected
+   until item 2 and the `rsa` 0.10 candidate land (see "CI health").
+2. **Dependency ports (PRs #74, #76).** `aes` 0.9 moved the block-cipher traits (`aes::cipher::BlockEncrypt` and
+   `generic_array` are gone), and the interactsh crypto in `bosun-oast` uses them; the `/fuzz` crate has the same bump.
+   Port both in one branch (the `oast_interactsh` fuzz target and the `interactsh-live` job cover it), then take both
+   PRs. `openssl-src` 400 needs a check of the `legacy-tls-vendored` build (SSLv3, RC4, 3DES). While in
+   `bosun-oast`, check whether `rsa` 0.10.0 (now released) can replace the pinned 0.9 stack there, and whether it fixes
+   RUSTSEC-2023-0071.
+3. **Cut v0.4.0.** Run `Platform checks` (`platforms.yml`) on `main` so the `bosun run` step has run on macOS and
+   Windows, and check `release.yml` with a `workflow_dispatch` run (the desktop bundles built for v0.3.0; confirm they
+   still do). Release notes come from `docs/releases.md`. Then delete the "On `main`, not yet in a release" paragraph.
+4. **Cheap leftovers**, any order, one branch each:
+   - UI (`docs/ui-overhaul-plan.md`, "Progress"): split `e2e/tests/ui.spec.ts` (about 2,700 lines, tests share one
+     signed-in page, so a shared sign-in helper and numbered file names); the rail clips "Organizer" at 900 px height;
+     decide whether AuthMatrix, Spider and Discover need `ErrorState`; run the `curl_parse` fuzz target in CI once.
+   - WP-61: a CLI command for the plugin endpoints (the client methods exist); measure the per-call cost
+     (`Plugin::call` makes a fresh instance each time) before more hooks run on every flow, then add an instance pool
+     only if it matters; a per-plugin memory budget counted against WP-05.
+   - WP-78: a UI form for reverse listeners, the key log for the tool engine, guided phone and emulator setup.
+5. **WP-72: scanner benchmarks against ZAP.** The first large package. Run the harness, add ground truth for four of five
+   targets, DVWA and WebGoat logins, crAPI; publish the numbers. A 1.0 gate item.
+6. **Scanner leftovers:** WP-54 (run checks written in WP-50's language; the `requests:` section parses but nothing runs
    it), WP-55 (wider out-of-band XXE), WP-56 (recorded browser logins, token refresh calls), WP-63 (the polish list under
    its entry), WP-53 (a real-browser run on the testbed once it has script-built pages).
-8. **WP-72:** run the scanner benchmarks against ZAP and publish the numbers (ground truth for four of five targets,
-   DVWA and WebGoat logins, crAPI).
-9. **WP-22:** the desktop updater (`tauri-plugin-updater`, design in `docs/desktop-updates.md`, dependency approved;
-   needs an update signing key as a release secret), then signing, notarisation, MSIX, Flatpak and the winget
-   submission when the owner has the accounts.
-10. **WP-86:** AI assistance. The proposal (`docs/proposals/ai-assistance.md`) has the owner's decisions; the first slice
-    is a per-project call cap and the "explain this response" helper behind a configured endpoint.
-11. **WP-74 (HTTP/3)**, **WP-30 then WP-64** (multi-user, then teams), **WP-65** (in-container browser), **WP-66**
-    (Lightpanda; a note on Servo), **WP-67** (`bosun-tui`).
-12. **Candidates not yet scheduled** (each needs a work package before it is started):
+7. **WP-86: AI assistance.** The proposal (`docs/proposals/ai-assistance.md`) has the owner's decisions; the first slice
+   is a per-project call cap and the "explain this response" helper behind a configured endpoint.
+8. **WP-22:** the desktop updater (`tauri-plugin-updater`, design in `docs/desktop-updates.md`, dependency approved;
+   needs an update signing key as a release secret). Signing, notarisation, MSIX, Flatpak and the winget submission wait
+   for the owner's accounts.
+9. **Later, in this order:** WP-74 (HTTP/3), WP-30 then WP-64 (multi-user, then teams), WP-65 (in-container browser),
+   WP-66 (Lightpanda; a note on Servo), WP-67 (`bosun-tui`).
+10. **Candidates not yet scheduled** (each needs a work package before it is started):
     - From the UI plan, section 9: back and forward through "places"; custom History columns from any header or query
       parameter; a traffic sidebar; a per-flow timing timeline (the proxy must record the phases); themes from a few
       base colours; several saved scopes per project with one active (switching asks first, audits `scope.activate`,
@@ -122,8 +135,8 @@ Small and unblocked first; the larger packages after. Items name the work packag
       says why it is there); update `serde-saphyr` when 3.0 is released.
     - Plugin ideas left out by choice (WP-62): scripts in panels with a message channel to the plugin, SDKs for other
       languages.
-13. **Phase gate for 1.0:** the docs complete, scanner benchmarks published, and an external security review (the owner
-    decides whether to commission one).
+11. **Phase gate for 1.0:** the docs complete, scanner benchmarks published (item 5), and an external security review
+    (the owner decides whether to commission one).
 
 
 ---

@@ -1,0 +1,4 @@
+curl -X POST https://yaak.app \ 
+  -H 'Content-Type: application/json' \	
+  --data '{"a":1}' \ 
+  -H 'Accept: application/json'

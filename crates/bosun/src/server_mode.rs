@@ -138,6 +138,12 @@ pub fn render_metrics(proxy: &Proxy) -> String {
         s.connections_refused,
     );
     m(
+        "client_tls_failures_total",
+        "counter",
+        "Client TLS handshakes that failed (usually a client that does not trust the CA).",
+        s.client_tls_failures,
+    );
+    m(
         "recorder_bodies_dropped_total",
         "counter",
         "Flows stored without bodies.",

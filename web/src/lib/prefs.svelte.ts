@@ -1,36 +1,34 @@
-// Small UI preferences that outlive a page switch and a reload (localStorage). Failures to read or write are ignored:
-// a preference is never worth an error.
+// Small UI preferences that outlive a page switch and a reload: the person tier of store.ts (server, per user). Failures
+// to read or write are ignored: a preference is never worth an error.
+
+import { isObj, person } from './store';
 
 export type MessageViewMode = 'raw' | 'pretty' | 'headers' | 'hex' | 'render';
 export type PaneRole = 'request' | 'response' | 'intercept';
 
-const KEY = 'bosun.prefs.v1';
 const modes: MessageViewMode[] = ['raw', 'pretty', 'headers', 'hex', 'render'];
 
-interface Stored { view?: Partial<Record<PaneRole, MessageViewMode>>; wrap?: boolean; exportSecrets?: boolean }
-
-function read(): Stored {
-  try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Stored;
-    return typeof v === 'object' && v ? v : {};
-  } catch {
-    return {};
-  }
-}
-
 class Prefs {
-  private stored = read();
   /** Which view each kind of message pane shows (raw, pretty, headers, hex, render), so it stops resetting per flow. */
-  view = $state<Record<PaneRole, MessageViewMode>>({
-    request: pick(this.stored.view?.request),
-    response: pick(this.stored.view?.response),
-    intercept: pick(this.stored.view?.intercept),
-  });
+  view = $state<Record<PaneRole, MessageViewMode>>({ request: 'raw', response: 'raw', intercept: 'raw' });
   /** Long lines wrap in the message viewer (very long bodies are shown unwrapped regardless). */
-  wrap = $state(this.stored.wrap !== false);
+  wrap = $state(true);
 
   /** Copies and exports keep cookies and authorization values. Off unless the person asks (docs: WP-77). */
-  exportSecrets = $state(this.stored.exportSecrets === true);
+  exportSecrets = $state(false);
+
+  constructor() {
+    person.subscribe('prefs', (raw) => this.hydrate(raw));
+  }
+
+  /** Read a stored value over the defaults; anything of the wrong type falls back. */
+  hydrate(raw: unknown) {
+    const s = isObj(raw) ? raw : {};
+    const v = isObj(s.view) ? s.view : {};
+    this.view = { request: pick(v.request), response: pick(v.response), intercept: pick(v.intercept) };
+    this.wrap = s.wrap !== false;
+    this.exportSecrets = s.exportSecrets === true;
+  }
 
   setExportSecrets(on: boolean) {
     this.exportSecrets = on;
@@ -48,11 +46,7 @@ class Prefs {
   }
 
   private save() {
-    try {
-      localStorage.setItem(KEY, JSON.stringify({ view: { ...this.view }, wrap: this.wrap, exportSecrets: this.exportSecrets }));
-    } catch {
-      // Ignore.
-    }
+    person.set('prefs', { view: { ...this.view }, wrap: this.wrap, exportSecrets: this.exportSecrets });
   }
 }
 

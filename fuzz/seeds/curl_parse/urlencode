@@ -1,0 +1,1 @@
+curl --data-urlencode 'q=a&b=c' https://yaak.app

@@ -428,7 +428,7 @@ test('dock: a layout survives a reload, and a corrupt one falls back with a noti
 
   // Opening #target at startup schedules a debounced save; let it land so it cannot overwrite what is injected next.
   await page.waitForTimeout(400);
-  await page.evaluate(() => localStorage.setItem('bosun.workspace.v1', JSON.stringify({ version: 1, root: { kind: 'split', id: 'x', dir: 'row', sizes: [1, 1], children: [{ kind: 'bogus' }] } })));
+  await page.evaluate(() => localStorage.setItem('bosun.u1.workspace.v2', JSON.stringify({ version: 1, root: { kind: 'split', id: 'x', dir: 'row', sizes: [1, 1], children: [{ kind: 'bogus' }] } })));
   await page.reload();
   await signedIn();
   await expect(page.getByRole('tab', { name: 'HTTP history' })).toBeVisible();
@@ -2324,5 +2324,95 @@ test('settings: the browser row shows which browser is used and offers an update
   } finally {
     await ctx.close();
     await dl.stop();
+  }
+});
+
+test('appearance: no row overlaps and the header does not clip, at both densities and the largest font', async () => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await viaProxy(PROXY_PORT, `${TARGET}/hello-history`);
+  const nav = page.getByRole('navigation');
+  const app = page.getByTestId('appearance');
+  const apply = async (density: string, table: string, ui: string, editor: string) => {
+    await nav.getByRole('button', { name: 'Settings' }).click();
+    await app.getByLabel('Density', { exact: true }).selectOption({ label: density });
+    await app.getByLabel('Table density').selectOption({ label: table });
+    await app.getByLabel('Interface font size (px)').fill(ui);
+    await app.getByLabel('Interface font size (px)').blur();
+    await app.getByLabel('Editor and table font size (px)').fill(editor);
+    await app.getByLabel('Editor and table font size (px)').blur();
+  };
+  const cases: [string, string, string, string][] = [
+    ['Comfortable', 'Compact', '13', '13'],
+    ['Compact', 'Comfortable', '13', '13'],
+    ['Comfortable', 'Comfortable', '20', '20'],
+    ['Compact', 'Compact', '20', '20'],
+  ];
+  for (const c of cases) {
+    await apply(...c);
+    // The header: nothing wider than its box, and no header control clipped or pushed off screen.
+    const bad = await page.evaluate(() => {
+      const h = document.querySelector('header')!;
+      const out: string[] = [];
+      if (h.scrollWidth > h.clientWidth) out.push('header overflows');
+      for (const el of h.querySelectorAll<HTMLElement>('button, span, h1')) {
+        if (el.scrollWidth > el.clientWidth + 1) out.push(`clipped: ${el.textContent}`);
+        if (el.getBoundingClientRect().right > document.documentElement.clientWidth + 1) out.push(`off screen: ${el.textContent}`);
+      }
+      return out;
+    });
+    expect(bad, c.join('/')).toEqual([]);
+    await nav.getByRole('button', { name: 'HTTP history' }).click();
+    const rows = page.locator('[role="option"][id^="hist-row-"]');
+    await expect(rows.first()).toBeVisible();
+    const boxes = await rows.evaluateAll((els) => els.map((e) => {
+      const r = e.getBoundingClientRect();
+      return [r.top, r.bottom, e.scrollHeight, e.clientHeight];
+    }));
+    boxes.forEach(([top, bottom, sh, ch], i) => {
+      expect(sh, `${c.join('/')}: row ${i} content clipped`).toBeLessThanOrEqual(ch + 1);
+      expect(bottom).toBeGreaterThan(top);
+      if (i > 0) expect(top, `${c.join('/')}: row ${i} overlaps the previous`).toBeGreaterThanOrEqual(boxes[i - 1][1] - 0.5);
+    });
+  }
+  await apply('Comfortable', 'Compact', '13', '13');
+  await page.setViewportSize({ width: 1280, height: 720 });
+test('two accounts in one browser keep separate layouts and preferences', async ({ browser }) => {
+  // A second account, made from Settings in the shared page.
+  await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
+  await page.getByLabel('New user name').fill('second');
+  await page.getByLabel('New user password (8 or more characters)').fill('another long password');
+  await page.getByLabel('New user role').selectOption('tester');
+  await page.getByRole('button', { name: 'Add user' }).click();
+  await expect(page.getByRole('cell', { name: 'second', exact: true })).toBeVisible();
+
+  // One browser context (one localStorage) for both people.
+  const ctx = await browser.newContext();
+  const p = await ctx.newPage();
+  const signIn = async (user: string, password: string) => {
+    await p.goto('/');
+    await p.getByLabel('Username').fill(user);
+    await p.getByLabel('Password').fill(password);
+    await p.getByRole('button', { name: 'Sign in' }).click();
+    await expect(p.getByText(`${user} (`)).toBeVisible();
+  };
+  try {
+    await signIn(USER, PASSWORD);
+    await p.getByRole('navigation').getByRole('button', { name: 'Target' }).click();
+    await expect(p.getByRole('tab', { name: 'Target' })).toBeVisible();
+    await p.getByRole('button', { name: /Theme:/ }).click(); // system -> dark, a person setting
+    await p.waitForTimeout(600); // the layout save is debounced, and so is the server write
+    await p.getByRole('button', { name: 'Sign out' }).click();
+
+    // The other person starts from the default layout, not the admin's.
+    await signIn('second', 'another long password');
+    await expect(p.getByRole('tab', { name: 'Target' })).toHaveCount(0);
+    await p.getByRole('button', { name: 'Sign out' }).click();
+
+    // And the admin's own state is still there, from the cache and the server.
+    await signIn(USER, PASSWORD);
+    await expect(p.getByRole('tab', { name: 'Target' })).toBeVisible();
+    await expect(p.getByRole('button', { name: 'Theme: dark' })).toBeVisible();
+  } finally {
+    await ctx.close();
   }
 });

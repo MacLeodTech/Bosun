@@ -11,6 +11,7 @@ import { panels } from './panels';
 import { prefs } from './prefs.svelte';
 import { session } from './session.svelte';
 import { shell } from './shell.svelte';
+import { store } from './store';
 import { theme } from './theme.svelte';
 import { windows } from './windows.svelte';
 import { builtinPresets, workspace } from './workspace.svelte';
@@ -37,6 +38,15 @@ export function registerBuiltins(): () => void {
   list.push(
     { id: 'proxy.open-browser', title: 'Open browser (its own profile, using this proxy)', group: 'Proxy', when: () => session.can('tester'), run: () => void openBrowser() },
     { id: 'layout.reset', title: 'Layout: reset to the default', group: 'Layout', run: () => workspace.reset() },
+    {
+      id: 'interface.reset',
+      title: 'Reset interface (layout, pop-outs, recents and history on this screen; settings stay)',
+      group: 'Layout',
+      run: () => {
+        store.resetDevice();
+        location.reload();
+      },
+    },
     { id: 'layout.manage', title: 'Layout: save or manage layouts', group: 'Layout', run: () => { shell.layoutDialog = true; } },
     { id: 'layout.split-right', title: 'Move this tab into a pane on the right', group: 'Layout', keys: 'Ctrl+\\', anywhere: true, run: () => workspace.moveActive('right') },
     { id: 'layout.move-left', title: 'Move this tab left', group: 'Layout', keys: 'Alt+Shift+ArrowLeft', anywhere: true, run: () => workspace.moveActive('left') },

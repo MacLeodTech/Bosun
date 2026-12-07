@@ -1,0 +1,1 @@
+curl -H Foo:bar --header Name -H AAA:bbb -H :ccc https://yaak.app

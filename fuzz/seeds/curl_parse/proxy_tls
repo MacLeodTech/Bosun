@@ -1,0 +1,1 @@
+curl -k -x http://proxy:3128 --cacert ca.pem --resolve a.test:443:10.0.0.1 --connect-to a:1:b:2 -o out -L https://yaak.app

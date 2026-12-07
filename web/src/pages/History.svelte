@@ -19,12 +19,13 @@
   import { workspace } from '../lib/workspace.svelte';
   import { flowUrl, fmtSize, fmtTime } from '../lib/bytes';
   import type { FlowSummary } from '../lib/types';
+  import { appearance } from '../lib/appearance.svelte';
   import VirtualList from '../components/VirtualList.svelte';
   import FilterBar from '../components/FilterBar.svelte';
   import Menu from '../components/Menu.svelte';
 
-  /** Row height in px: the one source for the list maths and the row CSS (--row-h). */
-  const ROW_H = 22;
+  /** Row height in px: the one source for the list maths and the row CSS (--row-h); see lib/rowheight.ts. */
+  const rowH = $derived(appearance.rowH);
   /** The MIME type a dragged selection carries: flow ids only, never message bodies. */
   const FLOW_DND = 'application/x-bosun-flow';
 
@@ -389,7 +390,7 @@
       <button type="button" onclick={() => (tagging = false)}>Cancel</button>
     </form>
   {/if}
-  <div class="table" use:css={{ '--row-h': `${ROW_H}px`, '--cols': gridCols }}>
+  <div class="table" use:css={{ '--row-h': `${rowH}px`, '--cols': gridCols }}>
     <div class="head-wrap" role="table" aria-label="Columns">
       <div class="row head" role="row">
         {#each cols as k (k)}
@@ -409,7 +410,7 @@
       <VirtualList
         bind:this={list}
         items={shown}
-        rowHeight={ROW_H}
+        rowHeight={rowH}
         key={(f) => f.id}
         label="HTTP history"
         idPrefix="hist"
@@ -472,6 +473,7 @@
   /* The header reserves the same scrollbar gutter as the list below it, so their columns always line up. */
   .head-wrap { overflow-y: hidden; scrollbar-gutter: stable; background: var(--surface-1); border-bottom: 1px solid var(--border-subtle); }
   /* The columns come from --cols (the chooser); the last track is the header's Columns button. */
+  .row button { min-height: 0; }
   .row { display: grid; grid-template-columns: var(--cols) 4.8rem; gap: .5rem; align-items: center; height: var(--row-h); width: 100%; padding: 0 .5rem; text-align: left; font-family: var(--font-mono); font-size: var(--fs-data); cursor: default; }
   .row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row.head { font-family: var(--font-ui); font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }

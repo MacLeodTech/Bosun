@@ -2,16 +2,9 @@
 // the list, the flow-detail panel and the command palette agree on what is selected and open.
 
 import { DEFAULT_QUERY } from './query';
+import { isObj, person } from './store';
 import { normalizeCols, type ColKey, type SortKey } from './histcols';
 
-const COLS_KEY = 'bosun.history.columns.v1';
-function readCols(): ColKey[] {
-  try {
-    return normalizeCols(JSON.parse(localStorage.getItem(COLS_KEY) ?? 'null'));
-  } catch {
-    return normalizeCols(null);
-  }
-}
 
 export type DetailTab = 'messages' | 'original' | 'diff' | 'ws';
 
@@ -36,8 +29,8 @@ class HistoryView {
   removedTick = $state(0);
   /** Flows hidden during the undo window of a delete; they are removed on the server only when it passes. */
   pending = $state.raw<number[]>([]);
-  /** The columns shown, in table order. A preference of this browser. */
-  cols = $state<ColKey[]>(readCols());
+  /** The columns shown, in table order. A person setting (store key `historyView`). */
+  cols = $state<ColKey[]>(normalizeCols(null));
   /** What the list is ordered by. The id, newest first, is the live view; anything else is a snapshot. */
   sort = $state<{ key: SortKey; asc: boolean }>({ key: 'id', asc: false });
   /** Tags just changed on the server: the list patches its rows instead of reloading. */
@@ -45,6 +38,12 @@ class HistoryView {
   tagTick = $state(0);
   /** Bumped when something outside the list changes the filter and wants it applied. */
   applyTick = $state(0);
+
+  constructor() {
+    person.subscribe('historyView', (raw) => {
+      this.cols = normalizeCols(isObj(raw) ? raw.cols : null);
+    });
+  }
 
   /** Set the filter line and apply it. */
   setQuery(q: string) {
@@ -55,11 +54,7 @@ class HistoryView {
 
   setCols(cols: ColKey[]) {
     this.cols = normalizeCols(cols);
-    try {
-      localStorage.setItem(COLS_KEY, JSON.stringify(this.cols));
-    } catch {
-      // A column choice is never worth an error.
-    }
+    person.set('historyView', { cols: this.cols });
   }
 
   setSort(s: { key: SortKey; asc: boolean }) {

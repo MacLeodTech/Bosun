@@ -1,0 +1,1 @@
+curl -d $'C:\\' https://yaak.app;curl https://example.com

@@ -8,6 +8,7 @@
   import VirtualList from '../components/VirtualList.svelte';
   import { bytesToText, b64ToBytes } from '../lib/bytes';
   import type { components } from '../lib/api-types';
+  import { appearance } from '../lib/appearance.svelte';
   import {
     ATTACK_TYPES, BUILTIN_LISTS, OPS, autoMark, blankOptions, blankProc, blankSet, clearMarks, countPositions, filterRows, markSelection,
     optionsBody, requestB64, rowsToCsv, setBody, sortRows,
@@ -60,6 +61,8 @@
   const positions = $derived(countPositions(request));
   const setCount = $derived(attackType === 'sniper' || attackType === 'battering_ram' ? 1 : Math.max(1, positions));
   const info = $derived(attacks.find((a) => a.id === current) ?? null);
+  /** Results row height in px (lib/rowheight.ts); the row CSS reads the same value from --row-h. */
+  const rowH = $derived(appearance.rowH);
   const shown = $derived(sortRows(filterRows(rows, filter), sortKey, asc));
   const cols = $derived(6 + matchLabels.length + extractLabels.length);
 
@@ -557,7 +560,7 @@
         {#each extractLabels as l, i (i)}<button class="ghost" title={l} onclick={() => sortBy(`extract:${i}`)}>Extract {i + 1}{arrow(`extract:${i}`)}</button>{/each}
       </div>
       <div class="list" data-testid="intruder-results">
-        <VirtualList items={shown} rowHeight={24} label="Attack results" idPrefix="intruder" key={(r) => r.index} activeIndex={activeRow} onSelect={(i) => (activeRow = i)} onActivate={(i) => { const f = shown[i]?.flow_id; if (f != null) openFlow(f); }}>
+        <VirtualList items={shown} rowHeight={rowH} label="Attack results" idPrefix="intruder" key={(r) => r.index} activeIndex={activeRow} onSelect={(i) => (activeRow = i)} onActivate={(i) => { const f = shown[i]?.flow_id; if (f != null) openFlow(f); }}>
           {#snippet row(r: Row, i: number)}
             <div class="grid body" role="option" aria-selected={i === activeRow} id="intruder-row-{i}" class:sel={i === activeRow} class:bad={r.status == null} use:css={{ '--cols': String(cols) }} onclick={() => (activeRow = i)} onkeydown={() => {}} tabindex="-1">
               <span class="tnum">{r.index + 1}</span>
@@ -593,7 +596,8 @@
   .preview { margin: .2rem .5rem; padding-left: 1.2rem; }
   .proc { padding-left: 0; }
   .filebtn input { max-width: 14rem; }
-  .grid { display: grid; grid-template-columns: 4rem minmax(8rem, 2fr) 5rem 6rem 6rem 8rem repeat(calc(var(--cols) - 6), minmax(6rem, 1fr)); align-items: center; gap: .4rem; padding: 0 .5rem; height: 24px; }
+  .grid { display: grid; grid-template-columns: 4rem minmax(8rem, 2fr) 5rem 6rem 6rem 8rem repeat(calc(var(--cols) - 6), minmax(6rem, 1fr)); align-items: center; gap: .4rem; padding: 0 .5rem; height: var(--row-h); font-size: var(--fs-data); }
+  .grid button { min-height: 0; }
   .grid.head { font-weight: 600; border-bottom: 1px solid var(--border-subtle); }
   .grid.head button { text-align: left; padding: 0 .2rem; }
   .grid.body.sel { background: var(--surface-sel); }

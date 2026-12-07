@@ -7,12 +7,16 @@
 //! size, YAML aliases and XML entities are all capped or refused.
 
 mod burp;
+mod curl;
+#[cfg(test)]
+mod curl_tests;
 mod graphql;
 mod har;
 mod openapi;
 mod postman;
 mod schema;
 
+pub use curl::{CurlError, Draft, MAX_COMMAND, MAX_REQUESTS, Note, NoteKind, Parsed, Rejected, parse_curl};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;

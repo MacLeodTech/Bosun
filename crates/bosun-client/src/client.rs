@@ -509,6 +509,42 @@ impl Client {
         self.json(self.req(Method::PUT, "/scope").json(spec)).await
     }
 
+    /// The scope label: `{ "name", "colour" }` (empty name when unset).
+    pub async fn scope_label(&self) -> Result<serde_json::Value> {
+        self.json(self.req(Method::GET, "/scope/label")).await
+    }
+
+    pub async fn put_scope_label(&self, name: &str, colour: Option<&str>) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::PUT, "/scope/label")
+                .json(&json!({ "name": name, "colour": colour })),
+        )
+        .await
+    }
+
+    /// The label, rule counts and host counts in and out of scope.
+    pub async fn scope_summary(&self) -> Result<serde_json::Value> {
+        self.json(self.req(Method::GET, "/scope/summary")).await
+    }
+
+    /// The signed-in user's interface preferences (`{ "prefs": { key: value } }`).
+    pub async fn prefs(&self) -> Result<serde_json::Value> {
+        self.json(self.req(Method::GET, "/me/prefs")).await
+    }
+
+    pub async fn put_pref(&self, key: &str, value: &serde_json::Value) -> Result<()> {
+        self.unit(
+            self.req(Method::PUT, &format!("/me/prefs/{key}"))
+                .json(&json!({ "value": value })),
+        )
+        .await
+    }
+
+    pub async fn delete_pref(&self, key: &str) -> Result<()> {
+        self.unit(self.req(Method::DELETE, &format!("/me/prefs/{key}")))
+            .await
+    }
+
     pub async fn rules(&self) -> Result<Vec<MatchRule>> {
         self.json(self.req(Method::GET, "/rules")).await
     }
@@ -599,6 +635,16 @@ impl Client {
     /// Nothing is sent; the reply lists what was found and the hosts involved.
     pub async fn import_requests(&self, body: &serde_json::Value) -> Result<serde_json::Value> {
         self.json(self.req(Method::POST, "/import").json(body)).await
+    }
+
+    /// Parse pasted curl commands into request drafts (`CurlParseReply` of the API: `requests` and `rejected`).
+    /// Nothing is sent and no file is read; a draft is sent later through the Repeater, past the scope gate.
+    pub async fn curl_parse(&self, command: &str) -> Result<serde_json::Value> {
+        self.json(
+            self.req(Method::POST, "/tools/curl/parse")
+                .json(&serde_json::json!({ "command": command })),
+        )
+        .await
     }
 
     /// The proxy listeners (`ListenerInfo` in the OpenAPI description; passwords are never returned).

@@ -110,9 +110,91 @@
 :root {
   --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, Inter, 'Helvetica Neue', sans-serif;
   --font-mono: 'Cascadia Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
-  --fs-xs: 11px;
-  --fs-sm: 12px;
-  --fs-md: 13px;
-  --fs-data: 12px;
   --radius: 4px;
+
+  /*
+   * Sizes. Zoom: the Appearance settings scale these tokens (appearance.svelte.ts sets --ui-fs and --editor-fs on
+   * <html>); browser or Tauri zoom scales everything, tokens included, on top of that. The two multiply.
+   * Nothing that is read is smaller than 12px: --fs-badge (11px) is for count badges only.
+   */
+  --ui-fs: 13px;
+  --editor-fs: 13px;
+  --fs-md: var(--ui-fs);
+  --fs-sm: max(12px, calc(var(--ui-fs) - 1px));
+  --fs-xs: max(12px, calc(var(--ui-fs) - 1px));
+  --fs-badge: 11px;
+  --fs-ui: var(--ui-fs);
+  --fs-data: var(--editor-fs);
+  --row-h: 22px; /* replaced by appearance.svelte.ts from rowheight.ts; this is only the pre-script default */
+
+  /* Spacing scale */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  /* Chrome sizes: density comfortable (default) */
+  --ctl-h: 32px;
+  --tab-h: 34px;
+  --rail-w: 48px;
+  --rail-w-open: 208px;
+
+  /* Elevation: menus sit below dialogs. Shadows are dark in both themes (a light shadow on light is invisible). */
+  --elev-menu: 0 4px 12px rgb(0 0 0 / 0.28), 0 0 0 1px var(--border-strong);
+  --elev-dialog: 0 12px 32px rgb(0 0 0 / 0.4), 0 0 0 1px var(--border-strong);
+}
+
+:root[data-density='compact'] {
+  --ctl-h: 26px;
+  --tab-h: 28px;
+}
+
+/*
+ * Reduced motion: no transitions or animations anywhere (WCAG 2.3.3). Scrolling snaps too.
+ * Forced colours (Windows high contrast): author colours are replaced by the system palette, so anything that
+ * relies on a background colour or a box-shadow alone would vanish. Borders, focus rings and the active-tab
+ * marker are re-stated with system colours.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :focus-visible,
+  input:focus,
+  select:focus,
+  textarea:focus {
+    outline: 2px solid Highlight;
+  }
+  button,
+  input,
+  select,
+  textarea {
+    border: 1px solid ButtonText;
+  }
+  header,
+  footer,
+  .strip {
+    border-color: CanvasText;
+  }
+  /* The active tab: its marker is a box-shadow or a coloured bar, both dropped in forced colours. */
+  nav button.active,
+  .tab.active {
+    border-bottom: 3px solid Highlight;
+    color: HighlightText;
+    background: Highlight;
+  }
+  .row.active,
+  .grid.body.sel {
+    outline: 1px solid Highlight;
+  }
 }

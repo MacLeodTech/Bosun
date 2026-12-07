@@ -1,0 +1,1 @@
+curl 'https://yaak.app' --data-raw $'Line1\nLine2\tTab\u0021Exclamation\x41\101\ud83d\ude00' -X POST

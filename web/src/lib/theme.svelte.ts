@@ -1,14 +1,16 @@
-// Theme preference: "system" follows the OS, "dark" and "light" force one. The choice is kept in localStorage.
+// Theme preference: "system" follows the OS, "dark" and "light" force one. The choice is a person setting (store.ts,
+// key `theme`); an unkeyed copy in localStorage is what the page reads before anyone has signed in, so it does not flash.
 // CSS only knows data-theme="dark|light" (see tokens.css), so "system" is resolved here.
 
+import { person, pickEnum, THEME_COPY_KEY } from './store';
+
 export type ThemePref = 'system' | 'dark' | 'light';
-const KEY = 'bosun.theme';
+const KEY = THEME_COPY_KEY;
 const order: ThemePref[] = ['system', 'dark', 'light'];
 
 function read(): ThemePref {
   try {
-    const v = localStorage.getItem(KEY);
-    return v === 'dark' || v === 'light' || v === 'system' ? v : 'system';
+    return pickEnum(localStorage.getItem(KEY), order, 'system');
   } catch {
     return 'system';
   }
@@ -29,6 +31,21 @@ class Theme {
       this.pref = read();
       this.apply();
     });
+    // The signed-in user's own choice (cache, then server) replaces the copy; with none stored, the copy stands.
+    person.subscribe('theme', (raw) => {
+      if (typeof raw !== 'string' || !order.includes(raw as ThemePref) || raw === this.pref) return;
+      this.pref = raw as ThemePref;
+      this.copy();
+      this.apply();
+    });
+  }
+
+  private copy() {
+    try {
+      localStorage.setItem(KEY, this.pref);
+    } catch {
+      // Storage may be unavailable; the choice then lasts until reload.
+    }
   }
 
   private apply() {
@@ -39,11 +56,8 @@ class Theme {
 
   cycle() {
     this.pref = order[(order.indexOf(this.pref) + 1) % order.length]!;
-    try {
-      localStorage.setItem(KEY, this.pref);
-    } catch {
-      // Storage may be unavailable; the choice then lasts until reload.
-    }
+    this.copy();
+    person.set('theme', this.pref);
     this.apply();
   }
 }

@@ -1,0 +1,1 @@
+curl -d 'a=aaa&b=bbb&c' https://yaak.app

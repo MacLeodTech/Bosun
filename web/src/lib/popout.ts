@@ -20,11 +20,19 @@ export function parsePopout(hash: string): string | null {
 }
 
 export const popoutHash = (id: string) => `#/popout/${id}`;
+/** The pre-store (global) key; kept for migration and its test. */
 export const windowKey = (id: string) => `${KEY_PREFIX}${id}.v1`;
 
 /** The window id inside a storage key made by `windowKey`, or null for any other key. */
 export function idFromKey(key: string): string | null {
   const m = /^bosun\.window\.([A-Za-z0-9_-]{4,40})\.v1$/.exec(key);
+  return m ? m[1]! : null;
+}
+
+/** The device-tier name (see store.ts) of a pop-out's layout, and the window id inside such a name. */
+export const windowName = (id: string) => `window.${id}`;
+export function idFromName(name: string): string | null {
+  const m = /^window\.([A-Za-z0-9_-]{4,40})$/.exec(name);
   return m ? m[1]! : null;
 }
 

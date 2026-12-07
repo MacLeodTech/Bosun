@@ -8,6 +8,7 @@
   import ProxyListeners from '../components/ProxyListeners.svelte';
   import TrackerSettings from '../components/TrackerSettings.svelte';
   import PluginSettings from '../components/PluginSettings.svelte';
+  import { appearance, UI_FONT, EDITOR_FONT } from '../lib/appearance.svelte';
   import type { ApiToken, AuditEntry, BrowserInfo, Role, SessionInfo, User } from '../lib/types';
 
   interface ProxyInfo { listen: string; http2: boolean; invisible: boolean; verify_upstream_tls: boolean; auth_required: boolean; tools_stopped: boolean; tls_passthrough: string[] }
@@ -129,6 +130,33 @@
 <div class="settings">
   {#if error}<p class="error">{error}</p>{/if}
   {#if note}<p class="ok">{note}</p>{/if}
+
+  <section data-testid="appearance">
+    <h2>Appearance</h2>
+    <p class="row">
+      <label>Density
+        <select value={appearance.density} onchange={(e) => appearance.set({ density: e.currentTarget.value as 'comfortable' | 'compact' })}>
+          <option value="comfortable">Comfortable</option>
+          <option value="compact">Compact</option>
+        </select>
+      </label>
+      <label>Table density
+        <select value={appearance.tableDensity} onchange={(e) => appearance.set({ tableDensity: e.currentTarget.value as 'comfortable' | 'compact' })}>
+          <option value="compact">Compact</option>
+          <option value="comfortable">Comfortable</option>
+        </select>
+      </label>
+      <label>Interface font size (px)
+        <input type="number" min={UI_FONT.min} max={UI_FONT.max} step="1" value={appearance.uiFontSize}
+          onchange={(e) => { appearance.set({ uiFontSize: e.currentTarget.valueAsNumber }); e.currentTarget.value = String(appearance.uiFontSize); }} />
+      </label>
+      <label>Editor and table font size (px)
+        <input type="number" min={EDITOR_FONT.min} max={EDITOR_FONT.max} step="1" value={appearance.editorFontSize}
+          onchange={(e) => { appearance.set({ editorFontSize: e.currentTarget.valueAsNumber }); e.currentTarget.value = String(appearance.editorFontSize); }} />
+      </label>
+    </p>
+    <p class="muted small">These scale Bosun's own sizes; browser or desktop-app zoom still scales everything on top.</p>
+  </section>
 
   <section>
     <h2>Proxy</h2>
@@ -304,6 +332,8 @@
 <style>
   .settings { overflow: auto; padding: 1rem 1.5rem; flex: 1; max-width: 70rem; }
   section { margin-bottom: 1.5rem; }
+  .row { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); margin: 0 0 var(--sp-2); }
+  .row label { display: flex; flex-direction: column; gap: var(--sp-1); }
   h2 { font-size: 1.05rem; color: var(--accent); margin: 0 0 .5rem; }
   .row { display: flex; gap: .5rem; align-items: center; margin: .5rem 0; flex-wrap: wrap; }
   .audit { max-height: 20rem; overflow: auto; }

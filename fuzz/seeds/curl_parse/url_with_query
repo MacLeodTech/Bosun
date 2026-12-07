@@ -1,0 +1,1 @@
+curl "https://yaak.app?foo=bar&baz=a%20a"

@@ -203,15 +203,15 @@
 
 <style>
   .app { display: flex; flex-direction: column; height: 100vh; }
-  header { display: flex; align-items: center; gap: .6rem; padding: .2rem .6rem; background: var(--surface-1); border-bottom: 1px solid var(--border-subtle); }
+  header { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); padding: var(--sp-1) var(--sp-3); min-height: calc(var(--ctl-h) + 2 * var(--sp-1)); background: var(--surface-1); border-bottom: 1px solid var(--border-subtle); }
   .brand { margin: 0; font-size: inherit; display: inline-flex; align-items: center; gap: .45rem; font-weight: 700; color: var(--accent); letter-spacing: .02em; }
   .brand img { border-radius: 5px; }
-  nav { display: flex; gap: .15rem; flex-wrap: wrap; }
-  nav button { background: none; padding: .3rem .65rem; }
+  nav { display: flex; gap: var(--sp-1); flex-wrap: wrap; }
+  nav button { background: none; padding: 0 var(--sp-3); min-height: var(--ctl-h); white-space: nowrap; }
   nav button:hover:not(:disabled) { background: var(--surface-2); border-color: transparent; }
   nav button.active { background: var(--surface-sel); box-shadow: inset 0 -2px 0 var(--accent); }
   main { flex: 1; display: flex; min-height: 0; }
-  .count { margin-left: .35rem; background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 0 .4rem; font-size: .75rem; }
+  .count { margin-left: .35rem; background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 0 var(--sp-2); font-size: var(--fs-badge); }
   .lost { padding: .3rem .75rem; background: var(--bad); color: var(--on-accent); display: flex; gap: .75rem; align-items: center; }
   .setup { max-width: 34rem; margin: 3rem auto; padding: 0 1rem; }
   .loading { padding: 2rem; color: var(--muted); }

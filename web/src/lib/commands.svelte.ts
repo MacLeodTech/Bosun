@@ -5,6 +5,7 @@
 // the audit log and the role checks apply. `when` is a convenience for hiding what cannot work; it is not the check.
 
 import { historyView } from './historyView.svelte';
+import { device, store } from './store';
 import { canonical, matches, parseKeys, type Key } from './shortcuts';
 
 export interface Ctx {
@@ -26,12 +27,12 @@ export interface Command {
   run: (c: Ctx) => void | Promise<void>;
 }
 
-const RECENT_KEY = 'bosun.recent.v1';
+const RECENT = 'recent';
 const RECENT_MAX = 12;
 
 function readRecent(): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+    const v = device.get(RECENT);
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, RECENT_MAX) : [];
   } catch {
     return [];
@@ -45,8 +46,15 @@ export function currentCtx(): Ctx {
 class Commands {
   private list = $state.raw<Command[]>([]);
   /** Ids of the commands used last, newest first. */
-  recent = $state<string[]>(readRecent());
+  recent = $state<string[]>([]);
   private keyCache = new Map<string, Key | null>();
+
+  constructor() {
+    // Palette recents belong to the screen (device tier) of whoever is signed in.
+    store.onBind((uid) => {
+      this.recent = uid === null ? [] : readRecent();
+    });
+  }
 
   get all(): Command[] {
     return this.list;
@@ -77,11 +85,7 @@ class Commands {
     const c = this.find(id);
     if (!c || !this.isEnabled(c, ctx)) return false;
     this.recent = [id, ...this.recent.filter((r) => r !== id)].slice(0, RECENT_MAX);
-    try {
-      localStorage.setItem(RECENT_KEY, JSON.stringify(this.recent));
-    } catch {
-      // A recent list is never worth an error.
-    }
+    device.set(RECENT, this.recent);
     await c.run(ctx);
     return true;
   }

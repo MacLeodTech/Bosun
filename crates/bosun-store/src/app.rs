@@ -203,6 +203,21 @@ const MIGRATIONS: &[migrate::Migration] = &[
             CREATE INDEX totp_recovery_user ON totp_recovery(user_id, code_hash);
         "#,
     },
+    migrate::Migration {
+        version: 5,
+        rebuild: false,
+        what: "per-user interface preferences",
+        sql: r#"
+            -- `value` is JSON text. The API layer allows only known keys and caps sizes.
+            CREATE TABLE user_prefs (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                key TEXT NOT NULL,
+                value TEXT NOT NULL,
+                updated_ms INTEGER NOT NULL,
+                PRIMARY KEY (user_id, key)
+            ) WITHOUT ROWID;
+        "#,
+    },
 ];
 
 /// A user's TOTP enrolment, as stored. The secret is still sealed.
@@ -448,6 +463,54 @@ impl AppDb {
         let conn = self.db.read()?;
         let mut stmt = conn.prepare("SELECT id, username, role, created_ms FROM users ORDER BY id")?;
         Ok(stmt.query_map([], user_from_row)?.collect::<Result<_, _>>()?)
+    }
+
+    /// All of a user's stored preferences as (key, JSON text), by key.
+    pub fn user_prefs(&self, user_id: i64) -> Result<Vec<(String, String)>, StoreError> {
+        let conn = self.db.read()?;
+        let mut stmt = conn.prepare("SELECT key, value FROM user_prefs WHERE user_id = ?1 ORDER BY key")?;
+        Ok(stmt
+            .query_map([user_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Store one preference. Refuses (`Conflict`) when the user's values would total more than `max_total` bytes.
+    pub fn set_user_pref(
+        &self,
+        user_id: i64,
+        key: &str,
+        value: &str,
+        max_total: usize,
+    ) -> Result<(), StoreError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let others: i64 = tx.query_row(
+            "SELECT coalesce(sum(length(value) + length(key)), 0) FROM user_prefs WHERE user_id = ?1 AND key != ?2",
+            params![user_id, key],
+            |r| r.get(0),
+        )?;
+        let total = usize::try_from(others).unwrap_or(usize::MAX) + value.len() + key.len();
+        if total > max_total {
+            return Err(StoreError::Conflict(format!(
+                "preferences are limited to {} KiB in total",
+                max_total / 1024
+            )));
+        }
+        tx.execute(
+            "INSERT INTO user_prefs (user_id, key, value, updated_ms) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_ms = excluded.updated_ms",
+            params![user_id, key, value, bosun_model::now_ms()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_user_pref(&self, user_id: i64, key: &str) -> Result<(), StoreError> {
+        self.conn().execute(
+            "DELETE FROM user_prefs WHERE user_id = ?1 AND key = ?2",
+            params![user_id, key],
+        )?;
+        Ok(())
     }
 
     pub fn delete_user(&self, id: i64) -> Result<bool, StoreError> {
@@ -970,6 +1033,36 @@ mod tests {
         assert!(db.set_role(b.id, Role::Admin).unwrap());
         assert!(db.set_role(a.id, Role::Viewer).unwrap());
         assert!(!db.set_role(999, Role::Viewer).unwrap());
+    }
+
+    #[test]
+    fn prefs_are_per_user_capped_and_go_with_the_user() {
+        let db = AppDb::open_in_memory().unwrap();
+        let a = db.create_user("a", "$h", Role::Viewer).unwrap();
+        let b = db.create_user("b", "$h", Role::Viewer).unwrap();
+        db.set_user_pref(a.id, "theme", "\"dark\"", 1024).unwrap();
+        db.set_user_pref(a.id, "theme", "\"light\"", 1024).unwrap();
+        db.set_user_pref(b.id, "theme", "\"dark\"", 1024).unwrap();
+        assert_eq!(
+            db.user_prefs(a.id).unwrap(),
+            vec![("theme".into(), "\"light\"".into())]
+        );
+        assert!(matches!(
+            db.set_user_pref(a.id, "density", &"x".repeat(2000), 1024),
+            Err(StoreError::Conflict(_))
+        ));
+        db.delete_user_pref(a.id, "theme").unwrap();
+        assert!(db.user_prefs(a.id).unwrap().is_empty());
+        assert_eq!(db.user_prefs(b.id).unwrap().len(), 1);
+        assert!(db.delete_user(b.id).unwrap());
+        assert!(db.user_prefs(b.id).unwrap().is_empty(), "foreign keys cascade");
+        let n: i64 = db
+            .db
+            .read()
+            .unwrap()
+            .query_row("SELECT count(*) FROM user_prefs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
     }
 
     #[test]

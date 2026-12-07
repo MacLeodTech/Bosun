@@ -22,7 +22,7 @@
 </footer>
 
 <style>
-  footer { display: flex; align-items: center; gap: .5rem; flex: none; height: 22px; padding: 0 .6rem; background: var(--surface-1); border-top: 1px solid var(--border-subtle); font-size: var(--fs-xs); color: var(--text-2); }
+  footer { display: flex; align-items: center; gap: .5rem; flex: none; min-height: 22px; padding: 0 .6rem; background: var(--surface-1); border-top: 1px solid var(--border-subtle); font-size: var(--fs-xs); color: var(--text-2); }
   .sep { opacity: .5; }
   .warn { color: var(--warn); }
   .dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--bad); }

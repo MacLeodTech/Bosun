@@ -126,12 +126,12 @@
 <style>
   .group { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--surface-0); }
   .group.max { position: absolute; inset: 0; z-index: 20; }
-  .strip { display: flex; align-items: stretch; height: 26px; flex: none; background: var(--surface-1); border-bottom: 1px solid var(--border-subtle); overflow: hidden; }
+  .strip { display: flex; align-items: stretch; height: var(--tab-h); flex: none; background: var(--surface-1); border-bottom: 1px solid var(--border-subtle); overflow: hidden; }
   .tabs { display: flex; align-items: stretch; flex: 1; min-width: 0; overflow: hidden; }
   .tab { display: flex; align-items: stretch; border-right: 1px solid var(--border-subtle); color: var(--text-2); position: relative; }
   .tab.active { background: var(--surface-0); color: var(--text-1); box-shadow: inset 0 -1px 0 var(--surface-0); }
   .group.focused .tab.active::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--accent); }
-  .tab button { background: none; border: 0; border-radius: 0; color: inherit; padding: 0 .6rem; white-space: nowrap; }
+  .tab button { background: none; border: 0; border-radius: 0; color: inherit; padding: 0 var(--sp-3); white-space: nowrap; }
   .tab button.label { cursor: default; }
   .tab:hover:not(.active) { background: var(--surface-2); }
   .x { background: none; border: 0; border-radius: 0; color: var(--text-2); padding: 0 .4rem; line-height: 1; }
@@ -139,7 +139,7 @@
   .tab:hover .x, .tab.active .x, .tab:focus-within .x { opacity: 1; }
   .x:hover { color: var(--text-1); background: none; border: 0; }
   .fill { flex: 1; }
-  .count { margin-left: .4rem; background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 0 .4rem; font-size: var(--fs-xs); }
+  .count { margin-left: .4rem; background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 0 var(--sp-2); font-size: var(--fs-badge); }
   .body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
   .pane { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: auto; }
   .pane[hidden] { display: none; }

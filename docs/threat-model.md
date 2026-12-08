@@ -1186,7 +1186,11 @@ is what keeps it from doing more than the user allowed.
 - **Resource caps.** Each call gets a fuel budget (a runaway loop is stopped), a linear-memory ceiling (also the
   initial size, so a module that starts large does not run), a table cap, one instance, a cap on the reply size, and
   caps on the number and size of its requests and on the size of the response it is given. A manifest may lower
-  these, never raise them. Each call is a fresh instance, so nothing leaks between calls.
+  these, never raise them. Each call is a fresh instance, so nothing leaks between calls (which is also why there is
+  no instance pool; a call costs 9 to 260 microseconds, measured in `docs/releases.md`). The linear memory of every
+  call (initial and each growth) is also reserved from the process's shared memory budget (WP-05) before it is
+  allocated and released when the call ends, so many concurrent plugin calls cannot take memory the proxy needs: a
+  refused growth fails inside the plugin, a refused start fails the call.
 - **Signed packages.** The Ed25519 signature covers a domain tag, the manifest and the module together, so a manifest
   cannot be swapped over a signed module. When signatures are required, an unsigned package does not load; a
   signature that is present must always verify, even when none is required. Keys are the user's choice.

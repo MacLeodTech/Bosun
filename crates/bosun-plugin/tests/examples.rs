@@ -315,3 +315,44 @@ fn coverage_env(name: &str) -> bool {
         || name == "LLVM_PROFILE_FILE"
         || name.starts_with("RUSTC_")
 }
+
+/// The per-call cost of `Plugin::call` (a fresh instance each call), measured on the real example modules. Not run by
+/// default (the number only means something in a release build):
+///
+/// `cargo test -p bosun-plugin --release --test examples -- --ignored --nocapture per_call_cost`
+#[test]
+#[ignore = "a measurement, not a check"]
+fn per_call_cost_of_a_fresh_instance() {
+    for (file, hook) in [
+        ("header_audit.wasm", names::PASSIVE_CHECK),
+        ("payload_tools.wasm", names::PAYLOAD_GENERATE),
+    ] {
+        let Some(p) = load(file, &[hook]) else {
+            return;
+        };
+        let size = std::fs::read(built().unwrap().join(file)).unwrap().len();
+        let input = if hook == names::PASSIVE_CHECK {
+            serde_json::to_value(h::PassiveInput {
+                flow: flow("HTTP/1.1 200 OK\r\nX-Debug: on\r\n\r\nhi"),
+            })
+            .unwrap()
+        } else {
+            serde_json::to_value(h::GenerateInput { limit: 2 }).unwrap()
+        };
+        let gate = Gate::default();
+        let host = Host {
+            gate: &gate,
+            net: &NoNet,
+        };
+        for _ in 0..50 {
+            p.call(hook, &input, &host).unwrap();
+        }
+        let n = 2000u32;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            p.call(hook, &input, &host).unwrap();
+        }
+        let per = t.elapsed() / n;
+        println!("per-call cost: {file} ({size} bytes) {hook}: {per:?} per call over {n} calls");
+    }
+}

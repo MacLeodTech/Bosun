@@ -327,3 +327,56 @@ async fn without_a_plugin_directory_plugins_are_off() {
     assert_eq!(list["enabled"], false);
     assert_eq!(list["plugins"], json!([]));
 }
+
+struct NoNet;
+impl bosun_plugin::Net for NoNet {
+    fn send(
+        &self,
+        _: &bosun_scope::Pinned,
+        _: &bosun_plugin::HttpRequest,
+        _: &[u8],
+    ) -> Result<bosun_plugin::NetReply, String> {
+        Err("no network in this test".into())
+    }
+}
+
+#[tokio::test]
+async fn a_loaded_plugin_reports_its_memory_limit_and_its_calls_count_against_the_memory_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let s = stack_with(true, move |c| c.plugin_dir = Some(path)).await;
+    let (c, csrf) = s.admin().await;
+    let (k, public) = keypair();
+    package(dir.path(), "plain", &[], ECHO, Some(&k));
+    let (_, list) = send(
+        &s,
+        &c,
+        &csrf,
+        "PUT",
+        "/plugins/trust",
+        Some(json!({"keys": [public], "require_signature": true})),
+    )
+    .await;
+    // The limit in force is reported (the host's 16 MiB ceiling), once the plugin is loaded.
+    assert_eq!(find(&list, "plain")["memory_limit_bytes"], 16 * 1024 * 1024);
+
+    let plugin = s.state.inner.plugins.get("plain").unwrap();
+    let gate = bosun_scope::Gate::default();
+    let host = bosun_plugin::Host {
+        gate: &gate,
+        net: &NoNet,
+    };
+    let run = || plugin.call("passive", &json!({"n": 1}), &host);
+    assert!(run().is_ok());
+
+    // With the budget spent, the call is refused instead of taking memory the proxy needs; once the budget has
+    // room again, it runs. (Without the account the plugin ran either way.)
+    let budget = s.state.inner.proxy.budget();
+    let hog = budget.reserve(budget.cap() - budget.used()).unwrap();
+    assert!(matches!(run(), Err(bosun_plugin::PluginError::OverBudget)));
+    assert!(budget.refused() >= 1);
+    drop(hog);
+    assert!(run().is_ok());
+    // And the call gave back what it held.
+    assert!(budget.used() < 64 * 1024);
+}

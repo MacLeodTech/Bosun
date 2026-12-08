@@ -69,7 +69,7 @@ tempfile.workspace = true
 rcgen.workspace = true
 reqwest = { workspace = true, features = ["json", "cookies"] }
 tokio-tungstenite.workspace = true
-rsa = { version = "0.9", features = ["sha2"] }
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 wat = "1"
 flate2.workspace = true
 bosun-lookout = { path = "../bosun-lookout" }

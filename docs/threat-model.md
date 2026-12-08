@@ -1087,7 +1087,7 @@ internet sent to that server.
 - **interactsh.** `bosun_oast::interactsh` registers a correlation id and a secret on a server in scope (through
   `Gate::check`, pinned address, no proxy, no redirect), and polls it; its answer is untrusted: base64, an RSA-sealed
   AES key and AES-CFB items, which are opened by a `Crypto` implementation and then parsed as capped JSON (500 items,
-  1 MiB each). The `oast_interactsh` fuzz target covers `parse_poll`. The built-in `Crypto` (`rsa` 0.9 for the RSA-OAEP-SHA256 unseal, `aes` 0.8 with
+  1 MiB each). The `oast_interactsh` fuzz target covers `parse_poll`. The built-in `Crypto` (`rsa` 0.10, which has the constant-time private-key operations, for the RSA-OAEP-SHA256 unseal; `aes` 0.9 with
   hand-written CTR and CFB-128 modes checked against the NIST vectors; current servers use CTR) uses a fresh 2048-bit key pair per session, kept in memory
   only and never logged. A bad key or entry is skipped, not trusted.
 - **The key lives in the vault.** A scan names a vault entry (kind `oast_key`); the engine opens it when the scan

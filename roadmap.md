@@ -34,20 +34,19 @@ is due once `main` is green and the dependency work below is in; see "Next".
 
 **Repo state:** `MacLeodTech/Bosun` is public. `main` is protected with required checks, and CI runs on GitHub-hosted
 runners only (never the homelab pools; no `RUNNER` variable). The working tree is `main` plus one working branch at a
-time; a finished branch is merged and deleted (local, remote and worktree) the same day. Open PRs: #74 (`openssl-src`
-400 and one more, in the cargo group) and #76 (`sha2`, `ipnet` and `aes` 0.9 in `/fuzz`). Both fail on real code
-changes, not flakes. #73 (`aes`) was closed in favour of #76.
+time; a finished branch is merged and deleted (local, remote and worktree) the same day. The `aes` 0.9 port
+landed in #78 (it replaced #73, #74 and #76); the open PRs are routine Dependabot bumps.
 
 **CI health (found 2026-12-07):**
 - `main`'s coverage job was red since 2026-12-04: the plugin tests build the wasm example plugins, and
   `cargo llvm-cov` leaks its flags through `CARGO_ENCODED_RUSTFLAGS`, which the tests did not clear (the wasm target has
-  no profiler runtime). Fixed on branch `roadmap-levelset`, not yet merged.
-- The Dependabot Updates failures are not a bug in our CI: they are three security-update jobs for `rsa`
-  (RUSTSEC-2023-0071, the one ignored in `deny.toml`) that end with `update_not_possible`. Dependabot sees `rsa` 0.10.0
-  as the latest release, but "the latest possible version that can be installed is 0.9.10", because `openidconnect` and
-  the pinned RustCrypto 0.10 crates in `bosun-oast` need 0.9. The jobs re-run on each push to `main`, so the failures
-  repeat until `rsa` moves. They clear when `bosun-oast` and the OIDC stack are on `rsa` 0.10 (see the dependency
-  candidate in item 10); whether 0.10.0 fixes the advisory is not yet checked. Until then they are noise.
+  no profiler runtime). Fixed in #77; confirm `main`'s next coverage run is green.
+- The Dependabot Updates jobs now pass. What remains is one open security alert for `rsa` (RUSTSEC-2023-0071, the
+  Marvin timing attack, fixed in 0.10.0): `bosun-oast` and the SSO test helper are on `rsa` 0.10, and 0.9.10 is left
+  only through `openidconnect` 4.1.0 (the latest), which uses it to verify ID-token signatures with the provider's
+  public key. That alert clears when `openidconnect` moves to `rsa` 0.10, or if the OIDC flow is replaced.
+- `openssl-src` must stay on the major `openssl-sys` builds (300): another major is an unused copy that drops the
+  `ssl3` and `weak-crypto` features. Dependabot ignores that major (see `Cargo.toml`).
 
 **Waiting on the owner (none of these blocks the engineering order below):**
 - Hands-on look at the new UI in a browser, and the UI-0 baseline (task script times; "before" screenshots). Nothing in
@@ -91,14 +90,10 @@ changes, not flakes. #73 (`aes`) was closed in favour of #76.
 
 Unblocked engineering first, in this order. Items name the work package or doc that holds the detail.
 
-1. **Green `main`.** Merge the coverage fix (branch `roadmap-levelset`). The Dependabot `rsa` failures are expected
-   until item 2 and the `rsa` 0.10 candidate land (see "CI health").
-2. **Dependency ports (PRs #74, #76).** `aes` 0.9 moved the block-cipher traits (`aes::cipher::BlockEncrypt` and
-   `generic_array` are gone), and the interactsh crypto in `bosun-oast` uses them; the `/fuzz` crate has the same bump.
-   Port both in one branch (the `oast_interactsh` fuzz target and the `interactsh-live` job cover it), then take both
-   PRs. `openssl-src` 400 needs a check of the `legacy-tls-vendored` build (SSLv3, RC4, 3DES). While in
-   `bosun-oast`, check whether `rsa` 0.10.0 (now released) can replace the pinned 0.9 stack there, and whether it fixes
-   RUSTSEC-2023-0071.
+1. **Green `main`.** The coverage fix is merged (#77); confirm the next run on `main`.
+2. **Dependency ports.** Done: `aes` 0.9 (#78) and `rsa` 0.10 in `bosun-oast` (the pinned older RustCrypto crates are
+   gone). Left: `rsa` 0.9 via `openidconnect` (see "CI health"), `aes` 0.8 via `keyring`, and `openssl-src` 400 once
+   `openssl-sys` supports it.
 3. **Cut v0.4.0.** Run `Platform checks` (`platforms.yml`) on `main` so the `bosun run` step has run on macOS and
    Windows, and check `release.yml` with a `workflow_dispatch` run (the desktop bundles built for v0.3.0; confirm they
    still do). Release notes come from `docs/releases.md`. Then delete the "On `main`, not yet in a release" paragraph.
@@ -130,9 +125,8 @@ Unblocked engineering first, in this order. Items name the work package or doc t
     - From `docs/competitive-analysis.md`: WAF detection and evasion hints; API Top 10 checks that are not listed
       (mass assignment, rate limiting); mobile onboarding (WP-78 covers the plans, not a guided flow).
     - Dependencies (`docs/dependencies.md`): replace `openidconnect`/`oauth2` with a hand-written code flow and a JWT
-      library only if the old stack (rand 0.8, thiserror 1, base64 0.22, `rsa`) starts to hurt; move `rsa` to 0.10 when
-      stable (then drop the pinned older RustCrypto crates in `bosun-oast`; the `rsa` advisory ignore in `deny.toml`
-      says why it is there); update `serde-saphyr` when 3.0 is released.
+      library only if the old stack (rand 0.8, thiserror 1, base64 0.22, `rsa`) starts to hurt; the `rsa` advisory ignore
+      in `deny.toml` goes when `openidconnect` moves to `rsa` 0.10; update `serde-saphyr` when 3.0 is released.
     - Plugin ideas left out by choice (WP-62): scripts in panels with a message channel to the plugin, SDKs for other
       languages.
 11. **Phase gate for 1.0:** the docs complete, scanner benchmarks published (item 5), and an external security review

@@ -36,12 +36,11 @@ fit found and nothing wrong seen", not an audit of the crate's code.
 
 - `base64` 0.22, `rand` 0.8, `thiserror` 1 and part of the RustCrypto 0.10 generation come from `openidconnect` and
   `oauth2` (sign-in with an OpenID provider).
-- `rsa` 0.9, `aes` 0.8 and `sha2` 0.10 are pinned in `bosun-oast` for the interactsh protocol (RSA-OAEP decryption,
-  which `ring` does not offer). `rsa` has an open timing advisory (RUSTSEC-2023-0071, the Marvin attack on private-key
-  operations), ignored in `deny.toml`. That ignore's reason said Bosun makes no private-key RSA operations, which is
-  true of the OpenID path but not of `bosun-oast`: it decrypts with a private key it generated for the session. The
-  reason in `deny.toml` is corrected. The exposure is small (the decrypt happens in the client against a Lookout
-  server the user chose, and an attacker would need to time it), but it is not zero.
+- `bosun-oast` uses `rsa` 0.10, `aes` 0.9 and the workspace `sha2` for the interactsh protocol (RSA-OAEP decryption,
+  which `ring` does not offer). `rsa` 0.10 fixes the Marvin timing advisory (RUSTSEC-2023-0071). `rsa` 0.9 stays in
+  the tree only through `openidconnect` 4.1.0, which verifies RS256 ID-token signatures with the provider's public
+  key (no private-key operation), so the advisory is still ignored in `deny.toml` for that one path. Drop the ignore
+  when `openidconnect` moves to `rsa` 0.10. `aes` 0.8 remains through `keyring` (`dbus-secret-service`).
 - `tungstenite` 0.29 comes from `axum`'s `ws` feature; the workspace's own `tokio-tungstenite` is 0.30.
 
 ## Worth revisiting later (no change now)
@@ -49,5 +48,5 @@ fit found and nothing wrong seen", not an audit of the crate's code.
 1. **`openidconnect`** pulls the oldest stack in the tree. Replacing it with a hand-written authorization-code flow
    plus a JWT library would remove four duplicates, but it is security-sensitive code and the current crate works.
    Revisit if it falls behind or its advisories grow.
-2. **`rsa`**: move to 0.10 when it is stable, which would also drop the pinned older RustCrypto crates.
+2. **`rsa` 0.9 via `openidconnect`**: gone once `openidconnect` moves to `rsa` 0.10 (the `deny.toml` ignore goes with it).
 3. **`serde-saphyr` 3.0** is at release candidate; update when it is released.

@@ -8,12 +8,10 @@ all-features = false
 yanked = "deny"
 unmaintained = "workspace"
 ignore = [
-  # rsa (Marvin attack on private-key operations, no fixed release). Two users: openidconnect, which only verifies
-  # RS256 ID-token signatures with the provider's public key; and bosun-oast, which decrypts the interactsh session
-  # key with a private key it generated (RSA-OAEP), against a server the user chose. The second is a private-key
-  # operation, so the exposure is real but small (an attacker would need to time the decrypt of ciphertext they
-  # control). Revisit when rsa ships a fix (WP-34, docs/dependencies.md).
-  { id = "RUSTSEC-2023-0071", reason = "OIDC: public-key verification only. OAST: one OAEP decrypt per poll with a session key, against a user-chosen server; see docs/dependencies.md" },
+  # rsa (Marvin attack on private-key operations), fixed in 0.10, which bosun-oast and the tests use. rsa 0.9 is left
+  # only in openidconnect, which verifies RS256 ID-token signatures with the provider's public key. Drop this when
+  # openidconnect moves to rsa 0.10 (docs/dependencies.md).
+  { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 remains only in openidconnect: public-key signature verification, no private-key operation; see docs/dependencies.md" },
 ]
 
 [licenses]

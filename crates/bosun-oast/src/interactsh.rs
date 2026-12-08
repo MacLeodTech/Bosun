@@ -48,12 +48,12 @@ pub fn builtin_crypto() -> Result<Box<dyn Crypto>, OastError> {
 
 /// The key pair of one session. It never leaves memory.
 pub struct RsaAes {
-    key: rsa::RsaPrivateKey,
+    key: rsa::PrivateKey,
 }
 
 impl RsaAes {
     pub fn generate() -> Result<Self, OastError> {
-        let key = rsa::RsaPrivateKey::new(&mut rand_core_06::OsRng, 2048)
+        let key = rsa::PrivateKey::new(&mut rand::rngs::SysRng, 2048)
             .map_err(|e| OastError::Unavailable(format!("could not make an RSA key: {e}")))?;
         Ok(Self { key })
     }
@@ -62,7 +62,7 @@ impl RsaAes {
 impl Crypto for RsaAes {
     fn public_key_pem(&self) -> String {
         use rsa::pkcs8::{EncodePublicKey, LineEnding};
-        rsa::RsaPublicKey::from(&self.key)
+        rsa::PublicKey::from(&self.key)
             .to_public_key_pem(LineEnding::LF)
             .unwrap_or_default()
     }
@@ -70,7 +70,7 @@ impl Crypto for RsaAes {
     fn open(&self, key: &[u8], item: &[u8]) -> Result<Vec<u8>, OastError> {
         let aes_key = self
             .key
-            .decrypt(rsa::Oaep::new::<sha2_010::Sha256>(), key)
+            .decrypt(rsa::Oaep::<sha2::Sha256>::new(), key)
             .map_err(|_| OastError::Unavailable("the key does not open".into()))?;
         // Current servers encrypt with AES-256-CTR, older ones with CFB-128 (the IV is the first 16 bytes either way).
         // Only the right mode gives JSON, so that decides.
@@ -583,16 +583,15 @@ mod tests {
         use aes::cipher::{BlockCipherEncrypt, KeyInit};
         use rsa::pkcs8::DecodePublicKey;
         let c = RsaAes::generate().unwrap();
-        let public = rsa::RsaPublicKey::from_public_key_pem(&c.public_key_pem()).unwrap();
+        let public = rsa::PublicKey::from_public_key_pem(&c.public_key_pem()).unwrap();
         // A random key and IV: the test has no secret of its own to hard-code.
-        use rand_core_06::RngCore;
-        let random_byte = || rand_core_06::OsRng.next_u32().to_le_bytes()[0];
+        let random_byte = rand::random::<u8>;
         let aes_key: [u8; 32] = std::array::from_fn(|_| random_byte());
         let iv: [u8; 16] = std::array::from_fn(|_| random_byte());
         let sealed = public
             .encrypt(
-                &mut rand_core_06::OsRng,
-                rsa::Oaep::new::<sha2_010::Sha256>(),
+                &mut rand::rngs::SysRng,
+                rsa::Oaep::<sha2::Sha256>::new(),
                 &aes_key,
             )
             .unwrap();

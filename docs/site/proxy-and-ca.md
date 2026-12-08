@@ -47,6 +47,12 @@ What it cannot do:
 
 - **Programs that ignore these variables** (some native apps, programs with their own proxy setting) are not
   captured. Try their own proxy setting, a [reverse listener](#reverse-proxy-mode), or, last, local capture.
+- **Programs that use the Windows certificate store** ignore the bundle variables. This includes the `curl.exe` that
+  ships with Windows (it uses schannel) and many .NET and native apps. They fail with an untrusted-root error. For
+  curl, pass the CA file path that `bosun run` prints on its "trust only the Bosun CA" line, and turn off schannel's
+  revocation check (the CA has no revocation endpoint):
+  `bosun run -- curl --ssl-no-revoke --cacert <that path> https://example.com`. A curl built with OpenSSL reads the
+  variables as normal.
 - **Pinned certificates** fail, as with any interception.
 - **Java** is given the proxy properties through `JAVA_TOOL_OPTIONS` but not a trust store, because that has to be a
   Java key store. Import the CA into a copy: `keytool -importcert -alias bosun -file "<data>/run/bosun-ca.pem"

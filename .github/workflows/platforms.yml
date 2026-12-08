@@ -76,7 +76,14 @@ jobs:
           }
           snap > before.txt 2>&1
           data="$RUNNER_TEMP/run-data"
-          code="$(target/debug/bosun run --data-dir "$data" -- curl -sS -m 60 -o /dev/null -w '%{http_code}' https://example.com)"
+          # Windows' curl uses schannel (the Windows certificate store) and ignores SSL_CERT_FILE and CURL_CA_BUNDLE, so
+          # there it is given the per-run CA file `bosun run` exports, and told not to check revocation (the CA has no
+          # revocation endpoint). The proxy variables are still what routes it. See "What it cannot do" in docs/site/proxy-and-ca.md.
+          if [ "$RUNNER_OS" = Windows ]; then
+            code="$(target/debug/bosun run --data-dir "$data" -- sh -c 'curl -sS -m 60 --ssl-no-revoke --cacert "$SSL_CERT_FILE" -o /dev/null -w "%{http_code}" https://example.com')"
+          else
+            code="$(target/debug/bosun run --data-dir "$data" -- curl -sS -m 60 -o /dev/null -w '%{http_code}' https://example.com)"
+          fi
           echo "status through the proxy: $code"
           test "$code" = 200
           snap > after.txt 2>&1

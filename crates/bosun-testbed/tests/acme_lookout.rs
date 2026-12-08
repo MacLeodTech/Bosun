@@ -27,12 +27,33 @@ struct Env {
     cfg: Config,
 }
 
+/// Whether `port` is free for both UDP and TCP on loopback. Lookout's DNS server binds both on the one port number.
+fn free_for_udp_and_tcp(port: u16) -> bool {
+    std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok()
+        && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+/// A port the OS gave out for UDP that is also free for TCP, so the DNS server's TCP bind cannot collide.
 fn free_udp_port() -> u16 {
-    std::net::UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    loop {
+        let port = std::net::UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        if free_for_udp_and_tcp(port) {
+            return port;
+        }
+    }
+}
+
+#[test]
+fn a_port_taken_on_tcp_alone_is_not_free() {
+    let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = tcp.local_addr().unwrap().port();
+    assert!(!free_for_udp_and_tcp(port));
+    drop(tcp);
+    assert!(free_for_udp_and_tcp(port));
 }
 
 fn config(mock: &AcmeMock, state: &Path, key: &str, dns: SocketAddr) -> Config {

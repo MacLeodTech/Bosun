@@ -28,10 +28,9 @@ fn example_wasm(module: &str) -> Option<PathBuf> {
             "--quiet",
         ])
         .current_dir(&dir)
-        // cargo-llvm-cov passes its flags in these; the wasm build has no profiler runtime.
-        .env_remove("RUSTFLAGS")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env_remove("CARGO_BUILD_RUSTFLAGS")
+        // cargo-llvm-cov instruments its own build through the environment; the wasm build has no profiler runtime.
+        .env_clear()
+        .envs(std::env::vars().filter(|(k, _)| !coverage_env(k)))
         .output()
         .unwrap();
     if out.status.success() {
@@ -491,4 +490,12 @@ async fn an_active_check_probes_through_the_gate_and_its_findings_become_issues(
         plugin_issues(&s).await,
         ["plugin:exposed-files|Git repository exposed|127.0.0.1"]
     );
+}
+
+/// Variables a coverage run sets that must not reach the nested wasm build.
+fn coverage_env(name: &str) -> bool {
+    name.contains("RUSTFLAGS")
+        || name.starts_with("CARGO_LLVM_COV")
+        || name == "LLVM_PROFILE_FILE"
+        || name.starts_with("RUSTC_")
 }

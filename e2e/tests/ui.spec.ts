@@ -2718,3 +2718,30 @@ test('review screenshots: main views at two sizes, both themes and both densitie
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1280, height: 720 });
 });
+
+test('rail: at the smallest window every panel button can be scrolled fully into view above the footer', async () => {
+  for (const size of [{ width: 900, height: 600 }, { width: 1440, height: 900 }]) {
+    await page.setViewportSize(size);
+    for (const open of [false, true]) {
+      const toggle = page.getByRole('button', { name: /(Collapse|Expand) the panel list/ });
+      if ((await toggle.getAttribute('aria-expanded')) !== String(open)) await toggle.click();
+      const info = await page.evaluate(() => {
+        const nav = document.querySelector('nav.rail')!;
+        const scroll = nav.querySelector<HTMLElement>('.scroll')!;
+        const foot = nav.querySelector<HTMLElement>('.foot')!.getBoundingClientRect();
+        const out: string[] = [];
+        for (const el of scroll.querySelectorAll<HTMLElement>('[data-rail-item]')) {
+          el.scrollIntoView({ block: 'nearest' });
+          const r = el.getBoundingClientRect();
+          const box = scroll.getBoundingClientRect();
+          if (r.height < 20 || r.top < box.top - 1 || r.bottom > box.bottom + 1 || r.bottom > foot.top + 1) out.push(`${el.getAttribute('aria-label') ?? el.textContent?.trim()} ${Math.round(r.top)}-${Math.round(r.bottom)} in ${Math.round(box.top)}-${Math.round(box.bottom)}`);
+        }
+        scroll.scrollTop = 0;
+        return { out, over: nav.scrollHeight > nav.clientHeight + 1 };
+      });
+      expect(info.out, `${size.width}x${size.height} open=${open}`).toEqual([]);
+      expect(info.over, 'the rail itself must not overflow').toBe(false);
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+});

@@ -52,8 +52,7 @@ landed in #78 (it replaced #73, #74 and #76); the open PRs are routine Dependabo
 - Hands-on look at the new UI in a browser, and the UI-0 baseline (task script times; "before" screenshots). Nothing in
   the overhaul has been checked by eye. Screenshots are made by `BOSUN_E2E_SHOTS=1 npm test` in `e2e/`.
 - The screen-reader pass (NVDA, VoiceOver or Orca) on the dock, tabs, rail, menus and tables (WP-73).
-- The Windows install-script test, and a go-ahead to replace the README's "Open browser is unverified" line once the
-  platform checks have run on the `bosun run` step (WP-88 to WP-90).
+- The Windows install-script test (WP-88 to WP-90), and the first real use of Open browser on Windows and macOS.
 - Look up the pending BOSUN Class 9 filing (serial 98940487) and pick a domain.
 - Confirm that security review 3 (the v0.2 gate) was done and recorded; there is no record of it.
 - Check the image footprint baseline in `footprint-budgets.json` (40.0 MB, budget 60) against what CI prints. The idle
@@ -306,9 +305,13 @@ described here.
 
 #### WP-88 to WP-90: what is left
 
-- `platforms.yml` has a `bosun run` step that has not run on macOS and Windows: run Actions, Platform checks, on `main`
-  and fix what it finds. Owner: the Windows install-script test. Then the README's "Open browser is unverified on Windows
-  and macOS" line is replaced by the result.
+- Done: the `bosun run` step has run on macOS and Windows runners (2026-12-08, branch `platforms-windows-cacert`, run
+  48141788366). On Windows it needed the CI-side fix: `curl.exe` uses schannel, which ignores the per-run CA variables,
+  so the step passes `--cacert "$SSL_CERT_FILE"` and `--ssl-no-revoke`. The README's "unverified" line is replaced.
+- Left: the owner's Windows install-script test.
+- Deferred candidate (option B, product side): make `bosun run` work for schannel programs, for example by naming the
+  CA in the docs per tool, or an opt-in store-based mode. Only worth it if users hit it; the limit is documented in
+  `docs/site/proxy-and-ca.md`.
 
 ### Scanning
 

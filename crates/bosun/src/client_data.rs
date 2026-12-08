@@ -599,6 +599,119 @@ pub async fn rules_write(
     Ok(ExitCode::SUCCESS)
 }
 
+/// The plugin list: a table of packages (or the whole document with `--json`), then the trust settings.
+fn print_plugins(out: Out, doc: &Value) {
+    if out.json {
+        println!("{doc}");
+        return;
+    }
+    let plugins = doc["plugins"].as_array().cloned().unwrap_or_default();
+    if out.ndjson {
+        for p in &plugins {
+            println!("{p}");
+        }
+        return;
+    }
+    let list = |v: &Value| {
+        let items: Vec<&str> = v
+            .as_array()
+            .map_or(Vec::new(), |a| a.iter().filter_map(Value::as_str).collect());
+        if items.is_empty() {
+            "-".to_string()
+        } else {
+            items.join(",")
+        }
+    };
+    if !doc["enabled"].as_bool().unwrap_or(true) {
+        out.note("plugins are off: this engine has no plugin directory");
+    }
+    let rows: Vec<Vec<String>> = plugins
+        .iter()
+        .map(|p| {
+            let state = if p["loaded"].as_bool().unwrap_or(false) {
+                "loaded".to_string()
+            } else {
+                format!("not loaded: {}", p["error"].as_str().unwrap_or("unknown"))
+            };
+            vec![
+                p["name"].as_str().unwrap_or("").to_string(),
+                p["version"].as_str().unwrap_or("-").to_string(),
+                if p["signed"].as_bool().unwrap_or(false) {
+                    "signed"
+                } else {
+                    "unsigned"
+                }
+                .to_string(),
+                list(&p["requested"]),
+                list(&p["approved"]),
+                p["sha256"].as_str().unwrap_or("-").to_string(),
+                state,
+            ]
+        })
+        .collect();
+    table(
+        &[
+            "NAME",
+            "VERSION",
+            "SIGNATURE",
+            "ASKS",
+            "APPROVED",
+            "SHA256",
+            "STATE",
+        ],
+        &rows,
+        out.quiet,
+    );
+    out.note(format!(
+        "signatures {}; {} trusted key(s)",
+        if doc["require_signature"].as_bool().unwrap_or(true) {
+            "required"
+        } else {
+            "not required"
+        },
+        doc["trusted_keys"].as_array().map_or(0, Vec::len)
+    ));
+}
+
+pub async fn plugin_list(server: Option<&str>, profile: Option<&str>, out: Out) -> Result<ExitCode> {
+    print_plugins(out, &connect(server, profile)?.plugins().await?);
+    Ok(ExitCode::SUCCESS)
+}
+
+pub async fn plugin_trust(
+    server: Option<&str>,
+    profile: Option<&str>,
+    out: Out,
+    keys: &[String],
+    require_signature: bool,
+) -> Result<ExitCode> {
+    let doc = connect(server, profile)?
+        .plugins_trust(keys, require_signature)
+        .await?;
+    print_plugins(out, &doc);
+    Ok(ExitCode::SUCCESS)
+}
+
+pub async fn plugin_reload(server: Option<&str>, profile: Option<&str>, out: Out) -> Result<ExitCode> {
+    print_plugins(out, &connect(server, profile)?.plugins_reload().await?);
+    Ok(ExitCode::SUCCESS)
+}
+
+pub async fn plugin_approve(
+    server: Option<&str>,
+    profile: Option<&str>,
+    out: Out,
+    name: &str,
+    sha256: &str,
+    capabilities: &[String],
+) -> Result<ExitCode> {
+    let doc = connect(server, profile)?
+        .plugins_approve(name, sha256, capabilities)
+        .await?;
+    print_plugins(out, &doc);
+    Ok(ExitCode::SUCCESS)
+}
+
 pub struct InterceptOn {
     pub responses: bool,
     pub in_scope_only: Option<bool>,

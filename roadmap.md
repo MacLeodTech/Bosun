@@ -101,9 +101,6 @@ Unblocked engineering first, in this order. Items name the work package or doc t
    - UI (`docs/ui-overhaul-plan.md`, "Progress"): split `e2e/tests/ui.spec.ts` (about 2,700 lines, tests share one
      signed-in page, so a shared sign-in helper and numbered file names); the rail clips "Organizer" at 900 px height;
      decide whether AuthMatrix, Spider and Discover need `ErrorState`; run the `curl_parse` fuzz target in CI once.
-   - WP-61: a CLI command for the plugin endpoints (the client methods exist); measure the per-call cost
-     (`Plugin::call` makes a fresh instance each time) before more hooks run on every flow, then add an instance pool
-     only if it matters; a per-plugin memory budget counted against WP-05.
    - WP-78: a UI form for reverse listeners, the key log for the tool engine, guided phone and emulator setup.
 5. **WP-72: scanner benchmarks against ZAP.** The first large package. Run the harness, add ground truth for four of five
    targets, DVWA and WebGoat logins, crAPI; publish the numbers. A 1.0 gate item.
@@ -240,7 +237,6 @@ what is left.
 
 | Status | WP | Title and what is left | Phase | Size | Depends on |
 |---|---|---|---|---|---|
-| [~] | WP-61 | Plugin host: done and on `main`. Left: a CLI command for the plugin endpoints, per-call cost measurement and an instance pool if needed, a per-plugin memory budget | 8 | S | WP-05, WP-10, WP-69 |
 | [~] | WP-78 | Proxy modes: reverse listener, TLS key log and per-OS capture plans done. Left: a UI form for reverse listeners, key log for the tool engine, guided phone setup | 9 | M | WP-32 |
 | [~] | WP-54 | Active scan engine and the testbed. Left: checks written in WP-50's language (nothing runs a `requests:` section yet) | 6 | M | WP-40, WP-49, WP-50 |
 | [~] | WP-55 | Core active checks. Left: wider out-of-band XXE coverage | 6 | S | WP-54 |
@@ -365,13 +361,6 @@ described here.
 
 ### Server, plugins and front ends
 
-#### WP-61 Plugin host: loose ends
-
-- A CLI command for the plugin endpoints (client methods `plugins`, `plugins_trust`, `plugins_reload`,
-  `plugins_approve` exist). `Plugin::call` makes a fresh instance each time: measure the per-call cost before hooks run
-  on every flow, and add an instance pool or a cached pre-instantiated module if it matters. A per-plugin memory budget
-  counted against WP-05.
-
 #### WP-78 Proxy modes: what is left
 
 - A UI form for reverse listeners, the TLS key log for the tool engine (Repeater and friends), and guided setup for
@@ -447,8 +436,7 @@ Everything else in M1 to M8 is done and recorded in `docs/releases.md`.
 - **M5 Active scanning:** checks written in the YAML check language (WP-54); recorded browser logins and token refresh
   (WP-56); out-of-band XXE variants (WP-55).
 - **M6 OAST:** Lookout live run and image publishing (WP-58, deferred).
-- **M7 Plugins:** SDKs for other languages (WP-62, by choice not started); a plugin CLI and an instance pool if the
-  measurement asks for one (WP-61).
+- **M7 Plugins:** SDKs for other languages (WP-62, by choice not started).
 - **M8 Teams, containers, engines and the TUI:** multi-user semantics and teams (WP-30, WP-64); the in-container
   browser (WP-65); Lightpanda and a note on Servo (WP-66); `bosun-tui` (WP-67); the rest of the proxy modes (WP-78);
   optional AI assistance (WP-86).

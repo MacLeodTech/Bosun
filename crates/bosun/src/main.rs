@@ -233,6 +233,15 @@ enum Cmd {
         #[command(subcommand)]
         cmd: RulesCmd,
     },
+    /// Show and manage the plugins an engine found (trust keys, reload, approve capabilities).
+    Plugin {
+        #[command(flatten)]
+        conn: Conn,
+        #[command(flatten)]
+        out: client_data::Out,
+        #[command(subcommand)]
+        cmd: PluginCmd,
+    },
     /// Control interception on an engine.
     Intercept {
         #[command(flatten)]
@@ -440,6 +449,36 @@ enum RulesCmd {
     Set { file: PathBuf },
     /// Add the rules in a JSON array (FILE or `-`) after the existing ones.
     Import { file: PathBuf },
+}
+
+#[derive(Subcommand, Debug)]
+enum PluginCmd {
+    /// List the plugin packages: what each asks for, what is approved, whether it loaded and why not.
+    List,
+    /// Set the Ed25519 public keys (base64) plugins may be signed with, replacing the current ones; none clears them.
+    /// Admin only; reloads the plugins.
+    Trust {
+        /// A trusted public key (repeat for more; at most 5).
+        #[arg(long = "key")]
+        keys: Vec<String>,
+        /// Accept unsigned plugins (a signature that is present must still verify).
+        #[arg(long)]
+        allow_unsigned: bool,
+    },
+    /// Read the engine's plugin directory again. Admin only.
+    Reload,
+    /// Approve the capabilities (`http`, `log`) of one plugin package, or withdraw approval when none is given.
+    /// The approval is for exactly the package whose SHA-256 `plugin list` showed. Admin only.
+    Approve {
+        /// The plugin's folder name.
+        name: String,
+        /// The SHA-256 from `plugin list` (the approval is refused if the files changed since).
+        #[arg(long)]
+        sha256: String,
+        /// A capability to approve (repeat for more).
+        #[arg(long = "capability", value_parser = ["http", "log"])]
+        capabilities: Vec<String>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1304,6 +1343,23 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     RulesCmd::Get => client_data::rules_get(sv, pf, out).await,
                     RulesCmd::Set { file } => client_data::rules_write(sv, pf, out, &file, false).await,
                     RulesCmd::Import { file } => client_data::rules_write(sv, pf, out, &file, true).await,
+                }
+            });
+        }
+        Cmd::Plugin { conn, out, cmd } => {
+            let (sv, pf) = (conn.server.as_deref(), conn.profile.as_deref());
+            return tokio::runtime::Runtime::new()?.block_on(async {
+                match cmd {
+                    PluginCmd::List => client_data::plugin_list(sv, pf, out).await,
+                    PluginCmd::Trust { keys, allow_unsigned } => {
+                        client_data::plugin_trust(sv, pf, out, &keys, !allow_unsigned).await
+                    }
+                    PluginCmd::Reload => client_data::plugin_reload(sv, pf, out).await,
+                    PluginCmd::Approve {
+                        name,
+                        sha256,
+                        capabilities,
+                    } => client_data::plugin_approve(sv, pf, out, &name, &sha256, &capabilities).await,
                 }
             });
         }

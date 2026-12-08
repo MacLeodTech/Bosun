@@ -660,3 +660,38 @@ async fn key_log_file_that_cannot_be_opened_stops_start_up() {
     );
     assert!(r.is_err());
 }
+
+#[tokio::test]
+async fn the_tools_key_log_is_the_proxys_file_and_only_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let keylog = dir.path().join("keys.log");
+    let start_with = |tools: bool, file: Option<std::path::PathBuf>| {
+        Proxy::new(
+            ProxyConfig {
+                tls_key_log_file: file,
+                tls_key_log_tools: tools,
+                ..Default::default()
+            },
+            Arc::new(CertificateAuthority::ephemeral().unwrap()),
+            Gate::new(Scope::compile(ScopeSpec::default()).unwrap()),
+            Arc::new(Project::open_in_memory().unwrap()),
+            bosun_proxy::EventBus::new(8),
+        )
+    };
+    // The proxy's log alone does not cover the tools.
+    assert!(
+        start_with(false, Some(keylog.clone()))
+            .unwrap()
+            .tool_key_log()
+            .is_none()
+    );
+    // Nor does the switch without a file: that is a start-up error.
+    assert!(start_with(true, None).is_err());
+    // Both together: the tools get a log that writes to the file.
+    let p = start_with(true, Some(keylog.clone())).unwrap();
+    p.tool_key_log()
+        .unwrap()
+        .log("CLIENT_TRAFFIC_SECRET_0", &[1; 32], &[2; 32]);
+    let text = std::fs::read_to_string(&keylog).unwrap();
+    assert!(text.starts_with("CLIENT_TRAFFIC_SECRET_0 0101"), "{text}");
+}

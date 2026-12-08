@@ -110,8 +110,13 @@ browser to Bosun, and Bosun to the target.
 > **Warning.** The file lets anyone who has it and a capture read that traffic, passwords and tokens included. It is
 > off by default, it is created readable by you only (on Unix), Bosun never reads it back or serves it, and it is not
 > in project exports or backups. Keep it private and delete it when you are done. It cannot be turned on from the
-> web UI or API, only by starting Bosun with the option. It covers the proxy's connections, not the Repeater,
-> Intruder or scanner.
+> web UI or API, only by starting Bosun with the option. By default it covers
+> the proxy's connections only.
+
+To decrypt the requests Bosun's own tools send (Repeater, Intruder, the scanners, the crawler and the sequencer) as well,
+add `--tls-key-log-tools` (or `tls_key_log_tools = true` next to `tls_key_log_file`). The tools write to the same file,
+so one Wireshark setting covers everything; the option needs the file and prints a second warning at start-up. Connections
+made through the legacy OpenSSL path (`legacy_tls_hosts`) are not logged.
 
 ## The CA
 

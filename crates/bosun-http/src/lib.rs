@@ -240,6 +240,16 @@ impl Engine {
         self
     }
 
+    /// Write the TLS secrets of every TLS connection this engine opens to `log` (`SSLKEYLOGFILE` format). Off
+    /// unless this is called; connections made through the legacy OpenSSL path are not logged. Connections already
+    /// pooled are dropped so that every session from now on is covered.
+    #[must_use]
+    pub fn with_key_log(mut self, log: Arc<dyn rustls::KeyLog>) -> Self {
+        self.tls = Arc::new(self.tls.with_key_log(log));
+        self.pool = Arc::new(pool::Pool::default());
+        self
+    }
+
     pub fn gate(&self) -> &Gate {
         &self.gate
     }

@@ -100,8 +100,8 @@ Unblocked engineering first, in this order. Items name the work package or doc t
 4. **Cheap leftovers**, any order, one branch each:
    - UI (`docs/ui-overhaul-plan.md`, "Progress"): split `e2e/tests/ui.spec.ts` (about 2,700 lines, tests share one
      signed-in page, so a shared sign-in helper and numbered file names); the rail clips "Organizer" at 900 px height;
-     decide whether AuthMatrix, Spider and Discover need `ErrorState`; run the `curl_parse` fuzz target in CI once.
-   - WP-78: a UI form for reverse listeners, the key log for the tool engine, guided phone and emulator setup.
+     run the `curl_parse` fuzz target in CI once. (The `ErrorState` decision is made: no, see `docs/ui-overhaul-plan.md`.)
+   - WP-78: guided phone and emulator setup (the reverse listener form and the tool engine's key log are done).
 5. **WP-72: scanner benchmarks against ZAP.** The first large package. Run the harness, add ground truth for four of five
    targets, DVWA and WebGoat logins, crAPI; publish the numbers. A 1.0 gate item.
 6. **Scanner leftovers:** WP-54 (run checks written in WP-50's language; the `requests:` section parses but nothing runs
@@ -156,7 +156,7 @@ the plugin work of Phase 8 (WP-61, WP-62) is on `main` and goes out in v0.4.0. `
 delivered.
 
 **Phase 9: teams, more front ends and 1.0.** Open:
-- WP-30, then WP-64; WP-65, WP-66, WP-67, WP-74; WP-86; the rest of WP-78.
+- WP-30, then WP-64; WP-65, WP-66, WP-67, WP-74; WP-86; the rest of WP-78 (guided phone setup).
 - Gate for 1.0: the docs complete, scanner benchmarks published (WP-72), and an external security review (the owner
   decides whether to commission one).
 
@@ -237,7 +237,7 @@ what is left.
 
 | Status | WP | Title and what is left | Phase | Size | Depends on |
 |---|---|---|---|---|---|
-| [~] | WP-78 | Proxy modes: reverse listener, TLS key log and per-OS capture plans done. Left: a UI form for reverse listeners, key log for the tool engine, guided phone setup | 9 | M | WP-32 |
+| [~] | WP-78 | Proxy modes: reverse listener (with its UI form), TLS key log (proxy and tool engine) and per-OS capture plans done. Left: guided phone and emulator setup | 9 | M | WP-32 |
 | [~] | WP-54 | Active scan engine and the testbed. Left: checks written in WP-50's language (nothing runs a `requests:` section yet) | 6 | M | WP-40, WP-49, WP-50 |
 | [~] | WP-55 | Core active checks. Left: wider out-of-band XXE coverage | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix. Left: recorded browser logins, token refresh calls | 6 | M | WP-54, WP-68 |
@@ -259,7 +259,7 @@ what is left.
 | [ ] | WP-67 | `bosun-tui` | 9 | L | WP-14 |
 | [~] | WP-80 | Command palette and one shared message viewer: palette, registry and viewer done; History, Repeater and Intercept use the viewer. Left: Intruder results and Findings | 5 | S | WP-44, WP-73 |
 | [~] | WP-70 | Docs site: built, tested in CI, published on GitHub Pages with search. Left: a re-read of the pages against a clean install (the Caddy and nginx snippets in `reverse-proxy.md` were not run) | 3 | S | WP-13 |
-| [~] | UI | UI overhaul leftovers (`docs/ui-overhaul-plan.md`): split `ui.spec.ts`, rail clipping at 900 px, `ErrorState` decision; owner: UI-0 baseline and a hands-on look | 5 | S | |
+| [~] | UI | UI overhaul leftovers (`docs/ui-overhaul-plan.md`): split `ui.spec.ts`, rail clipping at 900 px; owner: UI-0 baseline and a hands-on look | 5 | S | |
 
 ---
 
@@ -363,8 +363,8 @@ described here.
 
 #### WP-78 Proxy modes: what is left
 
-- A UI form for reverse listeners, the TLS key log for the tool engine (Repeater and friends), and guided setup for
-  phones and emulators on top of the capture plans. WireGuard is not planned.
+- Guided setup for phones and emulators on top of the capture plans. WireGuard is not planned. (The UI form for
+  reverse listeners and the tool engine's TLS key log landed on 2026-12-08, see `docs/releases.md`.)
 - **Done when:** a test client through each mode is recorded and the scope gate still applies; the threat model covers
   the new listener and the key file.
 
@@ -422,8 +422,10 @@ described here.
 
 #### UI leftovers
 
-- From `docs/ui-overhaul-plan.md`: split `e2e/tests/ui.spec.ts`; the rail clips "Organizer" at 900 px height; decide
-  whether AuthMatrix, Spider and Discover need `ErrorState`. Owner: the UI-0 baseline and a look in a browser.
+- From `docs/ui-overhaul-plan.md`: split `e2e/tests/ui.spec.ts` (there is still no shared sign-in helper or numbered
+  file names; the new e2e files `listeners.spec.ts` and `vault-list.spec.ts` follow `plugins.spec.ts` and start their
+  own engine); the rail clips "Organizer" at 900 px height. The `ErrorState` question for AuthMatrix, Spider and
+  Discover is decided (no). Owner: the UI-0 baseline and a look in a browser.
 - Later candidates from the same plan (section 9) are in the "Next" list, item 12.
 
 ---

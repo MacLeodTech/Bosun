@@ -94,7 +94,7 @@
   }
 
   onMount(async () => {
-    try { vault = (await api.get<{ entries: { id: number; name: string }[] }>('/vault')).entries; } catch { vault = []; }
+    try { vault = (await api.get<{ entries: { id: number; name: string }[] }>('/vault')).entries; } catch (e) { vault = []; error = `The vault list could not be loaded (${e instanceof Error ? e.message : String(e)}). The vault choices are not shown.`; }
   });
   onDestroy(() => { stopTimer(); off(); });
 </script>

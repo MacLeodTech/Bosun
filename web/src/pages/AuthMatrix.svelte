@@ -79,8 +79,9 @@
     }
     try {
       vault = (await api.get<{ entries: VaultEntry[] }>('/vault')).entries;
-    } catch {
+    } catch (e) {
       vault = [];
+      error = `The vault list could not be loaded (${e instanceof Error ? e.message : String(e)}). The vault choices are not shown.`;
     }
   });
 </script>

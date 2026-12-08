@@ -18,6 +18,26 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
 
 **Merged to `main` after v0.3.0 and not yet in a release (2026-12-07):** the plugin host and SDK (WP-61, WP-62), portable mode, `bosun run` and the docs that lead with them (WP-88 to WP-90), the scanner-drop fix, the UI overhaul round 2 (PR #75), and dependency updates (`serde_json` for RUSTSEC-2026-0649 and -0650, dev-tool bumps).
 
+## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
+
+- **Reverse listener form.** Settings, Listeners: a "reverse proxy to" field and a "keep the client's Host" box next to
+  the existing add-listener row. With an upstream typed, the proxy login and "invisible" are disabled (the server
+  refuses both with a reverse listener); the rows show "reverse proxy to URL" and "(client Host kept)". Errors from the
+  server (a path in the upstream, a non-loopback address without allowed networks) show in the panel. e2e:
+  `e2e/tests/listeners.spec.ts` (own engine): adds one through the form, a refused upstream with a path, the scope gate
+  giving 403 until the upstream is in scope, the rewritten `Host`, keep-Host, and stopping it.
+- **TLS key log for the tool engine.** `proxy.tls_key_log_tools = true` (CLI `--tls-key-log-tools`) makes
+  `bosun_http::Engine` (Repeater, Intruder, the scanners, crawler, sequencer, session logins) write its TLS secrets to
+  the same `tls_key_log_file`; it needs that file, is off by default and restart-only, and prints a second warning at
+  start-up. `Engine::with_key_log`, `Proxy::tool_key_log`. Tests: `crates/bosun-http/tests/sni.rs` (secrets only with a log),
+  `crates/bosun-proxy/tests/reverse.rs` (the tool log is the proxy's file, only when asked, and the switch alone fails
+  start-up), a config unit test, and a CLI test. Not covered: the legacy OpenSSL path and Chromium's own connections.
+  Threat model ("The tool engine's key log"), `bosun.toml.example` and `docs/site/proxy-and-ca.md` updated.
+- **`ErrorState` for AuthMatrix, Spider and Discover: decided no** (see `docs/ui-overhaul-plan.md`). What was missing
+  was the silent failure of the vault list read; the three panels now show it in their error line.
+  e2e: `e2e/tests/vault-list.spec.ts`.
+- **Left in WP-78:** guided phone and emulator setup (not started: it needs its own UI and a flow design).
+
 ## Work package briefs moved from the roadmap (2026-12-07)
 
 These packages are finished. Their briefs, with the notes written as they landed, were in `roadmap.md` and are kept here unchanged. Headings are one level lower than they were there.

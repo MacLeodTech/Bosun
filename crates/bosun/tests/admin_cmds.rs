@@ -507,3 +507,16 @@ fn serve_reverse_upstream_and_tls_key_log_flags() {
     engine.kill().unwrap();
     engine.wait().unwrap();
 }
+
+#[test]
+fn tool_key_log_flag_needs_the_key_log_file() {
+    let d = tempfile::tempdir().unwrap();
+    let b = Bosun(d.path());
+    let o = b.run(&["serve", "--no-ui", "--tls-key-log-tools"]);
+    assert_ne!(code(&o), 0, "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("tls_key_log_file"),
+        "{}",
+        text(&o.stderr)
+    );
+}

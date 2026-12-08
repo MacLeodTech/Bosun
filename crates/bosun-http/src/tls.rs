@@ -22,6 +22,16 @@ impl Configs {
         ])
     }
 
+    /// The same four configurations, logging TLS secrets to `log`.
+    #[must_use]
+    pub fn with_key_log(&self, log: Arc<dyn rustls::KeyLog>) -> Self {
+        Self(std::array::from_fn(|i| {
+            let mut c = (*self.0[i]).clone();
+            c.key_log = log.clone();
+            Arc::new(c)
+        }))
+    }
+
     pub fn get(&self, verify: bool, h2: bool) -> Arc<ClientConfig> {
         self.0[usize::from(verify) + 2 * usize::from(h2)].clone()
     }

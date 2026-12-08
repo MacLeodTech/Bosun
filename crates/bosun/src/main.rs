@@ -72,6 +72,11 @@ enum Cmd {
         /// Off by default; the file is created readable by you only. Delete it when done.
         #[arg(long, value_name = "FILE")]
         tls_key_log: Option<PathBuf>,
+        /// With a TLS key log (--tls-key-log or `proxy.tls_key_log_file`): also log the TLS secrets of the tools'
+        /// connections (Repeater, Intruder, scanners, crawler) to the same file. Off by default; the same warning
+        /// applies, and the file then decrypts the requests you send as well.
+        #[arg(long)]
+        tls_key_log_tools: bool,
     },
     /// Check the install for common problems.
     Doctor,
@@ -944,6 +949,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             reverse_upstream,
             reverse_keep_host,
             tls_key_log,
+            tls_key_log_tools,
         } => {
             if let Some(p) = project {
                 cfg.project = p;
@@ -963,7 +969,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
             if let Some(f) = tls_key_log {
                 cfg.proxy.tls_key_log_file = Some(f);
             }
+            if tls_key_log_tools {
+                cfg.proxy.tls_key_log_tools = true;
+            }
             if let Some(f) = &cfg.proxy.tls_key_log_file {
+                if cfg.proxy.tls_key_log_tools {
+                    eprintln!(
+                        "WARNING: the TLS key log also covers the tools' connections (Repeater, Intruder, scanners): \
+                         the file decrypts the requests you send as well."
+                    );
+                }
                 eprintln!(
                     "WARNING: TLS key logging is on ({}). That file holds the secrets of every TLS session the proxy \
                      handles: anyone with it and a capture can decrypt the traffic. Keep it private and delete it \

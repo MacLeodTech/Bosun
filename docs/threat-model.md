@@ -1142,11 +1142,29 @@ Bosun can write: with a packet capture it decrypts every session it covers, cred
   dropped: logging must not break the traffic.
 - *Warnings.* The config comment, the CLI help, the docs page, a message on stderr at start-up and a log warning all
   say that the file exposes traffic secrets. The secrets themselves are never written to the log or the audit trail.
-- *Scope of coverage.* The proxy's two TLS legs only. The API/UI listener's TLS, the Repeater, the Intruder, the
-  scanner and Lookout do not log keys. Keys for sessions made while the option was on stay valid for those sessions
+- *Scope of coverage.* By default the proxy's two TLS legs only. The API/UI listener's TLS and Lookout never log
+  keys. The tools' engine is covered only by the second opt-in below. Keys for sessions made while the option was on stay valid for those sessions
   only; deleting the file is the clean-up.
 - *Residual.* Anyone with read access to the file (including root, or a backup tool that copies the data directory
   if the file is placed there) can decrypt captures. Keep it outside the data directory and outside backups.
+
+**The tool engine's key log** (`proxy.tls_key_log_tools`, `--tls-key-log-tools`) adds the TLS connections of
+`bosun_http::Engine` (the Repeater, Intruder, the scanners, crawler, sequencer, session logins and the other tools that
+share it) to the same file. It does not create a second secret file: there is one location, one set of permissions
+and one clean-up.
+
+- *Opt-in twice, by the operator only.* It does nothing without `tls_key_log_file` (start-up fails with a message if
+  only the switch is set), it is off by default, and it is in `RESTART_ONLY`, so no API call, UI setting or role can
+  turn it on. Enabling the proxy's key log does not enable it: existing setups keep logging only the proxy's legs.
+- *What it adds to the risk.* The file then also decrypts what the tester sends from the tools: the credentials,
+  tokens and payloads of requests the user wrote, which the proxy's two legs may never have seen. Start-up prints a
+  second warning on stderr. The file's mode (0600 on Unix, never read back, served or exported) is unchanged.
+- *Engine behaviour.* The engine's TLS configurations are cloned with the key log attached when it is built, so every
+  connection from then on is covered; pooled connections are dropped at that point. Secrets are written by rustls's
+  `KeyLog` interface only (one line per secret, a failed write is dropped); they are not part of any flow, evidence
+  or audit record. Nothing about scope changes: requests still pass `Gate::check`.
+- *Not covered.* Connections through the legacy OpenSSL path (`legacy_tls_hosts`, the optional `legacy-tls` build) and
+  Chromium's own connections (the browser crawler, "Open browser" outside the proxy) are not logged by this option.
 ## Local capture plans (WP-78)
 
 `bosun_proxy::capture`, `bosun capture print` and `GET /proxy/capture-plan` generate the firewall rules (Linux

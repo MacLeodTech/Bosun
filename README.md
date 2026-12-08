@@ -106,8 +106,9 @@ The first run prints a link with a one-time setup code. Open it to create the ad
 What CI covers per OS: Linux builds, runs clippy, the tests, the web checks, the end-to-end suite, the fuzz targets,
 the container image and the desktop shell. Windows runs `cargo test` only. macOS is not in the per-pull-request CI (the job is
 paused, see Housekeeping in [roadmap.md](roadmap.md)); the release workflow builds it, and the `platforms` workflow
-checks the browser download and the capture plans on macOS and Windows every week. Open browser launches Chromium/Chrome; its behaviour on Windows and macOS has not
-been checked for this README.
+checks the browser download, the capture plans and `bosun run` on macOS and Windows every week. Open browser launches
+Chromium/Chrome; the platform checks download, unpack and start Chrome for Testing on both, but nobody has yet used the
+Open browser button itself on Windows or macOS.
 
 ### Desktop app (`bosun-desktop`)
 

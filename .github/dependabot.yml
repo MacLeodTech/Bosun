@@ -4,6 +4,11 @@ updates:
     directory: /
     schedule: {interval: weekly}
     cooldown: {default-days: 7}   # a release is a week old before a PR proposes it
+    ignore:
+      # Must match the major `openssl-sys` depends on (see the comment in Cargo.toml); a newer major is an unused
+      # copy that drops the ssl3 and weak-crypto features. Revisit when openssl-sys moves to 400.
+      - dependency-name: openssl-src
+        update-types: ["version-update:semver-major"]
     groups: {cargo: {patterns: ["*"]}}
   - package-ecosystem: npm
     directory: /web

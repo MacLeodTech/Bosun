@@ -56,8 +56,8 @@ landed in #78 (it replaced #73, #74 and #76); the open PRs are routine Dependabo
   platform checks have run on the `bosun run` step (WP-88 to WP-90).
 - Look up the pending BOSUN Class 9 filing (serial 98940487) and pick a domain.
 - Confirm that security review 3 (the v0.2 gate) was done and recorded; there is no record of it.
-- Compare the footprint baselines in `footprint-budgets.json` (idle 21.7 MB, image 40.0 MB; budgets 50 and 60) with the
-  numbers the CI `footprint` job prints on GitHub's runners, and adjust.
+- Check the image footprint baseline in `footprint-budgets.json` (40.0 MB, budget 60) against what CI prints. The idle
+  baseline was set to 25.0 MB from the CI run on 2026-12-08.
 - Parked until needed: signing accounts (Apple Developer ID, and SignPath Foundation or Azure Trusted Signing; unsigned
   builds ship) and a VPS for the Lookout live test.
 

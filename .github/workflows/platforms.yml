@@ -80,7 +80,7 @@ jobs:
           # there it is given the per-run CA file `bosun run` exports, and told not to check revocation (the CA has no
           # revocation endpoint). The proxy variables are still what routes it. See "What it cannot do" in docs/site/proxy-and-ca.md.
           if [ "$RUNNER_OS" = Windows ]; then
-            code="$(target/debug/bosun run --data-dir "$data" -- sh -c 'curl -sS -m 60 --ssl-no-revoke --cacert "$SSL_CERT_FILE" -o /dev/null -w "%{http_code}" https://example.com')"
+            code="$(target/debug/bosun run --data-dir "$data" -- sh -c 'curl -sS -m 60 --ssl-no-revoke --cacert "$SSL_CERT_FILE" -o curl-body.txt -w "%{http_code}" https://example.com')"
           else
             code="$(target/debug/bosun run --data-dir "$data" -- curl -sS -m 60 -o /dev/null -w '%{http_code}' https://example.com)"
           fi

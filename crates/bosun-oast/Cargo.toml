@@ -20,7 +20,7 @@ base64.workspace = true
 # (sha2 0.10, rand_core 0.6), so these are kept to those versions rather than the workspace's newer ones.
 rsa = { version = "0.9", default-features = false, features = ["std", "pem", "sha2"] }
 sha2_010 = { package = "sha2", version = "0.10" }
-aes = "0.8"
+aes = "0.9"
 rand_core_06 = { package = "rand_core", version = "0.6", features = ["getrandom"] }
 
 [dev-dependencies]

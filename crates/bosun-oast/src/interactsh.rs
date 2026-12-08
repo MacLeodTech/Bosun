@@ -88,7 +88,7 @@ impl Crypto for RsaAes {
 /// AES-256-CTR: `iv ‖ ciphertext` in, plaintext out. The counter is the IV as a 128-bit big-endian number.
 fn ctr_decrypt(key: &[u8], data: &[u8]) -> Result<Vec<u8>, OastError> {
     use aes::Aes256;
-    use aes::cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray};
+    use aes::cipher::{BlockCipherEncrypt, KeyInit};
     let cipher = Aes256::new_from_slice(key)
         .map_err(|_| OastError::Unavailable("the AES key has the wrong length".into()))?;
     if data.len() < 16 {
@@ -98,7 +98,7 @@ fn ctr_decrypt(key: &[u8], data: &[u8]) -> Result<Vec<u8>, OastError> {
     let mut counter = u128::from_be_bytes(iv.try_into().unwrap_or_default());
     let mut out = Vec::with_capacity(body.len());
     for chunk in body.chunks(16) {
-        let mut block = GenericArray::clone_from_slice(&counter.to_be_bytes());
+        let mut block = aes::Block::from(counter.to_be_bytes());
         cipher.encrypt_block(&mut block);
         out.extend(chunk.iter().zip(block.iter()).map(|(c, k)| c ^ k));
         counter = counter.wrapping_add(1);
@@ -109,7 +109,7 @@ fn ctr_decrypt(key: &[u8], data: &[u8]) -> Result<Vec<u8>, OastError> {
 /// AES-256-CFB with a 128-bit feedback: `iv ‖ ciphertext` in, plaintext out.
 fn cfb_decrypt(key: &[u8], data: &[u8]) -> Result<Vec<u8>, OastError> {
     use aes::Aes256;
-    use aes::cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray};
+    use aes::cipher::{BlockCipherEncrypt, KeyInit};
     let cipher = Aes256::new_from_slice(key)
         .map_err(|_| OastError::Unavailable("the AES key has the wrong length".into()))?;
     if data.len() < 16 {
@@ -120,7 +120,7 @@ fn cfb_decrypt(key: &[u8], data: &[u8]) -> Result<Vec<u8>, OastError> {
     prev.copy_from_slice(iv);
     let mut out = Vec::with_capacity(body.len());
     for chunk in body.chunks(16) {
-        let mut block = GenericArray::clone_from_slice(&prev);
+        let mut block = aes::Block::from(prev);
         cipher.encrypt_block(&mut block);
         out.extend(chunk.iter().zip(block.iter()).map(|(c, k)| c ^ k));
         if chunk.len() == 16 {
@@ -580,7 +580,7 @@ mod tests {
     #[test]
     fn the_built_in_crypto_unseals_a_key_and_opens_an_entry() {
         use aes::Aes256;
-        use aes::cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray};
+        use aes::cipher::{BlockCipherEncrypt, KeyInit};
         use rsa::pkcs8::DecodePublicKey;
         let c = RsaAes::generate().unwrap();
         let public = rsa::RsaPublicKey::from_public_key_pem(&c.public_key_pem()).unwrap();
@@ -602,7 +602,7 @@ mod tests {
         let mut prev = iv;
         let mut item = iv.to_vec();
         for chunk in plain.chunks(16) {
-            let mut b = GenericArray::clone_from_slice(&prev);
+            let mut b = aes::Block::from(prev);
             cipher.encrypt_block(&mut b);
             let ct: Vec<u8> = chunk.iter().zip(b.iter()).map(|(p, k)| p ^ k).collect();
             if ct.len() == 16 {

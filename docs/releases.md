@@ -16,7 +16,27 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
-**Merged to `main` after v0.3.0 and not yet in a release (2026-12-07):** the plugin host and SDK (WP-61, WP-62), portable mode, `bosun run` and the docs that lead with them (WP-88 to WP-90), the scanner-drop fix, the UI overhaul round 2 (PR #75), and dependency updates (`serde_json` for RUSTSEC-2026-0649 and -0650, dev-tool bumps).
+**Merged to `main` after v0.3.0 and not yet in a release (2026-12-07):** the plugin host and SDK (WP-61, WP-62; the plugin CLI, per-call measurement and the memory budget landed 2026-12-08), portable mode, `bosun run` and the docs that lead with them (WP-88 to WP-90), the scanner-drop fix, the UI overhaul round 2 (PR #75), and dependency updates (`serde_json` for RUSTSEC-2026-0649 and -0650, dev-tool bumps).
+
+## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
+
+- **Reverse listener form.** Settings, Listeners: a "reverse proxy to" field and a "keep the client's Host" box next to
+  the existing add-listener row. With an upstream typed, the proxy login and "invisible" are disabled (the server
+  refuses both with a reverse listener); the rows show "reverse proxy to URL" and "(client Host kept)". Errors from the
+  server (a path in the upstream, a non-loopback address without allowed networks) show in the panel. e2e:
+  `e2e/tests/listeners.spec.ts` (own engine): adds one through the form, a refused upstream with a path, the scope gate
+  giving 403 until the upstream is in scope, the rewritten `Host`, keep-Host, and stopping it.
+- **TLS key log for the tool engine.** `proxy.tls_key_log_tools = true` (CLI `--tls-key-log-tools`) makes
+  `bosun_http::Engine` (Repeater, Intruder, the scanners, crawler, sequencer, session logins) write its TLS secrets to
+  the same `tls_key_log_file`; it needs that file, is off by default and restart-only, and prints a second warning at
+  start-up. `Engine::with_key_log`, `Proxy::tool_key_log`. Tests: `crates/bosun-http/tests/sni.rs` (secrets only with a log),
+  `crates/bosun-proxy/tests/reverse.rs` (the tool log is the proxy's file, only when asked, and the switch alone fails
+  start-up), a config unit test, and a CLI test. Not covered: the legacy OpenSSL path and Chromium's own connections.
+  Threat model ("The tool engine's key log"), `bosun.toml.example` and `docs/site/proxy-and-ca.md` updated.
+- **`ErrorState` for AuthMatrix, Spider and Discover: decided no** (see `docs/ui-overhaul-plan.md`). What was missing
+  was the silent failure of the vault list read; the three panels now show it in their error line.
+  e2e: `e2e/tests/vault-list.spec.ts`.
+- **Left in WP-78:** guided phone and emulator setup (not started: it needs its own UI and a flow design).
 
 ## Work package briefs moved from the roadmap (2026-12-07)
 
@@ -295,6 +315,41 @@ packages are built; UI-0 is the owner's and UI-9 is half the owner's.
   for 32 review screenshots (two fixes came out of them: narrow tabs and a clipped History header).
 - **Tests.** 142 web unit tests and 95 e2e tests; Rust tests for the preference store, curl parser and handshake
   counter.
+
+## Plugin host: loose ends (WP-61, 2026-12-08)
+
+The last three open items of WP-61 are done, so the package has no open part.
+
+- **CLI.** `bosun plugin list|trust|reload|approve` over the existing client methods (`plugins`, `plugins_trust`,
+  `plugins_reload`, `plugins_approve`), with the usual `--json`, `--ndjson`, `--quiet`, `--server` and `--profile`.
+  `list` prints a table (name, version, signature, what it asks for, what is approved, SHA-256, state and why it did
+  not load); the three admin commands print the same table afterwards. `trust --key K...` replaces the keys (none
+  clears them), `--allow-unsigned` turns the signature requirement off. `approve NAME --sha256 H --capability C...`
+  needs the hash `list` showed (the server refuses a stale one) and withdraws the approval when no capability is
+  given. Test: `crates/bosun/tests/plugin_cmd.rs` (list, trust, a bad key, a stale hash refused, approve, reload,
+  withdraw, `--json`/`--ndjson`/`-q`).
+- **Per-call cost: measured, no pool.** `Plugin::call` builds a fresh instance each time. Measured on the dev
+  machine in a release build (`cargo test -p bosun-plugin --release --test examples -- --ignored --nocapture
+  per_call_cost`, and the same with `--lib` for the minimal guest), 2,000 to 20,000 calls after a warm-up: **8.8 us**
+  for the smallest possible guest (this is the floor: store, linker, instance, one alloc and one call), **80 us** for
+  `payload-tools` `payload_generate` (109 KB module) and **257 us** for `header-audit` `passive_check` (111 KB module,
+  a full flow base64-decoded and parsed inside the guest). Almost all of the larger numbers is the guest's own work,
+  not instantiation. Even the slowest is about 4,000 flows a second on one core, far above what the proxy records, so
+  an instance pool or a cached pre-instantiated instance is not added. A reused instance would also give up
+  the guarantee that nothing leaks between calls. Revisit if a hook is ever called per request body chunk, or a
+  plugin with a much larger start-up (data segments, a big initial memory) shows up in a profile.
+- **Memory budget (WP-05).** A plugin's linear memory used to be capped per call (16 MiB, lowered by the manifest) but
+  not counted against anything: any number of calls could hold their ceiling at once, outside the process's budget.
+  Now `Plugin::with_memory_account` takes a `MemoryAccount`; the engine hands it the shared `MemoryBudget`. The store
+  limiter (`Meter` in `bosun-plugin`) checks the plugin's own ceiling first, then reserves every byte of memory the
+  instance gets (its initial memory at instantiation and each `memory.grow`) from the budget, and the reservations
+  are released when the call ends. A refused grow returns -1 to the guest; a refused initial memory fails the call
+  with `PluginError::OverBudget` ("the memory budget is spent"), which a hook treats like any failed hook (logged,
+  skipped for that flow). `GET /plugins` now reports `memory_limit_bytes` for a loaded plugin (OpenAPI and
+  `api-types.ts` regenerated). Tests: four in `bosun-plugin` (counted and given back, a spent budget refuses a plugin
+  that is within its own limit, which failed before the change because nothing was counted; growth denied by the
+  budget and released; the own ceiling still applies with budget to spare) and one in `bosun-api/tests/plugins.rs`
+  against the real `MemoryBudget`. The `bosun_memory_used_bytes` metric includes plugin memory while a call runs.
 
 ## Plugin host (WP-61, 2026-12-03)
 

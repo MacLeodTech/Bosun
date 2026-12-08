@@ -34,7 +34,9 @@
   let note = $state('');
   const admin = $derived(session.can('admin'));
 
-  let form = $state({ addr: '127.0.0.1:8081', invisible: false, passthrough: '', allow: '', cap: '', user: '', password: '' });
+  let form = $state({ addr: '127.0.0.1:8081', invisible: false, passthrough: '', allow: '', cap: '', user: '', password: '', upstream: '', keepHost: false });
+  // A reverse listener sends everything to one upstream: it cannot be invisible and has no proxy login.
+  const isReverse = $derived(form.upstream.trim() !== '');
 
   const lines = (s: string) => s.split(/[\s,]+/).filter(Boolean);
 
@@ -69,8 +71,8 @@
 
   const add = () =>
     run(async () => {
-      await api.post('/proxy/listeners', spec({ addr: form.addr, invisible: form.invisible, tls_passthrough: lines(form.passthrough), allow_clients: lines(form.allow), max_connections: form.cap ? Number(form.cap) : null }, form.user, form.password));
-      form = { ...form, passthrough: '', allow: '', cap: '', user: '', password: '', invisible: false };
+      await api.post('/proxy/listeners', spec({ addr: form.addr, invisible: form.invisible && !isReverse, tls_passthrough: lines(form.passthrough), allow_clients: lines(form.allow), max_connections: form.cap ? Number(form.cap) : null, reverse: isReverse ? { upstream: form.upstream.trim(), rewrite_host: !form.keepHost } : null }, isReverse ? '' : form.user, isReverse ? '' : form.password));
+      form = { ...form, passthrough: '', allow: '', cap: '', user: '', password: '', invisible: false, upstream: '', keepHost: false };
     }, 'Listener started.');
   const toggleInvisible = (l: Listener) =>
     run(() => api.put(`/proxy/listeners/${l.id}`, spec({ ...l, invisible: !l.invisible }, l.auth_required ? (l.auth?.username ?? '') : '', '')), 'Listener changed.');
@@ -88,7 +90,7 @@
     {#each listeners as l (l.id)}
       <tr data-testid="listener-row">
         <td><code>{l.addr}</code>{l.primary ? ' (configured)' : ''}</td>
-        <td class="small muted">{l.auth_required ? 'auth' : 'no auth'}{l.invisible ? ', invisible' : ''}{l.reverse ? `, reverse proxy to ${l.reverse.upstream}` : ''}{l.tls_passthrough.length ? `, ${l.tls_passthrough.length} pass-through` : ''}{l.allow_clients.length ? `, only ${l.allow_clients.join(' ')}` : ''}{l.max_connections ? `, max ${l.max_connections} connections` : ''}</td>
+        <td class="small muted">{l.auth_required ? 'auth' : 'no auth'}{l.invisible ? ', invisible' : ''}{l.reverse ? `, reverse proxy to ${l.reverse.upstream}${l.reverse.rewrite_host === false ? ' (client Host kept)' : ''}` : ''}{l.tls_passthrough.length ? `, ${l.tls_passthrough.length} pass-through` : ''}{l.allow_clients.length ? `, only ${l.allow_clients.join(' ')}` : ''}{l.max_connections ? `, max ${l.max_connections} connections` : ''}</td>
         <td class="small muted">{l.accepted} connections</td>
         <td>
           {#if admin}
@@ -105,12 +107,15 @@
       <input aria-label="Pass-through hosts" placeholder="pass-through hosts" bind:value={form.passthrough} />
       <input aria-label="Allowed client networks" placeholder="allowed networks (CIDR)" bind:value={form.allow} />
       <input type="number" min="1" aria-label="Listener connection cap" placeholder="max connections" bind:value={form.cap} />
-      <input aria-label="Proxy user name" placeholder="user" bind:value={form.user} />
-      <input type="password" aria-label="Proxy password" placeholder="password (8+)" bind:value={form.password} autocomplete="new-password" />
-      <label class="small"><input type="checkbox" bind:checked={form.invisible} /> invisible</label>
+      <input aria-label="Reverse proxy upstream" placeholder="reverse proxy to (https://app.example)" bind:value={form.upstream} />
+      <label class="small"><input type="checkbox" bind:checked={form.keepHost} disabled={!isReverse} /> keep the client's Host</label>
+      <input aria-label="Proxy user name" placeholder="user" bind:value={form.user} disabled={isReverse} />
+      <input type="password" aria-label="Proxy password" placeholder="password (8+)" bind:value={form.password} autocomplete="new-password" disabled={isReverse} />
+      <label class="small"><input type="checkbox" bind:checked={form.invisible} disabled={isReverse} /> invisible</label>
       <button>Add listener</button>
     </form>
-    <p class="small muted">A listener not on loopback needs credentials or allowed networks. Changes apply at once; no restart.</p>
+    <p class="small muted">A listener not on loopback needs credentials or allowed networks. Changes apply at once; no restart.
+      A reverse listener sends every request to its one upstream (an origin, no path), needs the scope to allow that upstream, and on a non-loopback address needs allowed networks; it cannot be invisible or use a proxy login.</p>
   {/if}
 
   {#if live}

@@ -21,7 +21,11 @@ Built and passing: `npm run check` (no warnings), 141 web unit tests, 92 e2e tes
      has looked at the new UI in a browser, nothing here has been checked by eye.
   2. **UI-5 leftovers:** `ErrorState` is now in Issues, Technology, Organizer, Checks, Target, Projects, Vault, Scans
      and Rules (an e2e test covers Organizer). Not wired, on purpose: AuthMatrix, Spider and Discover, whose only load is
-     an optional vault list, and the action panels, which already show the error beside the button. Done in this stretch: the "CA not
+     an optional vault list, and the action panels, which already show the error beside the button.
+     **Decided 2026-12-08: no `ErrorState` for AuthMatrix, Spider and Discover.** Their forms are always usable, so a
+     failed load never leaves a blank panel, and every request they make already shows its error in the panel's alert
+     line. The one gap was the vault list read, which swallowed its error and left an empty drop-down; the three
+     panels now put "The vault list could not be loaded (...)" in that line (e2e: `vault-list.spec.ts`). Done in this stretch: the "CA not
      trusted" strip (the proxy counts failed client TLS handshakes in `ProxyStats.client_tls_failures`, shown while none
      has worked and no decrypted HTTPS request has been seen), every form row now on `Toolbar`, the axe loop covers
      `dark-hc`, and the Dock's "No panels are open." line is an `EmptyState`. The axe loop already scans every rail

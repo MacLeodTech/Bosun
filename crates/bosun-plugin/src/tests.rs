@@ -171,6 +171,138 @@ fn a_module_that_starts_bigger_than_the_cap_does_not_run() {
     assert!(call(&p, &json!(null)).is_err());
 }
 
+/// A byte budget like the engine's: `cap` bytes, `used` now, `peak` at the most, `refused` requests turned away.
+struct FakeBudget {
+    cap: usize,
+    used: std::sync::Mutex<usize>,
+    peak: AtomicU32,
+    refused: AtomicU32,
+}
+
+struct Held(Arc<FakeBudget>, usize);
+impl Drop for Held {
+    fn drop(&mut self) {
+        *self.0.used.lock().unwrap() -= self.1;
+    }
+}
+
+impl FakeBudget {
+    fn new(cap: usize) -> Arc<Self> {
+        Arc::new(Self {
+            cap,
+            used: std::sync::Mutex::new(0),
+            peak: AtomicU32::new(0),
+            refused: AtomicU32::new(0),
+        })
+    }
+    fn used(&self) -> usize {
+        *self.used.lock().unwrap()
+    }
+}
+
+struct Account(Arc<FakeBudget>);
+impl MemoryAccount for Account {
+    fn reserve(&self, bytes: usize) -> Option<Box<dyn Send>> {
+        let mut used = self.0.used.lock().unwrap();
+        if *used + bytes > self.0.cap {
+            self.0.refused.fetch_add(1, Ordering::SeqCst);
+            return None;
+        }
+        *used += bytes;
+        self.0
+            .peak
+            .fetch_max(u32::try_from(*used).unwrap(), Ordering::SeqCst);
+        Some(Box::new(Held(self.0.clone(), bytes)))
+    }
+}
+
+#[test]
+fn a_plugins_memory_is_counted_against_the_budget_and_given_back() {
+    let budget = FakeBudget::new(1 << 20);
+    let p = load(&guest("", MEM, "", ECHO), &[], &[])
+        .unwrap()
+        .with_memory_account(Arc::new(Account(budget.clone())));
+    assert_eq!(call(&p, &json!(1)).unwrap()["input"], json!(1));
+    // One 64 KiB page was held during the call, and none is held after it.
+    assert_eq!(budget.peak.load(Ordering::SeqCst), 65536);
+    assert_eq!(budget.used(), 0);
+}
+
+#[test]
+fn a_spent_budget_stops_a_call_even_though_the_plugin_is_within_its_own_limit() {
+    // Regression test: without the account, this plugin (1 page, far under its 16 MiB ceiling) ran regardless of
+    // what the process had left for buffering.
+    let budget = FakeBudget::new(1000);
+    let p = load(&guest("", MEM, "", ECHO), &[], &[])
+        .unwrap()
+        .with_memory_account(Arc::new(Account(budget.clone())));
+    assert!(matches!(call(&p, &json!(null)), Err(PluginError::OverBudget)));
+    assert_eq!(budget.refused.load(Ordering::SeqCst), 1);
+    assert_eq!(budget.used(), 0);
+    // The same plugin without an account is not affected.
+    let alone = load(&guest("", MEM, "", ECHO), &[], &[]).unwrap();
+    assert!(call(&alone, &json!(null)).is_ok());
+}
+
+#[test]
+fn growing_past_what_the_budget_has_left_is_denied_to_the_guest_and_released() {
+    // Grows by 10 pages (640 KiB): the guest answers "denied" when the host said no.
+    let body = r#"(if (result i64) (i32.eq (memory.grow (i32.const 10)) (i32.const -1))
+        (then (i64.or (i64.shl (i64.const 16) (i64.const 32)) (i64.const 8)))
+        (else (i64.or (i64.shl (i64.const 32) (i64.const 32)) (i64.const 5))))"#;
+    let extra = r#"(data (i32.const 16) "\"denied\"") (data (i32.const 32) "\"yes\"")"#;
+    let wasm = guest("", MEM, extra, body);
+    for (cap, want) in [(256 * 1024, "denied"), (2 << 20, "yes")] {
+        let budget = FakeBudget::new(cap);
+        let p = load(&wasm, &[], &[])
+            .unwrap()
+            .with_memory_account(Arc::new(Account(budget.clone())));
+        assert_eq!(call(&p, &json!(null)).unwrap(), json!(want), "cap {cap}");
+        assert!(budget.peak.load(Ordering::SeqCst) as usize <= cap);
+        assert_eq!(budget.used(), 0);
+    }
+}
+
+#[test]
+fn a_plugins_own_ceiling_still_applies_with_a_budget_to_spare() {
+    // A manifest that lowers the ceiling to one page keeps a growing guest to one page, whatever the budget has.
+    let body = r#"(if (result i64) (i32.eq (memory.grow (i32.const 1)) (i32.const -1))
+        (then (i64.or (i64.shl (i64.const 16) (i64.const 32)) (i64.const 8)))
+        (else (i64.or (i64.shl (i64.const 32) (i64.const 32)) (i64.const 5))))"#;
+    let extra = r#"(data (i32.const 16) "\"denied\"") (data (i32.const 32) "\"yes\"")"#;
+    let m = manifest(&[], r#","limits":{"memory_bytes":65536}"#);
+    let p = Plugin::load(
+        &m,
+        &guest("", MEM, extra, body),
+        None,
+        &Trust::default(),
+        &[],
+        Limits::default(),
+    )
+    .unwrap()
+    .with_memory_account(Arc::new(Account(FakeBudget::new(usize::MAX / 2))));
+    assert_eq!(call(&p, &json!(null)).unwrap(), json!("denied"));
+}
+
+#[test]
+#[ignore = "a measurement, not a check: cargo test -p bosun-plugin --release -- --ignored --nocapture"]
+fn per_call_cost_of_the_smallest_guest() {
+    let p = load(&guest("", MEM, "", ECHO), &[], &[]).unwrap();
+    let input = json!({"status": 200});
+    for _ in 0..200 {
+        call(&p, &input).unwrap();
+    }
+    let n = 20_000u32;
+    let t = std::time::Instant::now();
+    for _ in 0..n {
+        call(&p, &input).unwrap();
+    }
+    println!(
+        "per-call cost, minimal guest: {:?} over {n} calls",
+        t.elapsed() / n
+    );
+}
+
 #[test]
 fn a_reply_longer_than_the_cap_or_outside_memory_is_refused() {
     // 2 MiB claimed at address 0.

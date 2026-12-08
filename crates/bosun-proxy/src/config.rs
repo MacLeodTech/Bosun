@@ -165,6 +165,10 @@ pub struct ProxyConfig {
     /// can read the file and a capture can decrypt that traffic, passwords and tokens included; keep it private
     /// and delete it when done. The file is created with mode 0600 (on Unix) and appended to. Needs a restart.
     pub tls_key_log_file: Option<PathBuf>,
+    /// Also write the TLS secrets of the tools' connections (Repeater, Intruder, the scanners, the crawler) to
+    /// `tls_key_log_file`, which must be set. Off by default. The same warning applies: the file then decrypts the
+    /// requests the tools send as well. Needs a restart.
+    pub tls_key_log_tools: bool,
     /// Our own API listener(s), refused as proxy targets.
     #[serde(skip)]
     pub self_addrs: Vec<SocketAddr>,
@@ -213,6 +217,7 @@ impl Default for ProxyConfig {
             max_intercept_bytes: 128 * 1024 * 1024,
             reverse: None,
             tls_key_log_file: None,
+            tls_key_log_tools: false,
             self_addrs: Vec::new(),
         }
     }
@@ -299,6 +304,9 @@ impl ProxyConfig {
             && f.as_os_str().is_empty()
         {
             return Err("proxy.tls_key_log_file is empty".into());
+        }
+        if self.tls_key_log_tools && self.tls_key_log_file.is_none() {
+            return Err("proxy.tls_key_log_tools needs proxy.tls_key_log_file".into());
         }
         Ok(())
     }
@@ -449,6 +457,7 @@ pub const RESTART_ONLY: &[&str] = &[
     "listen",
     "reverse",
     "tls_key_log_file",
+    "tls_key_log_tools",
 ];
 
 #[cfg(test)]
@@ -559,6 +568,23 @@ mod tests {
             ..l
         };
         assert!(l.validate().is_ok());
+    }
+
+    #[test]
+    fn tool_key_logging_is_off_by_default_restart_only_and_needs_the_file() {
+        let d = ProxyConfig::default();
+        assert!(!d.tls_key_log_tools);
+        assert!(RESTART_ONLY.contains(&"tls_key_log_tools"));
+        let tools_only = ProxyConfig {
+            tls_key_log_tools: true,
+            ..Default::default()
+        };
+        assert!(tools_only.validate().unwrap_err().contains("tls_key_log_file"));
+        let both = ProxyConfig {
+            tls_key_log_file: Some("/tmp/k.log".into()),
+            ..tools_only
+        };
+        assert!(both.validate().is_ok());
     }
 
     #[test]

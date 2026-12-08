@@ -21,6 +21,8 @@
 //! takes `{"method", "url", "headers": [[name, value]], "body": base64}` and returns, in memory from `bosun_alloc`,
 //! `{"status", "headers", "body": base64, "truncated"}` or `{"error": "..."}` (capability `http`).
 
+use std::sync::Arc;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bosun_model::{FlowSource, Scheme};
 use bosun_scope::{Gate, Pinned};
@@ -64,6 +66,8 @@ pub enum PluginError {
     UnknownHook(String),
     #[error("the plugin ran out of its fuel budget")]
     OutOfFuel,
+    #[error("the memory budget is spent")]
+    OverBudget,
     #[error("the plugin trapped: {0}")]
     Trap(String),
     #[error("the plugin reported an error: {0}")]
@@ -251,8 +255,70 @@ pub struct Host<'a> {
     pub net: &'a dyn Net,
 }
 
+/// Where the memory a plugin's instance holds is counted (WP-05's shared byte budget). `reserve` returns a guard that
+/// gives the bytes back when dropped, or `None` when the budget is spent. A plugin is held to its own ceiling
+/// ([`Limits::memory_bytes`]) and, on top of that, to what the whole process has left.
+pub trait MemoryAccount: Send + Sync {
+    fn reserve(&self, bytes: usize) -> Option<Box<dyn Send>>;
+}
+
+/// The store's limiter: the plugin's own ceiling first, then the shared budget. Every byte of linear memory the
+/// instance gets (its initial memory and each growth) is reserved before it is allocated and released when the call
+/// ends, so what plugins hold at any moment is visible in, and capped by, the budget.
+struct Meter {
+    inner: StoreLimits,
+    account: Option<Arc<dyn MemoryAccount>>,
+    held: Vec<Box<dyn Send>>,
+    /// Set when the shared budget (not the plugin's own ceiling) said no.
+    refused: bool,
+}
+
+impl wasmi::ResourceLimiter for Meter {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> Result<bool, wasmi::errors::LimiterError> {
+        if !self.inner.memory_growing(current, desired, maximum)? {
+            return Ok(false);
+        }
+        if let Some(account) = &self.account {
+            match account.reserve(desired.saturating_sub(current)) {
+                Some(guard) => self.held.push(guard),
+                None => {
+                    self.refused = true;
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> Result<bool, wasmi::errors::LimiterError> {
+        self.inner.table_growing(current, desired, maximum)
+    }
+
+    fn instances(&self) -> usize {
+        self.inner.instances()
+    }
+
+    fn tables(&self) -> usize {
+        self.inner.tables()
+    }
+
+    fn memories(&self) -> usize {
+        self.inner.memories()
+    }
+}
+
 struct State<'a> {
-    limits: StoreLimits,
+    limits: Meter,
     name: String,
     host: &'a Host<'a>,
     cfg: Limits,
@@ -265,6 +331,7 @@ pub struct Plugin {
     engine: Engine,
     module: Module,
     limits: Limits,
+    account: Option<Arc<dyn MemoryAccount>>,
 }
 
 impl std::fmt::Debug for Plugin {
@@ -379,7 +446,16 @@ impl Plugin {
             engine,
             module,
             limits,
+            account: None,
         })
+    }
+
+    /// Count the linear memory of every call against `account` (the process's memory budget). Without one, only the
+    /// plugin's own ceiling applies.
+    #[must_use]
+    pub fn with_memory_account(mut self, account: Arc<dyn MemoryAccount>) -> Self {
+        self.account = Some(account);
+        self
     }
 
     pub fn manifest(&self) -> &Manifest {
@@ -424,14 +500,19 @@ impl Plugin {
             return Err(PluginError::TooLarge("the input"));
         }
         let state = State {
-            limits: StoreLimitsBuilder::new()
-                .memory_size(self.limits.memory_bytes)
-                .memories(1)
-                .tables(1)
-                .table_elements(10_000)
-                .instances(1)
-                .trap_on_grow_failure(false)
-                .build(),
+            limits: Meter {
+                inner: StoreLimitsBuilder::new()
+                    .memory_size(self.limits.memory_bytes)
+                    .memories(1)
+                    .tables(1)
+                    .table_elements(10_000)
+                    .instances(1)
+                    .trap_on_grow_failure(false)
+                    .build(),
+                account: self.account.clone(),
+                held: Vec::new(),
+                refused: false,
+            },
             name: self.manifest.name.clone(),
             host,
             cfg: self.limits,
@@ -442,7 +523,14 @@ impl Plugin {
         store
             .set_fuel(self.limits.fuel)
             .map_err(|e| PluginError::Trap(e.to_string()))?;
+        match self.run(&mut store, &payload) {
+            // Whatever the guest saw (a failed allocation, a trap), the cause is the budget.
+            Err(_) if store.data().limits.refused => Err(PluginError::OverBudget),
+            r => r,
+        }
+    }
 
+    fn run(&self, store: &mut Store<State<'_>>, payload: &[u8]) -> Result<Value, PluginError> {
         let mut linker = <Linker<State<'_>>>::new(&self.engine);
         if self.manifest.capabilities.contains(&Capability::Log) {
             linker
@@ -455,35 +543,35 @@ impl Plugin {
                 .map_err(|e| PluginError::Trap(e.to_string()))?;
         }
         let instance = linker
-            .instantiate_and_start(&mut store, &self.module)
+            .instantiate_and_start(&mut *store, &self.module)
             .map_err(map_error)?;
         let memory = instance
-            .get_memory(&store, "memory")
+            .get_memory(&*store, "memory")
             .ok_or(PluginError::MissingExport("memory"))?;
         let alloc: TypedFunc<i32, i32> = instance
-            .get_typed_func(&store, "bosun_alloc")
+            .get_typed_func(&*store, "bosun_alloc")
             .map_err(|_| PluginError::MissingExport("bosun_alloc"))?;
         let entry: TypedFunc<(i32, i32), i64> = instance
-            .get_typed_func(&store, "bosun_call")
+            .get_typed_func(&*store, "bosun_call")
             .map_err(|_| PluginError::MissingExport("bosun_call"))?;
 
         let len = i32::try_from(payload.len()).map_err(|_| PluginError::TooLarge("the input"))?;
-        let ptr = alloc.call(&mut store, len).map_err(map_error)?;
+        let ptr = alloc.call(&mut *store, len).map_err(map_error)?;
         memory
             .write(
-                &mut store,
+                &mut *store,
                 usize::try_from(ptr).map_err(|_| bad("a negative address"))?,
-                &payload,
+                payload,
             )
             .map_err(|_| bad("bosun_alloc returned memory outside the plugin"))?;
-        let packed = entry.call(&mut store, (ptr, len)).map_err(map_error)?;
+        let packed = entry.call(&mut *store, (ptr, len)).map_err(map_error)?;
         let (out_ptr, out_len) = unpack(packed);
         if out_len > self.limits.max_output_bytes {
             return Err(PluginError::TooLarge("the plugin's reply"));
         }
         let mut out = vec![0u8; out_len];
         memory
-            .read(&store, out_ptr, &mut out)
+            .read(&*store, out_ptr, &mut out)
             .map_err(|_| bad("the reply points outside the plugin's memory"))?;
         serde_json::from_slice(&out).map_err(|e| bad(&format!("not JSON: {e}")))
     }

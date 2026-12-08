@@ -18383,6 +18383,15 @@
           "loaded": {
             "type": "boolean"
           },
+          "memory_limit_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most linear memory one call may hold, in bytes (the host's ceiling, lowered by the manifest). Set once\nloaded. Every call reserves what it holds from the shared memory budget and gives it back when it ends.",
+            "minimum": 0
+          },
           "name": {
             "type": "string",
             "description": "The folder name, which must equal the manifest's name to load."

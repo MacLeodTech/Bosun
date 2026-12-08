@@ -394,8 +394,14 @@ impl AppState {
         let inner = Inner {
             app: d.app,
             projects: projects::Manager::new(d.projects_dir, d.project_path.as_deref(), MAX_PROJECT_UPLOAD),
-            repeater: bosun_http::Engine::new(d.gate.clone(), d.proxy.budget())
-                .with_connector(d.proxy.tool_connector()),
+            repeater: {
+                let engine = bosun_http::Engine::new(d.gate.clone(), d.proxy.budget())
+                    .with_connector(d.proxy.tool_connector());
+                match d.proxy.tool_key_log() {
+                    Some(log) => engine.with_key_log(log),
+                    None => engine,
+                }
+            },
             intruder: intruder::Attacks::default(),
             wordlist_dir: cfg.wordlist_dir.clone(),
             plugin_dir: cfg.plugin_dir.clone(),

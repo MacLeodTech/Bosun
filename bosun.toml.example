@@ -43,6 +43,9 @@ upstream_timeout_secs = 120
 # WARNING: anyone who has this file and a capture can decrypt that traffic, passwords and tokens included. The
 # file is created readable by you only and appended to; keep it private and delete it when you are done.
 # tls_key_log_file = "/tmp/bosun-keys.log"
+# Also log the TLS secrets of the tools' own connections (Repeater, Intruder, scanners, crawler) to the same file.
+# OFF by default, and needs tls_key_log_file. The file then decrypts the requests you send as well.
+# tls_key_log_tools = true
 
 # [proxy.auth]
 # username = "bosun"

@@ -16,7 +16,8 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
-use bosun_plugin::{Capability, Limits, Manifest, Plugin, Trust};
+use bosun_plugin::{Capability, Limits, Manifest, MemoryAccount, Plugin, Trust};
+use bosun_proxy::budget::MemoryBudget;
 use bosun_store::Role;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -200,9 +201,21 @@ pub struct Info {
     /// SHA-256 (hex) of the manifest and module together: what an approval is bound to.
     pub sha256: Option<String>,
     pub signed: bool,
+    /// The most linear memory one call may hold, in bytes (the host's ceiling, lowered by the manifest). Set once
+    /// loaded. Every call reserves what it holds from the shared memory budget and gives it back when it ends.
+    pub memory_limit_bytes: Option<u64>,
     pub loaded: bool,
     /// Why it did not load.
     pub error: Option<String>,
+}
+
+/// The engine's memory budget (WP-05) as a plugin's memory account.
+struct BudgetAccount(MemoryBudget);
+
+impl MemoryAccount for BudgetAccount {
+    fn reserve(&self, bytes: usize) -> Option<Box<dyn Send>> {
+        self.0.reserve(bytes).map(|r| Box::new(r) as Box<dyn Send>)
+    }
 }
 
 /// Look at every package and (when `store`) replace the loaded set with what loads.
@@ -240,6 +253,7 @@ fn evaluate(inner: &Inner, store: bool) -> Vec<Info> {
             approved: approved_caps.clone(),
             sha256: Some(sha),
             signed: pkg.signature.is_some(),
+            memory_limit_bytes: None,
             loaded: false,
             error: None,
         };
@@ -284,6 +298,9 @@ fn evaluate(inner: &Inner, store: bool) -> Vec<Info> {
                         Limits::default(),
                     ) {
                         Ok(p) => {
+                            // What a call holds counts against the shared budget (WP-05).
+                            let p = p.with_memory_account(Arc::new(BudgetAccount(inner.proxy.budget())));
+                            info.memory_limit_bytes = Some(p.limits().memory_bytes as u64);
                             info.loaded = true;
                             loaded.insert(pkg.dir.clone(), Arc::new(p));
                         }
@@ -305,6 +322,7 @@ fn evaluate(inner: &Inner, store: bool) -> Vec<Info> {
             approved: Vec::new(),
             sha256: None,
             signed: false,
+            memory_limit_bytes: None,
             loaded: false,
             error: Some(msg),
         });

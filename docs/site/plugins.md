@@ -18,6 +18,13 @@
   is present must always verify.
 - **Approval.** An admin ticks the capabilities to allow. The approval is for the exact files shown (their SHA-256):
   if either file changes, the plugin is unapproved until it is approved again. Every change is in the audit log.
+- **From a terminal.** `bosun plugin list` shows what each package asks for and why one did not load;
+  `bosun plugin trust --key <base64>` sets the signing keys (`--allow-unsigned` for plugins you wrote);
+  `bosun plugin approve <name> --sha256 <hash from list> --capability log` approves (with no `--capability` it
+  withdraws); `bosun plugin reload` reads the folder again. The three that change something need an admin.
+- **Memory.** A call may hold at most 16 MiB of memory (a manifest may lower that, and `list --json` shows the limit in
+  force), and that memory is counted against the same budget as buffered traffic, so plugins cannot starve the proxy.
+  When the budget is spent the call fails and the hook is skipped for that flow.
 
 ## Writing a plugin
 

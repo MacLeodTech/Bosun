@@ -665,6 +665,15 @@ impl Proxy {
         self.shared.tcp.clone()
     }
 
+    /// The TLS key log for the tools' engine: the proxy's own key log file, but only when `tls_key_log_tools` is on
+    /// (both are off by default and settable only by the operator).
+    pub fn tool_key_log(&self) -> Option<Arc<dyn rustls::KeyLog>> {
+        if !self.shared.cfg.tls_key_log_tools {
+            return None;
+        }
+        self.shared.key_log.clone().map(|l| l as Arc<dyn rustls::KeyLog>)
+    }
+
     /// The client certificates presented to upstream hosts, shared with the tools' engine.
     pub fn client_certs(&self) -> crate::clientcert::ClientCerts {
         self.shared.tcp.client_certs().clone()

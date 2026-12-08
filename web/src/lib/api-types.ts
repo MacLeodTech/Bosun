@@ -4441,6 +4441,12 @@ export interface components {
             error?: string | null;
             hooks: string[];
             loaded: boolean;
+            /**
+             * Format: int64
+             * @description The most linear memory one call may hold, in bytes (the host's ceiling, lowered by the manifest). Set once
+             *     loaded. Every call reserves what it holds from the shared memory budget and gives it back when it ends.
+             */
+            memory_limit_bytes?: number | null;
             /** @description The folder name, which must equal the manifest's name to load. */
             name: string;
             /** @description The panels it draws (`id`, `title`). */

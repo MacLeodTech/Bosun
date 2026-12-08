@@ -97,9 +97,10 @@ Unblocked engineering first, in this order. Items name the work package or doc t
    Windows, and check `release.yml` with a `workflow_dispatch` run (the desktop bundles built for v0.3.0; confirm they
    still do). Release notes come from `docs/releases.md`. Then delete the "On `main`, not yet in a release" paragraph.
 4. **Cheap leftovers**, any order, one branch each:
-   - UI (`docs/ui-overhaul-plan.md`, "Progress"): split `e2e/tests/ui.spec.ts` (about 2,700 lines, tests share one
-     signed-in page, so a shared sign-in helper and numbered file names); the rail clips "Organizer" at 900 px height;
-     run the `curl_parse` fuzz target in CI once. (The `ErrorState` decision is made: no, see `docs/ui-overhaul-plan.md`.)
+   - UI (`docs/ui-overhaul-plan.md`, "Progress"): done: `e2e/tests/ui.spec.ts` is split into numbered files that share one
+     page through `e2e/helpers.ts`, the `curl_parse` fuzz target has run green in CI, and the `ErrorState` decision is made
+     (no). The rail "Organizer" clipping at 900 px height did not reproduce: a test finds every rail button reachable at
+     both sizes, so it needs the owner's look in a browser.
    - WP-78: guided phone and emulator setup (the reverse listener form and the tool engine's key log are done).
 5. **WP-72: scanner benchmarks against ZAP.** The first large package. Run the harness, add ground truth for four of five
    targets, DVWA and WebGoat logins, crAPI; publish the numbers. A 1.0 gate item.
@@ -258,7 +259,7 @@ what is left.
 | [ ] | WP-67 | `bosun-tui` | 9 | L | WP-14 |
 | [~] | WP-80 | Command palette and one shared message viewer: palette, registry and viewer done; History, Repeater and Intercept use the viewer. Left: Intruder results and Findings | 5 | S | WP-44, WP-73 |
 | [~] | WP-70 | Docs site: built, tested in CI, published on GitHub Pages with search. Left: a re-read of the pages against a clean install (the Caddy and nginx snippets in `reverse-proxy.md` were not run) | 3 | S | WP-13 |
-| [~] | UI | UI overhaul leftovers (`docs/ui-overhaul-plan.md`): split `ui.spec.ts`, rail clipping at 900 px; owner: UI-0 baseline and a hands-on look | 5 | S | |
+| [~] | UI | UI overhaul leftovers (`docs/ui-overhaul-plan.md`): rail clipping at 900 px (not reproduced; needs a look); owner: UI-0 baseline and a hands-on look | 5 | S | |
 
 ---
 
@@ -425,10 +426,10 @@ described here.
 
 #### UI leftovers
 
-- From `docs/ui-overhaul-plan.md`: split `e2e/tests/ui.spec.ts` (there is still no shared sign-in helper or numbered
-  file names; the new e2e files `listeners.spec.ts` and `vault-list.spec.ts` follow `plugins.spec.ts` and start their
-  own engine); the rail clips "Organizer" at 900 px height. The `ErrorState` question for AuthMatrix, Spider and
-  Discover is decided (no). Owner: the UI-0 baseline and a look in a browser.
+- From `docs/ui-overhaul-plan.md`: the rail clips "Organizer" at 900 px height (an e2e test finds every button
+  reachable, so look first). The `ErrorState` question for AuthMatrix, Spider and Discover is decided (no). The split of
+  `ui.spec.ts` is done; the new e2e files `listeners.spec.ts` and `vault-list.spec.ts` start their own engine, as
+  `plugins.spec.ts` does. Owner: the UI-0 baseline and a look in a browser.
 - Later candidates from the same plan (section 9) are in the "Next" list, item 12.
 
 ---

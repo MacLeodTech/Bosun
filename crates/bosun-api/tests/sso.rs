@@ -14,12 +14,12 @@ use bosun_ca::CertificateAuthority;
 use bosun_proxy::{Proxy, ProxyConfig};
 use bosun_scope::{Gate, Scope, ScopeSpec};
 use bosun_store::{AppDb, Project};
+use rand::rngs::SysRng;
 use reqwest::StatusCode;
 use rsa::pkcs1v15::SigningKey;
-use rsa::rand_core::OsRng;
 use rsa::signature::{SignatureEncoding, Signer};
 use rsa::traits::PublicKeyParts;
-use rsa::{RsaPrivateKey, sha2::Sha256};
+use rsa::{PrivateKey, sha2::Sha256};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
@@ -29,7 +29,7 @@ struct Idp {
     url: String,
 }
 
-fn sign(key: &RsaPrivateKey, claims: &Value) -> String {
+fn sign(key: &PrivateKey, claims: &Value) -> String {
     let head = B64.encode(json!({"alg": "RS256", "typ": "JWT", "kid": "k1"}).to_string());
     let body = B64.encode(claims.to_string());
     let signing = SigningKey::<Sha256>::new(key.clone());
@@ -37,12 +37,12 @@ fn sign(key: &RsaPrivateKey, claims: &Value) -> String {
     format!("{head}.{body}.{}", B64.encode(sig.to_bytes()))
 }
 
-async fn idp(key: &RsaPrivateKey) -> Idp {
+async fn idp(key: &PrivateKey) -> Idp {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let pubk = key.to_public_key();
     let jwks = json!({"keys": [{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "k1",
-        "n": B64.encode(pubk.n().to_bytes_be()), "e": B64.encode(pubk.e().to_bytes_be())}]});
+        "n": B64.encode(pubk.n().to_be_bytes_trimmed_vartime()), "e": B64.encode(pubk.e().to_be_bytes_trimmed_vartime())}]});
     let disc = json!({"issuer": url, "authorization_endpoint": format!("{url}/authorize"), "token_endpoint": format!("{url}/token"),
         "jwks_uri": format!("{url}/jwks"), "response_types_supported": ["code"], "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["RS256"]});
@@ -162,8 +162,8 @@ async fn me(c: &reqwest::Client, api: SocketAddr) -> (StatusCode, Value) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn edge_sso_signs_in_listed_addresses_and_refuses_the_rest() {
-    let key = Arc::new(RsaPrivateKey::new(&mut OsRng, 2048).unwrap());
-    let other = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+    let key = Arc::new(PrivateKey::new(&mut SysRng, 2048).unwrap());
+    let other = PrivateKey::new(&mut SysRng, 2048).unwrap();
     let idp = idp(&key).await;
     let (api, _app) = serve(config(&idp, "127.0.0.0/8")).await;
 
@@ -263,7 +263,7 @@ async fn edge_sso_signs_in_listed_addresses_and_refuses_the_rest() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn edge_sso_refuses_a_peer_that_is_not_the_trusted_proxy() {
-    let key = Arc::new(RsaPrivateKey::new(&mut OsRng, 2048).unwrap());
+    let key = Arc::new(PrivateKey::new(&mut SysRng, 2048).unwrap());
     let idp = idp(&key).await;
     let (api, _app) = serve(config(&idp, "203.0.113.0/24")).await; // the test client is 127.0.0.1
     let c = browser();
@@ -278,7 +278,7 @@ async fn edge_sso_refuses_a_peer_that_is_not_the_trusted_proxy() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn edge_route_is_absent_unless_configured() {
-    let key = Arc::new(RsaPrivateKey::new(&mut OsRng, 2048).unwrap());
+    let key = Arc::new(PrivateKey::new(&mut SysRng, 2048).unwrap());
     let idp = idp(&key).await;
     let mut cfg = config(&idp, "127.0.0.0/8");
     cfg.edge_audience = None;

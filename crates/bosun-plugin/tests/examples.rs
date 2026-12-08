@@ -31,7 +31,10 @@ fn built() -> Option<PathBuf> {
                     "--quiet",
                 ])
                 .current_dir(&dir)
+                // cargo-llvm-cov passes its flags in these; the wasm build has no profiler runtime.
                 .env_remove("RUSTFLAGS")
+                .env_remove("CARGO_ENCODED_RUSTFLAGS")
+                .env_remove("CARGO_BUILD_RUSTFLAGS")
                 .output()
                 .unwrap();
             if out.status.success() {

@@ -295,6 +295,43 @@ async fn blind_xxe_is_found_and_the_twin_is_quiet() {
     assert_eq!(r.findings[0].cwe, vec![611]);
 }
 
+/// The wider blind XXE variants (WP-55), each against its own planted target and a safe twin.
+#[tokio::test]
+async fn wider_blind_xxe_variants_are_found_each_on_its_own_target_and_the_twins_are_quiet() {
+    let xml = ("application/xml".to_string(), "<order><item>boat</item></order>".to_string());
+    let json = ("application/json".to_string(), "{\"a\":1}".to_string());
+    let targets: Vec<(String, Option<(String, String)>)> = vec![
+        ("/blind-xml-xinclude".into(), Some(xml.clone())),
+        ("/blind-xml-xinclude-safe".into(), Some(xml.clone())),
+        ("/blind-xml-dtd".into(), Some(xml.clone())),
+        ("/blind-xml-dtd-safe".into(), Some(xml)),
+        ("/api/convert-blind".into(), Some(json.clone())),
+        ("/api/convert-blind-safe".into(), Some(json)),
+    ];
+    let (got, r) = run_checks(&targets, &[XXE_OAST], Strength::Medium, Duration::from_secs(5)).await;
+    let want: Vec<(String, String, String)> = [
+        ("/api/convert-blind", "xxe:oast-content-type-switch"),
+        ("/blind-xml-dtd", "xxe:oast-external-dtd"),
+        ("/blind-xml-xinclude", "xxe:oast-xinclude"),
+    ]
+    .iter()
+    .map(|(p, pt)| (XXE_OAST.to_string(), (*p).to_string(), (*pt).to_string()))
+    .collect();
+    assert_eq!(got, want, "{:?}", r.findings);
+    assert!(r.findings.iter().all(|f| f.cwe == vec![611]));
+}
+
+#[tokio::test]
+async fn low_strength_blind_xxe_sends_only_the_entity_form() {
+    let xml = ("application/xml".to_string(), "<order><item>boat</item></order>".to_string());
+    let targets = vec![
+        ("/blind-xml-xinclude".to_string(), Some(xml.clone())),
+        ("/blind-xml-dtd".to_string(), Some(xml)),
+    ];
+    let (got, _) = run_checks(&targets, &[XXE_OAST], Strength::Low, Duration::from_secs(1)).await;
+    assert!(got.is_empty(), "{got:?}");
+}
+
 #[tokio::test]
 async fn blind_xss_is_found_when_named_and_only_firm() {
     let form = "application/x-www-form-urlencoded";

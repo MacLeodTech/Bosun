@@ -63,7 +63,9 @@ pub(crate) fn callbacks(kind: Kind, text: &str) -> Vec<String> {
     let needles: &[&str] = match kind {
         Kind::Command => &["curl http://", "nslookup "],
         Kind::Sql => &["xp_dirtree '//", "REQUEST('http://", "load_file('\\\\"],
-        Kind::Xml => &["SYSTEM \"http://"],
+        Kind::Xml => &["<!ENTITY xxe SYSTEM \"http://", "<!ENTITY % bsnp SYSTEM \"http://"],
+        Kind::XmlInclude => &["<xi:include xmlns:xi=\"http://www.w3.org/2001/XInclude\" parse=\"text\" href=\"http://"],
+        Kind::XmlDtd => &["<!DOCTYPE bsn SYSTEM \"http://"],
         Kind::Note => &["src=//", "src=\"http://"],
     };
     hosts_after(text, needles)
@@ -77,5 +79,7 @@ pub(crate) enum Kind {
     Command,
     Sql,
     Xml,
+    XmlInclude,
+    XmlDtd,
     Note,
 }

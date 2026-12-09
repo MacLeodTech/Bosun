@@ -132,11 +132,21 @@ pub(crate) fn with_entity(xml: &str, system_id: &str) -> Option<String> {
 
 /// The XML text with the first text node replaced by an XInclude of `href` as text: it works where a parser refuses
 /// a DOCTYPE but still processes XInclude.
-fn with_xinclude(xml: &str, href: &str) -> Option<String> {
+pub(crate) fn with_xinclude(xml: &str, href: &str) -> Option<String> {
     let (head, tail) = split_text(xml_body(xml)?)?;
     Some(format!(
         "<?xml version=\"1.0\"?>{head}<xi:include xmlns:xi=\"http://www.w3.org/2001/XInclude\" parse=\"text\" \
          href=\"{href}\"/>{tail}"
+    ))
+}
+
+/// The XML text with its DOCTYPE pointing at an external DTD at `dtd`: a parser that loads external DTDs fetches it
+/// before it validates anything, even when it declares no entity itself.
+pub(crate) fn with_external_dtd(xml: &str, dtd: &str) -> Option<String> {
+    let doc = xml_body(xml)?;
+    split_text(doc)?;
+    Some(format!(
+        "<?xml version=\"1.0\"?><!DOCTYPE bsn SYSTEM \"{dtd}\">{doc}"
     ))
 }
 

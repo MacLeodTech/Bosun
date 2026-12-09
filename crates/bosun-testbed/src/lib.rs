@@ -14,7 +14,7 @@
 //! - `GET /ping?host=` runs `;`, `|`, `&` and `$(..)` commands, `echo` and `sleep` (OS command injection); and `/ping-blind` runs them but prints nothing (only the delay shows);
 //! - `GET /download?file=` reads from a virtual file system without checking `..` (path traversal);
 //! - `GET /fetch?url=` fetches the URL in the background and answers the same page either way (blind SSRF; `/fetch-safe`);
-//! - blind, out-of-band (see `oast.rs`): `GET /blind-cmd?addr=`, `GET /blind-sql?id=`, `POST /blind-xml` and `POST /blind-note` (form field `text`), each with a `-safe` twin;
+//! - blind, out-of-band (see `oast.rs`): `GET /blind-cmd?addr=`, `GET /blind-sql?id=`, `POST /blind-xml` (entities), `POST /blind-xml-xinclude`, `POST /blind-xml-dtd` (external DTD), `POST /api/convert-blind` (XML chosen by the `Content-Type`) and `POST /blind-note` (form field `text`), each with a `-safe` twin;
 //! - `GET /go?url=` redirects anywhere (open redirect);
 //! - `GET /lang?set=` writes the value into a `Set-Cookie` header as it is (CRLF injection);
 //! - `GET /api/profile` reflects `Origin` and allows credentials (CORS);
@@ -499,8 +499,25 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
         ("GET", "/blind-cmd") => blind(st, oast::Kind::Command, &param(query, "addr")),
         ("GET", "/blind-sql") => blind(st, oast::Kind::Sql, &param(query, "id")),
         ("POST", "/blind-xml") => blind(st, oast::Kind::Xml, body),
+        ("POST", "/blind-xml-xinclude") => blind(st, oast::Kind::XmlInclude, body),
+        ("POST", "/blind-xml-dtd") => blind(st, oast::Kind::XmlDtd, body),
+        // JSON, but a framework that picks the parser from the `Content-Type` resolves entities in XML.
+        ("POST", "/api/convert-blind") => {
+            if rq.header("content-type").contains("xml") {
+                blind(st, oast::Kind::Xml, body)
+            } else {
+                html("queued")
+            }
+        }
         ("POST", "/blind-note") => blind(st, oast::Kind::Note, &param(body, "text")),
-        ("GET", "/blind-cmd-safe" | "/blind-sql-safe") | ("POST", "/blind-xml-safe" | "/blind-note-safe") => {
+        ("GET", "/blind-cmd-safe" | "/blind-sql-safe") | (
+            "POST",
+            "/blind-xml-safe"
+            | "/blind-xml-xinclude-safe"
+            | "/blind-xml-dtd-safe"
+            | "/api/convert-blind-safe"
+            | "/blind-note-safe",
+        ) => {
             html("queued")
         }
         ("GET", "/about") => html("<a href=\"/\">home</a><a href=\"/about/team\">team</a>"),

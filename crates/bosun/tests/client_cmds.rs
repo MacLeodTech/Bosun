@@ -49,6 +49,51 @@ fn target() -> (u16, std::thread::JoinHandle<String>) {
     (port, h)
 }
 
+/// A model endpoint on loopback: answers `n` calls with a fixed text and returns what each one carried.
+fn model(n: usize) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let h = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for _ in 0..n {
+            let (mut s, _) = l.accept().unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let k = s.read(&mut buf).unwrap();
+                if k == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..k]);
+                let text = String::from_utf8_lossy(&got).to_string();
+                if let Some((head, rest)) = text.split_once("\r\n\r\n") {
+                    let want = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(str::to_string)
+                        })
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if rest.len() >= want {
+                        break;
+                    }
+                }
+            }
+            seen.push(String::from_utf8_lossy(&got).into_owned());
+            let body = r#"{"choices":[{"message":{"content":"try a path traversal"}}],"content":[{"type":"text","text":"try a path traversal"}]}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(reply.as_bytes()).unwrap();
+        }
+        seen
+    });
+    (port, h)
+}
+
 #[test]
 fn login_status_and_repeater_send_work_against_a_running_engine() {
     let data = tempfile::tempdir().unwrap();
@@ -413,6 +458,61 @@ fn history_scope_rules_intercept_ca_and_events_work_against_a_running_engine() {
     }
     let id = list[0]["id"].as_i64().unwrap();
     assert_eq!(list[0]["status"], 200);
+
+    // `ai ideas --send` and `ai draft --send` reach a mock model endpoint once each, with exactly the previewed text.
+    {
+        let (mport, mh) = model(2);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let c = bosun_client::Client::new(api.clone()).unwrap();
+            c.login("alice", "correct horse battery staple").await.unwrap();
+            let cfg = bosun_client::AiConfig {
+                url: format!("http://127.0.0.1:{mport}/v1"),
+                model: "test-model".into(),
+                allow_private: true,
+                ..bosun_client::AiConfig::default()
+            };
+            assert!(c.put_ai(&cfg).await.unwrap().configured);
+        });
+        let idx = id.to_string();
+        let ideas = json(&["ai", "ideas", &idx, "--send", "--json"]);
+        assert_eq!(ideas["sent"], true, "{ideas}");
+        assert!(
+            ideas["text"].as_str().unwrap().contains("path traversal"),
+            "{ideas}"
+        );
+        // The mock's answer is prose, not a check: the draft is printed, does not load, and the exit code says so.
+        let o = bosun(data.path(), cdir.path())
+            .args([
+                "ai",
+                "draft",
+                "--description",
+                "a path traversal check",
+                "--send",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+        let draft: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(draft["valid"], false, "{draft}");
+        assert_eq!(draft["sent"], true, "{draft}");
+        assert!(
+            draft["yaml"].as_str().unwrap().contains("path traversal"),
+            "{draft}"
+        );
+        let seen = mh.join().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(
+            seen[0].contains("/x?a=1"),
+            "the flow's request was sent: {}",
+            seen[0]
+        );
+        assert!(seen[1].contains("a path traversal check"), "{}", seen[1]);
+    }
     assert!(ok(&["history", "list"]).starts_with("ID"));
     assert!(!ok(&["history", "list", "-q"]).starts_with("ID"));
     assert_eq!(

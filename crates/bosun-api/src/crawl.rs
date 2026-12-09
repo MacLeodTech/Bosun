@@ -127,6 +127,9 @@ pub struct CrawlStartBody {
     /// Sign in before the crawl and again whenever the session ends (vault entries may fill the login).
     #[serde(default)]
     pub session: Option<crate::sessionspec::SessionSpec>,
+    /// The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`.
+    #[serde(default)]
+    pub session_macro: Option<String>,
 }
 
 fn options(b: &CrawlStartBody) -> Result<Options, Response> {
@@ -438,8 +441,8 @@ pub(crate) fn progress(st: &AppState, job: &Job, force: bool) {
 pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<CrawlStartBody>) -> R {
     caller.require(Role::Tester)?;
     let opts = options(&b)?;
-    let session = match &b.session {
-        Some(s) => Some(crate::sessionspec::build(&st, s).await?),
+    let session = match crate::sessionspec::resolve(&st, &b.session, &b.session_macro).await? {
+        Some(s) => Some(crate::sessionspec::build(&st, &s).await?),
         None => None,
     };
     let job = register(&st, CrawlEngine::Spider, opts.start.clone())?;

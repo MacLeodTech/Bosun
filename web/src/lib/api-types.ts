@@ -3471,6 +3471,8 @@ export interface components {
             /** @description Do not fetch what `robots.txt` disallows (default true). */
             respect_robots?: boolean | null;
             session?: components["schemas"]["SessionSpec"] | null;
+            /** @description The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`. */
+            session_macro?: string | null;
             /** @description Where to begin: absolute `http` or `https` URLs (at least one). */
             start: string[];
             /** @description Send `GET` forms with the values the page gives them (default true). */
@@ -3718,6 +3720,8 @@ export interface components {
             /** @description Params: send the names in a `POST` body instead of the query. */
             post?: boolean;
             session?: components["schemas"]["SessionSpec"] | null;
+            /** @description The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`. */
+            session_macro?: string | null;
             /**
              * Format: int64
              * @description More names, one per line, from the secret of this vault entry (a wordlist kept out of the project's plain
@@ -5519,6 +5523,8 @@ export interface components {
             max_requests?: number | null;
             oast?: components["schemas"]["OastSpec"] | null;
             session?: components["schemas"]["SessionSpec"] | null;
+            /** @description The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`. */
+            session_macro?: string | null;
             /** @description `low`, `medium` (default) or `high`: more insertion points and probes. */
             strength?: string | null;
             /** @description The requests to test (1 to 2000). */

@@ -99,8 +99,7 @@ Unblocked engineering first, in this order. Items name the work package or doc t
    - WP-78: a phone scan of the QR code on the guided setup page (everything else in WP-78 is done; needs the owner).
 5. **WP-72: scanner benchmarks against ZAP.** The first large package. Run the harness, add ground truth for four of five
    targets, DVWA and WebGoat logins, crAPI; publish the numbers. A 1.0 gate item.
-6. **Scanner leftovers:** WP-56 (what is left is small: a real-browser run of the login recorder, multi-step logins,
-   choosing a saved macro by name in a scan), WP-63 (the polish list under
+6. **Scanner leftovers:** WP-56 (what is left is small: a real-browser run of the login recorder, multi-step logins), WP-63 (the polish list under
    its entry), WP-53 (a real-browser run on the testbed once it has script-built pages).
 7. **WP-86: AI assistance** is done (explain, test ideas, check drafting, call and token caps, `bosun ai`; see
    `docs/releases.md`). What is left of it, and of WP-54's import and insertion-point work, is listed there.
@@ -233,7 +232,7 @@ what is left.
 | Status | WP | Title and what is left | Phase | Size | Depends on |
 |---|---|---|---|---|---|
 | [~] | WP-78 | Proxy modes: reverse listener (with its UI form), TLS key log (proxy and tool engine), per-OS capture plans and guided phone and emulator setup done. Left: a phone scan of the QR code (owner) | 9 | M | WP-32 |
-| [~] | WP-56 | `bosun-auth`, the authorisation matrix, token refresh and recorded browser logins (done). Left: a real-browser run, multi-step logins, saved macros by name in scans | 6 | M | WP-54, WP-68 |
+| [~] | WP-56 | `bosun-auth`, the authorisation matrix, token refresh and recorded browser logins (done). Left: a real-browser run, multi-step logins | 6 | M | WP-54, WP-68 |
 | [~] | WP-63 | Advanced checks: all seven kinds done. Left: the polish lists under its entry | 8 | M | WP-40, WP-53, WP-54 |
 | [~] | WP-53 | Browser crawler and the `BrowserEngine` trait. Left: a real-browser run on the testbed (needs script-built pages), the seccomp profile under rootless Docker, the first CI run of the Podman step | 6 | S | WP-01, WP-21, WP-24 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP: the harness exists; run it and publish the numbers | 6 | M | WP-55 |
@@ -316,8 +315,7 @@ described here.
   saved macros, the Recorded logins panel; the password is a vault placeholder throughout).
 - **Left:** a run of the recorder against a real Chrome (only scripted transports so far; a Playwright case needs a
   testbed login page); logins that need a token read from the login page first (CSRF) or have several steps, or a second
-  factor; naming a saved macro (`session_macro`) in scan, crawl and schedule bodies instead of copying its `session`; a
-  `bosun` subcommand for recording.
+  factor; a `bosun` subcommand for recording.
 
 #### WP-63 Advanced checks: polish, none blocking
 
@@ -414,7 +412,7 @@ described here.
 Everything else in M1 to M8 is done and recorded in `docs/releases.md`.
 
 - **M1 Proxy:** HTTP/3 for the client side and upstream (WP-74).
-- **M5 Active scanning:** the small leftovers of WP-56 (recorded browser logins are done).
+- **M5 Active scanning:** the small leftovers of WP-56 (recorded browser logins and `session_macro` are done).
 - **M6 OAST:** Lookout live run and image publishing (WP-58, deferred).
 - **M7 Plugins:** SDKs for other languages (WP-62, by choice not started).
 - **M8 Teams, containers, engines and the TUI:** multi-user semantics and teams (WP-30, WP-64); the in-container

@@ -157,3 +157,31 @@ test('AI check drafting: previewed, sent once approved, shown as an editable dra
     model.close();
   }
 });
+
+test('AI test ideas: previewed, sent once approved, and the answer is inert text; no request is made from it', async () => {
+  test.setTimeout(90_000);
+  const model = await startModel(TRACKER_PORT, 'Try ../../etc/passwd on `a`. <img src=x onerror=alert(1)>');
+  try {
+    // The endpoint stays saved from the specs above (call cap 5).
+    await viaProxy(PROXY_PORT, `${TARGET}/leaky`);
+    await openFlow('/leaky');
+    await page.getByRole('button', { name: 'Test ideas' }).click();
+    const box = page.getByRole('region', { name: 'Test ideas from AI' });
+    const text = box.getByLabel('Text to send');
+    await expect(text).toHaveValue(/nginx\/1\.18\.0/);
+    await expect(box).toContainText('Nothing has been sent yet');
+    expect(model.calls).toHaveLength(0);
+    const shown = await text.inputValue();
+
+    await box.getByRole('button', { name: 'Send' }).click();
+    const answer = box.getByLabel('Model answer');
+    await expect(answer).toContainText('Try ../../etc/passwd');
+    expect(model.calls).toHaveLength(1);
+    expect(JSON.parse(model.calls[0]!.body).messages[1].content).toBe(shown);
+    await expect(answer).toContainText('<img src=x onerror=alert(1)>');
+    await expect(answer.locator('img')).toHaveCount(0);
+    await expect(box).toContainText('Nothing here has been sent or run');
+  } finally {
+    model.close();
+  }
+});

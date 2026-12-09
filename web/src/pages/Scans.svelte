@@ -45,6 +45,9 @@
   let loginUrl = $state('http://');
   let loginBody = $state('user=&pass=');
   let vault = $state<{ id: number; name: string; kind: string }[]>([]);
+  /** Saved login macros (Recorded logins); one chosen is named in the request instead of typing a login. */
+  let macros = $state<string[]>([]);
+  let macro = $state('');
   let useOast = $state(false);
   let oastUrl = $state('http://');
   let oastKey = $state('');
@@ -123,7 +126,8 @@
       checks: named,
       confirm_fingerprint: intrusiveNamed && confirmIntrusive ? [...new Set(targets.map((t) => hostPort(t.url)).filter((h): h is string => !!h))] : [],
       // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
-      session: signIn ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
+      session: signIn && !macro ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
+      session_macro: signIn && macro ? macro : undefined,
       // Out-of-band checks: the Lookout server's API address and the vault entry holding its key.
       oast: useOast && oast?.settings ? { wait_secs: oastWait } : undefined,
     };
@@ -231,6 +235,7 @@
   }
 
   onMount(async () => {
+    try { macros = (await api.get<{ macros: { name: string }[] }>('/login-macros')).macros.map((m) => m.name); } catch { macros = []; }
     await refresh();
     await refreshOast();
     timer = setInterval(() => { if (scans.some(live)) void refreshSoon(); }, 5000);
@@ -255,6 +260,12 @@
 <Toolbar label="Scan login">
   <label class="small"><input type="checkbox" aria-label="Sign in first" bind:checked={signIn} /> Sign in first</label>
   {#if signIn}
+    {#if macros.length}
+      <select aria-label="Saved login macro" bind:value={macro}>
+        <option value="">Type a login below</option>
+        {#each macros as m (m)}<option value={m}>{m}</option>{/each}
+      </select>
+    {/if}
     <input class="mono grow" aria-label="Login URL" placeholder="https://host/login" bind:value={loginUrl} />
     <input class="mono grow" aria-label="Login body" autocomplete="off" bind:value={loginBody} />
     <select aria-label="Add a vault secret to the login body" onchange={(e) => { const v = e.currentTarget.value; if (v) loginBody += `{{vault:${v}|url}}`; e.currentTarget.value = ''; }}>

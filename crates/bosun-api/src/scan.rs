@@ -174,6 +174,9 @@ pub struct ScanStartBody {
     /// Sign in before the scan and again whenever the session ends (vault entries may fill the login).
     #[serde(default)]
     pub session: Option<crate::sessionspec::SessionSpec>,
+    /// The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`.
+    #[serde(default)]
+    pub session_macro: Option<String>,
     /// An out-of-band (OAST) server: turns on the blind SSRF check.
     #[serde(default)]
     pub oast: Option<OastSpec>,
@@ -640,7 +643,11 @@ async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
         Ok(x) => x,
         Err(r) => return Err(why(r).await),
     };
-    let session = match &b.session {
+    let spec = match crate::sessionspec::resolve(st, &b.session, &b.session_macro).await {
+        Ok(s) => s,
+        Err(r) => return Err(why(r).await),
+    };
+    let session = match &spec {
         Some(s) => match crate::sessionspec::build(st, s).await {
             Ok(s) => Some(s),
             Err(r) => return Err(why(r).await),
@@ -821,10 +828,10 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
     // Everything is checked now, so a mistake is a 400 and not a failure later in the queue.
     let custom = custom_active(&st).await;
     let (opts, targets) = build(&b, &custom)?;
-    if let Some(s) = &b.session {
-        crate::sessionspec::build(&st, s).await?;
+    if let Some(s) = crate::sessionspec::resolve(&st, &b.session, &b.session_macro).await? {
+        crate::sessionspec::build(&st, &s).await?;
     }
-    let with_session = b.session.is_some();
+    let with_session = b.session.is_some() || b.session_macro.is_some();
     let fingerprint = if opts.checks.iter().any(|c| bosun_active::is_intrusive(c)) {
         format!(
             ", intrusive SQL injection fingerprint (proof only) confirmed for {}",

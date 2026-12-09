@@ -102,6 +102,48 @@ test('checks: a custom check is validated, saved, and after a rescan reports on 
   await expect(row()).toHaveCount(0);
 });
 
+test('checks: a pasted Nuclei template is converted for review, refused by name when it cannot run, and saved only on a press', async () => {
+  const nav = page.getByRole('navigation');
+  await nav.getByRole('button', { name: 'Checks' }).click();
+  const panel = () => page.getByRole('tabpanel', { name: 'Checks', exact: true });
+  await panel().getByRole('button', { name: 'Import Nuclei template' }).click();
+  const box = panel().getByLabel(/^Nuclei template/);
+
+  // A feature Bosun cannot run is refused by name, and nothing is added.
+  await box.fill('id: dns-thing\ninfo: {name: DNS thing, severity: low}\ndns:\n  - name: x\n');
+  await panel().getByRole('button', { name: 'Convert' }).click();
+  await expect(panel().getByRole('alert')).toContainText('dns');
+  await expect(panel().getByRole('row', { name: /nuclei-e2e-marker/ })).toHaveCount(0);
+
+  // A runnable one is converted and shown in the editor; it is not saved until Save.
+  await box.fill(
+    [
+      'id: nuclei-e2e-marker',
+      'info:',
+      '  name: Nuclei e2e marker',
+      '  severity: low',
+      'http:',
+      '  - method: GET',
+      '    path:',
+      '      - "{{BaseURL}}/marker"',
+      '    matchers:',
+      '      - type: word',
+      '        words: ["marker-e2e"]',
+      '',
+    ].join('\n'),
+  );
+  await panel().getByRole('button', { name: 'Convert' }).click();
+  await expect(panel().getByText(/Converted: Nuclei e2e marker/)).toBeVisible();
+  await expect(panel().getByLabel('New check (YAML)')).toHaveValue(/nuclei-e2e-marker/);
+  await expect(panel().getByRole('row', { name: /nuclei-e2e-marker/ })).toHaveCount(0);
+  await panel().getByRole('button', { name: 'Save' }).click();
+  const row = () => panel().getByRole('row', { name: /nuclei-e2e-marker/ });
+  await expect(row()).toBeVisible();
+  page.once('dialog', (d) => d.accept());
+  await row().getByRole('button', { name: /^Delete .*nuclei-e2e-marker/ }).click();
+  await expect(row()).toHaveCount(0);
+});
+
 test('listeners: one is added and removed live, and a live setting is saved', async () => {
   const extra = PROXY_PORT + 7;
   await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();

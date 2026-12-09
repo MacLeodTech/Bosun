@@ -48,6 +48,8 @@ landed in #78 (it replaced #73, #74 and #76); the open PRs are routine Dependabo
   the overhaul has been checked by eye. Screenshots are made by `BOSUN_E2E_SHOTS=1 npm test` in `e2e/`.
 - The screen-reader pass (NVDA, VoiceOver or Orca) on the dock, tabs, rail, menus and tables (WP-73).
 - The Windows install-script test (WP-88 to WP-90), and the first real use of Open browser on Windows and macOS.
+- Scan the QR code in "Phone & emulator setup" with a real phone (WP-78): with the proxy set on the phone, the code
+  should open `http://bosun/`. It is made by `qrcodegen` and has not been decoded by anything yet.
 - Look up the pending BOSUN Class 9 filing (serial 98940487) and pick a domain.
 - Confirm that security review 3 (the v0.2 gate) was done and recorded; there is no record of it.
 - Check the image footprint baseline in `footprint-budgets.json` (40.0 MB, budget 60) against what CI prints. The idle

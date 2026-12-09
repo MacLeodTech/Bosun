@@ -145,6 +145,12 @@ test('AI check drafting: previewed, sent once approved, shown as an editable dra
     await details.getByRole('region', { name: 'Draft a check with AI' }).getByRole('button', { name: 'Preview what will be sent' }).click();
     await expect(details.getByRole('alert')).toContainText('never send to a model');
     expect(model.calls).toHaveLength(1);
+
+    // Put the settings back so later specs are unaffected.
+    await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
+    await sp.getByLabel('Hosts never sent to a model').fill('');
+    await sp.getByRole('button', { name: 'Save AI settings' }).click();
+    await expect(page.getByText('AI settings saved.').last()).toBeVisible();
   } finally {
     model.close();
   }

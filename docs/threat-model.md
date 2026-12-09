@@ -513,8 +513,22 @@ This document says what is protected, from whom, and how. Code comments refer ba
   removed, and the UI shows it in a `<pre>` as text (no `{@html}`, no Markdown, links inert). It is never executed, no
   tool or request it proposes is run (the model has no tools; a prompt injection in a target's page can mislead the
   reader but cannot act), and nothing is saved from it. Tester role is needed to preview or send (a viewer can see only
-  the settings and the count). Not yet built: the per-scope "never send to a model" block, check drafting and test
-  ideas, and the CLI; the call timeout is the shared 30 s of the outbound helper, which a slow local model may exceed.
+  the settings and the count). Not yet built: test ideas and the CLI.
+  *Never send to a model.* The AI settings carry a list of host rules (`never_send`, admin only; each change is audited
+  as `ai.never_send` with the list before and after). Every AI call checks it on the server, before any content is read
+  into a prompt: a flow or finding on a listed host is refused with 403 and an audit entry (host only, no content), and
+  the refusal is not counted as a call. As the last line of defence, the text about to be sent (which a tester may have
+  typed or edited, and which then has no flow to check) is refused when it names a listed host, as a literal or as the
+  suffix of a `*.` rule. This is a substring match, so a host written in an unusual way (an IP literal for a name, an
+  encoded form) can slip past the text check; the flow and finding checks are exact. *Check drafting.* `/ai/draft/preview`
+  and `/ai/draft` build the prompt from a finding, the redacted response of its flow and the tester's description, with
+  the same redaction, byte cap, call cap, gate, audit (`ai.draft`) and never-send refusals as explain. The reply is
+  untrusted text: control characters are removed and a Markdown fence is stripped, then it is run through the check
+  loader (size and regex limits, no code, no network) and returned with `valid` and the error. It is never stored and
+  never run by the engine; the user reads it in an editable box and saves it with a separate press of the ordinary
+  `POST /checks` (tester, validated again, audited `check.add`), so an injected prompt in a target's page can at worst
+  produce a misleading draft that a person then has to accept. *Timeout.* `timeout_secs` (1 to 900, default 30) limits the
+  whole call, including the wait for the first byte; it only applies to the model call.
 - *An open proxy.* The proxy refuses to start on a non-loopback address without proxy authentication or a
   client allowlist. The same check applies to every listener added while running (`POST /proxy/listeners`), so an
   admin cannot open one by mistake; each listener has its own credentials and allowlist, and a listener's

@@ -59,8 +59,29 @@ to name another host and a target outside the scope. Left: checks that use `{{in
   key or text; Anthropic headers; the gate refuses a loopback name), unit tests in `ai.rs`, and
   `e2e/tests/13-ai-explain.spec.ts` (button absent until configured, preview, send, hostile answer shown as text, cap).
   Threat model: "Optional AI assistance".
-- **Left in WP-86:** the per-scope "never send to a model" block; check drafting, then test ideas; a CLI subcommand;
-  a longer or configurable call timeout for slow local models; a token (not call) cap.
+- **Left in WP-86:** test ideas; a CLI subcommand; a token (not call) cap.
+
+## WP-86: never-send block, check drafting, call timeout (2026-12-09)
+
+- **Never send to a model.** The AI settings gained `never_send`, a list of host rules (the scope rule shape: host
+  glob, optional scheme, port, path). Every AI call refuses a flow or finding on a matching host (403, audited, nothing
+  sent, not counted against the cap), and refuses any text that names a listed host (a literal host, or the suffix of
+  a `*.` rule), so typed or edited text cannot get around it. Only an admin changes the list, and each change is
+  audited as `ai.never_send` with the list before and after (as well as inside `ai.update`). Settings, AI assistance
+  has a "Hosts never sent to a model" box. It is a list inside the AI settings, not a field of the scope itself: the
+  scope format is shared by every tool.
+- **Check drafting.** `POST /ai/draft/preview` and `POST /ai/draft` (tester): from a finding and/or a description,
+  the preview shows the finding text and the redacted response of its flow; Send returns YAML. The draft goes through
+  the same loader as a hand-written check and is returned with `valid` and the error; it is never stored or run. The
+  Issues panel has "Draft a check with AI": an editable draft and a separate "Save as a check" press (the ordinary
+  `POST /checks`). Audited as `ai.draft` (bytes and hash). It shares the byte cap, call cap, gate and refusals with
+  explain.
+- **Call timeout.** `timeout_secs` (default 30, 1 to 900) bounds the whole call and the wait for the first byte, so a
+  slow local model can be given minutes. Other tracker and notification calls keep their own 30 s and 15 s.
+- **Tests.** `crates/bosun-api/tests/ai.rs` (blocked host on preview, explain and both draft calls with no call
+  reaching the mock; typed text naming a blocked host; audit of changes; admin only; timeout against a server that
+  never answers; draft validated, shown, not stored, saved only by `add_check`; a hostile draft is invalid text) and
+  the second test in `e2e/tests/13-ai-explain.spec.ts`. Threat model: "Optional AI assistance".
 
 ## WP-78: guided phone and emulator setup (2026-12-09)
 

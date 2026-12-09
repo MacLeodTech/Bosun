@@ -53,6 +53,14 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
 - **Left:** a CLI run of `ai ideas|draft --send` against a mock endpoint; a Playwright case for the import box and the
   Test ideas button; per-insertion-point requests have no `{{variables}}` or OAST hook.
 
+## WP-56: saved login macros by name (2026-12-09)
+
+Scan, crawl, discover and schedule request bodies take `session_macro: "<name>"` in place of a copied `session`: the
+server looks the macro up (`GET /login-macros`) and runs the same checks and sign-in as for a `session`. Unknown name:
+404; both fields: 422. Schedules keep the name and resolve it at each run. Tests: `crates/bosun-api/tests/session_macro.rs`.
+Also added: a CLI test of `bosun ai ideas --send` and `bosun ai draft --send` against a mock model endpoint, and
+Playwright cases for the Nuclei import box and the Test ideas button.
+
 ## WP-56: recorded browser logins (2026-12-09)
 
 `POST /login-recordings` (tester; audited as `auth.record_login`) starts Bosun's own browser, opens a login page, types

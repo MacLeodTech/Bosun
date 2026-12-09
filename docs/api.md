@@ -156,8 +156,10 @@ hint) and `draft`, a `session` to start from. The password is replaced by `{{vau
 everything returned; if it cannot be replaced the answer is 422 and nothing is returned. 400 (bad URL, missing vault
 entry, secret under 4 characters), 409 (no browser on this server), 502 (the browser could not load the page or find the
 form). The requests are not stored as flows. `GET /login-macros` lists saved macros, `PUT /login-macros/{name}` saves a
-`session` (the shape a scan takes, validated the same way) and `DELETE` removes one (tester; audited). Copy a macro's
-`session` into a scan or crawl body to use it.
+`session` (the shape a scan takes, validated the same way) and `DELETE` removes one (tester; audited). Instead of copying a
+macro's `session`, name it: scan, crawl, discover and schedule bodies take `session_macro: "<name>"`, resolved on the
+server when the run starts (a schedule resolves it again at each run, so editing the macro changes later runs). An
+unknown name is 404, and giving both `session` and `session_macro` is 422. (The browser crawl takes no session.)
 
 ## The authorisation matrix
 

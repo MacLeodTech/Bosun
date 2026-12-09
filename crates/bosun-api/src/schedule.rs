@@ -321,8 +321,8 @@ pub async fn add(State(st): State<AppState>, caller: Caller, Json(b): Json<Sched
     }
     // Checked now, so a mistake is a 400 and not a failed run in the night.
     crate::scan::build(&scan, &crate::scan::custom_active(&st).await)?;
-    if let Some(s) = &scan.session {
-        crate::sessionspec::build(&st, s).await?;
+    if let Some(s) = crate::sessionspec::resolve(&st, &scan.session, &scan.session_macro).await? {
+        crate::sessionspec::build(&st, &s).await?;
     }
     apply_oast(&st, &caller, &scan).await?;
     if let Some(o) = &mut scan.oast {

@@ -224,7 +224,7 @@ pub async fn record_login(State(st): State<AppState>, caller: Caller, Json(b): J
     Ok(Json(RecordLoginResult { recording, draft }).into_response())
 }
 
-fn load(p: &bosun_store::Project) -> BTreeMap<String, SessionSpec> {
+pub(crate) fn load(p: &bosun_store::Project) -> BTreeMap<String, SessionSpec> {
     p.setting::<BTreeMap<String, SessionSpec>>(SETTING)
         .ok()
         .flatten()

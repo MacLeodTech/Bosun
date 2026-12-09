@@ -15842,6 +15842,13 @@
               }
             ]
           },
+          "session_macro": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`."
+          },
           "start": {
             "type": "array",
             "items": {
@@ -16607,6 +16614,13 @@
                 "type": "null"
               }
             ]
+          },
+          "session_macro": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`."
           },
           "vault_wordlist": {
             "type": [
@@ -22140,6 +22154,13 @@
                 "type": "null"
               }
             ]
+          },
+          "session_macro": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`."
           },
           "strength": {
             "type": [

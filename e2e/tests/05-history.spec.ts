@@ -358,6 +358,8 @@ test('findings: a response is searched for scripts and resources, shown as text,
   // The hostile page's text is only text: nothing in it ran or was fetched.
   await page.waitForTimeout(300);
   expect(hits.length).toBe(before);
+  // The same response is in the shared viewer, as text, in a pane of its own.
+  await expect(panel.getByTestId('flow-messages').getByRole('textbox', { name: 'Response' })).toContainText('from=inline-script');
   await panel.getByRole('searchbox', { name: 'Filter findings' }).fill('missing');
   await expect(panel.getByRole('row', { name: /Inline script/ })).toHaveCount(0);
 
@@ -460,6 +462,12 @@ test('intruder: a request sent from the history menu is attacked with a list, gr
   await expect(results.getByRole('option')).toHaveCount(1);
   await expect(results.getByRole('option').first()).toContainText('beta');
   await ip.getByLabel('Filter results').fill('');
+
+  // The selected result's request and response are in the shared viewer, as text.
+  await results.getByRole('option', { name: /beta/ }).click();
+  const msgs = ip.getByTestId('flow-messages');
+  await expect(msgs.getByRole('textbox', { name: 'Request' })).toContainText('GET /intr-beta');
+  await expect(msgs.getByRole('textbox', { name: 'Response' })).toContainText('HTTP/1.1 200');
 
   // Sorting by payload, descending, puts gamma first.
   await ip.getByRole('button', { name: /^Payload/ }).click();

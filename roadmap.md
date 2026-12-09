@@ -253,7 +253,7 @@ what is left.
 | [ ] | WP-65 | In-container browser over CDP screencast | 9 | L | WP-53, WP-24 |
 | [ ] | WP-66 | Alternative browser engines | 9 | M | WP-53 |
 | [ ] | WP-67 | `bosun-tui` | 9 | L | WP-14 |
-| [~] | WP-80 | Command palette and one shared message viewer: palette, registry and viewer done; History, Repeater and Intercept use the viewer. Left: Intruder results and Findings | 5 | S | WP-44, WP-73 |
+| [x] | WP-80 | Command palette and one shared message viewer: palette, registry and viewer done; History, Repeater, Intercept, Intruder results and Findings use the viewer | 5 | S | WP-44, WP-73 |
 | [~] | WP-70 | Docs site: built, tested in CI, published on GitHub Pages with search. Left: a re-read of the pages against a clean install (the Caddy and nginx snippets in `reverse-proxy.md` were not run) | 3 | S | WP-13 |
 | [~] | UI | UI overhaul leftovers (`docs/ui-overhaul-plan.md`): rail clipping at 900 px (not reproduced; needs a look); owner: UI-0 baseline and a hands-on look | 5 | S | |
 
@@ -294,7 +294,7 @@ described here.
 #### WP-70 and WP-80: what is left
 
 - WP-70: re-read the pages against a clean install; run the Caddy and nginx snippets in `docs/site/reverse-proxy.md`.
-- WP-80: use the shared viewer (`MessageView`, `CodeView`, `DiffView`) in Intruder results and the Findings panel.
+- WP-80: done (see `docs/releases.md`).
 
 #### WP-88 to WP-90: what is left
 

@@ -502,9 +502,15 @@ async fn a_plain_yaml_check_runs_without_oast_and_one_that_needs_a_callback_does
         custom: vec![plain, hooked],
         ..Options::default()
     };
-    let r = scan(&engine, &opts, &[t.clone()], Arc::new(()), &Control::new())
-        .await
-        .unwrap();
+    let r = scan(
+        &engine,
+        &opts,
+        std::slice::from_ref(&t),
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap();
     let ids: Vec<&str> = r
         .findings
         .iter()

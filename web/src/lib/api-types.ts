@@ -3454,6 +3454,8 @@ export interface components {
              * @description The least time between two request starts, milliseconds (at most 60000).
              */
             delay_ms?: number | null;
+            /** @description Never request a URL whose path and query contain one of these strings (a `logout` link, say). */
+            exclude?: string[];
             /** @description Follow `script`, `img` and similar sources too (default true). */
             follow_resources?: boolean | null;
             /** @description Extra headers for every request, each `Name: value`. */

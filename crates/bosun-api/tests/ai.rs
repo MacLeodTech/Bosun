@@ -43,6 +43,10 @@ impl Mock {
 const ANSWER: &str = "A login page.\\u001b[31m <script>alert(1)</script>";
 
 async fn mock() -> Mock {
+    mock_answering(ANSWER).await
+}
+
+async fn mock_answering(answer: &'static str) -> Mock {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -82,7 +86,7 @@ async fn mock() -> Mock {
                     .unwrap()
                     .push(String::from_utf8_lossy(&buf).to_string());
                 let body = format!(
-                    r#"{{"choices":[{{"message":{{"content":"{ANSWER}"}}}}],"content":[{{"type":"text","text":"{ANSWER}"}}]}}"#
+                    r#"{{"choices":[{{"message":{{"content":"{answer}"}}}}],"content":[{{"type":"text","text":"{answer}"}}]}}"#
                 );
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -334,5 +338,298 @@ async fn an_anthropic_endpoint_is_called_with_its_key_header_and_the_gate_still_
     .await
     .unwrap();
     assert_eq!(status_of(&c.ai_explain(id, "text").await.unwrap_err()), 403);
+    assert_eq!(m.count(), 1);
+}
+
+// ---- never send, timeout, check drafting -----------------------------------------------------------------------
+
+fn rule(host: &str) -> ScopeRule {
+    ScopeRule {
+        scheme: None,
+        host: host.into(),
+        port: None,
+        path: None,
+        allow_private: false,
+    }
+}
+
+/// An issue on the flow, as the passive scanner would store it.
+fn issue_on(s: &Stack, flow: i64, host: &str) -> i64 {
+    let p = s.state.project();
+    p.scan_commit(
+        &[flow],
+        &[bosun_store::NewIssue {
+            rule: "debug-banner".into(),
+            title: "Debug banner".into(),
+            severity: bosun_store::Severity::Low,
+            confidence: bosun_store::Confidence::Firm,
+            flow_id: flow,
+            scheme: "https".into(),
+            host: host.into(),
+            port: 443,
+            path: "/login".into(),
+            detail: "The page prints DEBUG MODE ON".into(),
+            evidence: Vec::new(),
+            remediation: "Turn debug off".into(),
+            cwe: vec![489],
+            owasp: Vec::new(),
+            fingerprint: format!("fp-{flow}-{host}"),
+            time_ms: 1,
+        }],
+    )
+    .unwrap();
+    p.issues(&bosun_store::IssueFilter::default())
+        .unwrap()
+        .iter()
+        .find(|i| i.host == host)
+        .unwrap()
+        .id
+}
+
+#[tokio::test]
+async fn a_host_marked_never_send_is_refused_by_every_call_and_the_change_is_audited() {
+    let s = stack(true).await;
+    let c = admin(&s).await;
+    let id = flow(&s);
+    let fid = issue_on(&s, id, "a.test");
+    let m = mock().await;
+    let cfg = local(&m, None);
+    // A rule that is only a wildcard is refused.
+    for bad in ["*", ""] {
+        let e = c
+            .put_ai(&AiConfig {
+                never_send: vec![rule(bad)],
+                ..cfg.clone()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(status_of(&e), 400, "{bad:?}");
+    }
+    let st = c
+        .put_ai(&AiConfig {
+            never_send: vec![rule("a.test"), rule("*.corp.test")],
+            ..cfg.clone()
+        })
+        .await
+        .unwrap();
+    assert_eq!(st.config.never_send.len(), 2, "the list is returned");
+
+    // The flow's host is blocked for the preview, the explain call, and both drafting calls: nothing leaves.
+    assert_eq!(status_of(&c.ai_preview(id).await.unwrap_err()), 403);
+    assert_eq!(status_of(&c.ai_explain(id, "text").await.unwrap_err()), 403);
+    assert_eq!(
+        status_of(&c.ai_draft_preview(Some(fid), "").await.unwrap_err()),
+        403
+    );
+    assert_eq!(status_of(&c.ai_draft(Some(fid), "text").await.unwrap_err()), 403);
+    assert_eq!(m.count(), 0);
+    assert_eq!(
+        c.ai().await.unwrap().calls_used,
+        0,
+        "a refused call is not counted"
+    );
+
+    // Typed text that names a blocked host is refused too, on a flow that is itself allowed.
+    c.put_ai(&AiConfig {
+        never_send: vec![rule("*.corp.test")],
+        ..cfg.clone()
+    })
+    .await
+    .unwrap();
+    let e = c
+        .ai_explain(id, "look at the page on x.corp.test please")
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(&e), 403);
+    let e = c.ai_draft(None, "match ftp.CORP.test banners").await.unwrap_err();
+    assert_eq!(status_of(&e), 403);
+    assert_eq!(m.count(), 0);
+    // With the rule gone, the same flow goes through.
+    c.put_ai(&cfg).await.unwrap();
+    c.ai_explain(id, "plain text").await.unwrap();
+    assert_eq!(m.count(), 1);
+
+    // Audited: each change of the list (before and after) and each refusal, never content.
+    let audit = c.audit(None, Some(100)).await.unwrap();
+    let changes: Vec<_> = audit.iter().filter(|e| e.action == "ai.never_send").collect();
+    assert!(
+        changes
+            .iter()
+            .any(|e| e.detail.contains("a.test") && e.detail.contains("*.corp.test"))
+    );
+    assert!(changes.iter().any(|e| e.detail.contains("to []")), "{changes:?}");
+    assert!(
+        audit
+            .iter()
+            .any(|e| e.action == "ai.explain" && e.detail.contains("never send to a model"))
+    );
+    assert!(
+        audit
+            .iter()
+            .any(|e| e.action == "ai.draft" && e.detail.contains("never send to a model"))
+    );
+
+    // Only an admin changes the list.
+    c.create_user("tst", "another long password", Role::Tester)
+        .await
+        .unwrap();
+    let t = Client::new(format!("http://127.0.0.1:{}", s.api.port())).unwrap();
+    t.login("tst", "another long password").await.unwrap();
+    let e = t
+        .put_ai(&AiConfig {
+            never_send: Vec::new(),
+            ..cfg
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(&e), 403);
+}
+
+/// An endpoint that accepts and never answers.
+async fn hang() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((sock, _)) = l.accept().await {
+            held.push(sock);
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn the_call_timeout_is_configurable_and_a_slow_model_is_cut_off() {
+    let s = stack(true).await;
+    let c = admin(&s).await;
+    let id = flow(&s);
+    let m = mock().await;
+    assert_eq!(c.ai().await.unwrap().config.timeout_secs, 30, "the default");
+    for bad in [0, 901] {
+        let e = c
+            .put_ai(&AiConfig {
+                timeout_secs: bad,
+                ..local(&m, None)
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(status_of(&e), 400, "{bad}");
+    }
+    let port = hang().await;
+    c.put_ai(&AiConfig {
+        url: format!("http://127.0.0.1:{port}/v1"),
+        timeout_secs: 1,
+        monthly_call_cap: 5,
+        ..local(&m, None)
+    })
+    .await
+    .unwrap();
+    let t = std::time::Instant::now();
+    let e = c.ai_explain(id, "text").await.unwrap_err();
+    assert_eq!(status_of(&e), 502);
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        t.elapsed()
+    );
+    // The attempt left, so it counts, and the failure is audited.
+    assert_eq!(c.ai().await.unwrap().calls_used, 1);
+    let audit = c.audit(None, Some(50)).await.unwrap();
+    assert!(
+        audit
+            .iter()
+            .any(|e| e.action == "ai.explain" && e.detail.contains("failed"))
+    );
+}
+
+#[tokio::test]
+async fn a_drafted_check_is_validated_shown_and_never_stored() {
+    let s = stack(true).await;
+    let c = admin(&s).await;
+    let id = flow(&s);
+    let fid = issue_on(&s, id, "a.test");
+    let m = mock_answering(
+        "Here you go:\\n```yaml\\nversion: 1\\nid: debug-banner-draft\\ninfo:\\n  name: Debug banner\\n  severity: low\\npassive:\\n  matchers:\\n    - type: word\\n      words: [\\\"DEBUG MODE ON\\\"]\\n```\\nDone.",
+    )
+    .await;
+
+    // Not set up: nothing is sent.
+    assert_eq!(
+        status_of(&c.ai_draft_preview(Some(fid), "").await.unwrap_err()),
+        409
+    );
+    assert_eq!(status_of(&c.ai_draft(Some(fid), "x").await.unwrap_err()), 409);
+    c.put_ai(&local(&m, None)).await.unwrap();
+
+    // Neither a finding nor a description is refused; so is an unknown finding.
+    assert_eq!(status_of(&c.ai_draft_preview(None, " ").await.unwrap_err()), 400);
+    assert_eq!(
+        status_of(&c.ai_draft_preview(Some(9999), "").await.unwrap_err()),
+        404
+    );
+    assert_eq!(m.count(), 0);
+
+    // The preview shows the finding and the redacted response, and costs nothing.
+    let pv = c
+        .ai_draft_preview(Some(fid), "also look for the password: hunter2secret")
+        .await
+        .unwrap();
+    assert_eq!(m.count(), 0);
+    assert_eq!(pv.calls_used, 0);
+    assert!(pv.text.contains("Debug banner") && pv.text.contains("DEBUG MODE ON"));
+    assert!(
+        pv.text.contains("visible page text"),
+        "the flow's response is included"
+    );
+    for secret in ["hunter2secret", "cookievalue99"] {
+        assert!(!pv.text.contains(secret), "{secret}");
+    }
+    assert!(pv.system.contains("YAML"));
+
+    let before = c.checks().await.unwrap().len();
+    let d = c.ai_draft(Some(fid), &pv.text).await.unwrap();
+    assert!(d.valid, "{:?}", d.error);
+    assert_eq!(d.check_id.as_deref(), Some("debug-banner-draft"));
+    assert!(
+        d.yaml.starts_with("version: 1") && !d.yaml.contains("```"),
+        "{}",
+        d.yaml
+    );
+    assert_eq!(m.body(0)["messages"][1]["content"], pv.text);
+    assert_eq!(m.body(0)["messages"][0]["content"], pv.system);
+    // Never stored, never run: the project has the same checks, and saving is the user's own call.
+    assert_eq!(c.checks().await.unwrap().len(), before);
+    let saved = c.add_check(&d.yaml).await.unwrap();
+    assert_eq!(saved.check_id, "debug-banner-draft");
+    assert_eq!(c.checks().await.unwrap().len(), before + 1);
+
+    // From a description alone.
+    let pv2 = c
+        .ai_draft_preview(None, "pages that print a stack trace")
+        .await
+        .unwrap();
+    assert!(pv2.text.contains("stack trace"));
+    c.ai_draft(None, &pv2.text).await.unwrap();
+
+    // Audited with a count and a hash, never the text.
+    let audit = c.audit(None, Some(100)).await.unwrap();
+    let calls: Vec<_> = audit.iter().filter(|e| e.action == "ai.draft").collect();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|e| e.detail.contains("sha256")));
+    assert!(!format!("{audit:?}").contains("stack trace"));
+}
+
+#[tokio::test]
+async fn a_hostile_or_broken_draft_is_returned_as_invalid_text_and_not_saved() {
+    let s = stack(true).await;
+    let c = admin(&s).await;
+    let m = mock_answering("<script>alert(1)</script>\\u001b[31m not yaml at all: [").await;
+    c.put_ai(&local(&m, None)).await.unwrap();
+    let before = c.checks().await.unwrap().len();
+    let d = c.ai_draft(None, "something").await.unwrap();
+    assert!(!d.valid);
+    assert!(d.error.is_some());
+    assert!(!d.yaml.contains('\u{1b}'));
+    assert_eq!(c.checks().await.unwrap().len(), before);
     assert_eq!(m.count(), 1);
 }

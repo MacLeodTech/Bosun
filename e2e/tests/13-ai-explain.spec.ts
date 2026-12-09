@@ -7,7 +7,7 @@ import { useSharedPage, page, addVault, openFlow, TARGET } from '../helpers';
 useSharedPage();
 
 // A stand-in model endpoint (OpenAI-compatible). It keeps every request it gets and answers with hostile text.
-function startModel(port: number) {
+function startModel(port: number, answer = 'A plain-text page. <img src=x onerror=alert(1)> <b>bold</b>') {
   const calls: { path: string; authorization: string | undefined; body: string }[] = [];
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -16,7 +16,7 @@ function startModel(port: number) {
       calls.push({ path: req.url ?? '', authorization: req.headers.authorization, body: Buffer.concat(chunks).toString() });
       res
         .writeHead(200, { 'content-type': 'application/json' })
-        .end(JSON.stringify({ choices: [{ message: { content: 'A plain-text page. <img src=x onerror=alert(1)> <b>bold</b>' } }] }));
+        .end(JSON.stringify({ choices: [{ message: { content: answer } }] }));
     });
   });
   return new Promise<{ calls: typeof calls; close: () => void }>((resolve) =>
@@ -44,7 +44,7 @@ test('AI explain: absent until configured, then previewed, sent once approved, a
     await sp.getByLabel('AI local endpoint').check();
     await sp.getByLabel('AI monthly call cap').fill('1');
     await sp.getByRole('button', { name: 'Save AI settings' }).click();
-    await expect(page.getByText('AI settings saved.')).toBeVisible();
+    await expect(page.getByText('AI settings saved.').last()).toBeVisible();
     expect(model.calls).toHaveLength(0);
 
     // The button appears; the preview shows what would be sent (secrets redacted) and nothing is sent yet.
@@ -78,6 +78,81 @@ test('AI explain: absent until configured, then previewed, sent once approved, a
     await box.getByRole('button', { name: 'Send' }).click();
     await expect(box.getByRole('alert')).toContainText('monthly cap');
     expect(model.calls).toHaveLength(1);
+  } finally {
+    model.close();
+  }
+});
+
+const DRAFT = [
+  'Here is a check:',
+  '```yaml',
+  'version: 1',
+  'id: private-key-in-body',
+  'info:',
+  '  name: Private key in a response',
+  '  severity: high',
+  'passive:',
+  '  matchers:',
+  '    - type: word',
+  '      words: ["BEGIN RSA PRIVATE KEY"]',
+  '```',
+].join('\n');
+
+test('AI check drafting: previewed, sent once approved, shown as an editable draft, saved only on a press; a never-send host is refused', async () => {
+  test.setTimeout(90_000);
+  const model = await startModel(TRACKER_PORT, DRAFT);
+  try {
+    // The endpoint from the test above stays saved; raise its call cap.
+    await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
+    const sp = page.getByRole('tabpanel', { name: 'Settings', exact: true });
+    await sp.getByLabel('AI monthly call cap').fill('5');
+    await sp.getByRole('button', { name: 'Save AI settings' }).click();
+    await expect(page.getByText('AI settings saved.').last()).toBeVisible();
+
+    await viaProxy(PROXY_PORT, `${TARGET}/leaky`);
+    await page.getByRole('navigation').getByRole('button', { name: 'Issues' }).click();
+    const ip = page.getByRole('tabpanel', { name: 'Issues', exact: true });
+    await ip.getByLabel('Status').selectOption('all');
+    await ip.getByRole('button', { name: /Show issue: Private key/ }).click();
+    const details = ip.getByRole('region', { name: 'Issue details' });
+    await details.getByRole('button', { name: 'Draft a check with AI' }).click();
+    const box = details.getByRole('region', { name: 'Draft a check with AI' });
+    await box.getByRole('button', { name: 'Preview what will be sent' }).click();
+    await expect(box.getByLabel('Text to send')).toHaveValue(/Private key/);
+    await expect(box).toContainText('Nothing has been sent yet');
+    expect(model.calls).toHaveLength(0);
+
+    await box.getByRole('button', { name: 'Send' }).click();
+    const draft = box.getByLabel('Drafted check');
+    await expect(draft).toHaveValue(/^version: 1\nid: private-key-in-body/);
+    await expect(box).toContainText('It loads as a check: Private key in a response');
+    expect(model.calls).toHaveLength(1);
+    // Not stored by the draft: the custom check list is still empty.
+    const customChecks = () =>
+      page.evaluate(async () => ((await (await fetch('/api/v1/checks', { credentials: 'same-origin' })).json()) as { checks: unknown[] }).checks.length);
+    expect(await customChecks()).toBe(0);
+    await box.getByRole('button', { name: 'Save as a check' }).click();
+    await expect(box.getByRole('button', { name: 'Saved' })).toBeDisabled();
+    expect(await customChecks()).toBe(1);
+
+    // A host marked never-send: the preview is refused and nothing more reaches the model.
+    await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
+    await sp.getByLabel('Hosts never sent to a model').fill('127.0.0.1');
+    await sp.getByRole('button', { name: 'Save AI settings' }).click();
+    await expect(page.getByText('AI settings saved.').last()).toBeVisible();
+    await page.getByRole('navigation').getByRole('button', { name: 'Issues' }).click();
+    await ip.getByRole('button', { name: /Show issue: Private key/ }).click();
+    const opener = details.getByRole('button', { name: 'Draft a check with AI' });
+    if ((await opener.getAttribute('aria-expanded')) !== 'true') await opener.click();
+    await details.getByRole('region', { name: 'Draft a check with AI' }).getByRole('button', { name: 'Preview what will be sent' }).click();
+    await expect(details.getByRole('alert')).toContainText('never send to a model');
+    expect(model.calls).toHaveLength(1);
+
+    // Put the settings back so later specs are unaffected.
+    await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
+    await sp.getByLabel('Hosts never sent to a model').fill('');
+    await sp.getByRole('button', { name: 'Save AI settings' }).click();
+    await expect(page.getByText('AI settings saved.').last()).toBeVisible();
   } finally {
     model.close();
   }

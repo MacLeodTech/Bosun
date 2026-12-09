@@ -17,15 +17,18 @@
   let loaded = $state(false);
   let busy = $state(false);
   let used = $state(0);
-  let f = $state<Required<Pick<Cfg, 'url' | 'model' | 'kind' | 'allow_private' | 'monthly_call_cap' | 'max_body_bytes'>> & { vault_id: number }>({
+  let f = $state<Required<Pick<Cfg, 'url' | 'model' | 'kind' | 'allow_private' | 'monthly_call_cap' | 'max_body_bytes' | 'timeout_secs'>> & { vault_id: number }>({
     url: '',
     model: '',
     kind: 'openai',
     allow_private: false,
     monthly_call_cap: 50,
     max_body_bytes: 32768,
+    timeout_secs: 30,
     vault_id: 0,
   });
+  // One host per line; `*.example.com` covers one level of sub-domain.
+  let never = $state('');
 
   function fill(s: State) {
     f = {
@@ -35,8 +38,10 @@
       allow_private: !!s.allow_private,
       monthly_call_cap: s.monthly_call_cap ?? 50,
       max_body_bytes: s.max_body_bytes ?? 32768,
+      timeout_secs: s.timeout_secs ?? 30,
       vault_id: s.vault_id ?? 0,
     };
+    never = (s.never_send ?? []).map((r) => r.host).join('\n');
     used = s.calls_used;
   }
 
@@ -50,12 +55,19 @@
     }
   }
 
+  const neverRules = () =>
+    never
+      .split('\n')
+      .map((h) => h.trim())
+      .filter(Boolean)
+      .map((host) => ({ host }));
+
   async function save(off = false) {
     busy = true;
     try {
       const body: Cfg = off
-        ? { url: '', model: '', kind: 'openai', monthly_call_cap: f.monthly_call_cap, max_body_bytes: f.max_body_bytes }
-        : { ...f, url: f.url.trim(), model: f.model.trim(), vault_id: f.vault_id || null };
+        ? { url: '', model: '', kind: 'openai', monthly_call_cap: f.monthly_call_cap, max_body_bytes: f.max_body_bytes, timeout_secs: f.timeout_secs, never_send: neverRules() }
+        : { ...f, url: f.url.trim(), model: f.model.trim(), vault_id: f.vault_id || null, never_send: neverRules() };
       fill(await api.put<State>('/ai', body));
       toasts.push({ text: off ? 'AI assistance is off.' : 'AI settings saved.' });
     } catch (e) {
@@ -70,7 +82,7 @@
 
 <p class="small muted">
   Off by default: until an endpoint is saved here, no button appears and nothing is sent anywhere. With an endpoint, the
-  "Explain with AI" button on a request shows exactly what will be sent (secrets redacted, cut to the byte cap) and sends
+  "Explain with AI" button on a request and the "Draft a check with AI" button on an issue shows exactly what will be sent (secrets redacted, cut to the byte cap) and sends
   it only when you press Send. A <strong>remote</strong> endpoint is a disclosure of target data to a third party; a
   local model (Ollama, llama.cpp) keeps it on your network. The answer is shown as plain text and never run.
 </p>
@@ -101,8 +113,17 @@
         <label class="small">Bytes a call
           <input type="number" min="1024" max="262144" aria-label="AI byte cap" bind:value={f.max_body_bytes} />
         </label>
+        <label class="small">Timeout (seconds)
+          <input type="number" min="1" max="900" aria-label="AI call timeout" bind:value={f.timeout_secs} />
+        </label>
         <span class="small muted tnum">{used} of {f.monthly_call_cap} calls used this month</span>
       </div>
+      <label class="small never">Never send to a model (one host per line, for example <code>client.example.com</code> or <code>*.corp.example</code>)
+        <textarea rows="3" aria-label="Hosts never sent to a model" bind:value={never}></textarea>
+      </label>
+      <p class="small muted">
+        Every AI call refuses a request or finding on these hosts, and refuses any text that names one. Changing the list is audited.
+      </p>
     </fieldset>
     {#if canEdit}
       <div class="row">
@@ -121,4 +142,6 @@
   .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin: .3rem 0; }
   .wide { flex: 1; min-width: 14rem; }
   input[type='number'] { width: 6rem; }
+  .never { display: flex; flex-direction: column; gap: .2rem; }
+  .never textarea { font-family: var(--font-mono); max-width: 30rem; }
 </style>

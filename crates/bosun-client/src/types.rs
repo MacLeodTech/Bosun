@@ -875,6 +875,16 @@ pub struct AiConfig {
     pub allow_private: bool,
     pub monthly_call_cap: u32,
     pub max_body_bytes: u32,
+    /// The longest one call may take, in seconds (1 to 900).
+    #[serde(default = "default_ai_timeout")]
+    pub timeout_secs: u32,
+    /// Hosts whose content is never sent to a model.
+    #[serde(default)]
+    pub never_send: Vec<ScopeRule>,
+}
+
+fn default_ai_timeout() -> u32 {
+    30
 }
 
 impl Default for AiConfig {
@@ -887,6 +897,8 @@ impl Default for AiConfig {
             allow_private: false,
             monthly_call_cap: 50,
             max_body_bytes: 32 * 1024,
+            timeout_secs: 30,
+            never_send: Vec::new(),
         }
     }
 }
@@ -920,6 +932,19 @@ pub struct AiPreview {
 pub struct AiExplanation {
     pub text: String,
     pub truncated: bool,
+    pub bytes_sent: usize,
+    pub calls_used: u32,
+    pub calls_cap: u32,
+}
+
+/// A drafted check: untrusted text for the user to read. Never stored by the engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiDraft {
+    pub yaml: String,
+    pub valid: bool,
+    pub error: Option<String>,
+    pub check_id: Option<String>,
+    pub name: Option<String>,
     pub bytes_sent: usize,
     pub calls_used: u32,
     pub calls_cap: u32,

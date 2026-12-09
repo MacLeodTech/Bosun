@@ -667,6 +667,8 @@ pub fn router(st: AppState) -> Router {
         .route("/ai", get(ai::get).put(ai::put))
         .route("/ai/preview", post(ai::preview))
         .route("/ai/explain", post(ai::explain))
+        .route("/ai/draft/preview", post(ai::draft_preview))
+        .route("/ai/draft", post(ai::draft))
         .route("/notifications", get(notify::get).put(notify::put))
         .route("/notifications/test", post(notify::test))
         .route("/issues/{id}", get(issues::get).patch(issues::change))

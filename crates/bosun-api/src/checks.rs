@@ -101,7 +101,7 @@ pub struct CheckValidation {
 }
 
 /// Load `yaml` with the check loader and apply the extra rules for stored checks. Returns the check id.
-fn validate(yaml: &str) -> Result<(String, String), String> {
+pub(crate) fn validate(yaml: &str) -> Result<(String, String), String> {
     let c = parse(yaml).map_err(|e| e.0)?;
     if bosun_scan::RULES.iter().any(|i| *i == c.check.id)
         || bosun_checks::all_ids().contains(&c.check.id)

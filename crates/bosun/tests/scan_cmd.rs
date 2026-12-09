@@ -111,3 +111,73 @@ async fn a_scan_stays_on_the_target_host_and_an_import_gives_its_requests() {
         tb.hits()
     );
 }
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |x: u8| (x as char).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() && hex(b[i + 1]).is_some() && hex(b[i + 2]).is_some() {
+            out.push((hex(b[i + 1]).unwrap() * 16 + hex(b[i + 2]).unwrap()) as u8);
+            i += 3;
+        } else {
+            out.push(if b[i] == b'+' { b' ' } else { b[i] });
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A site whose `robots.txt` disallows everything (DVWA ships one): the crawl honours it unless told not to.
+fn serve_disallow_all() -> u16 {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let (ct, body) = if path.starts_with("/robots.txt") {
+                ("text/plain", "User-agent: *\nDisallow: /\n".to_string())
+            } else if path.starts_with("/s") {
+                let q = path.split("q=").nth(1).unwrap_or("");
+                let q = percent_decode(q);
+                (
+                    "text/html",
+                    format!("<html><body>You searched for {q}</body></html>"),
+                )
+            } else {
+                (
+                    "text/html",
+                    "<html><body><form action=\"/s\" method=\"get\"><input name=\"q\" value=\"x\"></form></body></html>"
+                        .to_string(),
+                )
+            };
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_crawl_obeys_robots_txt_unless_ignore_robots_is_given() {
+    let base = format!("http://127.0.0.1:{}", serve_disallow_all());
+    for (extra, found) in [(vec![], false), (vec!["--ignore-robots".to_string()], true)] {
+        let b = base.clone();
+        let o = tokio::task::spawn_blocking(move || run(b, extra)).await.unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert_eq!(
+            out.contains("active-xss-reflected"),
+            found,
+            "{out}\n{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+}

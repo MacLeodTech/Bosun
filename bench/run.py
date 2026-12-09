@@ -18,7 +18,10 @@ import re
 import subprocess
 import sys
 import time
+import glob
+import http.cookiejar
 import urllib.error
+import urllib.parse
 import urllib.request
 from urllib.parse import urlparse
 
@@ -55,17 +58,27 @@ def run_container(name, image, args, mounts, user=None):
         cmd += ["-v", f"{host}:{ctr}"]
     sh(cmd + [image] + args)
     start, peak = time.monotonic(), 0.0
+    # cgroup v2 keeps the container's high-water mark in memory.peak, which catches short spikes and scans that
+    # end within a second (a `docker stats` call takes about that long); `docker stats` is the fallback.
+    cid = sh(["docker", "inspect", "-f", "{{.Id}}", name]).stdout.strip()
+    peak_files = glob.glob(f"/sys/fs/cgroup/**/docker-{cid}.scope/memory.peak", recursive=True)
     try:
         while True:
-            state = sh(["docker", "inspect", "-f", "{{.State.Running}}", name]).stdout.strip()
-            if state != "true":
-                break
+            if peak_files:
+                try:
+                    peak = max(peak, float(pathlib.Path(peak_files[0]).read_text()))
+                except (OSError, ValueError):
+                    pass
             if time.monotonic() - start > SCAN_TIMEOUT:
                 sh(["docker", "kill", name], check=False)
                 break
-            st = sh(["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}", name], check=False).stdout
-            peak = max(peak, parse_mem(st.split("/")[0]) if st.strip() else 0.0)
-            time.sleep(1)
+            if not peak_files:
+                st = sh(["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}", name], check=False).stdout
+                peak = max(peak, parse_mem(st.split("/")[0]) if st.strip() else 0.0)
+            else:
+                time.sleep(0.25)
+            if sh(["docker", "inspect", "-f", "{{.State.Running}}", name]).stdout.strip() != "true":
+                break
         secs = time.monotonic() - start
         code = int(sh(["docker", "inspect", "-f", "{{.State.ExitCode}}", name]).stdout.strip())
         tail = sh(["docker", "logs", "--tail", "20", name], check=False)
@@ -95,9 +108,77 @@ def wait_port(port, timeout=600):
     raise SystemExit(f"target on port {port} did not come up")
 
 
-def scan_bosun(name, t, out):
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def _session(port):
+    jar = http.cookiejar.CookieJar()
+    op = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPCookieProcessor(jar))
+
+    def call(path, form=None):
+        data = urllib.parse.urlencode(form).encode() if form is not None else None
+        try:
+            with op.open(f"http://127.0.0.1:{port}{path}", data, timeout=60) as r:
+                return r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:  # redirects are not followed: the cookie is what we want
+            return e.read().decode("utf-8", "replace")
+    return jar, call
+
+
+def _retry(what, attempt, tries=40):
+    """The target is listening before its database or app is ready: keep trying a login until it holds."""
+    for _ in range(tries):
+        try:
+            got = attempt()
+            if got:
+                return got
+        except (urllib.error.URLError, OSError):
+            pass
+        time.sleep(3)
+    raise SystemExit(f"{what} login failed")
+
+
+def login_dvwa(port):
+    """Create DVWA's database, sign in as admin and set the security level to low. Returns a Cookie header value."""
+    def token(html):
+        m = re.search(r"user_token' value='([0-9a-f]+)", html)
+        return m.group(1) if m else ""
+
+    def attempt():
+        jar, call = _session(port)
+        call("/setup.php", {"create_db": "Create / Reset Database", "user_token": token(call("/setup.php"))})
+        call("/login.php", {"username": "admin", "password": "password", "Login": "Login",
+                            "user_token": token(call("/login.php"))})
+        sid = {c.name: c.value for c in jar}.get("PHPSESSID")
+        # Signed in only if a page behind the login answers (it redirects to login.php otherwise).
+        return sid and "Logout" in call("/index.php") and f"PHPSESSID={sid};security=low"  # no space: ZAP splits on it
+    return _retry("DVWA", attempt)
+
+
+def login_webgoat(port):
+    """Register a user and sign in to WebGoat. Returns a Cookie header value."""
+    def attempt():
+        jar, call = _session(port)
+        call("/WebGoat/register.mvc", {"username": "benchuser", "password": "benchpass1",
+                                       "matchingPassword": "benchpass1", "agree": "agree"})
+        call("/WebGoat/login", {"username": "benchuser", "password": "benchpass1"})
+        sid = {c.name: c.value for c in jar}.get("JSESSIONID")
+        return sid and "logout" in call("/WebGoat/start.mvc").lower() and f"JSESSIONID={sid}"
+    return _retry("WebGoat", attempt)
+
+
+LOGINS = {"dvwa": login_dvwa, "webgoat": login_webgoat}
+
+
+def scan_bosun(name, t, out, cookie=None):
     args = ["scan", "--allow-private", "--fail-on", "none", "--quiet", "--max-requests", MAX_REQUESTS,
-            "--timeout", str(SCAN_TIMEOUT), "--sarif", "/out/bosun.sarif", "--json", "/out/bosun.json"]
+            "--timeout", str(SCAN_TIMEOUT), "--post-forms", "--ignore-robots", "--sarif", "/out/bosun.sarif", "--json", "/out/bosun.json"]
+    if cookie:
+        args += ["-H", f"Cookie: {cookie}"]
+    for x in t.get("exclude", []):  # URLs that would end the session or reset the target
+        args += ["--exclude", x]
     # TLS certificates of the target are not verified unless --verify-tls is given (the Benchmark is self-signed).
     if "import" in t:
         spec = urlparse(t["import"]).path
@@ -108,9 +189,29 @@ def scan_bosun(name, t, out):
     return run_container(f"bench-bosun-{name}", BOSUN_IMAGE, args, [(out, "/out")], user="0:0")
 
 
-def scan_zap(name, t, out):
+def scan_zap(name, t, out, cookie=None):
     # The full scan (spider, passive and active) is the fair comparison for an active scanner. -I: do not fail on alerts.
     args = ["zap-full-scan.py", "-t", t["url"], "-J", "zap.json", "-I", "-m", "10"]
+    if "import" in t:  # an API: ZAP gets the same definition Bosun does, with the server override
+        spec = out / "spec-zap.json"  # the definition with its server filled in (VAmPI's is empty)
+        urllib.request.urlretrieve(f"http://127.0.0.1:{t['port']}{urlparse(t['import']).path}", spec)
+        d = json.loads(spec.read_text())
+        d["servers"] = [{"url": t["url"]}]
+        spec.write_text(json.dumps(d))
+        args = ["zap-api-scan.py", "-t", "/zap/wrk/spec-zap.json", "-f", t["import_format"], "-J", "zap.json", "-I"]
+    if cookie:  # every request, spider and scanner alike, carries the session
+        r = "replacer.full_list(0)"
+        args += ["-z", f"-config {r}.description=bench -config {r}.enabled=true -config {r}.matchtype=REQ_HEADER "
+                       f"-config {r}.matchstr=Cookie -config {r}.regex=false -config {r}.replacement={cookie}"]
+    zc = " ".join(f"-config globalexcludeurl.url_list.url({i}).regex=.*{re.escape(x)}.* "
+                  f"-config globalexcludeurl.url_list.url({i}).enabled=true"
+                  for i, x in enumerate(t.get("exclude", [])))
+    if zc:
+        z = args.index("-z") if "-z" in args else None
+        if z is None:
+            args += ["-z", zc]
+        else:
+            args[z + 1] += " " + zc
     return run_container(f"bench-zap-{name}", ZAP_IMAGE, args, [(out, "/zap/wrk")], user="0:0")
 
 
@@ -189,6 +290,9 @@ def cmd_run(a):
     out_root.mkdir(parents=True, exist_ok=True)
     classes = load_classes()
     results = {"date": time.strftime("%Y-%m-%d"), "images": {}, "targets": {}}
+    previous = out_root / "results.json"  # a run of some targets adds to the earlier runs' results
+    if previous.exists():
+        results["targets"] = json.loads(previous.read_text()).get("targets", {})
     for tool, img in (("bosun", BOSUN_IMAGE), ("zap", ZAP_IMAGE)):
         if tool in tools:
             results["images"][tool] = image_digest(img)
@@ -206,18 +310,24 @@ def cmd_run(a):
                 truth = truth_from_csv((out / "expected.csv").read_text())
             else:
                 truth = json.loads((HERE / t["truth"]).read_text())
+            cookie = LOGINS[t["login"]](t["port"]) if "login" in t else None
             res = {"truth_status": truth.get("status", "populated"), "tools": {}}
             for tool in tools:
-                secs, rss, code, log = (scan_bosun if tool == "bosun" else scan_zap)(name, t, out)
+                for stale in ("bosun.sarif", "bosun.json", "zap.json"):  # never score an earlier run's output
+                    if stale.startswith(tool):
+                        (out / stale).unlink(missing_ok=True)
+                secs, rss, code, log = (scan_bosun if tool == "bosun" else scan_zap)(name, t, out, cookie)
                 (out / f"{tool}.log").write_text(log)
                 f = (findings_bosun(out / "bosun.sarif", classes) if tool == "bosun"
                      else findings_zap(out / "zap.json", classes))
                 res["tools"][tool] = {"seconds": round(secs, 1), "peak_memory_mib": round(rss, 1),
-                                      "exit_code": code, **score(f, truth)}
+                                      "exit_code": code, "timed_out": secs >= SCAN_TIMEOUT, **score(f, truth)}
             results["targets"][name] = res
+        except SystemExit as e:  # one target that will not start or sign in must not lose the others' results
+            results["targets"][name] = {"error": str(e)}
         finally:
             sh(COMPOSE + ["--profile", name, "down", "-v"], check=False)
-    write_results(out_root, results)
+        write_results(out_root, results)
 
 
 def cmd_score(a):
@@ -226,6 +336,8 @@ def cmd_score(a):
     classes = load_classes()
     targets = json.loads((HERE / "targets.json").read_text())
     for name, res in results["targets"].items():
+        if "error" in res:
+            continue
         out = out_root / name
         t = targets[name]
         truth = (truth_from_csv((out / "expected.csv").read_text()) if "truth_from_container" in t
@@ -257,11 +369,17 @@ def write_results(out_root, results):
              "| Target | Tool | Detection rate | False positives | Findings | Time (s) | Peak memory (MiB) |",
              "|---|---|---|---|---|---|---|"]
     for name, res in results["targets"].items():
+        if "error" in res:
+            lines.append(f"| {name} | both | not run: {res['error']} | | | | |")
+            continue
         for tool, m in res["tools"].items():
             fp = "n/a" if m["false_positives"] is None else f"{m['false_positives']} ({pct(m['false_positive_rate'])})"
-            lines.append(f"| {name} | {tool} | {pct(m['detection_rate'])} | {fp} | {m['findings']} "
+            det = "n/a" if m["detection_rate"] is None else f"{m['true_positives']}/{m['truth_vulns']} ({pct(m['detection_rate'])})"
+            if m.get("timed_out"):
+                det += " (stopped at the time limit: findings so far may be lost)"
+            lines.append(f"| {name} | {tool} | {det} | {fp} | {m['findings']} "
                          f"| {m['seconds']} | {m['peak_memory_mib']} |")
-    lines += ["", "n/a: the target has no ground truth in `bench/truth/` yet, so the figure is not computed.", ""]
+    lines += ["", "n/a: no figure: the truth has no real or no safe cases of this kind (see `bench/truth/`).", ""]
     (out_root / "results.md").write_text("\n".join(lines))
     print("\n".join(lines))
 

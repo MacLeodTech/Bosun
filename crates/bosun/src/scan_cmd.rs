@@ -113,6 +113,14 @@ pub struct ScanArgs {
     /// Also scan POST forms found by the crawl (and let the crawl submit them). They can change data on the target.
     #[arg(long)]
     pub post_forms: bool,
+    /// Crawl pages that `robots.txt` disallows. A scan is of a site you are allowed to test, and a blanket
+    /// `Disallow: /` (DVWA ships one) would otherwise leave nothing to scan.
+    #[arg(long)]
+    pub ignore_robots: bool,
+    /// Do not crawl a URL whose path or query contains this text (repeatable): a `logout` link would end a signed-in
+    /// scan's session.
+    #[arg(long)]
+    pub exclude: Vec<String>,
     /// Extra header for every request, `Name: value` (repeatable), such as an Authorization header.
     #[arg(short = 'H', long = "header")]
     pub headers: Vec<String>,
@@ -398,7 +406,8 @@ async fn scan(
             let started = c
                 .crawl_start(&json!({
                     "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
-                    "submit_post_forms": a.post_forms, "headers": a.headers, "verify_tls": a.verify_tls,
+                    "submit_post_forms": a.post_forms, "respect_robots": !a.ignore_robots, "exclude": a.exclude, "headers": a.headers,
+                    "verify_tls": a.verify_tls,
                 }))
                 .await?;
             let id = started["id"]

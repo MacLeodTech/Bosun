@@ -44,6 +44,26 @@ class Scoring(unittest.TestCase):
             self.assertEqual(run.findings_bosun(d / "b.sarif", CLASSES), [("xss", "active-xss-reflected", "/a")])
             self.assertEqual(run.findings_zap(d / "z.json", CLASSES), [("sqli", "SQL Injection", "/b")])
 
+    def test_truth_files_are_wellformed(self):
+        targets = json.loads((run.HERE / "targets.json").read_text())
+        for name, t in targets.items():
+            if "truth_from_container" in t:
+                continue
+            truth = json.loads((run.HERE / t["truth"]).read_text())
+            self.assertEqual(truth["status"], "populated", name)
+            self.assertTrue(truth["vulns"], name)
+            for e in truth["vulns"] + truth["safe"]:
+                self.assertIn(e["class"], CLASSES, f"{name}: {e}")
+                self.assertTrue(e["path"].startswith("/"), f"{name}: {e}")
+            if "login" in t:
+                self.assertIn(t["login"], run.LOGINS)
+
+    def test_retry_gives_up_and_returns_the_first_success(self):
+        calls = []
+        self.assertEqual(run._retry("x", lambda: calls.append(1) or (len(calls) > 1 and "ok"), tries=3), "ok")
+        with self.assertRaises(SystemExit):
+            run._retry("x", lambda: None, tries=1)
+
     def test_memory(self):
         self.assertEqual(run.parse_mem("123.5MiB "), 123.5 * 2**20)
 

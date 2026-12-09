@@ -27,6 +27,19 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
 
+## WP-78: guided phone and emulator setup (2026-12-09)
+
+- **Phone & emulator setup panel** (rail, "capture" group; command `Open Phone & emulator setup`). Shows the proxy
+  address, the per-device proxy for iPhone and iPad, Android phone, Android emulator (`adb reverse` and the
+  `http_proxy` setting, or `10.0.2.2`) and iOS Simulator (`networksetup`, `xcrun simctl keychain`), the CA address
+  (`http://bosun/`, a page the proxy serves itself) with its fingerprint, and a connectivity check that waits for a new
+  proxy flow and shows it. No new endpoint: it reads `/proxy`, `/ca` and `/flows`. No QR code: drawing one needs a
+  library or a hand-written encoder, and the address is short; a dependency needs the owner's approval.
+- Docs: `docs/site/phones-and-emulators.md`. Tests: `web/tests/guidedsetup.test.ts`, `e2e/tests/devices.spec.ts` (own
+  engine; steps per platform, the loopback note, the check seeing a test client), and a proxy test that the CA fetch is
+  not recorded while the next request is. Threat model: "Guided device setup".
+- **Left in WP-78:** a QR code for the CA address (needs an owner decision on a dependency); WireGuard is not planned.
+
 ## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
 
 - **Reverse listener form.** Settings, Listeners: a "reverse proxy to" field and a "keep the client's Host" box next to
@@ -45,7 +58,7 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
 - **`ErrorState` for AuthMatrix, Spider and Discover: decided no** (see `docs/ui-overhaul-plan.md`). What was missing
   was the silent failure of the vault list read; the three panels now show it in their error line.
   e2e: `e2e/tests/vault-list.spec.ts`.
-- **Left in WP-78:** guided phone and emulator setup (not started: it needs its own UI and a flow design).
+- **Left in WP-78:** guided phone and emulator setup (done 2026-12-09, above).
 
 ## Work package briefs moved from the roadmap (2026-12-07)
 

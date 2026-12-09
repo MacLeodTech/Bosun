@@ -33,6 +33,7 @@ export const icons = {
   organizer: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
   import: ['M12 3v12', 'M7 10l5 5 5-5', 'M4 20h16'],
   rules: ['M4 6h8', 'M18 6h2', 'M4 12h2', 'M12 12h8', 'M4 18h10', 'M20 18h0', 'M15 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4', 'M9 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4', 'M17 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4'],
+  devices: ['M7 2h10v20H7z', 'M11 18h2'],
   vault: ['M5 11h14v10H5z', 'M8 11V7a4 4 0 0 1 8 0v4', 'M12 15v2'],
   plugins: ['M9 2v5', 'M15 2v5', 'M6 7h12v5a6 6 0 0 1-12 0z', 'M12 18v4'],
   // Fixed at the foot of the rail

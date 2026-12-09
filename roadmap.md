@@ -94,7 +94,8 @@ Unblocked engineering first, in this order. Items name the work package or doc t
      page through `e2e/helpers.ts`, the `curl_parse` fuzz target has run green in CI, and the `ErrorState` decision is made
      (no). The rail "Organizer" clipping at 900 px height did not reproduce: a test finds every rail button reachable at
      both sizes, so it needs the owner's look in a browser.
-   - WP-78: guided phone and emulator setup (the reverse listener form and the tool engine's key log are done).
+   - WP-78: a QR code for the CA address on the guided setup page (the guided setup, the reverse listener form and the
+     tool engine's key log are done; the QR code needs a dependency or an encoder, the owner decides).
 5. **WP-72: scanner benchmarks against ZAP.** The first large package. Run the harness, add ground truth for four of five
    targets, DVWA and WebGoat logins, crAPI; publish the numbers. A 1.0 gate item.
 6. **Scanner leftovers:** WP-54 (run checks written in WP-50's language; the `requests:` section parses but nothing runs
@@ -113,7 +114,7 @@ Unblocked engineering first, in this order. Items name the work package or doc t
       base colours; several saved scopes per project with one active (switching asks first, audits `scope.activate`,
       refused while a scan, crawl or attack runs); process attribution (which local app opened a connection).
     - From `docs/competitive-analysis.md`: WAF detection and evasion hints; API Top 10 checks that are not listed
-      (mass assignment, rate limiting); mobile onboarding (WP-78 covers the plans, not a guided flow).
+      (mass assignment, rate limiting).
     - Dependencies (`docs/dependencies.md`): replace `openidconnect`/`oauth2` with a hand-written code flow and a JWT
       library only if the old stack (rand 0.8, thiserror 1, base64 0.22, `rsa`) starts to hurt; the `rsa` advisory ignore
       in `deny.toml` goes when `openidconnect` moves to `rsa` 0.10; update `serde-saphyr` when 3.0 is released.
@@ -149,7 +150,7 @@ the plugin work of Phase 8 (WP-61, WP-62) went out in v0.4.0. `docs/releases.md`
 delivered.
 
 **Phase 9: teams, more front ends and 1.0.** Open:
-- WP-30, then WP-64; WP-65, WP-66, WP-67, WP-74; WP-86; the rest of WP-78 (guided phone setup).
+- WP-30, then WP-64; WP-65, WP-66, WP-67, WP-74; WP-86; the WP-78 QR code.
 - Gate for 1.0: the docs complete, scanner benchmarks published (WP-72), and an external security review (the owner
   decides whether to commission one).
 
@@ -230,7 +231,7 @@ what is left.
 
 | Status | WP | Title and what is left | Phase | Size | Depends on |
 |---|---|---|---|---|---|
-| [~] | WP-78 | Proxy modes: reverse listener (with its UI form), TLS key log (proxy and tool engine) and per-OS capture plans done. Left: guided phone and emulator setup | 9 | M | WP-32 |
+| [~] | WP-78 | Proxy modes: reverse listener (with its UI form), TLS key log (proxy and tool engine), per-OS capture plans and guided phone and emulator setup done. Left: a QR code for the CA address | 9 | M | WP-32 |
 | [~] | WP-54 | Active scan engine and the testbed. Left: checks written in WP-50's language (nothing runs a `requests:` section yet) | 6 | M | WP-40, WP-49, WP-50 |
 | [~] | WP-55 | Core active checks. Left: wider out-of-band XXE coverage | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix. Left: recorded browser logins, token refresh calls | 6 | M | WP-54, WP-68 |
@@ -360,10 +361,10 @@ described here.
 
 #### WP-78 Proxy modes: what is left
 
-- Guided setup for phones and emulators on top of the capture plans. WireGuard is not planned. (The UI form for
-  reverse listeners and the tool engine's TLS key log landed on 2026-12-08, see `docs/releases.md`.)
-- **Done when:** a test client through each mode is recorded and the scope gate still applies; the threat model covers
-  the new listener and the key file.
+- A QR code for the `http://bosun/` CA address on the guided setup page, if the owner approves a dependency or a
+  small encoder. WireGuard is not planned. (Guided setup landed on 2026-12-09, the reverse listener form and the tool
+  engine's TLS key log on 2026-12-08; see `docs/releases.md`.)
+- **Done when:** the QR code renders and a phone can scan it.
 
 #### WP-86 Optional AI assistance · Phase 9 · L
 

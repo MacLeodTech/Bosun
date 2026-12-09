@@ -423,6 +423,46 @@ async fn refuses_to_proxy_to_itself_and_serves_the_ca() {
     );
 }
 
+/// Guided device setup (WP-78): a phone fetches the CA from `http://bosun/` through the proxy (PEM, DER and the page)
+/// without being recorded, and its next real request is recorded as a proxy flow, which is what the connectivity check
+/// waits for.
+#[tokio::test]
+async fn device_setup_fetches_the_ca_unrecorded_then_a_test_request_is_recorded() {
+    let up = upstream_http().await;
+    let h = start(ProxyConfig::default(), &[]).await;
+    let c = client(&h);
+
+    let der = c
+        .get("http://bosun/cert.der")
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(der.as_ref(), h.ca.cert_der());
+    assert!(c.get("http://bosun/").send().await.unwrap().status().is_success());
+    assert_eq!(c.get("http://bosun/nope").send().await.unwrap().status(), 404);
+    h.proxy.flush();
+    assert!(
+        h.project.list_flows(&FlowFilter::default()).unwrap().is_empty(),
+        "fetching the CA must not look like a recorded request"
+    );
+
+    assert!(
+        c.get(format!("http://{up}/ping"))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    h.proxy.flush();
+    let flows = h.project.list_flows(&FlowFilter::default()).unwrap();
+    assert_eq!(flows.len(), 1);
+    assert_eq!(flows[0].source, bosun_model::FlowSource::Proxy);
+}
+
 #[tokio::test]
 async fn records_websocket_messages() {
     let up = ws_echo().await;

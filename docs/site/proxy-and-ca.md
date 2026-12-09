@@ -7,6 +7,7 @@ Pick the first one that works for what you are testing. Each says what it change
 | Way in | What it changes | Use it for |
 | --- | --- | --- |
 | **The bare binary** (`bosun --portable serve`, see [portable mode](desktop-and-cli.md)) | Nothing but a `bosun-data` folder beside the program | Running Bosun at all, with no install and no administrator rights |
+| **A phone or emulator** (see [Phones and emulators](phones-and-emulators.md)) | That device's proxy setting, and its trust store | Mobile apps and mobile browsers |
 | **Open browser** (header) | One browser profile, inside Bosun's data folder | Web apps and sites, in a browser |
 | **`bosun run -- <command>`** | One process, for as long as it runs | Command-line tools, scripts, language runtimes, API clients, anything that reads proxy variables |
 | **A reverse listener** (`serve --reverse-upstream`) | Nothing: you point the client at Bosun | Apps that ignore proxy settings but let you change the server address |

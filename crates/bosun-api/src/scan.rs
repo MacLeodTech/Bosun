@@ -255,6 +255,8 @@ pub(crate) fn build(b: &ScanStartBody) -> Result<(Options, Vec<Target>), Respons
         }
         checked.checks.retain(|c| !bosun_active::is_oast_check(c));
     }
+    // The project's YAML checks are read when the scan starts (see `prepare`), not here.
+    checked.checks.retain(|c| c != bosun_active::CUSTOM_YAML);
     checked.validate().map_err(|e| bad(&e.to_string()))?;
     let mut targets = Vec::new();
     for t in &b.targets {
@@ -605,6 +607,22 @@ async fn dbms_hints(st: &AppState, confirmed: &[String]) -> Vec<(String, String)
     .unwrap_or_default()
 }
 
+/// The project's enabled YAML checks the engine can run (they have `requests` and need no callback), compiled.
+async fn custom_checks(st: &AppState) -> Vec<Arc<bosun_checks::Compiled>> {
+    let p = st.project();
+    let rows = tokio::task::spawn_blocking(move || p.checks_enabled())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+    rows.iter()
+        .filter_map(|(_, yaml)| bosun_checks::lang::parse(yaml).ok())
+        .filter(bosun_active::custom::runnable)
+        .take(bosun_active::custom::MAX_CHECKS)
+        .map(Arc::new)
+        .collect()
+}
+
 type Prepared = (Options, Vec<Target>, Option<Arc<bosun_auth::Session>>);
 
 async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
@@ -622,6 +640,12 @@ async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
     let mut opts = opts;
     if opts.checks.iter().any(|c| bosun_active::is_intrusive(c)) {
         opts.dbms_hints = dbms_hints(st, &opts.fingerprint_confirmed).await;
+    }
+    if opts.checks.iter().any(|c| c == bosun_active::CUSTOM_YAML) {
+        opts.custom = custom_checks(st).await;
+        if opts.custom.is_empty() {
+            return Err("no enabled YAML check with `requests` to run (active-custom-yaml)".into());
+        }
     }
     if let Some(spec) = &b.oast {
         let view = crate::oast::view(st, "scan")

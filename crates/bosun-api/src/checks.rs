@@ -102,10 +102,10 @@ pub struct CheckValidation {
 /// Load `yaml` with the check loader and apply the extra rules for stored checks. Returns the check id.
 fn validate(yaml: &str) -> Result<(String, String), String> {
     let c = parse(yaml).map_err(|e| e.0)?;
-    if !c.is_passive() {
-        return Err(
-            "a stored check needs a `passive` section (active checks arrive with the active scanner)".into(),
-        );
+    // A check with `requests` is run by active scans that name `active-custom-yaml`; one that waits for an
+    // out-of-band callback cannot be run by the engine yet, so it is not stored to sit there doing nothing.
+    if !c.is_passive() && c.uses_oast() {
+        return Err("a check that uses {{interactsh-url}} or an interactsh part cannot be stored yet".into());
     }
     if bosun_scan::RULES.iter().any(|i| *i == c.check.id) || bosun_checks::all_ids().contains(&c.check.id) {
         return Err(format!(

@@ -14,6 +14,7 @@ bosun-auth.workspace = true
 bosun-scope.workspace = true
 bosun-crawl.workspace = true
 bosun-oast.workspace = true
+bosun-checks.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

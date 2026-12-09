@@ -13,12 +13,13 @@
 //! - checks only read answers; the built-in ones send nothing destructive (a quote, a marker, a sleep, an
 //!   arithmetic expression). The ones that save data in the application ([`DESTRUCTIVE`]) are off unless named.
 //!
-//! The checks here are Rust checks ([`CHECKS`]). Active checks written in the check language arrive with the next
-//! package.
+//! The checks here are Rust checks ([`CHECKS`]), plus the `requests:` section of the project's YAML checks
+//! ([`CUSTOM_YAML`], opt-in, see [`custom`]).
 
 mod bodies;
 mod cache;
 mod checks;
+pub mod custom;
 mod extra;
 mod fingerprint;
 mod oast;
@@ -49,6 +50,10 @@ pub use points::{Point, Req};
 
 /// The checks this engine has: `(id, what it looks for)`.
 pub const CHECKS: &[(&str, &str)] = &[
+    (
+        CUSTOM_YAML,
+        "The project's enabled YAML checks that send requests (opt-in): each request template is sent to every target's own origin, through the gate, and its matchers decide the finding",
+    ),
     (
         checks::SQLI_ERROR,
         "SQL injection, error based: a quote makes the database complain and a doubled quote does not",
@@ -228,7 +233,12 @@ pub const OPT_IN: &[&str] = &[
     DOM_XSS,
     CLIENT_SIDE_DESYNC,
     fingerprint::SQLI_FINGERPRINT,
+    CUSTOM_YAML,
 ];
+
+/// The project's YAML checks that have a `requests:` section (WP-54), supplied in [`Options::custom`]. Opt-in: a
+/// check is text a person wrote, and its requests can be any method with any body, so it runs only when named.
+pub const CUSTOM_YAML: &str = "active-custom-yaml";
 
 /// Client-side desync, found through the browser like [`DOM_XSS`].
 pub const CLIENT_SIDE_DESYNC: &str = "active-client-side-desync";
@@ -297,6 +307,9 @@ pub struct Options {
     /// `sqlite`, `oracle`. The caller derives it from the technology fingerprint (WP-82), which lives in a crate this
     /// one does not use. It only changes the order of the fingerprint check's probes; none is skipped.
     pub dbms_hints: Vec<(String, String)>,
+    /// The compiled YAML checks [`CUSTOM_YAML`] runs (at most [`custom::MAX_CHECKS`]; the ones that cannot run in
+    /// the engine, passive ones and ones needing a callback, are skipped). Naming the check with none is an error.
+    pub custom: Vec<Arc<bosun_checks::Compiled>>,
 }
 
 impl Default for Options {
@@ -315,6 +328,7 @@ impl Default for Options {
             fingerprint_confirmed: Vec::new(),
             fingerprint_budget: fingerprint::POINT_BUDGET,
             dbms_hints: Vec::new(),
+            custom: Vec::new(),
         }
     }
 }
@@ -347,6 +361,11 @@ impl Options {
                 .any(|t| fingerprint::valid_target(t))
         {
             return bad("the SQL injection fingerprint check needs each target confirmed (`host:port`)");
+        }
+        if self.checks.iter().any(|c| c == CUSTOM_YAML) && !self.custom.iter().any(|c| custom::runnable(c)) {
+            return bad(
+                "the custom YAML checks need an enabled check with `requests` and no out-of-band part",
+            );
         }
         if self.headers.iter().any(|(k, v)| !points::clean_header(k, v)) {
             return bad("headers must be `Name: value` on a single line");

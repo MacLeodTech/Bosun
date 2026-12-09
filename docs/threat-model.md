@@ -421,6 +421,15 @@ This document says what is protected, from whom, and how. Code comments refer ba
   is the difference from the server-side smuggling checks). The browser for this check runs with Chromium's Local
   Network Access check off so internal targets can be probed; the gate and the pinned names still decide what can
   be reached. Opt-in.
+- *YAML checks with requests.* A stored check's `requests:` section runs only in a scan that names
+  `active-custom-yaml`. The check is text a user (or an import) wrote, so it is bounded and cannot choose a host:
+  the connection and `Host` header come from the scan target, a path must start with `{{BaseURL}}`, `{{RootURL}}`
+  or `/`, and text that does not leave a path (`{{RootURL}}@other.test/`) sends nothing. Every request goes through
+  `Gate::check` as source `scanner` and is recorded as a flow, counts against `max_requests` and the memory
+  budget (`max_body`), and obeys pause and stop. Matching reads the response only, with the check language's
+  linear-time regexes and no code. Methods and bodies are the check's own, so a check can write data to a target:
+  that is why it is opt-in and why storing one needs the tester role (and is audited as `check.add`). Checks that
+  wait for an out-of-band callback are refused when stored until the engine supplies one.
 - *Secrets in child processes.* The launched browser (and any later child: crawler browsers, plugins) starts from an
   empty environment plus an allowlist (`PATH`, `HOME`, display and `XDG_*` variables and similar), so
   `BOSUN_DATA_KEY` never reaches a process that loads hostile pages. Every spawn goes through

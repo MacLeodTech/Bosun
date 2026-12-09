@@ -6,9 +6,8 @@ up in the Issues panel. A check is data, not code: it cannot run anything, send 
 paste one from a colleague without trusting them.
 
 > **What works today.** You can add, edit, disable and delete your own **passive** checks, in the Checks panel or
-> over the API. The language also has a `requests:` section for active checks, and the loader accepts it, but no
-> scan engine runs YAML active checks yet and the server refuses to store them. See
-> [Active checks](#active-checks-not-yet-runnable) below.
+> over the API. A check with a `requests:` section is an active check: it is stored like the others and runs in a scan
+> that names `active-custom-yaml`. See [Active checks](#active-checks) below.
 
 ## Your first check
 
@@ -49,7 +48,7 @@ a repeat is counted on the same issue rather than listed again.
 | `info` | yes | See below. |
 | `source` | no | Where an imported or ported check came from: `origin` (required), `id`, `author`, `license`, `notice`. Kept so licences travel with the check. |
 | `passive` | one of these two | Matchers over a recorded response. |
-| `requests` | one of these two | Active checks. Not stored by the server yet. |
+| `requests` | one of these two | Active checks, run by scans that name `active-custom-yaml`. |
 
 A check has **exactly one** of `passive` and `requests`; both is refused with "a check has either `passive` or `requests`, not both". **Unknown fields are errors** (the message says `unknown field` and names it), so a typo such as `matcher:` can never silently disable a check.
 
@@ -249,10 +248,9 @@ The built-in checks live in the repository as YAML in `crates/bosun-checks/src/b
 worked examples, including `sri-missing.yaml` (look-around) and `sql-error-disclosure.yaml` (several regexes).
 Every one of them has a positive and a negative fixture in the test suite, and so do the examples on this page.
 
-## Active checks (not yet runnable)
+## Active checks
 
-The language defines `requests:` for active checks: a list (up to 8) of requests the scan engine would send, each
-with its own `matchers`.
+The language defines `requests:` for active checks: a list (up to 8) of requests, each with its own `matchers`.
 
 ```text
 requests:
@@ -261,15 +259,16 @@ requests:
     matchers: [{type: word, words: ["[core]"]}]
 ```
 
-Today this is parsed and validated (paths must start with `{{BaseURL}}`, `{{RootURL}}` or `/`, so a check cannot
-pick another host; known variables are `BaseURL`, `RootURL`, `Hostname`, `Host`, `Port`, `Scheme` and
-`interactsh-url`), but:
+Paths must start with `{{BaseURL}}`, `{{RootURL}}` or `/`, so a check cannot pick another host: the request always goes
+to the scan target's own origin. Known variables are `BaseURL`, `RootURL`, `Hostname`, `Host`, `Port`, `Scheme` and
+`interactsh-url`.
 
-- the active scan engine's checks are written in Rust and do not read YAML yet, and
-- `POST /api/v1/checks` refuses a check without a `passive` section ("a stored check needs a `passive` section").
-
-So an active YAML check cannot be saved or run, and nothing on this page should be read as saying it can. When it
-can, every request will still go through the scope gate like any other request from a tool.
+- Store the check as usual. A scan runs it when its `checks` list names `active-custom-yaml` (it is opt-in, because a
+  check can send any method and body). Each enabled check's requests go to every target of the scan, through the
+  scope gate, are recorded as scanner flows and count against `max_requests`.
+- A matched request is a finding with the rule `custom-<id>`; the point is the method and path.
+- A check that uses `{{interactsh-url}}` or an interactsh matcher part is refused when stored: the scan engine does
+  not supply a callback address for YAML checks yet.
 
 The `bosun-checks` library can also convert a subset of Nuclei templates into this language (and refuses by name
 any feature it cannot convert, such as `raw` requests, `payloads`, `dsl` or `flow`, rather than dropping it). There

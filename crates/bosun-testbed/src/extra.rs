@@ -548,7 +548,7 @@ fn counter(rq: &Rq<'_>, st: &State, atomic: bool) -> Reply {
         count
     };
     cache.insert(key, format!("{new},{prev}"));
-    let mut r = Reply::new(200, "application/json", &format!("{{\"likes\":{new}}}"));
+    let mut r = Reply::new(200, "application/json", format!("{{\"likes\":{new}}}"));
     r.delay = std::time::Duration::from_millis(150);
     r
 }

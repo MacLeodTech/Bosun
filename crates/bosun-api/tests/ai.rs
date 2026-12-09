@@ -423,7 +423,11 @@ async fn a_host_marked_never_send_is_refused_by_every_call_and_the_change_is_aud
     );
     assert_eq!(status_of(&c.ai_draft(Some(fid), "text").await.unwrap_err()), 403);
     assert_eq!(m.count(), 0);
-    assert_eq!(c.ai().await.unwrap().calls_used, 0, "a refused call is not counted");
+    assert_eq!(
+        c.ai().await.unwrap().calls_used,
+        0,
+        "a refused call is not counted"
+    );
 
     // Typed text that names a blocked host is refused too, on a flow that is itself allowed.
     c.put_ai(&AiConfig {
@@ -523,7 +527,11 @@ async fn the_call_timeout_is_configurable_and_a_slow_model_is_cut_off() {
     let t = std::time::Instant::now();
     let e = c.ai_explain(id, "text").await.unwrap_err();
     assert_eq!(status_of(&e), 502);
-    assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        t.elapsed()
+    );
     // The attempt left, so it counts, and the failure is audited.
     assert_eq!(c.ai().await.unwrap().calls_used, 1);
     let audit = c.audit(None, Some(50)).await.unwrap();
@@ -546,13 +554,19 @@ async fn a_drafted_check_is_validated_shown_and_never_stored() {
     .await;
 
     // Not set up: nothing is sent.
-    assert_eq!(status_of(&c.ai_draft_preview(Some(fid), "").await.unwrap_err()), 409);
+    assert_eq!(
+        status_of(&c.ai_draft_preview(Some(fid), "").await.unwrap_err()),
+        409
+    );
     assert_eq!(status_of(&c.ai_draft(Some(fid), "x").await.unwrap_err()), 409);
     c.put_ai(&local(&m, None)).await.unwrap();
 
     // Neither a finding nor a description is refused; so is an unknown finding.
     assert_eq!(status_of(&c.ai_draft_preview(None, " ").await.unwrap_err()), 400);
-    assert_eq!(status_of(&c.ai_draft_preview(Some(9999), "").await.unwrap_err()), 404);
+    assert_eq!(
+        status_of(&c.ai_draft_preview(Some(9999), "").await.unwrap_err()),
+        404
+    );
     assert_eq!(m.count(), 0);
 
     // The preview shows the finding and the redacted response, and costs nothing.
@@ -563,7 +577,10 @@ async fn a_drafted_check_is_validated_shown_and_never_stored() {
     assert_eq!(m.count(), 0);
     assert_eq!(pv.calls_used, 0);
     assert!(pv.text.contains("Debug banner") && pv.text.contains("DEBUG MODE ON"));
-    assert!(pv.text.contains("visible page text"), "the flow's response is included");
+    assert!(
+        pv.text.contains("visible page text"),
+        "the flow's response is included"
+    );
     for secret in ["hunter2secret", "cookievalue99"] {
         assert!(!pv.text.contains(secret), "{secret}");
     }
@@ -573,7 +590,11 @@ async fn a_drafted_check_is_validated_shown_and_never_stored() {
     let d = c.ai_draft(Some(fid), &pv.text).await.unwrap();
     assert!(d.valid, "{:?}", d.error);
     assert_eq!(d.check_id.as_deref(), Some("debug-banner-draft"));
-    assert!(d.yaml.starts_with("version: 1") && !d.yaml.contains("```"), "{}", d.yaml);
+    assert!(
+        d.yaml.starts_with("version: 1") && !d.yaml.contains("```"),
+        "{}",
+        d.yaml
+    );
     assert_eq!(m.body(0)["messages"][1]["content"], pv.text);
     assert_eq!(m.body(0)["messages"][0]["content"], pv.system);
     // Never stored, never run: the project has the same checks, and saving is the user's own call.
@@ -583,7 +604,10 @@ async fn a_drafted_check_is_validated_shown_and_never_stored() {
     assert_eq!(c.checks().await.unwrap().len(), before + 1);
 
     // From a description alone.
-    let pv2 = c.ai_draft_preview(None, "pages that print a stack trace").await.unwrap();
+    let pv2 = c
+        .ai_draft_preview(None, "pages that print a stack trace")
+        .await
+        .unwrap();
     assert!(pv2.text.contains("stack trace"));
     c.ai_draft(None, &pv2.text).await.unwrap();
 

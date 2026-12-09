@@ -317,7 +317,10 @@ pub async fn put(State(st): State<AppState>, caller: Caller, Json(mut c): Json<C
     } else {
         "turned off".to_string()
     };
-    detail.push_str(&format!("; never send to a model: [{}]", rule_names(&c.never_send)));
+    detail.push_str(&format!(
+        "; never send to a model: [{}]",
+        rule_names(&c.never_send)
+    ));
     let c3 = c.clone();
     let p3 = p.clone();
     let s = blocking(move || {
@@ -480,7 +483,15 @@ pub async fn preview(State(st): State<AppState>, caller: Caller, Json(b): Json<P
     let Some(origin) = origin else {
         return Err(reject(StatusCode::NOT_FOUND, "no such flow"));
     };
-    refuse_blocked(&st, &caller, &cfg, "ai.explain", &format!("flow {}", b.flow_id), &origin).await?;
+    refuse_blocked(
+        &st,
+        &caller,
+        &cfg,
+        "ai.explain",
+        &format!("flow {}", b.flow_id),
+        &origin,
+    )
+    .await?;
     let got = blocking(move || captured(&p, b.flow_id, max))
         .await?
         .map_err(internal)?;
@@ -988,7 +999,9 @@ pub async fn draft_preview(State(st): State<AppState>, caller: Caller, Json(b): 
     let max = cfg.max_body_bytes as usize;
     let got = {
         let (p, id, d) = (st.project(), b.finding_id, b.description.clone());
-        blocking(move || draft_text(&p, id, &d, max)).await?.map_err(internal)?
+        blocking(move || draft_text(&p, id, &d, max))
+            .await?
+            .map_err(internal)?
     };
     let Some(DraftText {
         text,

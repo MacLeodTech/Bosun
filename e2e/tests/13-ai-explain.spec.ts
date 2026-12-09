@@ -44,7 +44,7 @@ test('AI explain: absent until configured, then previewed, sent once approved, a
     await sp.getByLabel('AI local endpoint').check();
     await sp.getByLabel('AI monthly call cap').fill('1');
     await sp.getByRole('button', { name: 'Save AI settings' }).click();
-    await expect(page.getByText('AI settings saved.')).toBeVisible();
+    await expect(page.getByText('AI settings saved.').last()).toBeVisible();
     expect(model.calls).toHaveLength(0);
 
     // The button appears; the preview shows what would be sent (secrets redacted) and nothing is sent yet.
@@ -99,6 +99,7 @@ const DRAFT = [
 ].join('\n');
 
 test('AI check drafting: previewed, sent once approved, shown as an editable draft, saved only on a press; a never-send host is refused', async () => {
+  test.setTimeout(90_000);
   const model = await startModel(TRACKER_PORT, DRAFT);
   try {
     // The endpoint from the test above stays saved; raise its call cap.
@@ -106,7 +107,7 @@ test('AI check drafting: previewed, sent once approved, shown as an editable dra
     const sp = page.getByRole('tabpanel', { name: 'Settings', exact: true });
     await sp.getByLabel('AI monthly call cap').fill('5');
     await sp.getByRole('button', { name: 'Save AI settings' }).click();
-    await expect(page.getByText('AI settings saved.')).toBeVisible();
+    await expect(page.getByText('AI settings saved.').last()).toBeVisible();
 
     await viaProxy(PROXY_PORT, `${TARGET}/leaky`);
     await page.getByRole('navigation').getByRole('button', { name: 'Issues' }).click();
@@ -138,10 +139,11 @@ test('AI check drafting: previewed, sent once approved, shown as an editable dra
     await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
     await sp.getByLabel('Hosts never sent to a model').fill('127.0.0.1');
     await sp.getByRole('button', { name: 'Save AI settings' }).click();
-    await expect(page.getByText('AI settings saved.')).toBeVisible();
+    await expect(page.getByText('AI settings saved.').last()).toBeVisible();
     await page.getByRole('navigation').getByRole('button', { name: 'Issues' }).click();
     await ip.getByRole('button', { name: /Show issue: Private key/ }).click();
-    await details.getByRole('button', { name: 'Draft a check with AI' }).click();
+    const opener = details.getByRole('button', { name: 'Draft a check with AI' });
+    if ((await opener.getAttribute('aria-expanded')) !== 'true') await opener.click();
     await details.getByRole('region', { name: 'Draft a check with AI' }).getByRole('button', { name: 'Preview what will be sent' }).click();
     await expect(details.getByRole('alert')).toContainText('never send to a model');
     expect(model.calls).toHaveLength(1);

@@ -24,9 +24,11 @@
   const bytes = $derived(new TextEncoder().encode(text).length);
   const over = $derived(pv !== null && bytes > pv.max_bytes);
 
-  // Another finding: start again.
+  // Another finding: start again. The id goes through a derived value so that the list reloading (which makes a new
+  // object for the same finding) does not throw the draft away; only a different id does.
+  const current = $derived(findingId);
   $effect(() => {
-    void findingId;
+    void current;
     pv = null;
     draft = null;
     yaml = '';

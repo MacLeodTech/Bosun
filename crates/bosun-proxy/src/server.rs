@@ -390,6 +390,8 @@ struct Tunnel {
 #[derive(Clone)]
 struct ConnCtx {
     peer: SocketAddr,
+    /// The proxy address this client connected to.
+    local: Option<SocketAddr>,
     listener: Arc<ListenerRt>,
     tunnel: Option<Tunnel>,
     /// Where a redirected (transparent) connection was originally headed; `None` when it was addressed to the
@@ -945,13 +947,14 @@ impl Shared {
             tracing::warn!(%peer, "proxy client not in allow_clients; closing");
             return;
         }
-        if self.guard.is_own(&peer) {
+        if self.guard.is_own(&peer, stream.local_addr().ok().as_ref()) {
             tracing::warn!(%peer, "refused a connection from the proxy's own outbound traffic (loop)");
             return;
         }
         let _ = stream.set_nodelay(true);
         let mut ctx = ConnCtx {
             peer,
+            local: stream.local_addr().ok(),
             listener,
             tunnel: None,
             orig_dst: None,
@@ -1026,7 +1029,7 @@ impl Shared {
 
     async fn entry_inner(self: Arc<Self>, ctx: ConnCtx, req: Request<Incoming>) -> Response<RespBody> {
         // Also checked at accept time; this catches connections accepted before the outbound side registered.
-        if self.guard.is_own(&ctx.peer) {
+        if self.guard.is_own(&ctx.peer, ctx.local.as_ref()) {
             return text(
                 StatusCode::LOOP_DETECTED,
                 "refusing a request from the proxy's own outbound connection",

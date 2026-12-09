@@ -734,13 +734,18 @@ pub async fn serve(st: AppState, listener: TcpListener, shutdown: impl std::futu
         };
         // Our own proxy's outbound connections must never reach the API (a proxied page asking the proxy
         // for http://127.0.0.1:8090/ would otherwise arrive here as a local request).
-        if st.inner.loop_guard.is_own(&peer) {
+        if st
+            .inner
+            .loop_guard
+            .is_own(&peer, stream.local_addr().ok().as_ref())
+        {
             tracing::warn!(%peer, "refused an API connection that came from the proxy itself");
             continue;
         }
         let Some(permit) = st.inner.conn_limit.try_acquire() else {
             continue;
         };
+        let local = stream.local_addr().ok();
         let app = app.clone();
         let st = st.clone();
         let ui_tls = ui_tls.clone();
@@ -755,7 +760,7 @@ pub async fn serve(st: AppState, listener: TcpListener, shutdown: impl std::futu
                 let app = app.clone();
                 // Checked again per request: the proxy registers an outbound connection just after the TCP
                 // handshake, which can be after we accepted it, but always before it sends a request.
-                let own = guard.is_own(&peer);
+                let own = guard.is_own(&peer, local.as_ref());
                 async move {
                     if own {
                         tracing::warn!(%peer, "refused an API request that came from the proxy itself");

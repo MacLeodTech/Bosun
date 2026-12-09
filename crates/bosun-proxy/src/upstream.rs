@@ -28,10 +28,11 @@ use crate::config::UpstreamProxy;
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-/// Local addresses of our open outbound connections.
+/// Our open outbound connections, as (local address, remote address) pairs. The remote matters: the OS may
+/// give an unrelated client the same source port for a different destination.
 #[derive(Debug, Clone, Default)]
 pub struct LoopGuard {
-    inner: Arc<Mutex<HashSet<SocketAddr>>>,
+    inner: Arc<Mutex<HashSet<(SocketAddr, SocketAddr)>>>,
     /// Our own listeners (the proxy's and the API's): never valid targets. Shared by every connector.
     selfs: Arc<Mutex<Vec<SocketAddr>>>,
 }
@@ -59,23 +60,39 @@ impl LoopGuard {
             .retain(|x| x != a);
     }
 
-    fn add(&self, a: SocketAddr) {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).insert(a);
+    fn add(&self, pair: (SocketAddr, SocketAddr)) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(canon_pair(pair));
     }
 
-    fn remove(&self, a: &SocketAddr) {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).remove(a);
+    fn remove(&self, pair: &(SocketAddr, SocketAddr)) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&canon_pair(*pair));
     }
 
-    /// Is `peer` (the remote address of an incoming connection) one of our own outbound connections?
-    pub fn is_own(&self, peer: &SocketAddr) -> bool {
+    /// Is the incoming connection from `peer` to our listener at `local` one of our own outbound connections?
+    /// With `local` unknown, any destination matches.
+    pub fn is_own(&self, peer: &SocketAddr, local: Option<&SocketAddr>) -> bool {
+        let peer = canon(*peer);
         let set = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        set.contains(peer) || {
-            // A v4 connection may be reported as a v4-mapped v6 address on dual-stack listeners.
-            let canon = SocketAddr::new(peer.ip().to_canonical(), peer.port());
-            set.contains(&canon)
+        match local {
+            Some(l) => set.contains(&(peer, canon(*l))),
+            None => set.iter().any(|(l, _)| *l == peer),
         }
     }
+}
+
+/// A v4 connection may be reported as a v4-mapped v6 address on dual-stack listeners.
+fn canon(a: SocketAddr) -> SocketAddr {
+    SocketAddr::new(a.ip().to_canonical(), a.port())
+}
+
+fn canon_pair((l, r): (SocketAddr, SocketAddr)) -> (SocketAddr, SocketAddr) {
+    (canon(l), canon(r))
 }
 
 /// An outbound connection: plain or TLS. Unregisters itself from the loop guard when dropped.
@@ -87,13 +104,13 @@ pub struct Conn {
 
 /// Keeps a local address registered with the loop guard for as long as it lives.
 pub struct Registration {
-    local: Option<SocketAddr>,
+    pair: Option<(SocketAddr, SocketAddr)>,
     guard: LoopGuard,
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        if let Some(a) = self.local {
+        if let Some(a) = self.pair {
             self.guard.remove(&a);
         }
     }
@@ -108,7 +125,7 @@ impl std::fmt::Debug for Conn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Conn")
             .field("h2", &self.h2)
-            .field("local", &self.reg.local)
+            .field("local", &self.reg.pair.map(|p| p.0))
             .finish_non_exhaustive()
     }
 }
@@ -360,14 +377,14 @@ impl Connector {
             Route::Socks(mut c) => tower_service::Service::call(&mut c, tcp_uri).await?,
         };
         let tcp = io.into_inner();
-        let local = tcp.local_addr().ok();
-        if let Some(a) = local {
-            self.guard.add(a);
+        let pair = tcp.local_addr().ok().zip(tcp.peer_addr().ok());
+        if let Some(p) = pair {
+            self.guard.add(p);
         }
         Ok((
             tcp,
             Registration {
-                local,
+                pair,
                 guard: self.guard.clone(),
             },
         ))
@@ -513,5 +530,28 @@ impl ServerCertVerifier for AcceptAny {
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unrelated_client_with_the_same_source_port_is_not_one_of_ours() {
+        let g = LoopGuard::default();
+        let ours: SocketAddr = "127.0.0.1:40000".parse().unwrap();
+        let target: SocketAddr = "127.0.0.1:8080".parse().unwrap();
+        let api: SocketAddr = "127.0.0.1:8090".parse().unwrap();
+        g.add((ours, target));
+        // The OS may hand the same source port to a client of the API while our connection to the target is open.
+        assert!(!g.is_own(&ours, Some(&api)));
+        // Our own connection to ourselves is still caught, including as a v4-mapped v6 address.
+        g.add((ours, api));
+        assert!(g.is_own(&ours, Some(&api)));
+        let mapped: SocketAddr = "[::ffff:127.0.0.1]:40000".parse().unwrap();
+        assert!(g.is_own(&mapped, Some(&api)));
+        g.remove(&(ours, api));
+        assert!(!g.is_own(&ours, Some(&api)));
     }
 }

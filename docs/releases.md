@@ -27,6 +27,14 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
 
+## WP-54: YAML checks with `requests:` run in scans (2026-12-09)
+
+A scan that names `active-custom-yaml` (opt-in) runs the project's enabled YAML checks that have a `requests:` section:
+each request template is sent to every target's own origin, through `Gate::check` as source `scanner`, within
+`max_requests`, and a matched request is a finding with rule `custom-<id>`. Custom checks with `requests` can now be
+stored (checks with an out-of-band part are still refused). Tested against the testbed, including a path that tries
+to name another host and a target outside the scope. Left: checks that use `{{interactsh-url}}`.
+
 ## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
 
 - **Reverse listener form.** Settings, Listeners: a "reverse proxy to" field and a "keep the client's Host" box next to

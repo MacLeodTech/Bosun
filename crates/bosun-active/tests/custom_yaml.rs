@@ -111,6 +111,22 @@ async fn yaml_checks_stay_quiet_when_other_checks_are_named_and_passive_ones_are
     .await;
     assert!(r.findings.iter().all(|f| f.check != "testbed-about"));
     assert!(!tb.hits().iter().any(|h| h == "GET /about"), "{:?}", tb.hits());
+    // Opt-in: with nothing named, the default checks run and the YAML ones do not.
+    let r = run(tb.addr.port(), &options(&[CHECK], &[]), &[target(url.clone())]).await;
+    assert!(r.findings.iter().all(|f| f.check != "testbed-about"));
+    assert!(!tb.hits().iter().any(|h| h == "GET /about"), "{:?}", tb.hits());
+    // Naming the group runs every enabled YAML check.
+    let r = run(
+        tb.addr.port(),
+        &options(&[CHECK], &[bosun_active::CUSTOM_YAML]),
+        &[target(url.clone())],
+    )
+    .await;
+    assert!(
+        r.findings.iter().any(|f| f.check == "testbed-about"),
+        "{:?}",
+        r.findings
+    );
     // A passive check among the YAML checks is a refused option, not a silent no-op.
     let passive = "version: 1\nid: p\ninfo: {name: P, severity: info}\npassive:\n  matchers: [{type: word, words: [x]}]\n";
     let e = scan(

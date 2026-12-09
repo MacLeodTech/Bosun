@@ -51,6 +51,10 @@ pub use points::{Point, Req};
 /// The checks this engine has: `(id, what it looks for)`.
 pub const CHECKS: &[(&str, &str)] = &[
     (
+        CUSTOM_YAML,
+        "The project's enabled YAML checks that send requests (opt-in): each request template is sent to every target's own origin, through the gate, and its matchers decide the finding",
+    ),
+    (
         checks::SQLI_ERROR,
         "SQL injection, error based: a quote makes the database complain and a doubled quote does not",
     ),
@@ -229,7 +233,13 @@ pub const OPT_IN: &[&str] = &[
     DOM_XSS,
     CLIENT_SIDE_DESYNC,
     fingerprint::SQLI_FINGERPRINT,
+    CUSTOM_YAML,
 ];
+
+/// The project's YAML checks that have a `requests:` section (WP-54), supplied in [`Options::custom`]. Opt-in: a
+/// check is text a person wrote, and its requests can be any method with any body, so it runs only when named:
+/// either this id (every enabled YAML check) or a check's own id.
+pub const CUSTOM_YAML: &str = "active-custom-yaml";
 
 /// Client-side desync, found through the browser like [`DOM_XSS`].
 pub const CLIENT_SIDE_DESYNC: &str = "active-client-side-desync";
@@ -361,6 +371,9 @@ impl Options {
                 c.check.id
             )));
         }
+        if self.checks.iter().any(|c| c == CUSTOM_YAML) && !self.custom.iter().any(|c| !c.is_passive()) {
+            return bad("the custom YAML checks need an enabled check with `requests`");
+        }
         if self.checks.iter().any(|c| c == fingerprint::SQLI_FINGERPRINT)
             && !self
                 .fingerprint_confirmed
@@ -379,12 +392,13 @@ impl Options {
         self.custom.iter().map(AsRef::as_ref).find(|c| c.check.id == id)
     }
 
-    /// Whether the YAML check `c` runs: named, or nothing named; and its OAST session, if it needs one, exists.
+    /// Whether the YAML check `c` runs: [`CUSTOM_YAML`] or its own id is named (opt-in: never when nothing is named),
+    /// and its OAST session, if it needs one, exists.
     fn custom_enabled(&self, c: &bosun_checks::Compiled) -> bool {
         if c.uses_oast() && self.oast.is_none() {
             return false;
         }
-        self.checks.is_empty() || self.checks.contains(&c.check.id)
+        self.checks.iter().any(|n| n == CUSTOM_YAML || *n == c.check.id)
     }
 
     fn enabled(&self, id: &str) -> bool {

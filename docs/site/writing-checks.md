@@ -6,7 +6,7 @@ up in the Issues panel. A check is data, not code: it cannot run anything, send 
 paste one from a colleague without trusting them.
 
 > **What works today.** You can add, edit, disable and delete your own **passive** checks, in the Checks panel or
-> over the API. A check with a `requests:` section is an active check: it is stored like the others and runs in active scans. See [Active checks](#active-checks) below.
+> over the API. A check with a `requests:` section is an active check: it is stored like the others and runs in active scans that name it. See [Active checks](#active-checks) below.
 
 ## Your first check
 
@@ -262,7 +262,7 @@ Paths must start with `{{BaseURL}}`, `{{RootURL}}` or `/`, so a check cannot pic
 variables are `BaseURL` and `RootURL` (the target's `scheme://host:port`), `Hostname`, `Host`, `Port`, `Scheme` and
 `interactsh-url`. A check with `requests` is stored like any other (`POST /api/v1/checks`) and runs in an active
 scan: once for each origin the scan reaches, with every request going through the scope gate like any other request
-from a tool. With no checks named, every enabled stored active check runs; name its `id` in `checks` to run only it.
+from a tool. It is opt-in: a scan runs it only when `checks` names `active-custom-yaml` (every enabled stored active check) or the check's own `id` (only that one).
 
 `{{interactsh-url}}` is a fresh host on the scan's out-of-band (OAST) server, one per request. Matchers with
 `part: interactsh_protocol` (`dns`, `http` or `smtp`) or `interactsh_request` are matched against the call the target

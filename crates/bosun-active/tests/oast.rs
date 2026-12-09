@@ -460,7 +460,7 @@ async fn a_yaml_check_with_an_interactsh_url_is_proven_by_the_testbed_callback_a
     ];
     let (got, r) = run_custom(
         &[("/".into(), None)],
-        &[],
+        &[bosun_active::CUSTOM_YAML],
         Strength::Low,
         Duration::from_secs(5),
         custom,
@@ -500,6 +500,7 @@ async fn a_plain_yaml_check_runs_without_oast_and_one_that_needs_a_callback_does
     let t = target(format!("http://127.0.0.1:{}/", tb.addr.port()));
     let opts = Options {
         custom: vec![plain, hooked],
+        checks: vec![bosun_active::CUSTOM_YAML.into()],
         ..Options::default()
     };
     let r = scan(

@@ -99,9 +99,9 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   scan runs it: once per origin the scan reaches, each request template expanded (`{{BaseURL}}`, `{{RootURL}}`,
   `{{Hostname}}`, `{{Host}}`, `{{Port}}`, `{{Scheme}}`), every request through the scan engine's `send` and so the scope
   gate, the request cap, pause and stop. The URL after expansion must still begin with the target's own origin followed
-  by `/`, `?` or nothing, so a variable cannot move a request to another host. With `checks` empty every enabled stored
-  active check runs; naming its id in `checks` runs only it (a stored check's rule is its own id; `bosun_active::Options::custom`, built by the API from the
-  project's enabled checks; schedules use them too).
+  by `/`, `?` or nothing, so a variable cannot move a request to another host. Opt-in: a scan runs them only when `checks` names `active-custom-yaml` (every enabled stored active check) or a check's own
+  id (only it); with nothing named they stay quiet. A check's rule is its own id. `bosun_active::Options::custom` is built by the API from the
+  project's enabled checks; schedules use them too.
 - **`{{interactsh-url}}` and `interactsh_protocol` / `interactsh_request` matchers.** A request that carries the
   variable gets a fresh host from the scan's OAST session (WP-59) with its own tag. A request with an interactsh
   matcher is not judged when the answer arrives: it waits and is matched against the interaction that the tag names, so

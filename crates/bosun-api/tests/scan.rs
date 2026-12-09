@@ -477,8 +477,8 @@ async fn a_stored_yaml_check_with_requests_runs_in_a_scan() {
     let body = json!({ "targets": target, "checks": ["active-sqli-error"] });
     let (st, v) = post(&s, &c, &csrf, "/scan/scans", body).await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    // Nothing named: it runs (the one needing a callback is skipped) and its finding is an issue.
-    let body = json!({ "targets": target });
+    // The group named (opt-in): it runs (the one needing a callback is skipped) and its finding is an issue.
+    let body = json!({ "targets": target, "checks": ["active-custom-yaml"] });
     let (st, v) = post(&s, &c, &csrf, "/scan/scans", body).await;
     assert_eq!(st, StatusCode::OK, "{v}");
     let id = v["id"].as_u64().unwrap();

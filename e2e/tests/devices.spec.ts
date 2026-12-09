@@ -36,6 +36,8 @@ test('device setup: steps per platform, the CA page, and a check that sees the t
   await expect(box.getByTestId('listen')).toContainText(`${BARE_PROXY_PORT}`);
   await expect(box.getByTestId('ca-url')).toHaveText('http://bosun/');
   await expect(box.getByTestId('ca-fingerprint')).not.toBeEmpty();
+  await expect(box.getByTestId('ca-qr')).toHaveAttribute('aria-label', 'QR code of http://bosun/');
+  expect(await box.getByTestId('ca-qr').locator('path').getAttribute('d')).toMatch(/^M\d+,\d+h1v1h-1z/);
 
   // A phone needs a reachable address: the loopback proxy is called out and the address typed in is used.
   await expect(box.getByTestId('loopback-note')).toBeVisible();

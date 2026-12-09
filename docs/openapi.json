@@ -1796,6 +1796,47 @@
         }
       }
     },
+    "/ca/qr": {
+      "get": {
+        "tags": [
+          "proxy"
+        ],
+        "description": "A QR code of the CA page address (http://bosun/), as SVG path data for the phone setup panel. Needs the viewer role or above.",
+        "operationId": "ca_qr",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaQr"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/checks": {
       "get": {
         "tags": [
@@ -14073,6 +14114,29 @@
           },
           "spki_sha256": {
             "type": "string"
+          }
+        }
+      },
+      "CaQr": {
+        "type": "object",
+        "required": [
+          "text",
+          "size",
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "SVG path data: one unit square per dark module, in a `size` by `size` view box."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Side of the square in modules, including the quiet zone."
+          },
+          "text": {
+            "type": "string",
+            "description": "What the code holds: the CA page address a device opens through the proxy."
           }
         }
       },

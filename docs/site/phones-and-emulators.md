@@ -14,8 +14,8 @@ machine do not need this.
 
 With the proxy set on the device, open `http://bosun/` in its browser. The proxy answers that address itself, so no
 sign-in is needed and it works only through the proxy. Compare the fingerprint on that page with the one in the
-wizard. `http://bosun/cert.der` and `http://bosun/cert.pem` give the file directly. The wizard shows no QR code;
-the address is short enough to type. For a device you carry around, limit the CA first (see
+wizard. `http://bosun/cert.der` and `http://bosun/cert.pem` give the file directly. The wizard also draws a QR code of
+`http://bosun/`: scan it once the proxy is set, or type the address. For a device you carry around, limit the CA first (see
 [The CA](proxy-and-ca.md#a-ca-for-a-device-limit-it-first)).
 
 ## iPhone and iPad

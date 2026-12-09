@@ -6,9 +6,11 @@
 
   interface ProxyInfo { listen: string; auth_required: boolean }
   interface CaInfo { fingerprint_sha256: string }
+  interface CaQr { text: string; size: number; path: string }
 
   let info = $state<ProxyInfo | null>(null);
   let ca = $state<CaInfo | null>(null);
+  let qr = $state<CaQr | null>(null);
   let error = $state('');
   let platform = $state<Platform>('ios');
   // The name or address the device uses to reach this computer. The browser cannot know a LAN address, so it is typed;
@@ -62,7 +64,7 @@
 
   onMount(async () => {
     try {
-      [info, ca] = await Promise.all([api.get<ProxyInfo>('/proxy'), api.get<CaInfo>('/ca')]);
+      [info, ca, qr] = await Promise.all([api.get<ProxyInfo>('/proxy'), api.get<CaInfo>('/ca'), api.get<CaQr>('/ca/qr')]);
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
@@ -101,7 +103,13 @@
       <h3>2. The CA</h3>
       <p>With the proxy set, open <code data-testid="ca-url">{CA_PAGE}</code> in the device's browser. The proxy answers that address itself, so it needs no sign-in and works only through the proxy. Check the fingerprint on that page against this one:</p>
       {#if ca}<p><code class="wrap" data-testid="ca-fingerprint">{ca.fingerprint_sha256}</code></p>{/if}
-      <p class="small muted">A QR code is not drawn here (that would need a library); type the address, it is short. The certificate limits which names it can sign for if you set <code>permitted_domains</code>; do that for a device you will carry around (see the CA section of the proxy page in the docs).</p>
+      {#if qr}
+        <svg class="qr" data-testid="ca-qr" viewBox="0 0 {qr.size} {qr.size}" role="img" aria-label="QR code of {qr.text}" shape-rendering="crispEdges">
+          <rect width={qr.size} height={qr.size} class="qr-bg" />
+          <path d={qr.path} class="qr-fg" />
+        </svg>
+      {/if}
+      <p class="small muted">Scan the code on the device once the proxy is set, or type the address. The certificate limits which names it can sign for if you set <code>permitted_domains</code>; do that for a device you will carry around (see the CA section of the proxy page in the docs).</p>
     </section>
 
     <section aria-label="Steps">
@@ -135,6 +143,9 @@
 </div>
 
 <style>
+  .qr { width: 11rem; height: 11rem; display: block; margin: 0.5rem 0; }
+  .qr-bg { fill: #fff; }
+  .qr-fg { fill: #000; }
   .devices { overflow: auto; padding: 1rem 1.5rem; flex: 1; max-width: 60rem; }
   h2 { font-size: 1.05rem; color: var(--accent); margin: 0 0 .5rem; }
   h3 { font-size: .95rem; margin: 1.2rem 0 .4rem; }

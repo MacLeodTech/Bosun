@@ -11,6 +11,7 @@
   import TotpPanel from '../components/TotpPanel.svelte';
   import ProxyListeners from '../components/ProxyListeners.svelte';
   import TrackerSettings from '../components/TrackerSettings.svelte';
+  import AiSettings from '../components/AiSettings.svelte';
   import PluginSettings from '../components/PluginSettings.svelte';
   import ShortcutSettings from '../components/ShortcutSettings.svelte';
   import { appearance, UI_FONT, EDITOR_FONT } from '../lib/appearance.svelte';
@@ -27,6 +28,7 @@
     { id: 'browser', label: 'Browser' },
     { id: 'certificates', label: 'Certificates' },
     { id: 'trackers', label: 'Trackers' },
+    { id: 'ai', label: 'AI' },
     { id: 'plugins', label: 'Plugins' },
     { id: 'tokens', label: 'Tokens' },
     { id: 'account', label: 'Account' },
@@ -312,6 +314,11 @@
   <section id="settings-trackers" data-section="trackers">
     <h2>Issue trackers</h2>
     <TrackerSettings />
+  </section>
+
+  <section id="settings-ai" data-section="ai">
+    <h2>AI assistance</h2>
+    <AiSettings />
   </section>
 
   <section id="settings-plugins" data-section="plugins">

@@ -1,7 +1,7 @@
 <script lang="ts">
   // The open flow: its request and response, WebSocket messages and note. A panel of its own so it can sit beside,
   // below or apart from the History list. It follows `historyView.openId`.
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import type { components } from '../lib/api-types';
   import { api } from '../lib/api';
   import { historyView as v } from '../lib/historyView.svelte';
@@ -16,8 +16,16 @@
   import { plugins, pluginViews } from '../lib/plugins.svelte';
   import MessageView from '../components/MessageView.svelte';
   import DiffView from '../components/DiffView.svelte';
+  import AiExplain from '../components/AiExplain.svelte';
 
   let selected = $state<FlowMeta | null>(null);
+
+  /** Optional AI help: the button exists only when an admin has saved an endpoint. */
+  let aiOn = $state(false);
+  let aiOpen = $state(false);
+  onMount(() => {
+    if (session.can('tester')) api.get<{ configured: boolean }>('/ai').then((s) => (aiOn = s.configured)).catch(() => {});
+  });
 
   /** The scanner's evidence for one message of the open flow (only when it was opened from an issue, and only on
    * the stored messages, which is what the offsets are into). */
@@ -217,8 +225,10 @@
       <span class="spacer"></span>
       <button onclick={copyUrl}>Copy URL</button>
       {#if session.can('tester')}<button onclick={toRepeater} title="Open this request in the Repeater">Send to Repeater</button>{/if}
+      {#if aiOn && selected.status !== null && selected.status !== undefined}<button onclick={() => (aiOpen = !aiOpen)} aria-expanded={aiOpen}>Explain with AI</button>{/if}
       {#if session.can('tester')}<button onclick={remove}>Delete</button>{/if}
     </div>
+    {#if aiOpen && aiOn}<AiExplain flowId={selected.id} onclose={() => (aiOpen = false)} />{/if}
     {#if selected.error}<p class="error pad">{selected.error}</p>{/if}
     {#if v.detailTab === 'ws'}
       <div class="ws">

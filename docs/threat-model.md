@@ -490,6 +490,31 @@ This document says what is protected, from whom, and how. Code comments refer ba
   that succeeds but whose write to the vault fails loses a rotated refresh token (the error says so, the
   administrator re-enters it); refresh is triggered by 401 only. The settings form and `bosun issue push` use the same routes and
   roles as the API; no credential is typed into the form (a vault id is picked).
+- *Optional AI assistance (WP-86, first slice: "explain this response").* Off by default: with no endpoint saved,
+  `POST /ai/preview` and `/ai/explain` answer 409 and the engine makes no connection (tested with a listening mock).
+  Settings (`PUT /ai`) are admin only and audited (`ai.update`: endpoint host and port, API kind, model, caps; never a
+  key). The endpoint is any OpenAI-compatible or Anthropic API, local or remote; the key is a vault entry opened on the
+  server for the one request and never returned, logged or audited. A **remote endpoint is a disclosure of target data
+  to a third party**; the settings page says so and the preview names the endpoint and whether it is local. What leaves
+  is only the text the tester was shown by the preview and then approved by pressing Send: the request line, response
+  headers and the start of the body, run through `bosun_report::redact` (cookies, `Authorization`, tokens, JWTs,
+  `password=` style pairs), cut to the byte cap (default 32 KiB, at most 256 KiB), with a fixed instruction that is
+  shown too. The server redacts and checks the cap again on what it is given, so a hand-edited or direct API call
+  cannot send more than the cap or an unredacted secret it can recognise; the preview text uses LF line ends so the
+  text box and the wire agree (tested byte for byte). Binary and undecodable bodies are not sent. Redaction is pattern
+  based: an unusual secret in a body can still go; the preview exists so the tester can trim it. Every attempt that
+  passes the cap check is audited as `ai.explain` with the flow id, host, byte count and a SHA-256 of the text, never
+  the text. A per-project cap on calls per calendar month (UTC, default 50) is counted under a lock before the send, so
+  concurrent calls cannot overrun it; at the cap the server answers 429 and sends nothing (an attempt that fails after
+  it was counted still counts). The request goes through `Gate::restricted_to` the endpoint's own host: the kill switch
+  and per-host rate limit apply, and a name that resolves to loopback or a private address is refused unless the admin
+  marked the endpoint local; plain `http` is accepted only for a local endpoint. The model's answer is untrusted: the
+  response is capped at 256 KiB, parsed as JSON only, the text is cut to 16,000 characters with control characters
+  removed, and the UI shows it in a `<pre>` as text (no `{@html}`, no Markdown, links inert). It is never executed, no
+  tool or request it proposes is run (the model has no tools; a prompt injection in a target's page can mislead the
+  reader but cannot act), and nothing is saved from it. Tester role is needed to preview or send (a viewer can see only
+  the settings and the count). Not yet built: the per-scope "never send to a model" block, check drafting and test
+  ideas, and the CLI; the call timeout is the shared 30 s of the outbound helper, which a slow local model may exceed.
 - *An open proxy.* The proxy refuses to start on a non-loopback address without proxy authentication or a
   client allowlist. The same check applies to every listener added while running (`POST /proxy/listeners`), so an
   admin cannot open one by mistake; each listener has its own credentials and allowlist, and a listener's

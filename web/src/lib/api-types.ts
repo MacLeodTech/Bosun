@@ -465,6 +465,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ca/qr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description A QR code of the CA page address (http://bosun/), as SVG path data for the phone setup panel. Needs the viewer role or above. */
+        get: operations["ca_qr"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/checks": {
         parameters: {
             query?: never;
@@ -2993,6 +3010,17 @@ export interface components {
             /** @description Domains a name-constrained CA is limited to; empty when unconstrained. */
             permitted_domains: string[];
             spki_sha256: string;
+        };
+        CaQr: {
+            /** @description SVG path data: one unit square per dark module, in a `size` by `size` view box. */
+            path: string;
+            /**
+             * Format: int32
+             * @description Side of the square in modules, including the quiet zone.
+             */
+            size: number;
+            /** @description What the code holds: the CA page address a device opens through the proxy. */
+            text: string;
         };
         CallbackList: {
             /** @description Newest first. */
@@ -7349,6 +7377,44 @@ export interface operations {
             };
             /** @description No such item */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    ca_qr: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaQr"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

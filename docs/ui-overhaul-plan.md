@@ -36,7 +36,7 @@ Built and passing: `npm run check` (no warnings), 141 web unit tests, 92 e2e tes
      and tick the roadmap. Looking at them found two things, fixed: tabs shrank to "H." in a narrow group (minimum
      width raised), and the History "METHOD" header was clipped (column widened).
   4. **Small:** the Rust fuzz target has not run in CI yet;
-     `cargo deny` fails on advisories (not from this work); the e2e `ui.spec.ts` (2700 lines) is not split: its tests share one signed-in page and the history the earlier ones record, so a split means a shared sign-in helper and numbered file names, and the order matters.
+     `cargo deny` fails on advisories (not from this work); the e2e `ui.spec.ts` is split into numbered files (`e2e/tests/01-start.spec.ts` to `12-browser-and-more.spec.ts`). They run in order in one worker and share one signed-in page and the history earlier files recorded, through `e2e/helpers.ts` (`useSharedPage()`), so the order still matters.
   5. **Ship:** done. PR #75 merged with all CI checks green. Not yet in a tagged release.
 - **Decisions made along the way:** the request switcher default is Alt+P (Ctrl+P is the print chord); Ctrl+R "send to
   Repeater" stays and is listed under "Keys a browser also uses", not as a conflict; no scope editing UI in Target

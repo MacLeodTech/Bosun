@@ -7,6 +7,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod advisories;
+pub mod ai;
 pub mod auth;
 pub mod authmatrix;
 pub mod browser;
@@ -270,6 +271,8 @@ pub struct Inner {
     /// Held across a tracker push (the link check, the send, the kept link) and a token refresh, so two pushes of
     /// one issue cannot both reach the tracker and a rotating refresh token is not used twice.
     pub tracker_push: tokio::sync::Mutex<()>,
+    /// Held across an AI call's cap check, count and send, so concurrent calls cannot overrun the cap.
+    pub ai_call: tokio::sync::Mutex<()>,
 }
 
 pub struct Deps {
@@ -448,6 +451,7 @@ impl AppState {
                 bosun_store::crypt::Kdf::default()
             },
             tracker_push: tokio::sync::Mutex::new(()),
+            ai_call: tokio::sync::Mutex::new(()),
         };
         let state = Self {
             inner: Arc::new(inner),
@@ -659,6 +663,9 @@ pub fn router(st: AppState) -> Router {
         .route("/issues/{id}/push", post(trackers::push))
         .route("/issues/{id}/links", get(trackers::links))
         .route("/trackers", get(trackers::get).put(trackers::put))
+        .route("/ai", get(ai::get).put(ai::put))
+        .route("/ai/preview", post(ai::preview))
+        .route("/ai/explain", post(ai::explain))
         .route("/notifications", get(notify::get).put(notify::put))
         .route("/notifications/test", post(notify::test))
         .route("/issues/{id}", get(issues::get).patch(issues::change))

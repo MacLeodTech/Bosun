@@ -100,8 +100,10 @@ Unblocked engineering first, in this order. Items name the work package or doc t
 6. **Scanner leftovers:** WP-54 (run checks written in WP-50's language; the `requests:` section parses but nothing runs
    it), WP-55 (wider out-of-band XXE), WP-56 (recorded browser logins, token refresh calls), WP-63 (the polish list under
    its entry), WP-53 (a real-browser run on the testbed once it has script-built pages).
-7. **WP-86: AI assistance.** The proposal (`docs/proposals/ai-assistance.md`) has the owner's decisions; the first slice
-   is a per-project call cap and the "explain this response" helper behind a configured endpoint.
+7. **WP-86: AI assistance.** The proposal (`docs/proposals/ai-assistance.md`) has the owner's decisions. The first slice
+   is done (a per-project monthly call cap and "explain this response" behind a configured endpoint; see
+   `docs/releases.md`). Left: the per-scope "never send to a model" block, check drafting, then test ideas, a CLI
+   subcommand, and a configurable call timeout.
 8. **WP-22:** the desktop updater (`tauri-plugin-updater`, design in `docs/desktop-updates.md`, dependency approved;
    needs an update signing key as a release secret). Signing, notarisation, MSIX, Flatpak and the winget submission wait
    for the owner's accounts.
@@ -243,7 +245,7 @@ what is left.
 | [~] | WP-73 | Accessibility. Left: a screen-reader pass (owner) | 5 | S | WP-44 |
 | [~] | WP-88 to WP-90 | Portable mode, `bosun run`, docs. Left: the `bosun run` step on macOS and Windows runners, the owner's Windows install-script test, then the README line | 7 | S | WP-14, WP-32, WP-78 |
 | [~] | WP-58 | Lookout, the OAST server. Built, ACME done. Left (deferred, needs a VPS): a real-CA run, publishing the image from `release.yml`, a real-host run, NS/SOA answers at the apex, a footprint budget entry | 7 | M | WP-23, WP-24 |
-| [ ] | WP-86 | Optional AI assistance (proposal written, decisions made; no code) | 9 | L | WP-49, WP-62 |
+| [ ] | WP-86 | Optional AI assistance (first slice done: explain a response, call cap; left: scope block, check drafting, test ideas) | 9 | L | WP-49, WP-62 |
 | [ ] | WP-74 | HTTP/3 | 9 | L | WP-40 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
 | [ ] | WP-64 | Teams: OIDC, per-project permissions, collaboration | 9 | L | WP-30, WP-16, WP-17 |
@@ -375,6 +377,8 @@ described here.
   test ideas; a per-project call cap in the first slice. The proposal is `docs/proposals/ai-assistance.md`.
 - **Done when:** the threat model covers it; tests show that nothing leaves without configuration and that proposed
   requests are gated.
+- **Slice 1 done (2026-12-09):** endpoint settings, preview, redaction, "explain this response", monthly call cap, byte
+  cap, audit (details in `docs/releases.md`). Left: the per-scope "never send" block, check drafting, test ideas, CLI.
 
 #### WP-30 Multi-user server semantics · Phase 9 · L
 

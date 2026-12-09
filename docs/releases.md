@@ -27,6 +27,26 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
 
+## WP-86: optional AI assistance, first slice (2026-12-09)
+
+- **What it is.** An admin saves a model endpoint (Settings, AI assistance: OpenAI-compatible such as Ollama or
+  llama.cpp, or Anthropic; local or remote; the key is a vault entry), a model, a monthly call cap (default 50) and a
+  byte cap per call (default 32 KiB). With none saved the feature is off: the button is absent and the engine makes no
+  AI connection. With one, a tester gets "Explain with AI" on an open request: the preview shows exactly what will be
+  sent (request line, headers, start of the body, secrets redacted, the fixed instruction), editable, and Send sends
+  that text. The answer is shown as plain text and never rendered as HTML or run.
+- **API.** `GET`/`PUT /ai` (viewer / admin, audited `ai.update`), `POST /ai/preview` and `POST /ai/explain` (tester,
+  audited `ai.explain` with bytes and a hash), `bosun-client` methods `ai`, `put_ai`, `ai_preview`, `ai_explain`. The send
+  goes through `Gate::restricted_to` the endpoint host; 409 when not configured, 413 over the byte cap, 429 at the call
+  cap. `trackers::Req` gained an `extra` header list for `x-api-key`.
+- **Tests.** `crates/bosun-api/tests/ai.rs` (nothing sent and no connection while unconfigured; settings checks and
+  roles; preview equals the bytes on the wire; seeded secrets redacted; the call cap and byte cap hold; audit holds no
+  key or text; Anthropic headers; the gate refuses a loopback name), unit tests in `ai.rs`, and
+  `e2e/tests/13-ai-explain.spec.ts` (button absent until configured, preview, send, hostile answer shown as text, cap).
+  Threat model: "Optional AI assistance".
+- **Left in WP-86:** the per-scope "never send to a model" block; check drafting, then test ideas; a CLI subcommand;
+  a longer or configurable call timeout for slow local models; a token (not call) cap.
+
 ## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
 
 - **Reverse listener form.** Settings, Listeners: a "reverse proxy to" field and a "keep the client's Host" box next to

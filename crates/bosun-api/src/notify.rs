@@ -350,6 +350,7 @@ async fn deliver(st: &AppState, cfg: &Config, d: &Destination, body: Vec<u8>) ->
         content_type: "application/json",
         authorization,
         github_version: false,
+        extra: Vec::new(),
         body,
     };
     let (status, _) = transmit_scoped(st, scope, &base, r)

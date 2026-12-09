@@ -493,6 +493,19 @@ pub(crate) async fn transmit_scoped(
     base: &Base,
     r: Req<'_>,
 ) -> Result<(u16, Vec<u8>), (StatusCode, String)> {
+    let t = std::time::Duration::from_secs(30);
+    transmit_scoped_timeout(st, scope, base, r, t, std::time::Duration::from_secs(15)).await
+}
+
+/// Like [`transmit_scoped`] with the whole-call and idle timeouts given.
+pub(crate) async fn transmit_scoped_timeout(
+    st: &AppState,
+    scope: Scope,
+    base: &Base,
+    r: Req<'_>,
+    total_timeout: std::time::Duration,
+    idle_timeout: std::time::Duration,
+) -> Result<(u16, Vec<u8>), (StatusCode, String)> {
     let path = if r.path.is_empty() {
         "/".to_string()
     } else {
@@ -534,8 +547,8 @@ pub(crate) async fn transmit_scoped(
     let opts = SendOptions {
         source: FlowSource::Plugin,
         verify_tls: true,
-        total_timeout: std::time::Duration::from_secs(30),
-        idle_timeout: std::time::Duration::from_secs(15),
+        total_timeout,
+        idle_timeout,
         max_response: MAX_ANSWER,
         ..SendOptions::default()
     };

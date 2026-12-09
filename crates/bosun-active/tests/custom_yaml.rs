@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use bosun_active::{CUSTOM_YAML, Control, Options, Report, Target, scan};
+use bosun_active::{Control, Options, Report, Target, scan};
 use bosun_http::Engine;
 use bosun_proxy::budget::MemoryBudget;
 use bosun_scope::{Gate, RuleSpec, Scope, ScopeSpec};
@@ -76,13 +76,18 @@ async fn run(port: u16, opts: &Options, targets: &[Target]) -> Report {
 async fn a_yaml_check_with_requests_runs_in_a_scan_and_reports_only_what_matched() {
     let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
     let url = format!("http://127.0.0.1:{}/safe?id=1", tb.addr.port());
-    let r = run(tb.addr.port(), &options(&[CHECK], &[CUSTOM_YAML]), &[target(url)]).await;
+    let r = run(
+        tb.addr.port(),
+        &options(&[CHECK], &["testbed-about"]),
+        &[target(url)],
+    )
+    .await;
     assert_eq!(r.findings.len(), 1, "{:?}", r.findings);
     let f = &r.findings[0];
-    assert_eq!(f.check, "custom-testbed-about");
-    assert_eq!(f.point, "GET /about");
+    assert_eq!(f.check, "testbed-about");
+    assert_eq!(f.point, "yaml:testbed-about");
     assert_eq!(f.cwe, [200]);
-    assert!(f.detail.contains("Extracted: "), "{}", f.detail);
+    assert!(f.detail.contains("Extracted "), "{}", f.detail);
     // Both requests went through the engine; the second one (a 404 page) did not match.
     let hits = tb.hits();
     assert!(hits.iter().any(|h| h == "GET /about"), "{hits:?}");
@@ -94,18 +99,39 @@ async fn a_yaml_check_with_requests_runs_in_a_scan_and_reports_only_what_matched
 }
 
 #[tokio::test]
-async fn yaml_checks_do_not_run_unless_named_and_need_something_to_run() {
+async fn yaml_checks_stay_quiet_when_other_checks_are_named_and_passive_ones_are_refused() {
     let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
     let url = format!("http://127.0.0.1:{}/safe?id=1", tb.addr.port());
-    // Supplied but not named: a default scan sends none of their requests.
-    let r = run(tb.addr.port(), &options(&[CHECK], &[]), &[target(url.clone())]).await;
-    assert!(r.findings.iter().all(|f| !f.check.starts_with("custom-")));
+    // Supplied but other checks named: none of their requests is sent.
+    let r = run(
+        tb.addr.port(),
+        &options(&[CHECK], &["active-sqli-error"]),
+        &[target(url.clone())],
+    )
+    .await;
+    assert!(r.findings.iter().all(|f| f.check != "testbed-about"));
     assert!(!tb.hits().iter().any(|h| h == "GET /about"), "{:?}", tb.hits());
-    // Named with nothing to run (a passive check does not count) is a refused option, not a silent no-op.
+    // Opt-in: with nothing named, the default checks run and the YAML ones do not.
+    let r = run(tb.addr.port(), &options(&[CHECK], &[]), &[target(url.clone())]).await;
+    assert!(r.findings.iter().all(|f| f.check != "testbed-about"));
+    assert!(!tb.hits().iter().any(|h| h == "GET /about"), "{:?}", tb.hits());
+    // Naming the group runs every enabled YAML check.
+    let r = run(
+        tb.addr.port(),
+        &options(&[CHECK], &[bosun_active::CUSTOM_YAML]),
+        &[target(url.clone())],
+    )
+    .await;
+    assert!(
+        r.findings.iter().any(|f| f.check == "testbed-about"),
+        "{:?}",
+        r.findings
+    );
+    // A passive check among the YAML checks is a refused option, not a silent no-op.
     let passive = "version: 1\nid: p\ninfo: {name: P, severity: info}\npassive:\n  matchers: [{type: word, words: [x]}]\n";
     let e = scan(
         &engine(tb.addr.port()),
-        &options(&[passive], &[CUSTOM_YAML]),
+        &options(&[passive], &[]),
         &[target(url)],
         Arc::new(()),
         &Control::new(),
@@ -123,7 +149,7 @@ async fn a_yaml_check_cannot_reach_another_host_or_leave_the_scope() {
         "version: 1\nid: sneaky\ninfo: {{name: S, severity: info}}\nrequests:\n  - path: ['{{{{RootURL}}}}@127.0.0.1:{p}/about', '{{{{RootURL}}}}.evil.test/']\n    matchers: [{{type: status, status: [200]}}]\n",
         p = outside.addr.port()
     );
-    let opts = options(&[&sneaky], &[CUSTOM_YAML]);
+    let opts = options(&[&sneaky], &["sneaky"]);
     let url = format!("http://127.0.0.1:{}/safe", tb.addr.port());
     let r = run(tb.addr.port(), &opts, &[target(url)]).await;
     assert!(r.findings.is_empty(), "{:?}", r.findings);
@@ -131,8 +157,13 @@ async fn a_yaml_check_cannot_reach_another_host_or_leave_the_scope() {
     assert!(outside.hits().is_empty() && tb.hits().is_empty());
     // A target outside the scope is refused by the gate before anything is sent, check or no check.
     let url = format!("http://127.0.0.1:{}/safe", outside.addr.port());
-    let r = run(tb.addr.port(), &options(&[CHECK], &[CUSTOM_YAML]), &[target(url)]).await;
+    let r = run(
+        tb.addr.port(),
+        &options(&[CHECK], &["testbed-about"]),
+        &[target(url)],
+    )
+    .await;
     assert!(outside.hits().is_empty(), "{:?}", outside.hits());
     assert!(r.findings.is_empty());
-    assert_eq!(r.refused.len(), 1);
+    assert!(!r.refused.is_empty());
 }

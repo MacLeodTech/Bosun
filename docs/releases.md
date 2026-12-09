@@ -34,14 +34,6 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   viewer, never markup. e2e: `e2e/tests/05-history.spec.ts` (the Intruder and Findings tests).
 
 
-## WP-54: YAML checks with `requests:` run in scans (2026-12-09)
-
-A scan that names `active-custom-yaml` (opt-in) runs the project's enabled YAML checks that have a `requests:` section:
-each request template is sent to every target's own origin, through `Gate::check` as source `scanner`, within
-`max_requests`, and a matched request is a finding with rule `custom-<id>`. Custom checks with `requests` can now be
-stored (checks with an out-of-band part are still refused). Tested against the testbed, including a path that tries
-to name another host and a target outside the scope. Left: checks that use `{{interactsh-url}}`.
-
 ## WP-86: optional AI assistance, first slice (2026-12-09)
 
 - **What it is.** An admin saves a model endpoint (Settings, AI assistance: OpenAI-compatible such as Ollama or
@@ -59,8 +51,29 @@ to name another host and a target outside the scope. Left: checks that use `{{in
   key or text; Anthropic headers; the gate refuses a loopback name), unit tests in `ai.rs`, and
   `e2e/tests/13-ai-explain.spec.ts` (button absent until configured, preview, send, hostile answer shown as text, cap).
   Threat model: "Optional AI assistance".
-- **Left in WP-86:** the per-scope "never send to a model" block; check drafting, then test ideas; a CLI subcommand;
-  a longer or configurable call timeout for slow local models; a token (not call) cap.
+- **Left in WP-86:** test ideas; a CLI subcommand; a token (not call) cap.
+
+## WP-86: never-send block, check drafting, call timeout (2026-12-09)
+
+- **Never send to a model.** The AI settings gained `never_send`, a list of host rules (the scope rule shape: host
+  glob, optional scheme, port, path). Every AI call refuses a flow or finding on a matching host (403, audited, nothing
+  sent, not counted against the cap), and refuses any text that names a listed host (a literal host, or the suffix of
+  a `*.` rule), so typed or edited text cannot get around it. Only an admin changes the list, and each change is
+  audited as `ai.never_send` with the list before and after (as well as inside `ai.update`). Settings, AI assistance
+  has a "Hosts never sent to a model" box. It is a list inside the AI settings, not a field of the scope itself: the
+  scope format is shared by every tool.
+- **Check drafting.** `POST /ai/draft/preview` and `POST /ai/draft` (tester): from a finding and/or a description,
+  the preview shows the finding text and the redacted response of its flow; Send returns YAML. The draft goes through
+  the same loader as a hand-written check and is returned with `valid` and the error; it is never stored or run. The
+  Issues panel has "Draft a check with AI": an editable draft and a separate "Save as a check" press (the ordinary
+  `POST /checks`). Audited as `ai.draft` (bytes and hash). It shares the byte cap, call cap, gate and refusals with
+  explain.
+- **Call timeout.** `timeout_secs` (default 30, 1 to 900) bounds the whole call and the wait for the first byte, so a
+  slow local model can be given minutes. Other tracker and notification calls keep their own 30 s and 15 s.
+- **Tests.** `crates/bosun-api/tests/ai.rs` (blocked host on preview, explain and both draft calls with no call
+  reaching the mock; typed text naming a blocked host; audit of changes; admin only; timeout against a server that
+  never answers; draft validated, shown, not stored, saved only by `add_check`; a hostile draft is invalid text) and
+  the second test in `e2e/tests/13-ai-explain.spec.ts`. Threat model: "Optional AI assistance".
 
 ## WP-78: guided phone and emulator setup (2026-12-09)
 
@@ -78,6 +91,45 @@ to name another host and a target outside the scope. Left: checks that use `{{in
   and `bosun-testbed` is deliberately unused by code (it only unifies features), and the new cargo lint flagged it.
   `cargo machete` still checks for unused dependencies.
 - **Left in WP-78:** a scan with a real phone (owner); WireGuard is not planned.
+
+## WP-54 and WP-55: YAML active checks (with callbacks) and wider blind XXE (2026-12-09)
+
+- **WP-54: checks written in the YAML language now run.** A check with a `requests` section can be stored
+  (`POST /checks` no longer insists on `passive`; an active check's id may not be a built-in active check's id) and a
+  scan runs it: once per origin the scan reaches, each request template expanded (`{{BaseURL}}`, `{{RootURL}}`,
+  `{{Hostname}}`, `{{Host}}`, `{{Port}}`, `{{Scheme}}`), every request through the scan engine's `send` and so the scope
+  gate, the request cap, pause and stop. The URL after expansion must still begin with the target's own origin followed
+  by `/`, `?` or nothing, so a variable cannot move a request to another host. Opt-in: a scan runs them only when `checks` names `active-custom-yaml` (every enabled stored active check) or a check's own
+  id (only it); with nothing named they stay quiet. A check's rule is its own id. `bosun_active::Options::custom` is built by the API from the
+  project's enabled checks; schedules use them too.
+- **`{{interactsh-url}}` and `interactsh_protocol` / `interactsh_request` matchers.** A request that carries the
+  variable gets a fresh host from the scan's OAST session (WP-59) with its own tag. A request with an interactsh
+  matcher is not judged when the answer arrives: it waits and is matched against the interaction that the tag names, so
+  a callback proves only the request that carried it. A check that needs a callback does not run in a scan without an
+  OAST server (quietly when nothing is named, a 400 when named). Files: `crates/bosun-active/src/yaml.rs`,
+  `crates/bosun-api/src/scan.rs` (`custom_active`), `crates/bosun-api/src/checks.rs`.
+  Tests: `crates/bosun-active/tests/oast.rs` (a YAML check is proven by the testbed's blind `/fetch` through a real
+  Lookout and the `-safe` twin is quiet; a plain YAML check runs without OAST and a hooked one does not; a request that
+  would leave the origin is not sent), `crates/bosun-api/tests/scan_oast.rs` (stored through the API, run in a scan,
+  not run without a server).
+- **WP-55: wider blind XXE.** Above low strength `active-xxe-oast` also sends an XInclude (`xxe:oast-xinclude`), an
+  external DTD (`xxe:oast-external-dtd`) and, for a JSON or form request, the same request as XML with an external entity
+  (`xxe:oast-content-type-switch`), besides the entity and parameter-entity forms. Testbed targets each with a `-safe`
+  twin: `POST /blind-xml-xinclude`, `/blind-xml-dtd`, `/api/convert-blind`. Test: `wider_blind_xxe_variants_...` and
+  `low_strength_blind_xxe_sends_only_the_entity_form` in `crates/bosun-active/tests/oast.rs`.
+- **Left:** the Nuclei importer is still library-only (no command or screen), and the UI has no editor hint for active
+  checks; a YAML check runs once per origin, not per insertion point.
+
+## WP-56: token refresh calls (2026-12-09)
+
+`session.refresh` on a scan or crawl (`request`, `capture`) renews an ended session with a refresh request instead of
+signing in again: it goes out with the session's current `Cookie` and `Authorization` headers, what it captures replaces
+the same cookie (by name) or header, and the credentials are not sent. A refresh that fails falls back to the sign-in
+(which keeps its own rules: one failed sign-in is final, at most 25 sign-ins and 25 refreshes). `bosun-auth` has
+`RefreshMacro`, `Session::with_refresh` and `Session::refreshes`. The testbed gained `remember=1` on `POST /login` (sets
+an `rt=` cookie), `POST /auth/expire-access` and `POST /auth/refresh`. Tests: a scan of the logged-in area stays logged
+in through a refresh with one sign-in and one refresh; a failed refresh falls back to a sign-in; the API accepts a
+refresh spec and refuses a missing vault entry in it. Left: recording a login from the browser.
 
 ## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
 

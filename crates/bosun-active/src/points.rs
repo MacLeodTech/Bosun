@@ -235,56 +235,19 @@ impl Req {
         })
     }
 
-    /// The URL without a query, for reports and the refused list.
-    pub fn base_url(&self) -> String {
-        format!("{}://{}{}", self.scheme.as_str(), self.authority, self.path)
-    }
-
-    /// `scheme://authority`, with no path.
-    pub(crate) fn root_url(&self) -> String {
+    /// `scheme://authority`: where a YAML check's `{{BaseURL}}` and `{{RootURL}}` point.
+    pub fn origin(&self) -> String {
         format!("{}://{}", self.scheme.as_str(), self.authority)
     }
 
-    /// The path as written, without a query.
-    pub(crate) fn path_str(&self) -> &str {
-        &self.path
+    /// The authority (`host` or `host:port`) as the target wrote it.
+    pub fn authority(&self) -> &str {
+        &self.authority
     }
 
-    /// A request a YAML check wrote: `method` and `target` (path and query) as given, `Host` always this
-    /// target's own authority, the scan's and the target's headers and cookies underneath the check's own headers.
-    pub(crate) fn custom_bytes(
-        &self,
-        method: &str,
-        target: &str,
-        headers: &[(String, String)],
-        body: &str,
-    ) -> Vec<u8> {
-        let mut out = format!("{method} {target} HTTP/1.1\r\nHost: {}\r\n", self.authority);
-        let own = |n: &str| headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(n));
-        for (k, v) in &self.headers {
-            if !own(k) && !k.eq_ignore_ascii_case("user-agent") {
-                out.push_str(&format!("{k}: {v}\r\n"));
-            }
-        }
-        for (k, v) in headers {
-            if !k.eq_ignore_ascii_case("host") && !k.eq_ignore_ascii_case("content-length") {
-                out.push_str(&format!("{k}: {v}\r\n"));
-            }
-        }
-        if !own("user-agent") {
-            out.push_str("User-Agent: bosun-active\r\n");
-        }
-        if !self.cookies.is_empty() && !own("cookie") {
-            let c: Vec<String> = self.cookies.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            out.push_str(&format!("Cookie: {}\r\n", c.join("; ")));
-        }
-        out.push_str("Accept-Encoding: identity\r\nConnection: close\r\n");
-        if !body.is_empty() {
-            out.push_str(&format!("Content-Length: {}\r\n", body.len()));
-        }
-        out.push_str("\r\n");
-        out.push_str(body);
-        out.into_bytes()
+    /// The URL without a query, for reports and the refused list.
+    pub fn base_url(&self) -> String {
+        format!("{}://{}{}", self.scheme.as_str(), self.authority, self.path)
     }
 
     /// The insertion points this strength tests.

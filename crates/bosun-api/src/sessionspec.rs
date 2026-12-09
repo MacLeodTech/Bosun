@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum::response::Response;
-use bosun_auth::{Capture, Expiry, LoginMacro, Session};
+use bosun_auth::{Capture, Expiry, LoginMacro, RefreshMacro, Session};
 use bosun_model::Target;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -70,12 +70,24 @@ pub struct ExpirySpec {
     pub body_contains: Option<String>,
 }
 
+/// A token refresh call: renews the session without signing in again. It is sent with the session's current
+/// `Cookie` and `Authorization` headers (so a refresh token captured at login goes with it), and what `capture` keeps
+/// from the answer replaces the same cookie or header of the session. If it fails, the session signs in again.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct RefreshSpec {
+    pub request: LoginSpec,
+    pub capture: CaptureSpec,
+}
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SessionSpec {
     pub login: LoginSpec,
     pub capture: CaptureSpec,
     #[serde(default)]
     pub expiry: Option<ExpirySpec>,
+    /// Renew an ended session with this request before signing in again.
+    #[serde(default)]
+    pub refresh: Option<RefreshSpec>,
 }
 
 fn bad(msg: &str) -> Response {
@@ -152,45 +164,18 @@ fn plain(s: &str) -> bool {
     !s.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
 }
 
-/// Build the session, opening the vault entries the login names. Nothing is sent yet: the first request of the
-/// scan or crawl signs in.
-pub async fn build(st: &AppState, spec: &SessionSpec) -> Result<Arc<Session>, Response> {
-    let l = &spec.login;
+/// The raw request of a spec, with its vault placeholders filled in, and the target it goes to.
+fn raw_request(l: &LoginSpec, secrets: &[(i64, String)]) -> Result<(Target, Vec<u8>), Response> {
     let method = l.method.as_deref().unwrap_or("POST").to_ascii_uppercase();
     if method.is_empty() || !method.bytes().all(|b| b.is_ascii_alphabetic()) {
         return Err(bad("the login method is not valid"));
     }
     let url = bosun_crawl::parse_url(&l.url)
         .ok_or_else(|| bad("the login URL is not an absolute http or https URL"))?;
-    let mut ids = BTreeSet::new();
-    for t in l.headers.iter().chain(l.body.iter()).chain(l.content_type.iter()) {
-        ids_in(t, &mut ids)?;
-    }
-    if ids.len() > 8 {
-        return Err(bad("the login names at most 8 vault entries"));
-    }
-    let p = st.project();
-    let key = st.inner.data_key.clone();
-    let secrets = tokio::task::spawn_blocking(move || {
-        let mut out = Vec::new();
-        for id in ids {
-            let s = crate::vault::open_secret(&p, &key, id)?
-                .ok_or_else(|| bosun_store::StoreError::Conflict(format!("no vault entry {id}")))?;
-            out.push((id, String::from_utf8_lossy(&s).into_owned()));
-        }
-        Ok::<_, bosun_store::StoreError>(out)
-    })
-    .await
-    .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not open the vault"))?
-    .map_err(|e| bad(&e.to_string()))?;
-    if secrets.iter().any(|(_, s)| !plain(s)) {
-        return Err(bad("a vault entry used in the login has a line break or NUL"));
-    }
-
-    let body = l.body.as_deref().map(|b| fill(b, &secrets)).transpose()?;
+    let body = l.body.as_deref().map(|b| fill(b, secrets)).transpose()?;
     let mut raw = format!("{method} {} HTTP/1.1\r\nHost: {}\r\n", url.path, url.authority());
     for h in &l.headers {
-        let h = fill(h, &secrets)?;
+        let h = fill(h, secrets)?;
         let (k, v) = h
             .split_once(':')
             .ok_or_else(|| bad("a header is `Name: value`"))?;
@@ -213,8 +198,11 @@ pub async fn build(st: &AppState, spec: &SessionSpec) -> Result<Arc<Session>, Re
     raw.push_str("Connection: close\r\n\r\n");
     let mut request = raw.into_bytes();
     request.extend_from_slice(body.unwrap_or_default().as_bytes());
+    Ok((Target::new(url.scheme, &url.host, url.port), request))
+}
 
-    let capture = match &spec.capture {
+fn capture_rule(spec: &CaptureSpec) -> Result<Capture, Response> {
+    Ok(match spec {
         CaptureSpec::Cookies => Capture::Cookies,
         CaptureSpec::Body {
             pattern,
@@ -240,6 +228,60 @@ pub async fn build(st: &AppState, spec: &SessionSpec) -> Result<Arc<Session>, Re
                 prefix: prefix.clone(),
             }
         }
+    })
+}
+
+/// Build the session, opening the vault entries the login (and the refresh call) names. Nothing is sent yet: the
+/// first request of the scan or crawl signs in.
+pub async fn build(st: &AppState, spec: &SessionSpec) -> Result<Arc<Session>, Response> {
+    let l = &spec.login;
+    bosun_crawl::parse_url(&l.url)
+        .ok_or_else(|| bad("the login URL is not an absolute http or https URL"))?;
+    let mut ids = BTreeSet::new();
+    let parts = std::iter::once(l).chain(spec.refresh.as_ref().map(|r| &r.request));
+    for part in parts {
+        for t in part
+            .headers
+            .iter()
+            .chain(part.body.iter())
+            .chain(part.content_type.iter())
+        {
+            ids_in(t, &mut ids)?;
+        }
+    }
+    if ids.len() > 8 {
+        return Err(bad("the login names at most 8 vault entries"));
+    }
+    let p = st.project();
+    let key = st.inner.data_key.clone();
+    let secrets = tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        for id in ids {
+            let s = crate::vault::open_secret(&p, &key, id)?
+                .ok_or_else(|| bosun_store::StoreError::Conflict(format!("no vault entry {id}")))?;
+            out.push((id, String::from_utf8_lossy(&s).into_owned()));
+        }
+        Ok::<_, bosun_store::StoreError>(out)
+    })
+    .await
+    .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not open the vault"))?
+    .map_err(|e| bad(&e.to_string()))?;
+    if secrets.iter().any(|(_, s)| !plain(s)) {
+        return Err(bad("a vault entry used in the login has a line break or NUL"));
+    }
+
+    let (target, request) = raw_request(l, &secrets)?;
+    let capture = capture_rule(&spec.capture)?;
+    let refresh = match &spec.refresh {
+        None => None,
+        Some(r) => {
+            let (target, request) = raw_request(&r.request, &secrets)?;
+            Some(RefreshMacro {
+                target,
+                request,
+                capture: capture_rule(&r.capture)?,
+            })
+        }
     };
     let expiry = match &spec.expiry {
         None => Expiry::default(),
@@ -250,9 +292,13 @@ pub async fn build(st: &AppState, spec: &SessionSpec) -> Result<Arc<Session>, Re
         },
     };
     let login = LoginMacro {
-        target: Target::new(url.scheme, &url.host, url.port),
+        target,
         request,
         capture,
     };
-    Ok(Arc::new(Session::new(st.inner.repeater.clone(), login, expiry)))
+    let mut session = Session::new(st.inner.repeater.clone(), login, expiry);
+    if let Some(r) = refresh {
+        session = session.with_refresh(r);
+    }
+    Ok(Arc::new(session))
 }

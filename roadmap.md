@@ -99,13 +99,12 @@ Unblocked engineering first, in this order. Items name the work package or doc t
    - WP-78: a phone scan of the QR code on the guided setup page (everything else in WP-78 is done; needs the owner).
 5. **WP-72: scanner benchmarks against ZAP.** The first large package. Run the harness, add ground truth for four of five
    targets, DVWA and WebGoat logins, crAPI; publish the numbers. A 1.0 gate item.
-6. **Scanner leftovers:** WP-54 (YAML checks that wait for an out-of-band callback; the `requests:` section runs in scans
-   that name `active-custom-yaml`), WP-55 (wider out-of-band XXE), WP-56 (recorded browser logins, token refresh calls), WP-63 (the polish list under
+6. **Scanner leftovers:** WP-56 (recorded browser logins, token refresh calls), WP-63 (the polish list under
    its entry), WP-53 (a real-browser run on the testbed once it has script-built pages).
 7. **WP-86: AI assistance.** The proposal (`docs/proposals/ai-assistance.md`) has the owner's decisions. The first slice
    is done (a per-project monthly call cap and "explain this response" behind a configured endpoint; see
-   `docs/releases.md`). Left: the per-scope "never send to a model" block, check drafting, then test ideas, a CLI
-   subcommand, and a configurable call timeout.
+   `docs/releases.md`). Slice 2 is done too (the never-send host list, check drafting, a configurable call timeout).
+   Left: test ideas, a CLI subcommand, a token cap.
 8. **WP-22:** the desktop updater (`tauri-plugin-updater`, design in `docs/desktop-updates.md`, dependency approved;
    needs an update signing key as a release secret). Signing, notarisation, MSIX, Flatpak and the winget submission wait
    for the owner's accounts.
@@ -235,9 +234,8 @@ what is left.
 | Status | WP | Title and what is left | Phase | Size | Depends on |
 |---|---|---|---|---|---|
 | [~] | WP-78 | Proxy modes: reverse listener (with its UI form), TLS key log (proxy and tool engine), per-OS capture plans and guided phone and emulator setup done. Left: a phone scan of the QR code (owner) | 9 | M | WP-32 |
-| [~] | WP-54 | Active scan engine and the testbed. Left: YAML checks that use `{{interactsh-url}}` (they are refused when stored; a `requests:` check without a callback runs in scans that name `active-custom-yaml`) | 6 | M | WP-40, WP-49, WP-50 |
-| [~] | WP-55 | Core active checks. Left: wider out-of-band XXE coverage | 6 | S | WP-54 |
-| [~] | WP-56 | `bosun-auth` and the authorisation matrix. Left: recorded browser logins, token refresh calls | 6 | M | WP-54, WP-68 |
+| [~] | WP-54 | Active scan engine and the testbed. Left: a command or screen to import Nuclei templates (library-only), per-insertion-point YAML requests | 6 | M | WP-40, WP-49, WP-50 |
+| [~] | WP-56 | `bosun-auth` and the authorisation matrix. Left: recorded browser logins | 6 | M | WP-54, WP-68 |
 | [~] | WP-63 | Advanced checks: all seven kinds done. Left: the polish lists under its entry | 8 | M | WP-40, WP-53, WP-54 |
 | [~] | WP-53 | Browser crawler and the `BrowserEngine` trait. Left: a real-browser run on the testbed (needs script-built pages), the seccomp profile under rootless Docker, the first CI run of the Podman step | 6 | S | WP-01, WP-21, WP-24 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP: the harness exists; run it and publish the numbers | 6 | M | WP-55 |
@@ -247,7 +245,7 @@ what is left.
 | [~] | WP-73 | Accessibility. Left: a screen-reader pass (owner) | 5 | S | WP-44 |
 | [~] | WP-88 to WP-90 | Portable mode, `bosun run`, docs. Left: the `bosun run` step on macOS and Windows runners, the owner's Windows install-script test, then the README line | 7 | S | WP-14, WP-32, WP-78 |
 | [~] | WP-58 | Lookout, the OAST server. Built, ACME done. Left (deferred, needs a VPS): a real-CA run, publishing the image from `release.yml`, a real-host run, NS/SOA answers at the apex, a footprint budget entry | 7 | M | WP-23, WP-24 |
-| [ ] | WP-86 | Optional AI assistance (first slice done: explain a response, call cap; left: scope block, check drafting, test ideas) | 9 | L | WP-49, WP-62 |
+| [ ] | WP-86 | Optional AI assistance (done: explain, call cap, never-send hosts, check drafting, call timeout; left: test ideas, CLI) | 9 | L | WP-49, WP-62 |
 | [ ] | WP-74 | HTTP/3 | 9 | L | WP-40 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
 | [ ] | WP-64 | Teams: OIDC, per-project permissions, collaboration | 9 | L | WP-30, WP-16, WP-17 |
@@ -317,23 +315,14 @@ described here.
 
 #### WP-54 Active scan engine: what is left
 
-- YAML checks that wait for an out-of-band callback. The `requests:` section of a stored check now runs: a scan that
-  names `active-custom-yaml` sends each enabled check's request templates to every target's own origin through the
-  gate (flows recorded as `scanner`, counted in `max_requests`) and reports a finding (rule `custom-<id>`) per
-  matched request. Checks that use `{{interactsh-url}}` or an interactsh matcher part are refused when stored, because
-  the engine does not give them a callback address yet; the Nuclei importer is still library-only (a UI or API
-  import route is not part of this). **Done when:** a YAML check using `{{interactsh-url}}` is stored and proven by a
-  testbed callback.
-
-#### WP-55 Core active checks: what is left
-
-- Wider out-of-band XXE coverage (blind XXE variants through WP-59's callback channel). **Done when:** each variant has a
-  testbed target with a negative case.
+- The Nuclei importer is library-only: no command or screen imports a template. A YAML check runs once per origin, not
+  once per insertion point. **Done when:** a template can be imported from the CLI or UI and then run in a scan.
 
 #### WP-56 `bosun-auth`: what is left
 
-- Recording a login from the browser, and token refresh calls (a refresh request, as opposed to signing in again).
-  Credentials live in the vault. **Done when:** a scan of the testbed's logged-in area stays logged in through a refresh.
+- Recording a login from the browser (token refresh calls are done: `session.refresh`, see `docs/releases.md`). Not
+  started: it needs the browser's recorded requests turned into a login macro (the Chrome driver exists in
+  `bosun-browser`), with the password swapped for a vault placeholder, and a UI to review it. Credentials live in the vault.
 
 #### WP-63 Advanced checks: polish, none blocking
 
@@ -385,7 +374,9 @@ described here.
 - **Done when:** the threat model covers it; tests show that nothing leaves without configuration and that proposed
   requests are gated.
 - **Slice 1 done (2026-12-09):** endpoint settings, preview, redaction, "explain this response", monthly call cap, byte
-  cap, audit (details in `docs/releases.md`). Left: the per-scope "never send" block, check drafting, test ideas, CLI.
+  cap, audit (details in `docs/releases.md`).
+- **Slice 2 done (2026-12-09):** `never_send` host list (checked on every call, audited), check drafting from a finding
+  or a description (never stored or run; the user saves it), `timeout_secs`. Left: test ideas, CLI, a token cap.
 
 #### WP-30 Multi-user server semantics · Phase 9 · L
 
@@ -443,8 +434,8 @@ described here.
 Everything else in M1 to M8 is done and recorded in `docs/releases.md`.
 
 - **M1 Proxy:** HTTP/3 for the client side and upstream (WP-74).
-- **M5 Active scanning:** checks written in the YAML check language (WP-54); recorded browser logins and token refresh
-  (WP-56); out-of-band XXE variants (WP-55).
+- **M5 Active scanning:** importing Nuclei templates and per-insertion-point YAML requests (WP-54); recorded browser
+  logins and token refresh (WP-56).
 - **M6 OAST:** Lookout live run and image publishing (WP-58, deferred).
 - **M7 Plugins:** SDKs for other languages (WP-62, by choice not started).
 - **M8 Teams, containers, engines and the TUI:** multi-user semantics and teams (WP-30, WP-64); the in-container

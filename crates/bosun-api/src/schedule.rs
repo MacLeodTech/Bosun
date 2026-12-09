@@ -22,7 +22,7 @@ use utoipa::ToSchema;
 
 use crate::AppState;
 use crate::auth::Caller;
-use crate::scan::{ScanFinding, ScanStartBody, apply_oast, build, enqueue};
+use crate::scan::{ScanFinding, ScanStartBody, apply_oast, enqueue};
 use crate::security::reject;
 
 type R = Result<Response, Response>;
@@ -320,7 +320,7 @@ pub async fn add(State(st): State<AppState>, caller: Caller, Json(b): Json<Sched
         ));
     }
     // Checked now, so a mistake is a 400 and not a failed run in the night.
-    build(&scan)?;
+    crate::scan::build(&scan, &crate::scan::custom_active(&st).await)?;
     if let Some(s) = &scan.session {
         crate::sessionspec::build(&st, s).await?;
     }
@@ -443,7 +443,7 @@ async fn fire(st: &AppState, s: &Schedule, now: i64) -> Result<u64, Skip> {
             "an intrusive check cannot run from a schedule".into(),
         ));
     }
-    if build(&body).is_err() {
+    if crate::scan::build(&body, &crate::scan::custom_active(st).await).is_err() {
         return Err(Skip::Unusable(
             "the schedule's request no longer passes the checks".into(),
         ));

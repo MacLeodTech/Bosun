@@ -970,6 +970,8 @@ fn the_client_covers_every_documented_operation() {
         ("put", "/ai", "put_ai"),
         ("post", "/ai/preview", "ai_preview"),
         ("post", "/ai/explain", "ai_explain"),
+        ("post", "/ai/draft/preview", "ai_draft_preview"),
+        ("post", "/ai/draft", "ai_draft"),
         ("get", "/notifications", "notifications"),
         ("put", "/notifications", "put_notifications"),
         ("post", "/notifications/test", "notifications_test"),

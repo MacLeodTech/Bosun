@@ -65,9 +65,43 @@ export interface paths {
         };
         /** @description The optional AI assistance settings and this month's calls. Off until an admin saves an endpoint (`configured` is false); no connection is made before that. The API key is a vault entry and is never returned. Needs the viewer role or above. */
         get: operations["get_ai"];
-        /** @description Replace the AI assistance settings: a local or remote OpenAI-compatible or Anthropic endpoint, the model, the vault entry holding its key, a monthly call cap and a cap on the bytes of target data per call. An empty url turns the feature off. Plain http needs `allow_private` (a local endpoint). Needs the admin role; audited. */
+        /** @description Replace the AI assistance settings: a local or remote OpenAI-compatible or Anthropic endpoint, the model, the vault entry holding its key, a monthly call cap, a cap on the bytes of target data per call, the call timeout and the hosts whose content is never sent to a model. An empty url turns the feature off. Plain http needs `allow_private` (a local endpoint). Needs the admin role; audited. */
         put: operations["put_ai"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Send the approved text to the configured model and return the YAML check it drafts, validated with the same loader as a hand-written check. The draft is never stored and never run: the user reads it and saves it with `POST /checks`. Same refusals as explain: 403 for a finding on, or text naming, a host marked never send to a model; 413 over the byte cap; 429 at the monthly cap; 409 when not set up. Audited with a byte count and a hash. Needs the tester role. */
+        post: operations["ai_draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/draft/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Exactly what a check-drafting call would send: the fixed instruction and the text built from a finding (its text and the response of its flow) and/or the user's own description, with secrets redacted and cut to the byte cap. Makes no connection and uses no call. 403 when the finding is on a host marked never send to a model; 409 when AI assistance is not set up. Needs the tester role. */
+        post: operations["ai_draft_preview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2752,6 +2786,17 @@ export interface components {
              * @description The most calls this project may make in a calendar month (UTC). Reaching it blocks further calls.
              */
             monthly_call_cap?: number;
+            /**
+             * @description Hosts whose content is never sent to a model (a client may forbid it). Every AI call refuses a flow or
+             *     finding on a matching host, and refuses any text that names one. Same rule shape as the scope.
+             */
+            never_send?: components["schemas"]["ScopeRule"][];
+            /**
+             * Format: int32
+             * @description How long one call may take, in seconds, from the start of the request to the end of the answer (1 to 900).
+             *     A local model that is slow to start needs more than the default.
+             */
+            timeout_secs?: number;
             /** @description The endpoint's base URL, such as `http://localhost:11434/v1` or `https://api.anthropic.com`. Empty: off. */
             url?: string;
             /**
@@ -3563,6 +3608,43 @@ export interface components {
             limit?: number | null;
             /** @description The path below the wordlist directory (see `GET /intruder/wordlists`). */
             name: string;
+        };
+        DraftBody: {
+            /**
+             * Format: int64
+             * @description The finding the text is about, when there is one (checked against the "never send" list).
+             */
+            finding_id?: number | null;
+            /** @description The text the user approved: the draft preview's `text`, possibly edited. Redacted again and sent as is. */
+            text: string;
+        };
+        DraftPreviewBody: {
+            /** @description What the check should look for, in the user's words (up to 4096 bytes). Needed when there is no finding. */
+            description?: string;
+            /**
+             * Format: int64
+             * @description A finding (issue) to draft a check from. Its text and the response of its flow are shown in the preview.
+             */
+            finding_id?: number | null;
+        };
+        /**
+         * @description A drafted check. Shown to the user; never stored and never run. Saving is the user's own action through the
+         *     checks API.
+         */
+        DraftReply: {
+            bytes_sent: number;
+            /** Format: int32 */
+            calls_cap: number;
+            /** Format: int32 */
+            calls_used: number;
+            check_id?: string | null;
+            /** @description What is wrong, when it is not valid. */
+            error?: string | null;
+            name?: string | null;
+            /** @description The YAML loads as a check (the same loader as a hand-written one, and the same rules for a stored one). */
+            valid: boolean;
+            /** @description The YAML the model wrote, with any Markdown fence removed. Untrusted text for the user to read and edit. */
+            yaml: string;
         };
         EnabledBody: {
             enabled: boolean;
@@ -5018,6 +5100,15 @@ export interface components {
             /** @description Shown once; each works once. */
             recovery_codes: string[];
         };
+        /**
+         * @description A token refresh call: renews the session without signing in again. It is sent with the session's current
+         *     `Cookie` and `Authorization` headers (so a refresh token captured at login goes with it), and what `capture` keeps
+         *     from the answer replaces the same cookie or header of the session. If it fails, the session signs in again.
+         */
+        RefreshSpec: {
+            capture: components["schemas"]["CaptureSpec"];
+            request: components["schemas"]["LoginSpec"];
+        };
         RenameProject: {
             name: string;
         };
@@ -5440,6 +5531,7 @@ export interface components {
             capture: components["schemas"]["CaptureSpec"];
             expiry?: components["schemas"]["ExpirySpec"] | null;
             login: components["schemas"]["LoginSpec"];
+            refresh?: components["schemas"]["RefreshSpec"] | null;
         };
         SetupBody: {
             code: string;
@@ -6104,6 +6196,171 @@ export interface operations {
             };
             /** @description Not allowed */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    ai_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftReply"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed, or the host is marked never send to a model */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such finding */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description AI assistance is not set up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Over the byte cap */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The monthly call cap is reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The endpoint did not answer usably */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    ai_draft_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftPreviewBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewReply"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed, or the host is marked never send to a model */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such finding */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description AI assistance is not set up */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

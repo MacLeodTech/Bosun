@@ -295,7 +295,9 @@ This document says what is protected, from whom, and how. Code comments refer ba
   written to the history; the requests that follow carry the session cookie or token and are recorded like any request,
   so the history holds a session credential (project data, as sensitive as the target's own traffic). A secret with a
   line break or NUL is refused. The audit entry says a login macro was used and nothing else. A failed sign-in is never
-  repeated (account lockout), and a run signs in at most 25 times.
+  repeated (account lockout), and a run signs in at most 25 times. An optional refresh call is a second request of the
+  same kind (same gate, vault placeholders, not recorded as a flow); it carries the session's own cookies or token, not
+  the credentials, a failed refresh falls back to the one sign-in, and a run refreshes at most 25 times.
 - *Credential vault (WP-68).* Named secrets (auth configs, passwords, tokens, later OAST keys) in the project table
   `vault`. Each secret is sealed with the data key, with a purpose bound to its row id, before it reaches the project
   file, so a copied or exported project holds ciphertext only. No endpoint returns a secret: lists and results carry
@@ -421,15 +423,16 @@ This document says what is protected, from whom, and how. Code comments refer ba
   is the difference from the server-side smuggling checks). The browser for this check runs with Chromium's Local
   Network Access check off so internal targets can be probed; the gate and the pinned names still decide what can
   be reached. Opt-in.
-- *YAML checks with requests.* A stored check's `requests:` section runs only in a scan that names
-  `active-custom-yaml`. The check is text a user (or an import) wrote, so it is bounded and cannot choose a host:
+- *YAML checks with requests.* A stored check's `requests:` section runs only when a scan names it: opt-in, by `active-custom-yaml` (all
+  enabled ones) or by the check's own id. With nothing named it stays quiet. The check is text a user (or an import) wrote, so it is bounded and cannot choose a host:
   the connection and `Host` header come from the scan target, a path must start with `{{BaseURL}}`, `{{RootURL}}`
   or `/`, and text that does not leave a path (`{{RootURL}}@other.test/`) sends nothing. Every request goes through
   `Gate::check` as source `scanner` and is recorded as a flow, counts against `max_requests` and the memory
   budget (`max_body`), and obeys pause and stop. Matching reads the response only, with the check language's
   linear-time regexes and no code. Methods and bodies are the check's own, so a check can write data to a target:
-  that is why it is opt-in and why storing one needs the tester role (and is audited as `check.add`). Checks that
-  wait for an out-of-band callback are refused when stored until the engine supplies one.
+  that is why storing one needs the tester role (and is audited as `check.add`). A check that waits for an
+  out-of-band callback (`{{interactsh-url}}`) runs only in a scan with an OAST session, and a callback proves only the
+  request that carried its tag.
 - *Secrets in child processes.* The launched browser (and any later child: crawler browsers, plugins) starts from an
   empty environment plus an allowlist (`PATH`, `HOME`, display and `XDG_*` variables and similar), so
   `BOSUN_DATA_KEY` never reaches a process that loads hostile pages. Every spawn goes through
@@ -513,8 +516,22 @@ This document says what is protected, from whom, and how. Code comments refer ba
   removed, and the UI shows it in a `<pre>` as text (no `{@html}`, no Markdown, links inert). It is never executed, no
   tool or request it proposes is run (the model has no tools; a prompt injection in a target's page can mislead the
   reader but cannot act), and nothing is saved from it. Tester role is needed to preview or send (a viewer can see only
-  the settings and the count). Not yet built: the per-scope "never send to a model" block, check drafting and test
-  ideas, and the CLI; the call timeout is the shared 30 s of the outbound helper, which a slow local model may exceed.
+  the settings and the count). Not yet built: test ideas and the CLI.
+  *Never send to a model.* The AI settings carry a list of host rules (`never_send`, admin only; each change is audited
+  as `ai.never_send` with the list before and after). Every AI call checks it on the server, before any content is read
+  into a prompt: a flow or finding on a listed host is refused with 403 and an audit entry (host only, no content), and
+  the refusal is not counted as a call. As the last line of defence, the text about to be sent (which a tester may have
+  typed or edited, and which then has no flow to check) is refused when it names a listed host, as a literal or as the
+  suffix of a `*.` rule. This is a substring match, so a host written in an unusual way (an IP literal for a name, an
+  encoded form) can slip past the text check; the flow and finding checks are exact. *Check drafting.* `/ai/draft/preview`
+  and `/ai/draft` build the prompt from a finding, the redacted response of its flow and the tester's description, with
+  the same redaction, byte cap, call cap, gate, audit (`ai.draft`) and never-send refusals as explain. The reply is
+  untrusted text: control characters are removed and a Markdown fence is stripped, then it is run through the check
+  loader (size and regex limits, no code, no network) and returned with `valid` and the error. It is never stored and
+  never run by the engine; the user reads it in an editable box and saves it with a separate press of the ordinary
+  `POST /checks` (tester, validated again, audited `check.add`), so an injected prompt in a target's page can at worst
+  produce a misleading draft that a person then has to accept. *Timeout.* `timeout_secs` (1 to 900, default 30) limits the
+  whole call, including the wait for the first byte; it only applies to the model call.
 - *An open proxy.* The proxy refuses to start on a non-loopback address without proxy authentication or a
   client allowlist. The same check applies to every listener added while running (`POST /proxy/listeners`), so an
   admin cannot open one by mistake; each listener has its own credentials and allowlist, and a listener's
@@ -583,7 +600,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   read never matches (negative matchers included). Findings copy only short strings (hosts of mixed-content URLs, claim
   names of a JWT, library versions, extracted values cut at 120 characters), never a token, a password or a query
   string. The loader is fuzzed (`check_language`). The code checks run behind the scanner's `catch_unwind`. Active
-  checks, once the scan engine sends them (WP-54), go through the scope gate like every other tool.
+  checks (WP-54) are sent by the scan engine and go through the scope gate like every other tool: a stored check with `requests` only describes requests, each is expanded against the target's own origin (a request whose URL would not start with that origin is not sent), and one that uses `{{interactsh-url}}` needs the scan's OAST session and is matched only against the callback its own tag names.
 - *Custom checks (WP-50).* A project can store its own passive checks (`/checks`, table `checks`). The text goes
   through the same loader and caps as above before it is stored (256 KiB, 200 checks per project, a `passive` section
   required, ids of built-in rules refused) and is compiled again when the scanner loads it, so a file edited by hand
@@ -1046,7 +1063,7 @@ internet sent to that server.
 - **The blind checks run commands on the target, by design.** `active-cmdi-oast` sends `curl` and `nslookup`
   commands to the OAST host and `active-sqli-oast` sends statements that call out (`xp_dirtree`, `UTL_HTTP`,
   `load_file`, `dblink_connect`); none of them reads, writes or deletes anything, but they do run if the target is
-  vulnerable. `active-xxe-oast` adds an external entity that points at the OAST host. They are in the default set
+  vulnerable. `active-xxe-oast` adds an external entity that points at the OAST host and, above low strength, an XInclude, an external DTD and (for a JSON or form request) the request again as XML; each only makes the parser fetch a URL on the OAST host. They are in the default set
   only when the scan has an OAST session, like the SSRF check.
 - **`active-jwt-jku-oast` sends a token with a foreign key-set URL.** Each token the request carries is sent again
   with `jku` (and above low strength `x5u`) set to the OAST host and its original signature kept, so no forged token

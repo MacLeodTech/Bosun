@@ -6,8 +6,7 @@ up in the Issues panel. A check is data, not code: it cannot run anything, send 
 paste one from a colleague without trusting them.
 
 > **What works today.** You can add, edit, disable and delete your own **passive** checks, in the Checks panel or
-> over the API. A check with a `requests:` section is an active check: it is stored like the others and runs in a scan
-> that names `active-custom-yaml`. See [Active checks](#active-checks) below.
+> over the API. A check with a `requests:` section is an active check: it is stored like the others and runs in active scans that name it. See [Active checks](#active-checks) below.
 
 ## Your first check
 
@@ -48,7 +47,7 @@ a repeat is counted on the same issue rather than listed again.
 | `info` | yes | See below. |
 | `source` | no | Where an imported or ported check came from: `origin` (required), `id`, `author`, `license`, `notice`. Kept so licences travel with the check. |
 | `passive` | one of these two | Matchers over a recorded response. |
-| `requests` | one of these two | Active checks, run by scans that name `active-custom-yaml`. |
+| `requests` | one of these two | Active checks, run by active scans. |
 
 A check has **exactly one** of `passive` and `requests`; both is refused with "a check has either `passive` or `requests`, not both". **Unknown fields are errors** (the message says `unknown field` and names it), so a typo such as `matcher:` can never silently disable a check.
 
@@ -259,16 +258,24 @@ requests:
     matchers: [{type: word, words: ["[core]"]}]
 ```
 
-Paths must start with `{{BaseURL}}`, `{{RootURL}}` or `/`, so a check cannot pick another host: the request always goes
-to the scan target's own origin. Known variables are `BaseURL`, `RootURL`, `Hostname`, `Host`, `Port`, `Scheme` and
-`interactsh-url`.
+Paths must start with `{{BaseURL}}`, `{{RootURL}}` or `/`, so a check cannot pick another host; the known
+variables are `BaseURL` and `RootURL` (the target's `scheme://host:port`), `Hostname`, `Host`, `Port`, `Scheme` and
+`interactsh-url`. A check with `requests` is stored like any other (`POST /api/v1/checks`) and runs in an active
+scan: once for each origin the scan reaches, with every request going through the scope gate like any other request
+from a tool. It is opt-in: a scan runs it only when `checks` names `active-custom-yaml` (every enabled stored active check) or the check's own `id` (only that one).
 
-- Store the check as usual. A scan runs it when its `checks` list names `active-custom-yaml` (it is opt-in, because a
-  check can send any method and body). Each enabled check's requests go to every target of the scan, through the
-  scope gate, are recorded as scanner flows and count against `max_requests`.
-- A matched request is a finding with the rule `custom-<id>`; the point is the method and path.
-- A check that uses `{{interactsh-url}}` or an interactsh matcher part is refused when stored: the scan engine does
-  not supply a callback address for YAML checks yet.
+`{{interactsh-url}}` is a fresh host on the scan's out-of-band (OAST) server, one per request. Matchers with
+`part: interactsh_protocol` (`dns`, `http` or `smtp`) or `interactsh_request` are matched against the call the target
+makes to that host, which may come well after the answer; the finding is reported when it does. A check that uses
+`{{interactsh-url}}` or an interactsh matcher needs an OAST server in the scan and is skipped without one (naming it
+then is an error).
+
+```text
+requests:
+  - method: GET
+    path: ["{{BaseURL}}/fetch?url=http://{{interactsh-url}}/"]
+    matchers: [{type: word, part: interactsh_protocol, words: ["http"]}]
+```
 
 The `bosun-checks` library can also convert a subset of Nuclei templates into this language (and refuses by name
 any feature it cannot convert, such as `raw` requests, `payloads`, `dsl` or `flow`, rather than dropping it). There

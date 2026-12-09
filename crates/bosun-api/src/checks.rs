@@ -100,7 +100,7 @@ pub struct CheckValidation {
 }
 
 /// Load `yaml` with the check loader and apply the extra rules for stored checks. Returns the check id.
-fn validate(yaml: &str) -> Result<(String, String), String> {
+pub(crate) fn validate(yaml: &str) -> Result<(String, String), String> {
     let c = parse(yaml).map_err(|e| e.0)?;
     // A check with `requests` is run by active scans that name `active-custom-yaml`; one that waits for an
     // out-of-band callback cannot be run by the engine yet, so it is not stored to sit there doing nothing.

@@ -9,6 +9,7 @@
   import { session } from '../lib/session.svelte';
   import { toasts } from '../lib/toasts.svelte';
   import { workspace } from '../lib/workspace.svelte';
+  import AiDraft from '../components/AiDraft.svelte';
   import IssueEvidence from '../components/IssueEvidence.svelte';
   import Toolbar from '../components/Toolbar.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -22,6 +23,10 @@
   type Link = components['schemas']['IssueLink'];
   type TrackerConfig = components['schemas']['TrackerConfig'];
   type Pushed = components['schemas']['PushReply'];
+
+  // The draft helper is offered only when an endpoint is configured and the user can act on it.
+  let aiOn = $state(false);
+  let draftOpen = $state(false);
 
   const TRACKERS: { id: 'github' | 'jira' | 'linear'; label: string }[] = [
     { id: 'github', label: 'GitHub' },
@@ -128,6 +133,7 @@
 
   onMount(() => {
     load();
+    if (session.can('tester')) api.get<{ configured: boolean }>('/ai').then((s) => (aiOn = s.configured)).catch(() => {});
     loadSetup();
     // The scanner says when it found something or caught up; look again then (not on every event of a burst).
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -295,6 +301,9 @@
             <button onclick={() => setStatus(selected, s.id)}>Mark {s.label.toLowerCase()}</button>
           {/each}
         {/if}
+        {#if aiOn}
+          <button onclick={() => (draftOpen = !draftOpen)} aria-expanded={draftOpen}>Draft a check with AI</button>
+        {/if}
         {#if canEdit}
           {#each configured as t (t.id)}
             <button onclick={() => push(selected, t.id, t.label)} disabled={pushing || !!linkOf(t.id)} title="Create this issue in {t.label}; secrets in the text are redacted">
@@ -303,6 +312,7 @@
           {/each}
         {/if}
       </div>
+      {#if draftOpen && aiOn}<AiDraft findingId={selected.id} onclose={() => (draftOpen = false)} />{/if}
       {#if links.length}
         <p class="small">
           Tracked in:

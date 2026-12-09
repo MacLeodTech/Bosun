@@ -262,7 +262,7 @@
         "tags": [
           "ai"
         ],
-        "description": "Replace the AI assistance settings: a local or remote OpenAI-compatible or Anthropic endpoint, the model, the vault entry holding its key, a monthly call cap and a cap on the bytes of target data per call. An empty url turns the feature off. Plain http needs `allow_private` (a local endpoint). Needs the admin role; audited.",
+        "description": "Replace the AI assistance settings: a local or remote OpenAI-compatible or Anthropic endpoint, the model, the vault entry holding its key, a monthly call cap, a cap on the bytes of target data per call, the call timeout and the hosts whose content is never sent to a model. An empty url turns the feature off. Plain http needs `allow_private` (a local endpoint). Needs the admin role; audited.",
         "operationId": "put_ai",
         "requestBody": {
           "content": {
@@ -307,6 +307,198 @@
           },
           "403": {
             "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ai/draft": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "description": "Send the approved text to the configured model and return the YAML check it drafts, validated with the same loader as a hand-written check. The draft is never stored and never run: the user reads it and saves it with `POST /checks`. Same refusals as explain: 403 for a finding on, or text naming, a host marked never send to a model; 413 over the byte cap; 429 at the monthly cap; 409 when not set up. Audited with a byte count and a hash. Needs the tester role.",
+        "operationId": "ai_draft",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed, or the host is marked never send to a model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such finding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "AI assistance is not set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over the byte cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The monthly call cap is reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The endpoint did not answer usably",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ai/draft/preview": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "description": "Exactly what a check-drafting call would send: the fixed instruction and the text built from a finding (its text and the response of its flow) and/or the user's own description, with secrets redacted and cut to the byte cap. Makes no connection and uses no call. 403 when the finding is on a host marked never send to a model; 409 when AI assistance is not set up. Needs the tester role.",
+        "operationId": "ai_draft_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftPreviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed, or the host is marked never send to a model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such finding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "AI assistance is not set up",
             "content": {
               "application/json": {
                 "schema": {
@@ -13385,6 +13577,19 @@
             "description": "The most calls this project may make in a calendar month (UTC). Reaching it blocks further calls.",
             "minimum": 0
           },
+          "never_send": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScopeRule"
+            },
+            "description": "Hosts whose content is never sent to a model (a client may forbid it). Every AI call refuses a flow or\nfinding on a matching host, and refuses any text that names one. Same rule shape as the scope."
+          },
+          "timeout_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long one call may take, in seconds, from the start of the request to the end of the answer (1 to 900).\nA local model that is slow to start needs more than the default.",
+            "minimum": 0
+          },
           "url": {
             "type": "string",
             "description": "The endpoint's base URL, such as `http://localhost:11434/v1` or `https://api.anthropic.com`. Empty: off."
@@ -15860,6 +16065,97 @@
           "name": {
             "type": "string",
             "description": "The path below the wordlist directory (see `GET /intruder/wordlists`)."
+          }
+        }
+      },
+      "DraftBody": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "finding_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The finding the text is about, when there is one (checked against the \"never send\" list)."
+          },
+          "text": {
+            "type": "string",
+            "description": "The text the user approved: the draft preview's `text`, possibly edited. Redacted again and sent as is."
+          }
+        }
+      },
+      "DraftPreviewBody": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "What the check should look for, in the user's words (up to 4096 bytes). Needed when there is no finding."
+          },
+          "finding_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A finding (issue) to draft a check from. Its text and the response of its flow are shown in the preview."
+          }
+        }
+      },
+      "DraftReply": {
+        "type": "object",
+        "description": "A drafted check. Shown to the user; never stored and never run. Saving is the user's own action through the\nchecks API.",
+        "required": [
+          "yaml",
+          "valid",
+          "bytes_sent",
+          "calls_used",
+          "calls_cap"
+        ],
+        "properties": {
+          "bytes_sent": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calls_cap": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "calls_used": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "check_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What is wrong, when it is not valid."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "valid": {
+            "type": "boolean",
+            "description": "The YAML loads as a check (the same loader as a hand-written one, and the same rules for a stored one)."
+          },
+          "yaml": {
+            "type": "string",
+            "description": "The YAML the model wrote, with any Markdown fence removed. Untrusted text for the user to read and edit."
           }
         }
       },

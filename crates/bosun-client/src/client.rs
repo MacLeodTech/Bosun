@@ -1716,6 +1716,25 @@ impl Client {
         .await
     }
 
+    /// What a check-drafting call would send, from a finding and/or a description. Makes no connection (tester).
+    pub async fn ai_draft_preview(&self, finding_id: Option<i64>, description: &str) -> Result<AiPreview> {
+        self.json(
+            self.req(Method::POST, "/ai/draft/preview")
+                .json(&serde_json::json!({ "finding_id": finding_id, "description": description })),
+        )
+        .await
+    }
+
+    /// Send the approved `text` to the configured model and return the (untrusted, unsaved) YAML check it drafts
+    /// (tester). Saving it is a separate `add_check`.
+    pub async fn ai_draft(&self, finding_id: Option<i64>, text: &str) -> Result<AiDraft> {
+        self.json(
+            self.req(Method::POST, "/ai/draft")
+                .json(&serde_json::json!({ "finding_id": finding_id, "text": text })),
+        )
+        .await
+    }
+
     /// The notification destinations (admin only: a webhook URL can carry a secret). `{"destinations": [...]}`.
     pub async fn notifications(&self) -> Result<serde_json::Value> {
         self.json(self.req(Method::GET, "/notifications")).await

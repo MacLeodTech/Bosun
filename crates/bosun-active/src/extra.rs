@@ -23,6 +23,9 @@ pub const TLS: &str = "active-tls";
 /// The checks that look at a request as a whole.
 pub(crate) async fn whole(sh: &Shared, req: &Req) {
     let o = &sh.opts;
+    if o.enabled(crate::CUSTOM_YAML) {
+        crate::custom::run(sh, req).await;
+    }
     if o.enabled(XXE) {
         xxe(sh, req).await;
     }

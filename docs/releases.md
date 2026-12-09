@@ -26,6 +26,58 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## WP-80: viewer rollout to Intruder results and Findings (2026-12-09)
+
+- The Intruder results list and the Findings panel show the selected flow's request and response in the shared
+  viewer (`MessageView`, which wraps `CodeView`), through a new `web/src/components/FlowMessages.svelte` that loads a
+  flow the way the History detail does (head and first page, more on demand). Target content stays text in the
+  viewer, never markup. e2e: `e2e/tests/05-history.spec.ts` (the Intruder and Findings tests).
+
+
+## WP-54: YAML checks with `requests:` run in scans (2026-12-09)
+
+A scan that names `active-custom-yaml` (opt-in) runs the project's enabled YAML checks that have a `requests:` section:
+each request template is sent to every target's own origin, through `Gate::check` as source `scanner`, within
+`max_requests`, and a matched request is a finding with rule `custom-<id>`. Custom checks with `requests` can now be
+stored (checks with an out-of-band part are still refused). Tested against the testbed, including a path that tries
+to name another host and a target outside the scope. Left: checks that use `{{interactsh-url}}`.
+
+## WP-86: optional AI assistance, first slice (2026-12-09)
+
+- **What it is.** An admin saves a model endpoint (Settings, AI assistance: OpenAI-compatible such as Ollama or
+  llama.cpp, or Anthropic; local or remote; the key is a vault entry), a model, a monthly call cap (default 50) and a
+  byte cap per call (default 32 KiB). With none saved the feature is off: the button is absent and the engine makes no
+  AI connection. With one, a tester gets "Explain with AI" on an open request: the preview shows exactly what will be
+  sent (request line, headers, start of the body, secrets redacted, the fixed instruction), editable, and Send sends
+  that text. The answer is shown as plain text and never rendered as HTML or run.
+- **API.** `GET`/`PUT /ai` (viewer / admin, audited `ai.update`), `POST /ai/preview` and `POST /ai/explain` (tester,
+  audited `ai.explain` with bytes and a hash), `bosun-client` methods `ai`, `put_ai`, `ai_preview`, `ai_explain`. The send
+  goes through `Gate::restricted_to` the endpoint host; 409 when not configured, 413 over the byte cap, 429 at the call
+  cap. `trackers::Req` gained an `extra` header list for `x-api-key`.
+- **Tests.** `crates/bosun-api/tests/ai.rs` (nothing sent and no connection while unconfigured; settings checks and
+  roles; preview equals the bytes on the wire; seeded secrets redacted; the call cap and byte cap hold; audit holds no
+  key or text; Anthropic headers; the gate refuses a loopback name), unit tests in `ai.rs`, and
+  `e2e/tests/13-ai-explain.spec.ts` (button absent until configured, preview, send, hostile answer shown as text, cap).
+  Threat model: "Optional AI assistance".
+- **Left in WP-86:** the per-scope "never send to a model" block; check drafting, then test ideas; a CLI subcommand;
+  a longer or configurable call timeout for slow local models; a token (not call) cap.
+
+## WP-78: guided phone and emulator setup (2026-12-09)
+
+- **Phone & emulator setup panel** (rail, "capture" group; command `Open Phone & emulator setup`). Shows the proxy
+  address, the per-device proxy for iPhone and iPad, Android phone, Android emulator (`adb reverse` and the
+  `http_proxy` setting, or `10.0.2.2`) and iOS Simulator (`networksetup`, `xcrun simctl keychain`), the CA address
+  (`http://bosun/`, a page the proxy serves itself) with its fingerprint, and a connectivity check that waits for a new
+  proxy flow and shows it. It reads `/proxy`, `/ca` and `/flows`, and `GET /ca/qr` (added the same day): a QR code of
+  `http://bosun/` made by the `qrcodegen` crate (approved 2026-12-09; MIT, no dependencies of its own) and sent as SVG
+  path data that the panel draws inline, so it stays inside the CSP. Read-only, viewer role, nothing to audit.
+- Docs: `docs/site/phones-and-emulators.md`. Tests: `web/tests/guidedsetup.test.ts`, `e2e/tests/devices.spec.ts` (own
+  engine; steps per platform, the loopback note, the check seeing a test client), and a proxy test that the CA fetch is
+  not recorded while the next request is. Threat model: "Guided device setup".
+- **Also:** `[workspace.lints.cargo] unused_dependencies = "allow"`: the `openssl-src` build-dependency of `bosun-http`
+  and `bosun-testbed` is deliberately unused by code (it only unifies features), and the new cargo lint flagged it.
+  `cargo machete` still checks for unused dependencies.
+- **Left in WP-78:** a scan with a real phone (owner); WireGuard is not planned.
 
 ## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
 
@@ -45,7 +97,7 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
 - **`ErrorState` for AuthMatrix, Spider and Discover: decided no** (see `docs/ui-overhaul-plan.md`). What was missing
   was the silent failure of the vault list read; the three panels now show it in their error line.
   e2e: `e2e/tests/vault-list.spec.ts`.
-- **Left in WP-78:** guided phone and emulator setup (not started: it needs its own UI and a flow design).
+- **Left in WP-78:** guided phone and emulator setup (done 2026-12-09, above).
 
 ## Work package briefs moved from the roadmap (2026-12-07)
 

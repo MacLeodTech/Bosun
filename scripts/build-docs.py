@@ -34,6 +34,7 @@ NAV = [
         ("site/first-session.md", "first-session", None),
         ("site/tools.md", "tools", None),
         ("site/proxy-and-ca.md", "proxy-and-ca", None),
+        ("site/phones-and-emulators.md", "phones-and-emulators", None),
     ]),
     ("Guides", [
         ("query-language.md", "query-language", None),

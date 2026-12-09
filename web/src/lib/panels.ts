@@ -22,6 +22,7 @@ import Rules from '../pages/Rules.svelte';
 import Target from '../pages/Target.svelte';
 import Projects from '../pages/Projects.svelte';
 import AuthMatrix from '../pages/AuthMatrix.svelte';
+import Devices from '../pages/Devices.svelte';
 import Vault from '../pages/Vault.svelte';
 import PluginPanels from '../pages/PluginPanels.svelte';
 import Settings from '../pages/Settings.svelte';
@@ -48,6 +49,7 @@ export interface PanelDef {
 export const panels: PanelDef[] = [
   { id: 'intercept', title: 'Intercept', component: Intercept, group: 'capture', icon: icons.intercept, badge: () => shell.held, badgeNoun: 'held', dot: () => shell.held > 0 },
   { id: 'history', title: 'HTTP history', component: History, group: 'capture', icon: icons.history },
+  { id: 'devices', title: 'Phone & emulator setup', component: Devices, group: 'capture', icon: icons.devices },
   { id: 'flow', title: 'Request / response', component: FlowDetail, group: 'capture', icon: icons.flow },
   { id: 'repeater', title: 'Repeater', component: Repeater, group: 'test', icon: icons.repeater },
   { id: 'intruder', title: 'Intruder', component: Intruder, group: 'test', icon: icons.intruder },

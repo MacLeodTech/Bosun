@@ -418,6 +418,13 @@ pub struct ProxyInfo {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct CaQr {
+    pub text: String,
+    pub size: i32,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct CaInfo {
     pub fingerprint_sha256: String,
     pub spki_sha256: String,
@@ -837,6 +844,85 @@ pub struct IssueLink {
     pub key: String,
     pub url: String,
     pub created_ms: i64,
+}
+
+// --- optional AI assistance (WP-86) ----------------------------------------------------------------------------
+
+/// The API a model endpoint speaks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiKind {
+    /// OpenAI-compatible chat completions (Ollama, llama.cpp, hosted services).
+    #[default]
+    Openai,
+    /// Anthropic Messages.
+    Anthropic,
+}
+
+/// The AI settings. The key is a vault entry. An empty `url` means off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiConfig {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub kind: AiKind,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub vault_id: Option<i64>,
+    /// A local endpoint: private addresses and plain http are allowed.
+    #[serde(default)]
+    pub allow_private: bool,
+    pub monthly_call_cap: u32,
+    pub max_body_bytes: u32,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            kind: AiKind::Openai,
+            model: String::new(),
+            vault_id: None,
+            allow_private: false,
+            monthly_call_cap: 50,
+            max_body_bytes: 32 * 1024,
+        }
+    }
+}
+
+/// The settings with this month's use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiState {
+    #[serde(flatten)]
+    pub config: AiConfig,
+    pub configured: bool,
+    pub calls_used: u32,
+}
+
+/// What an explain call would send.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiPreview {
+    pub system: String,
+    pub text: String,
+    pub bytes: usize,
+    pub max_bytes: u32,
+    pub truncated: bool,
+    pub endpoint: String,
+    pub model: String,
+    pub local: bool,
+    pub calls_used: u32,
+    pub calls_cap: u32,
+}
+
+/// The model's answer: untrusted plain text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiExplanation {
+    pub text: String,
+    pub truncated: bool,
+    pub bytes_sent: usize,
+    pub calls_used: u32,
+    pub calls_cap: u32,
 }
 
 #[cfg(test)]

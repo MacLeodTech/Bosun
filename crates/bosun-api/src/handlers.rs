@@ -968,6 +968,31 @@ pub async fn ca_info(State(st): State<AppState>, caller: Caller) -> R {
     .into_response())
 }
 
+/// The address a device opens through the proxy to download the CA (the proxy answers it itself).
+const CA_PAGE: &str = "http://bosun/";
+
+/// Quiet zone around the code, in modules; the QR standard asks for four.
+const QR_QUIET: i32 = 4;
+
+pub async fn ca_qr(caller: Caller) -> R {
+    caller.require(Role::Viewer)?;
+    let code = qrcodegen::QrCode::encode_text(CA_PAGE, qrcodegen::QrCodeEcc::Medium).map_err(internal)?;
+    let mut path = String::new();
+    for y in 0..code.size() {
+        for x in 0..code.size() {
+            if code.get_module(x, y) {
+                path.push_str(&format!("M{},{}h1v1h-1z", x + QR_QUIET, y + QR_QUIET));
+            }
+        }
+    }
+    Ok(Json(serde_json::json!({
+        "text": CA_PAGE,
+        "size": code.size() + 2 * QR_QUIET,
+        "path": path,
+    }))
+    .into_response())
+}
+
 pub async fn ca_pem(State(st): State<AppState>, caller: Caller) -> R {
     caller.require(Role::Viewer)?;
     let mut r = st.inner.ca.cert_pem().to_string().into_response();

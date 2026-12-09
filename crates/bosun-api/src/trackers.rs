@@ -467,6 +467,8 @@ pub(crate) struct Req<'a> {
     pub(crate) content_type: &'a str,
     pub(crate) authorization: Option<String>,
     pub(crate) github_version: bool,
+    /// More headers (names are fixed strings; values have no control characters).
+    pub(crate) extra: Vec<(&'static str, String)>,
     pub(crate) body: Vec<u8>,
 }
 
@@ -516,6 +518,9 @@ pub(crate) async fn transmit_scoped(
     }
     if r.github_version {
         raw.push_str("X-GitHub-Api-Version: 2022-11-28\r\n");
+    }
+    for (k, v) in &r.extra {
+        raw.push_str(&format!("{k}: {v}\r\n"));
     }
     raw.push_str("\r\n");
     let mut raw = raw.into_bytes();
@@ -664,6 +669,7 @@ async fn refresh_access_token(
             content_type,
             authorization: None,
             github_version: false,
+            extra: Vec::new(),
             body: form_body,
         },
     )
@@ -823,6 +829,7 @@ pub async fn push(
                 content_type: "application/json",
                 authorization: Some(authz),
                 github_version: tracker == Tracker::Github,
+                extra: Vec::new(),
                 body: body.clone(),
             },
         )

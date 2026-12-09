@@ -668,6 +668,10 @@ async fn scope_rules_proxy_and_ca() {
     assert!(c.proxy_info().await.unwrap().tools_stopped);
     assert!(!c.set_stopped(false).await.unwrap());
 
+    let qr = c.ca_qr().await.unwrap();
+    assert_eq!(qr.text, "http://bosun/");
+    assert!(qr.size > 21 && qr.path.starts_with('M') && qr.path.ends_with('z'));
+
     let ca = c.ca_info().await.unwrap();
     assert_eq!(c.ca_pem().await.unwrap(), ca.pem);
     assert!(
@@ -962,6 +966,10 @@ fn the_client_covers_every_documented_operation() {
         ("get", "/issues/{id}/links", "issue_links"),
         ("get", "/trackers", "trackers"),
         ("put", "/trackers", "put_trackers"),
+        ("get", "/ai", "ai"),
+        ("put", "/ai", "put_ai"),
+        ("post", "/ai/preview", "ai_preview"),
+        ("post", "/ai/explain", "ai_explain"),
         ("get", "/notifications", "notifications"),
         ("put", "/notifications", "put_notifications"),
         ("post", "/notifications/test", "notifications_test"),
@@ -1075,6 +1083,7 @@ fn the_client_covers_every_documented_operation() {
         ("get", "/sequencer/capture/{id}", "sequencer_capture_status"),
         ("post", "/sequencer/capture/{id}/stop", "sequencer_capture_stop"),
         ("get", "/ca", "ca_info"),
+        ("get", "/ca/qr", "ca_qr"),
         ("get", "/ca/cert.pem", "ca_pem"),
         ("get", "/browser", "browser_info"),
         ("post", "/browser/install", "install_browser"),

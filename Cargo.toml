@@ -118,6 +118,8 @@ openssl = "0.10"
 # the one `openssl-sys` depends on (300 for 0.9.x): another major is a second, unused copy and the features never
 # reach the build, so the vendored legacy servers (SSLv3, RC4, 3DES) silently stop working.
 openssl-src = "300"
+# Draws the QR code of the CA page address in the phone setup panel. No dependencies of its own.
+qrcodegen = "1"
 x509-parser = "0.18"
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto", "x509-parser"] }
 utoipa = { version = "6", default-features = false, features = ["macros"] }
@@ -165,6 +167,12 @@ openidconnect = { version = "4.1.0", default-features = false, features = ["reqw
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# `openssl-src` is a build-dependency of bosun-http and bosun-testbed only so Cargo unifies its features into the copy
+# `openssl-sys` builds (see the comment on the workspace dependency). No code uses it, so this lint would always flag it;
+# `cargo machete` in scripts/preflight.sh still checks for unused dependencies.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

@@ -421,6 +421,15 @@ This document says what is protected, from whom, and how. Code comments refer ba
   is the difference from the server-side smuggling checks). The browser for this check runs with Chromium's Local
   Network Access check off so internal targets can be probed; the gate and the pinned names still decide what can
   be reached. Opt-in.
+- *YAML checks with requests.* A stored check's `requests:` section runs only in a scan that names
+  `active-custom-yaml`. The check is text a user (or an import) wrote, so it is bounded and cannot choose a host:
+  the connection and `Host` header come from the scan target, a path must start with `{{BaseURL}}`, `{{RootURL}}`
+  or `/`, and text that does not leave a path (`{{RootURL}}@other.test/`) sends nothing. Every request goes through
+  `Gate::check` as source `scanner` and is recorded as a flow, counts against `max_requests` and the memory
+  budget (`max_body`), and obeys pause and stop. Matching reads the response only, with the check language's
+  linear-time regexes and no code. Methods and bodies are the check's own, so a check can write data to a target:
+  that is why it is opt-in and why storing one needs the tester role (and is audited as `check.add`). Checks that
+  wait for an out-of-band callback are refused when stored until the engine supplies one.
 - *Secrets in child processes.* The launched browser (and any later child: crawler browsers, plugins) starts from an
   empty environment plus an allowlist (`PATH`, `HOME`, display and `XDG_*` variables and similar), so
   `BOSUN_DATA_KEY` never reaches a process that loads hostile pages. Every spawn goes through
@@ -481,6 +490,31 @@ This document says what is protected, from whom, and how. Code comments refer ba
   that succeeds but whose write to the vault fails loses a rotated refresh token (the error says so, the
   administrator re-enters it); refresh is triggered by 401 only. The settings form and `bosun issue push` use the same routes and
   roles as the API; no credential is typed into the form (a vault id is picked).
+- *Optional AI assistance (WP-86, first slice: "explain this response").* Off by default: with no endpoint saved,
+  `POST /ai/preview` and `/ai/explain` answer 409 and the engine makes no connection (tested with a listening mock).
+  Settings (`PUT /ai`) are admin only and audited (`ai.update`: endpoint host and port, API kind, model, caps; never a
+  key). The endpoint is any OpenAI-compatible or Anthropic API, local or remote; the key is a vault entry opened on the
+  server for the one request and never returned, logged or audited. A **remote endpoint is a disclosure of target data
+  to a third party**; the settings page says so and the preview names the endpoint and whether it is local. What leaves
+  is only the text the tester was shown by the preview and then approved by pressing Send: the request line, response
+  headers and the start of the body, run through `bosun_report::redact` (cookies, `Authorization`, tokens, JWTs,
+  `password=` style pairs), cut to the byte cap (default 32 KiB, at most 256 KiB), with a fixed instruction that is
+  shown too. The server redacts and checks the cap again on what it is given, so a hand-edited or direct API call
+  cannot send more than the cap or an unredacted secret it can recognise; the preview text uses LF line ends so the
+  text box and the wire agree (tested byte for byte). Binary and undecodable bodies are not sent. Redaction is pattern
+  based: an unusual secret in a body can still go; the preview exists so the tester can trim it. Every attempt that
+  passes the cap check is audited as `ai.explain` with the flow id, host, byte count and a SHA-256 of the text, never
+  the text. A per-project cap on calls per calendar month (UTC, default 50) is counted under a lock before the send, so
+  concurrent calls cannot overrun it; at the cap the server answers 429 and sends nothing (an attempt that fails after
+  it was counted still counts). The request goes through `Gate::restricted_to` the endpoint's own host: the kill switch
+  and per-host rate limit apply, and a name that resolves to loopback or a private address is refused unless the admin
+  marked the endpoint local; plain `http` is accepted only for a local endpoint. The model's answer is untrusted: the
+  response is capped at 256 KiB, parsed as JSON only, the text is cut to 16,000 characters with control characters
+  removed, and the UI shows it in a `<pre>` as text (no `{@html}`, no Markdown, links inert). It is never executed, no
+  tool or request it proposes is run (the model has no tools; a prompt injection in a target's page can mislead the
+  reader but cannot act), and nothing is saved from it. Tester role is needed to preview or send (a viewer can see only
+  the settings and the count). Not yet built: the per-scope "never send to a model" block, check drafting and test
+  ideas, and the CLI; the call timeout is the shared 30 s of the outbound helper, which a slow local model may exceed.
 - *An open proxy.* The proxy refuses to start on a non-loopback address without proxy authentication or a
   client allowlist. The same check applies to every listener added while running (`POST /proxy/listeners`), so an
   admin cannot open one by mistake; each listener has its own credentials and allowlist, and a listener's
@@ -1186,6 +1220,27 @@ nftables, macOS pf) or system proxy settings (Windows) that send this machine's 
 - **Windows is an explicit proxy only.** Applications that ignore the system proxy are not captured, and none is
   exempt; transparent capture would need a WFP driver, which is not planned.
 - **Not tested against a live firewall.** The generated rules need root (and macOS for pf); tests check the text.
+
+## Guided device setup (WP-78)
+
+The "Phone & emulator setup" panel (`web/src/pages/Devices.svelte`, logic in `web/src/lib/guidedsetup.ts`) adds no
+listener. It reads `GET /proxy`, `GET /ca`, `GET /ca/qr` and `GET /flows` with the signed-in user's own role.
+`GET /ca/qr` is read-only and holds a fixed text (`http://bosun/`), so it exposes nothing the CA page does not.
+
+- **Commands are text.** Nothing is run on the device or the computer; the owner copies them. The only free input is
+  the address the device uses for this computer, and it is accepted only as a host name or IP address
+  (`validHost`, unit-tested with shell metacharacters), because it ends up inside copied shell commands. The port comes
+  from the proxy's own address.
+- **The CA download is the existing `http://bosun/` page**, answered by the proxy for clients already using it. It
+  serves the public certificate only (never the key), is not recorded as a flow and needs no sign-in. The panel
+  shows the fingerprint so the device's copy can be compared. Test: `crates/bosun-proxy/tests/proxy.rs`
+  (`device_setup_fetches_the_ca_unrecorded_then_a_test_request_is_recorded`).
+- **Reaching the proxy from a phone** means a non-loopback listener. The panel says to widen `allow_clients` and turn
+  on proxy login rather than doing it; the open-proxy refusal and the scope gate are unchanged.
+- **The check shows target content** (method, host, path of the first flow) as escaped text, as History does; no
+  `{@html}`. It reads the flow list only and sends nothing.
+- **A CA on a phone** has the risk the CA section already states (anything signed by it is trusted on that device);
+  the steps tell the owner to limit it first and to remove it afterwards.
 
 ## The plugin host (WP-61)
 

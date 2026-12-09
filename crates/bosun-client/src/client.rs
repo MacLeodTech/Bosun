@@ -1272,6 +1272,11 @@ impl Client {
         Ok(r.stopped)
     }
 
+    /// A QR code of the CA page address, as SVG path data.
+    pub async fn ca_qr(&self) -> Result<CaQr> {
+        self.json(self.req(Method::GET, "/ca/qr")).await
+    }
+
     pub async fn ca_info(&self) -> Result<CaInfo> {
         self.json(self.req(Method::GET, "/ca")).await
     }
@@ -1681,6 +1686,34 @@ impl Client {
     /// Replace the issue tracker settings (admin; audited).
     pub async fn put_trackers(&self, cfg: &TrackerConfig) -> Result<TrackerConfig> {
         self.json(self.req(Method::PUT, "/trackers").json(cfg)).await
+    }
+
+    /// The AI assistance settings and this month's calls (never a secret).
+    pub async fn ai(&self) -> Result<AiState> {
+        self.json(self.req(Method::GET, "/ai")).await
+    }
+
+    /// Replace the AI assistance settings (admin; audited). An empty `url` turns it off.
+    pub async fn put_ai(&self, cfg: &AiConfig) -> Result<AiState> {
+        self.json(self.req(Method::PUT, "/ai").json(cfg)).await
+    }
+
+    /// What an explain call about `flow_id` would send. Makes no connection (tester).
+    pub async fn ai_preview(&self, flow_id: FlowId) -> Result<AiPreview> {
+        self.json(
+            self.req(Method::POST, "/ai/preview")
+                .json(&serde_json::json!({ "flow_id": flow_id })),
+        )
+        .await
+    }
+
+    /// Send the approved `text` to the configured model and return its (untrusted) answer (tester).
+    pub async fn ai_explain(&self, flow_id: FlowId, text: &str) -> Result<AiExplanation> {
+        self.json(
+            self.req(Method::POST, "/ai/explain")
+                .json(&serde_json::json!({ "flow_id": flow_id, "text": text })),
+        )
+        .await
     }
 
     /// The notification destinations (admin only: a webhook URL can carry a secret). `{"destinations": [...]}`.

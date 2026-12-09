@@ -48,6 +48,8 @@ landed in #78 (it replaced #73, #74 and #76); the open PRs are routine Dependabo
   the overhaul has been checked by eye. Screenshots are made by `BOSUN_E2E_SHOTS=1 npm test` in `e2e/`.
 - The screen-reader pass (NVDA, VoiceOver or Orca) on the dock, tabs, rail, menus and tables (WP-73).
 - The Windows install-script test (WP-88 to WP-90), and the first real use of Open browser on Windows and macOS.
+- Scan the QR code in "Phone & emulator setup" with a real phone (WP-78): with the proxy set on the phone, the code
+  should open `http://bosun/`. It is made by `qrcodegen` and has not been decoded by anything yet.
 - Look up the pending BOSUN Class 9 filing (serial 98940487) and pick a domain.
 - Confirm that security review 3 (the v0.2 gate) was done and recorded; there is no record of it.
 - Check the image footprint baseline in `footprint-budgets.json` (40.0 MB, budget 60) against what CI prints. The idle
@@ -94,14 +96,16 @@ Unblocked engineering first, in this order. Items name the work package or doc t
      page through `e2e/helpers.ts`, the `curl_parse` fuzz target has run green in CI, and the `ErrorState` decision is made
      (no). The rail "Organizer" clipping at 900 px height did not reproduce: a test finds every rail button reachable at
      both sizes, so it needs the owner's look in a browser.
-   - WP-78: guided phone and emulator setup (the reverse listener form and the tool engine's key log are done).
+   - WP-78: a phone scan of the QR code on the guided setup page (everything else in WP-78 is done; needs the owner).
 5. **WP-72: scanner benchmarks against ZAP.** The first large package. Run the harness, add ground truth for four of five
    targets, DVWA and WebGoat logins, crAPI; publish the numbers. A 1.0 gate item.
-6. **Scanner leftovers:** WP-54 (run checks written in WP-50's language; the `requests:` section parses but nothing runs
-   it), WP-55 (wider out-of-band XXE), WP-56 (recorded browser logins, token refresh calls), WP-63 (the polish list under
+6. **Scanner leftovers:** WP-54 (YAML checks that wait for an out-of-band callback; the `requests:` section runs in scans
+   that name `active-custom-yaml`), WP-55 (wider out-of-band XXE), WP-56 (recorded browser logins, token refresh calls), WP-63 (the polish list under
    its entry), WP-53 (a real-browser run on the testbed once it has script-built pages).
-7. **WP-86: AI assistance.** The proposal (`docs/proposals/ai-assistance.md`) has the owner's decisions; the first slice
-   is a per-project call cap and the "explain this response" helper behind a configured endpoint.
+7. **WP-86: AI assistance.** The proposal (`docs/proposals/ai-assistance.md`) has the owner's decisions. The first slice
+   is done (a per-project monthly call cap and "explain this response" behind a configured endpoint; see
+   `docs/releases.md`). Left: the per-scope "never send to a model" block, check drafting, then test ideas, a CLI
+   subcommand, and a configurable call timeout.
 8. **WP-22:** the desktop updater (`tauri-plugin-updater`, design in `docs/desktop-updates.md`, dependency approved;
    needs an update signing key as a release secret). Signing, notarisation, MSIX, Flatpak and the winget submission wait
    for the owner's accounts.
@@ -113,7 +117,7 @@ Unblocked engineering first, in this order. Items name the work package or doc t
       base colours; several saved scopes per project with one active (switching asks first, audits `scope.activate`,
       refused while a scan, crawl or attack runs); process attribution (which local app opened a connection).
     - From `docs/competitive-analysis.md`: WAF detection and evasion hints; API Top 10 checks that are not listed
-      (mass assignment, rate limiting); mobile onboarding (WP-78 covers the plans, not a guided flow).
+      (mass assignment, rate limiting).
     - Dependencies (`docs/dependencies.md`): replace `openidconnect`/`oauth2` with a hand-written code flow and a JWT
       library only if the old stack (rand 0.8, thiserror 1, base64 0.22, `rsa`) starts to hurt; the `rsa` advisory ignore
       in `deny.toml` goes when `openidconnect` moves to `rsa` 0.10; update `serde-saphyr` when 3.0 is released.
@@ -149,7 +153,7 @@ the plugin work of Phase 8 (WP-61, WP-62) went out in v0.4.0. `docs/releases.md`
 delivered.
 
 **Phase 9: teams, more front ends and 1.0.** Open:
-- WP-30, then WP-64; WP-65, WP-66, WP-67, WP-74; WP-86; the rest of WP-78 (guided phone setup).
+- WP-30, then WP-64; WP-65, WP-66, WP-67, WP-74; WP-86.
 - Gate for 1.0: the docs complete, scanner benchmarks published (WP-72), and an external security review (the owner
   decides whether to commission one).
 
@@ -230,8 +234,8 @@ what is left.
 
 | Status | WP | Title and what is left | Phase | Size | Depends on |
 |---|---|---|---|---|---|
-| [~] | WP-78 | Proxy modes: reverse listener (with its UI form), TLS key log (proxy and tool engine) and per-OS capture plans done. Left: guided phone and emulator setup | 9 | M | WP-32 |
-| [~] | WP-54 | Active scan engine and the testbed. Left: checks written in WP-50's language (nothing runs a `requests:` section yet) | 6 | M | WP-40, WP-49, WP-50 |
+| [~] | WP-78 | Proxy modes: reverse listener (with its UI form), TLS key log (proxy and tool engine), per-OS capture plans and guided phone and emulator setup done. Left: a phone scan of the QR code (owner) | 9 | M | WP-32 |
+| [~] | WP-54 | Active scan engine and the testbed. Left: YAML checks that use `{{interactsh-url}}` (they are refused when stored; a `requests:` check without a callback runs in scans that name `active-custom-yaml`) | 6 | M | WP-40, WP-49, WP-50 |
 | [~] | WP-55 | Core active checks. Left: wider out-of-band XXE coverage | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix. Left: recorded browser logins, token refresh calls | 6 | M | WP-54, WP-68 |
 | [~] | WP-63 | Advanced checks: all seven kinds done. Left: the polish lists under its entry | 8 | M | WP-40, WP-53, WP-54 |
@@ -243,14 +247,14 @@ what is left.
 | [~] | WP-73 | Accessibility. Left: a screen-reader pass (owner) | 5 | S | WP-44 |
 | [~] | WP-88 to WP-90 | Portable mode, `bosun run`, docs. Left: the `bosun run` step on macOS and Windows runners, the owner's Windows install-script test, then the README line | 7 | S | WP-14, WP-32, WP-78 |
 | [~] | WP-58 | Lookout, the OAST server. Built, ACME done. Left (deferred, needs a VPS): a real-CA run, publishing the image from `release.yml`, a real-host run, NS/SOA answers at the apex, a footprint budget entry | 7 | M | WP-23, WP-24 |
-| [ ] | WP-86 | Optional AI assistance (proposal written, decisions made; no code) | 9 | L | WP-49, WP-62 |
+| [ ] | WP-86 | Optional AI assistance (first slice done: explain a response, call cap; left: scope block, check drafting, test ideas) | 9 | L | WP-49, WP-62 |
 | [ ] | WP-74 | HTTP/3 | 9 | L | WP-40 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
 | [ ] | WP-64 | Teams: OIDC, per-project permissions, collaboration | 9 | L | WP-30, WP-16, WP-17 |
 | [ ] | WP-65 | In-container browser over CDP screencast | 9 | L | WP-53, WP-24 |
 | [ ] | WP-66 | Alternative browser engines | 9 | M | WP-53 |
 | [ ] | WP-67 | `bosun-tui` | 9 | L | WP-14 |
-| [~] | WP-80 | Command palette and one shared message viewer: palette, registry and viewer done; History, Repeater and Intercept use the viewer. Left: Intruder results and Findings | 5 | S | WP-44, WP-73 |
+| [x] | WP-80 | Command palette and one shared message viewer: palette, registry and viewer done; History, Repeater, Intercept, Intruder results and Findings use the viewer | 5 | S | WP-44, WP-73 |
 | [~] | WP-70 | Docs site: built, tested in CI, published on GitHub Pages with search. Left: a re-read of the pages against a clean install (the Caddy and nginx snippets in `reverse-proxy.md` were not run) | 3 | S | WP-13 |
 | [~] | UI | UI overhaul leftovers (`docs/ui-overhaul-plan.md`): rail clipping at 900 px (not reproduced; needs a look); owner: UI-0 baseline and a hands-on look | 5 | S | |
 
@@ -291,7 +295,7 @@ described here.
 #### WP-70 and WP-80: what is left
 
 - WP-70: re-read the pages against a clean install; run the Caddy and nginx snippets in `docs/site/reverse-proxy.md`.
-- WP-80: use the shared viewer (`MessageView`, `CodeView`, `DiffView`) in Intruder results and the Findings panel.
+- WP-80: done (see `docs/releases.md`).
 
 #### WP-88 to WP-90: what is left
 
@@ -313,8 +317,13 @@ described here.
 
 #### WP-54 Active scan engine: what is left
 
-- Checks written in WP-50's language. The `requests:` section of a check parses but nothing runs it; the Nuclei
-  importer is library-only. **Done when:** a scan of the testbed runs a YAML check with a request template.
+- YAML checks that wait for an out-of-band callback. The `requests:` section of a stored check now runs: a scan that
+  names `active-custom-yaml` sends each enabled check's request templates to every target's own origin through the
+  gate (flows recorded as `scanner`, counted in `max_requests`) and reports a finding (rule `custom-<id>`) per
+  matched request. Checks that use `{{interactsh-url}}` or an interactsh matcher part are refused when stored, because
+  the engine does not give them a callback address yet; the Nuclei importer is still library-only (a UI or API
+  import route is not part of this). **Done when:** a YAML check using `{{interactsh-url}}` is stored and proven by a
+  testbed callback.
 
 #### WP-55 Core active checks: what is left
 
@@ -360,10 +369,10 @@ described here.
 
 #### WP-78 Proxy modes: what is left
 
-- Guided setup for phones and emulators on top of the capture plans. WireGuard is not planned. (The UI form for
-  reverse listeners and the tool engine's TLS key log landed on 2026-12-08, see `docs/releases.md`.)
-- **Done when:** a test client through each mode is recorded and the scope gate still applies; the threat model covers
-  the new listener and the key file.
+- The QR code for the `http://bosun/` CA address is on the guided setup page (`qrcodegen`, approved 2026-12-09). Left:
+  scan it with a real phone (owner). WireGuard is not planned. (Guided setup and the QR code landed on 2026-12-09, the
+  reverse listener form and the tool engine's TLS key log on 2026-12-08; see `docs/releases.md`.)
+- **Done when:** a phone can scan the code and reach the CA page through the proxy.
 
 #### WP-86 Optional AI assistance · Phase 9 · L
 
@@ -375,6 +384,8 @@ described here.
   test ideas; a per-project call cap in the first slice. The proposal is `docs/proposals/ai-assistance.md`.
 - **Done when:** the threat model covers it; tests show that nothing leaves without configuration and that proposed
   requests are gated.
+- **Slice 1 done (2026-12-09):** endpoint settings, preview, redaction, "explain this response", monthly call cap, byte
+  cap, audit (details in `docs/releases.md`). Left: the per-scope "never send" block, check drafting, test ideas, CLI.
 
 #### WP-30 Multi-user server semantics · Phase 9 · L
 

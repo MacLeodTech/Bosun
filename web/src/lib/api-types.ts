@@ -56,6 +56,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The optional AI assistance settings and this month's calls. Off until an admin saves an endpoint (`configured` is false); no connection is made before that. The API key is a vault entry and is never returned. Needs the viewer role or above. */
+        get: operations["get_ai"];
+        /** @description Replace the AI assistance settings: a local or remote OpenAI-compatible or Anthropic endpoint, the model, the vault entry holding its key, a monthly call cap and a cap on the bytes of target data per call. An empty url turns the feature off. Plain http needs `allow_private` (a local endpoint). Needs the admin role; audited. */
+        put: operations["put_ai"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Send the approved text (the preview, possibly shortened) to the configured model and return its answer as untrusted plain text. The text is redacted again and refused over the byte cap (413). The call is counted before it is sent and refused (429) once the project's monthly cap is reached. The request goes through the scope gate restricted to the endpoint's own host. Every attempt is audited with the byte count and a hash, never the text or the key. 409 when AI assistance is not set up: nothing is sent. Needs the tester role. */
+        post: operations["ai_explain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Exactly what an explain call about one flow would send: the fixed instruction and the response (request line, headers, start of the body) with secrets redacted and cut to the byte cap. Makes no connection and uses no call. 409 when AI assistance is not set up. Needs the tester role. */
+        post: operations["ai_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/analysis": {
         parameters: {
             query?: never;
@@ -405,6 +457,23 @@ export interface paths {
         };
         /** @description The CA certificate for download. Needs the viewer role or above. */
         get: operations["ca_pem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ca/qr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description A QR code of the CA page address (http://bosun/), as SVG path data for the phone setup panel. Needs the viewer role or above. */
+        get: operations["ca_qr"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2666,6 +2735,41 @@ export interface components {
             /** @description Base64 Ed25519 public keys (32 bytes each), at most 5. An empty list means no feed can be loaded. */
             keys: string[];
         };
+        /** @description The AI settings of the open project. No secret: the key is a vault entry. Empty `url` means off. */
+        AiConfig: {
+            /** @description A local endpoint: loopback and private addresses are allowed, and plain `http` is accepted. */
+            allow_private?: boolean;
+            kind?: components["schemas"]["Kind"];
+            /**
+             * Format: int32
+             * @description The most bytes of target data one call may carry.
+             */
+            max_body_bytes?: number;
+            /** @description The model name sent with each call. */
+            model?: string;
+            /**
+             * Format: int32
+             * @description The most calls this project may make in a calendar month (UTC). Reaching it blocks further calls.
+             */
+            monthly_call_cap?: number;
+            /** @description The endpoint's base URL, such as `http://localhost:11434/v1` or `https://api.anthropic.com`. Empty: off. */
+            url?: string;
+            /**
+             * Format: int64
+             * @description The vault entry holding the API key (needed for Anthropic, optional for a local model).
+             */
+            vault_id?: number | null;
+        };
+        /** @description The settings with this month's use. */
+        AiState: components["schemas"]["AiConfig"] & {
+            /**
+             * Format: int32
+             * @description Calls made this calendar month (UTC), including ones that failed after leaving.
+             */
+            calls_used: number;
+            /** @description `true` when an endpoint is saved. When `false` the explain button is absent and nothing is sent. */
+            configured: boolean;
+        };
         Analysis: {
             /** @description Bit positions off one half beyond chance, and how many bit positions there are. */
             biased_bits: number;
@@ -2906,6 +3010,17 @@ export interface components {
             /** @description Domains a name-constrained CA is limited to; empty when unconstrained. */
             permitted_domains: string[];
             spki_sha256: string;
+        };
+        CaQr: {
+            /** @description SVG path data: one unit square per dark module, in a `size` by `size` view box. */
+            path: string;
+            /**
+             * Format: int32
+             * @description Side of the square in modules, including the quiet zone.
+             */
+            size: number;
+            /** @description What the code holds: the CA page address a device opens through the proxy. */
+            text: string;
         };
         CallbackList: {
             /** @description Newest first. */
@@ -3514,6 +3629,22 @@ export interface components {
             redirect_contains?: string | null;
             statuses?: number[];
         };
+        ExplainBody: {
+            flow_id: components["schemas"]["i64"];
+            /** @description The text the user approved: the preview's `text`, possibly shortened. Redacted again and sent as is. */
+            text: string;
+        };
+        ExplainReply: {
+            bytes_sent: number;
+            /** Format: int32 */
+            calls_cap: number;
+            /** Format: int32 */
+            calls_used: number;
+            /** @description The model's answer as plain text. Untrusted: show it as text, never as HTML, never run it. */
+            text: string;
+            /** @description The answer was cut to the size limit. */
+            truncated: boolean;
+        };
         Finding: {
             kind: components["schemas"]["FindingKind"];
             /** @description Byte offset into the text that was scanned. */
@@ -3817,6 +3948,11 @@ export interface components {
              */
             vault_id: number;
         };
+        /**
+         * @description The API a model endpoint speaks.
+         * @enum {string}
+         */
+        Kind: "openai" | "anthropic";
         Launched: {
             launched: string;
         };
@@ -4551,6 +4687,33 @@ export interface components {
         PrefsReply: {
             /** @description Each stored key with its JSON value. */
             prefs: Record<string, never>;
+        };
+        PreviewBody: {
+            flow_id: components["schemas"]["i64"];
+        };
+        /** @description Exactly what a call would send, for the user to read and trim. */
+        PreviewReply: {
+            bytes: number;
+            /** Format: int32 */
+            calls_cap: number;
+            /** Format: int32 */
+            calls_used: number;
+            /** @description Where it would go, as `host:port`. */
+            endpoint: string;
+            /** @description `true` for a local endpoint (data stays on the machine or its network), `false` for a remote one. */
+            local: boolean;
+            /** Format: int32 */
+            max_bytes: number;
+            model: string;
+            /** @description What the model is told (fixed). */
+            system: string;
+            /**
+             * @description The captured text, redacted and cut to the byte cap. This is what is sent when the user presses Send; they
+             *     may shorten it first.
+             */
+            text: string;
+            /** @description The text was cut to fit the cap. */
+            truncated: boolean;
         };
         /** @description Which value of an earlier attack's row to take. */
         PreviousField: {
@@ -5861,6 +6024,251 @@ export interface operations {
             };
         };
     };
+    get_ai: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiState"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    put_ai: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiConfig"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiState"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    ai_explain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExplainBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplainReply"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed, or the host is refused by the gate */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such flow */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description AI assistance is not set up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Over the byte cap */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The monthly call cap is reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The endpoint did not answer usably */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    ai_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewReply"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such flow */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description AI assistance is not set up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     host_analysis: {
         parameters: {
             query: {
@@ -6969,6 +7377,44 @@ export interface operations {
             };
             /** @description No such item */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    ca_qr: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaQr"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

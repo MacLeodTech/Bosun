@@ -1,5 +1,6 @@
 <script lang="ts">
   import EmptyState from '../components/EmptyState.svelte';
+  import FlowMessages from '../components/FlowMessages.svelte';
   // Findings: what the open request's response holds that is worth a look (comments, scripts, links, forms, URLs,
   // quoted paths) and the parameters of the request. The server finds them (`/flows/{id}/engage`); every value is the
   // target's text and is only ever shown as text, never as markup or as a link that this page follows.
@@ -121,6 +122,10 @@
         {/each}
       </tbody>
     </table>
+    {#if forId !== null}
+      <h2 class="pad">Request and response</h2>
+      <FlowMessages flowId={forId} />
+    {/if}
   {/if}
 </div>
 

@@ -9,6 +9,7 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+qrcodegen.workspace = true
 bosun-model.workspace = true
 bosun-ca.workspace = true
 bosun-store.workspace = true

@@ -39,3 +39,10 @@ paths = ['''^crates/bosun-testbed/src/jwtkeys\.rs$''']
 description = "Placeholder credentials in the curl parser's tests and seeds"
 targetRules = ["curl-auth-user", "curl-auth-header"]
 paths = ['''^fuzz/seeds/curl_parse/''', '''^crates/bosun-import/src/curl_tests\.rs$''']
+
+# The AI endpoint tests store a made-up model key ("sk-...") in the vault to prove it is sent as a bearer and never
+# returned. Only that rule, only in that file.
+[[allowlists]]
+description = "Fake model key in the AI endpoint tests"
+targetRules = ["generic-api-key"]
+paths = ['''^crates/bosun-api/tests/ai\.rs$''']

@@ -493,6 +493,85 @@ fn authorize(rq: &Rq<'_>, how: u8) -> Reply {
     Reply::new(302, "text/html", "").header(format!("Location: {uri}{sep}code=abc123&state={state}"))
 }
 
+/// Like [`cached`] for the headers a front end may add besides `X-Forwarded-Host`: `X-HTTP-Host-Override`,
+/// `X-Original-Host` and the `host=` parameter of `Forwarded`. Keyed by URL only.
+fn cached_alt(rq: &Rq<'_>, st: &State) -> Reply {
+    let forwarded = rq
+        .header("forwarded")
+        .split(';')
+        .find_map(|p| p.trim().strip_prefix("host="))
+        .unwrap_or("");
+    let fwd = [
+        rq.header("x-http-host-override"),
+        rq.header("x-original-host"),
+        forwarded,
+    ]
+    .into_iter()
+    .find(|v| !v.is_empty())
+    .unwrap_or("");
+    let key = format!("alt|{}", rq.target);
+    let mut cache = st.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(page) = cache.get(&key) {
+        return html(page).header("X-Cache: HIT");
+    }
+    let host = if fwd.is_empty() { "testbed.example" } else { fwd };
+    let page = format!("<a href=\"//{}/app.js\">script</a>", super::escape(host));
+    cache.insert(key, page.clone());
+    html(&page).header("X-Cache: MISS")
+}
+
+/// A counter that goes up by one per request. The racy one reads the count and writes it back plus one with a
+/// window between (a request within 100 ms of the last write reads the value from before it: a lost update); the
+/// atomic one adds under the lock. Every answer takes 150 ms, so requests that follow each other are outside the
+/// window and a burst is inside it.
+fn counter(rq: &Rq<'_>, st: &State, atomic: bool) -> Reply {
+    let key = format!("counter|{}", rq.target);
+    let mut cache = st.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut claims = st
+        .claims
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (count, prev) = cache
+        .get(&key)
+        .and_then(|v| v.split_once(','))
+        .and_then(|(c, p)| Some((c.parse::<u64>().ok()?, p.parse::<u64>().ok()?)))
+        .unwrap_or((0, 0));
+    let stale = !atomic
+        && claims
+            .get(&key)
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(100));
+    let new = if stale { prev } else { count } + 1;
+    let prev = if stale {
+        prev
+    } else {
+        claims.insert(key.clone(), std::time::Instant::now());
+        count
+    };
+    cache.insert(key, format!("{new},{prev}"));
+    let mut r = Reply::new(200, "application/json", format!("{{\"likes\":{new}}}"));
+    r.delay = std::time::Duration::from_millis(150);
+    r
+}
+
+/// An authorization endpoint for the request checks. It always redirects to the registered address. The loose one
+/// takes any `response_type` (a token comes back in the fragment) and needs neither `state` nor a PKCE challenge;
+/// the strict one wants `response_type=code`, a `state` and a `code_challenge`.
+fn authorize_request(rq: &Rq<'_>, strict: bool) -> Reply {
+    const REGISTERED: &str = "https://app.example/cb";
+    let q = rq.target.split_once('?').map_or("", |x| x.1);
+    let rt = super::param(q, "response_type");
+    let state = super::param(q, "state");
+    if strict && (rt != "code" || state.is_empty() || super::param(q, "code_challenge").is_empty()) {
+        return Reply::new(400, "text/html", "invalid_request");
+    }
+    let to = if rt == "token" {
+        format!("{REGISTERED}#access_token=tok123&state={state}")
+    } else {
+        format!("{REGISTERED}?code=abc123&state={state}")
+    };
+    Reply::new(302, "text/html", "").header(format!("Location: {to}"))
+}
+
 /// A provider document with three weak options.
 fn openid_configuration() -> Reply {
     Reply::new(
@@ -529,6 +608,21 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
     Some(match (rq.method, path) {
         ("GET", p) if p == "/account" || p.starts_with("/account/") => account(rq, st, false),
         ("GET", p) if p == "/account-safe" || p.starts_with("/account-safe/") => account(rq, st, true),
+        // Server ignores a delimiter after the page name (and so stores the page under a path that ends in .css),
+        // but answers 404 for an extra segment: only the delimiter variants of cache deception reach it.
+        ("GET", p)
+            if p == "/profile"
+                || ["/profile;", "/profile%2f", "/profile%0a"]
+                    .iter()
+                    .any(|d| p.to_ascii_lowercase().starts_with(d)) =>
+        {
+            account(rq, st, false)
+        }
+        ("GET", "/cached-alt") => cached_alt(rq, st),
+        ("POST", "/likes") => counter(rq, st, false),
+        ("POST", "/likes-safe") => counter(rq, st, true),
+        ("GET", "/oauth2/authorize") => authorize_request(rq, false),
+        ("GET", "/oauth2-safe/authorize") => authorize_request(rq, true),
         ("GET", "/oauth/authorize") => authorize(rq, 0),
         ("GET", "/oauth-prefix/authorize") => authorize(rq, 1),
         ("GET", "/oauth-safe/authorize") => authorize(rq, 2),

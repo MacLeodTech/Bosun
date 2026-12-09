@@ -575,6 +575,15 @@ impl Req {
         r
     }
 
+    /// This request without the query parameter `name`.
+    pub fn without_param(&self, name: &str) -> Req {
+        let mut r = self.clone();
+        if let Some(q) = r.query.as_mut() {
+            q.retain(|(k, _)| k != name);
+        }
+        r
+    }
+
     /// The index of the query parameter `name` (the first one), as a [`Point::Query`] takes it.
     pub fn query_index(&self, name: &str) -> Option<usize> {
         self.query.as_ref()?.iter().position(|(k, _)| k == name)
@@ -598,6 +607,14 @@ impl Req {
     pub fn with_path_suffix(&self, name: &str) -> Req {
         let mut r = self.clone();
         r.path = format!("{}/{name}", r.path.trim_end_matches('/'));
+        r
+    }
+
+    /// This request with `raw` added to the path exactly as given (before the query), with no `/` of its own:
+    /// the cache deception check tries delimiters (`;`, `%2f`, `%0a`) a server may ignore and a cache may not.
+    pub fn with_raw_path_suffix(&self, raw: &str) -> Req {
+        let mut r = self.clone();
+        r.path = format!("{}{raw}", r.path.trim_end_matches('/'));
         r
     }
 

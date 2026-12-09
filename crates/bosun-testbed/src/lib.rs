@@ -20,6 +20,11 @@
 //! - `GET /api/profile` reflects `Origin` and allows credentials (CORS);
 //! - `GET /reset` builds a link from `X-Forwarded-Host` or `Host` (Host header attack).
 //!
+//! WP-63 polish pages (see `extra.rs`): `/profile` (a signed-in page that answers for `;`, `%2f` and `%0a` after its
+//! name, not for an extra segment), `/cached-alt` (cache poisoning through `X-HTTP-Host-Override`, `X-Original-Host`
+//! or `Forwarded`), `POST /likes` (a counter that loses updates; `/likes-safe`), `/oauth2/authorize` (no `state`, no
+//! PKCE, the implicit flow; `/oauth2-safe/authorize` requires all three), and `Framing::ClTeObfuscated`.
+//!
 //! More planted issues, each with a safe twin (see `extra.rs`): `GET /cached` (a cache in front of a page that builds a link from `X-Forwarded-Host`, keyed by URL only: cache poisoning; `/cached-safe` keys on the header too), `POST /xml/import` (XXE; `/xml/import-blind` shows only errors; `/xml/import-safe`),
 //! `POST /upload` (any file type; `/upload-safe`), `GET /api/jwt` (accepts `alg: none`, signed with a weak secret),
 //! `/api/jwt-unsigned` (never checks the signature; `/api/jwt-safe`), `/api/jwt-rs` (RS256 key confusion, key at

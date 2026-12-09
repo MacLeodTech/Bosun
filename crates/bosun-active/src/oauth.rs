@@ -5,10 +5,178 @@ use serde_json::Value;
 
 use crate::checks::{Hit, header, redirect_host, report};
 use crate::extra::report_at;
-use crate::{Confidence, Point, Req, Severity, Shared, Strength};
+use crate::{Answer, Confidence, Point, Req, Severity, Shared, Strength};
 
 pub const OAUTH_REDIRECT_URI: &str = "active-oauth-redirect-uri";
 pub const OIDC_CONFIG: &str = "active-oidc-config";
+pub const OAUTH_AUTHORIZATION: &str = "active-oauth-authorization";
+
+/// What an authorization endpoint's answer hands out: `"code"` for an authorization code in the redirect,
+/// `"token"` for a token (the implicit flow), `None` if it is not a redirect that carries either.
+fn grant(a: &Answer) -> Option<&'static str> {
+    if !(300..400).contains(&a.status) {
+        return None;
+    }
+    let l = header(a, "location")?;
+    if l.contains("access_token=") || l.contains("id_token=") {
+        Some("token")
+    } else if l.contains("code=") {
+        Some("code")
+    } else {
+        None
+    }
+}
+
+/// One finding of [`authorization`].
+struct Issue {
+    point: &'static str,
+    flow_id: i64,
+    title: &'static str,
+    severity: Severity,
+    payload: String,
+    detail: String,
+    remediation: &'static str,
+    cwe: u32,
+}
+
+fn issue(sh: &Shared, req: &Req, i: Issue) {
+    report_at(
+        sh,
+        req,
+        i.point.to_string(),
+        i.flow_id,
+        Hit {
+            check: OAUTH_AUTHORIZATION,
+            title: i.title,
+            severity: i.severity,
+            confidence: Confidence::Certain,
+            payload: i.payload,
+            detail: i.detail,
+            remediation: i.remediation,
+            cwe: i.cwe,
+        },
+    );
+}
+
+/// The authorization request itself: a GET with `response_type` and `client_id` that the endpoint answers with a
+/// redirect carrying a code or token. Reported: a request with no `state` that is accepted (nothing ties the answer
+/// to the browser that asked: login CSRF); a code request with no PKCE challenge that is accepted, or one whose
+/// `code_challenge` can be left out (PKCE is not enforced); and (medium strength and up) a client that asks for
+/// `code` being handed a token when the request says `response_type=token` (the implicit flow is on).
+pub(crate) async fn authorization(sh: &Shared, req: &Req) {
+    if req.method() != "GET" {
+        return;
+    }
+    let (Some(rt_i), Some(_)) = (req.query_index("response_type"), req.query_index("client_id")) else {
+        return;
+    };
+    let rt = req.value(&Point::Query(rt_i));
+    let Some(own) = sh.send(req, req.bytes(None)).await else {
+        return;
+    };
+    let Some(own_grant) = grant(&own) else {
+        return;
+    };
+    let filled = req
+        .query_index("state")
+        .is_some_and(|i| !req.value(&Point::Query(i)).is_empty());
+    if !filled {
+        issue(
+            sh,
+            req,
+            Issue {
+                point: "state",
+                flow_id: own.flow_id,
+                title: "OAuth authorization request without state is accepted",
+                severity: Severity::Medium,
+                payload: String::new(),
+                detail: format!(
+                    "The authorization request has no `state` and the endpoint answered {} with a redirect that \
+                     carries a {own_grant}. Nothing ties the answer to the browser that asked, so an attacker can \
+                     have a victim's browser finish a login the attacker started (login CSRF).",
+                    own.status
+                ),
+                remediation: "Send a fresh unguessable `state` with every authorization request, keep it in the session, compare it on return, and have the server refuse requests without one.",
+                cwe: 352,
+            },
+        );
+    }
+    if rt.split(' ').any(|t| t == "code") && own_grant == "code" {
+        if req.query_index("code_challenge").is_some() {
+            let bare = req
+                .without_param("code_challenge")
+                .without_param("code_challenge_method");
+            if let Some(a) = sh.send(&bare, bare.bytes(None)).await
+                && grant(&a) == Some("code")
+            {
+                issue(
+                    sh,
+                    req,
+                    Issue {
+                        point: "code_challenge",
+                        flow_id: a.flow_id,
+                        title: "OAuth server does not enforce PKCE",
+                        severity: Severity::Medium,
+                        payload: "code_challenge and code_challenge_method left out".into(),
+                        detail: format!(
+                            "The request names a `code_challenge`, but the same request without it (and without \
+                             `code_challenge_method`) was answered {} with a redirect carrying a code: a stolen \
+                             authorization code can be redeemed without the verifier.",
+                            a.status
+                        ),
+                        remediation: "Require a `code_challenge` (method S256) on every authorization code request from a public client, and check the verifier at the token endpoint.",
+                        cwe: 345,
+                    },
+                );
+            }
+        } else {
+            issue(
+                sh,
+                req,
+                Issue {
+                    point: "code_challenge",
+                    flow_id: own.flow_id,
+                    title: "OAuth authorization code request without PKCE is accepted",
+                    severity: Severity::Low,
+                    payload: String::new(),
+                    detail: format!(
+                        "The authorization code request has no `code_challenge` and the endpoint answered {} with \
+                         a redirect carrying a code: the code is not bound to the client that asked for it.",
+                        own.status
+                    ),
+                    remediation: "Use PKCE (S256) for every authorization code request and require it at the authorization endpoint.",
+                    cwe: 345,
+                },
+            );
+        }
+    }
+    if sh.opts.strength != Strength::Low && rt == "code" {
+        let tok = req.bytes(Some((&Point::Query(rt_i), "token")));
+        if let Some(a) = sh.send(req, tok).await
+            && grant(&a) == Some("token")
+        {
+            issue(
+                sh,
+                req,
+                Issue {
+                    point: "response_type",
+                    flow_id: a.flow_id,
+                    title: "OAuth endpoint hands out tokens in the redirect (implicit flow)",
+                    severity: Severity::Low,
+                    payload: "response_type=token".into(),
+                    detail: format!(
+                        "The request asked for `response_type=code`; the same request with `response_type=token` \
+                         was answered {} with a redirect that carries an access token. The token travels in the \
+                         URL through the browser and its history, and cannot be bound to the client with PKCE.",
+                        a.status
+                    ),
+                    remediation: "Turn the implicit flow off for the client and allow only response_type=code.",
+                    cwe: 757,
+                },
+            );
+        }
+    }
+}
 
 /// A request for a page that carries a `redirect_uri` is sent again with one the scanner made up: a host nobody
 /// registered, and (when the original names a host) that host with a name of ours after it, which gets past a

@@ -16,6 +16,10 @@ pub enum Framing {
     TeCl,
     /// One reading, as the RFC says: `Transfer-Encoding` wins and a bad chunk is a `400`.
     Strict,
+    /// A strict front end in front of a lenient back end: a plain `Transfer-Encoding: chunked` is read as
+    /// [`Framing::Strict`], while an obfuscated one (`xchunked`, a space before the colon, a tab, a second
+    /// header) is missed by the front end (which frames by `Content-Length`) and read by the back end.
+    ClTeObfuscated,
 }
 
 /// Start one on a free port. Every request line it reads is in `hits`.
@@ -95,7 +99,24 @@ async fn serve(mut s: TcpStream, mode: Framing, hits: Arc<Mutex<Vec<String>>>) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push(head.lines().next().unwrap_or("").replacen(" HTTP/1.1", "", 1));
     let cl: Option<usize> = header(&head, "content-length").and_then(|v| v.parse().ok());
-    let te = header(&head, "transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked"));
+    let mut te = header(&head, "transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked"));
+    let mut mode = mode;
+    if mode == Framing::ClTeObfuscated {
+        let te_lines: Vec<&str> = head
+            .lines()
+            .skip(1)
+            .filter(|l| {
+                l.split_once(':')
+                    .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case("transfer-encoding"))
+            })
+            .collect();
+        let exact = te_lines.len() == 1 && te_lines[0].eq_ignore_ascii_case("Transfer-Encoding: chunked");
+        let lenient = te_lines
+            .iter()
+            .any(|l| l.to_ascii_lowercase().contains("chunked"));
+        te = exact || lenient;
+        mode = if exact { Framing::Strict } else { Framing::ClTe };
+    }
     // Read until the framing this server uses says the body is complete; a body that never completes is a wait
     // for more bytes, which is what the check looks for.
     loop {

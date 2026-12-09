@@ -2,19 +2,19 @@
 
 Bosun and OWASP ZAP are run against the same deliberately vulnerable applications, in local containers, and compared on
 detection rate, false positives, scan time and peak memory. The harness is in `bench/` (WP-72). This page is the method
-and the results table. **The table is empty until someone runs the harness; no number here is estimated.**
+and the results table. **Every number below was measured by running the harness; nothing is estimated. Two targets were not run (see Results).**
 
 ## Targets
 
 | Target | Image | Notes |
 |---|---|---|
 | OWASP Juice Shop | `bkimminich/juice-shop` | single-page app with a REST API; ground truth from the project's challenge list |
-| DVWA | `ghcr.io/digininja/dvwa` + MariaDB | needs the database created and a login (set the security level first); signed-in runs are WP-56 |
-| WebGoat | `webgoat/webgoat` | lessons are behind a login |
+| DVWA | `ghcr.io/digininja/dvwa` + MariaDB | the harness creates the database, signs in as admin and sets the security level to low |
+| WebGoat | `webgoat/webgoat` | the harness registers a user and signs in; the lessons are AJAX-loaded, so link crawlers barely reach them |
 | VAmPI | `erev0s/vampi` | API only: scanned from its OpenAPI file (`bosun scan --import`) |
 | OWASP Benchmark | built from source by `bench/benchmark/Dockerfile` | thousands of test cases with an expected-results CSV, so it scores without hand-made truth |
 
-crAPI (named in the roadmap) is a multi-container stack and is not wired in yet.
+crAPI (named in the roadmap) is a multi-container stack with its own JWT sign-in and is not wired in.
 
 ## Method
 
@@ -22,10 +22,10 @@ crAPI (named in the roadmap) is a multi-container stack and is not wired in yet.
   scanned: the target URLs in `bench/targets.json` are container names on that network.
 - One scan per tool per target, on a fresh target container (`compose up`, scan, `compose down -v`).
 - **Bosun:** the `bosun:local` image (`scripts/bosun.sh container`) running `bosun scan <url> --allow-private
-  --fail-on none --sarif /out/bosun.sarif --json /out/bosun.json`. API targets use `--import` with the target's OpenAPI
-  file. Default strength; `--max-requests` comes from `BENCH_MAX_REQUESTS` (default 20000).
+  --post-forms --ignore-robots --fail-on none --sarif /out/bosun.sarif --json /out/bosun.json`. API targets use `--import` with the target's OpenAPI
+  file. Signed-in targets pass the session as `-H Cookie: ...` and `--exclude logout` (so the crawl does not end its own session). Default strength; `--max-requests` comes from `BENCH_MAX_REQUESTS` (default 20000).
 - **ZAP:** `ghcr.io/zaproxy/zaproxy:stable` running `zap-full-scan.py -I -m 10 -J zap.json`: spider, passive and active
-  scan, ten minutes of spidering at most. Its alerts are read from the JSON report.
+  scan, ten minutes of spidering at most. Its alerts are read from the JSON report. Signed-in targets get the same cookie from a ZAP replacer rule and a global exclusion of the logout URL. API targets (VAmPI) use `zap-api-scan.py` on the OpenAPI file, with its (empty) `servers` filled in.
 - **Classes.** Findings are put into vulnerability classes (SQL injection, XSS, command injection and so on) in
   `bench/classes.json`: ZAP by CWE id, Bosun by rule id. A finding with no class never counts as a detection (it is
   counted in "findings"). A class a scanner has no check for is a miss, not an exclusion. Edit the file when a check is
@@ -35,17 +35,20 @@ crAPI (named in the roadmap) is a multi-container stack and is not wired in yet.
   and as a rate over all such cases. Targets with no `safe` entries give no false-positive figure. Findings outside the
   truth are neither hits nor false positives; they are only counted.
 - **Scan time** is wall-clock from container start to exit, including the crawl. **Peak memory** is the highest
-  `docker stats` reading of the scanner container, sampled once a second (so a spike under a second can be missed).
-- **Ground truth** is in `bench/truth/<target>.json` (`vulns` and `safe`, each with `class` and `path`). The Benchmark's
-  truth is read from its own `expectedresults` CSV at run time. For the other four it is **not yet filled in**: the
-  files are empty and `status` is `unpopulated`, so those columns show `n/a`. Fill them in from each project's own
-  documentation (not from either scanner's output) before publishing numbers for that target.
+  the container's cgroup `memory.peak` (so it includes page cache), polled four times a second.
+- **Ground truth** is in `bench/truth/<target>.json` (`vulns` and `safe`, each with `class` and `path`), written from each
+  project's own documentation (challenge list, module list, README), not from either scanner's output. The Benchmark's
+  truth is read from its own `expectedresults` CSV at run time. Only issues with a class in `classes.json` are listed
+  (the file's `source` says what was left out). **None of the four hand-made files has a `safe` list, so no
+  false-positive rate is computed for them**: the figure is n/a, not zero. Only the Benchmark would give one.
 - The images' digests, the date and the Bosun commit go with every published run. Tags are `latest`; pin digests when
   repeating a comparison.
 
-Known limits: one run per cell (no variance); scanners are not tuned; unsigned runs only, so what sits behind a login is
-not reached (DVWA, WebGoat); the Benchmark is Java-only and its categories include several Bosun does not check
-(weak crypto, hashing, randomness, LDAP, XPath, trust boundary), which count as misses.
+Known limits: one run per cell (no variance); scanners are not tuned; the truth lists are small (1 to 8 cases), so a
+rate moves a lot with one case; a case counts when a finding of the right class is on a URL containing the path, so a
+scanner that finds the issue under another path is scored a miss; the truth was written by one person from memory of the
+project documentation and each path was only partly checked against the running app; both scanners were run once at
+default settings with no browser, so what a single-page app or an AJAX-loaded lesson shows is not reached by either.
 
 ## Running it
 
@@ -63,19 +66,51 @@ folder. The Benchmark build and the full images are large; expect gigabytes of p
 
 ## Results
 
-Not run yet. After a run, paste `results.md` here with the date, the Bosun version and the image digests.
+Run on 2026-12-09 on one 12-core Linux host (Docker 29.8), Bosun 0.4.0 plus the `--ignore-robots` and `--exclude`
+scan options added in this work (Ubuntu 24.04 image with the release binary), ZAP 2.17.0
+(`ghcr.io/zaproxy/zaproxy@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af`, tag `stable`),
+targets at `latest`: Juice Shop `sha256:4ad6595d7d21...`, DVWA `sha256:61167ec23fbf...` with `mariadb:11`
+`sha256:f9c8e1499321...`, WebGoat `sha256:95c23e70502d...`, VAmPI `sha256:0a5a224b6e14...`. One run each, in order, on an
+otherwise busy shared host (the times are indicative, not exact). The raw reports are not committed.
 
-| Target | Tool | Detection rate | False positives | Time (s) | Peak memory (MiB) |
-|---|---|---|---|---|---|
-| Juice Shop | Bosun | not run | not run | not run | not run |
-| Juice Shop | ZAP | not run | not run | not run | not run |
-| DVWA | Bosun | not run | not run | not run | not run |
-| DVWA | ZAP | not run | not run | not run | not run |
-| WebGoat | Bosun | not run | not run | not run | not run |
-| WebGoat | ZAP | not run | not run | not run | not run |
-| VAmPI | Bosun | not run | not run | not run | not run |
-| VAmPI | ZAP | not run | not run | not run | not run |
-| OWASP Benchmark | Bosun | not run | not run | not run | not run |
-| OWASP Benchmark | ZAP | not run | not run | not run | not run |
+| Target | Tool | Detection rate | False positives | Findings | Time (s) | Peak memory (MiB) |
+|---|---|---|---|---|---|---|
+| Juice Shop | Bosun | 0/4 (0%) | n/a | 0 | 0.6 | 45 |
+| Juice Shop | ZAP | 0/4 (0%) | n/a | 80 | 360 | 1912 |
+| DVWA (signed in, low) | Bosun | 3/8 (37.5%) | n/a | 6 | 4.6 | 199 |
+| DVWA (signed in, low) | ZAP | 7/8 (87.5%) | n/a | 238 | 718 | 1627 |
+| WebGoat (signed in) | Bosun | 0/8 (0%) | n/a | 1 | 0.6 | 32 |
+| WebGoat (signed in) | ZAP | 0/8 (0%) | n/a | 22 | 128 | 1211 |
+| VAmPI (OpenAPI) | Bosun | 1/1 (100%) | n/a | 3 | 2.2 | 69 |
+| VAmPI (OpenAPI) | ZAP | 0/1 (0%) | n/a | 63 | 136 | 1131 |
+| OWASP Benchmark | both | not run | not run | not run | not run | not run |
+| crAPI | both | not run | not run | not run | not run | not run |
+
+What the numbers say, and do not say:
+
+- **Not run:** the OWASP Benchmark (built from source; a Maven build and a multi-hour scan of about 2,700 cases did not fit
+  this session) and crAPI (not wired in). Those two are what would give a false-positive rate; until they run there is
+  none for any target.
+- **Juice Shop, WebGoat:** both tools score 0. Juice Shop is a single-page app: neither scanner runs JavaScript in this
+  setup (Bosun's `scan` has no browser step; ZAP's full scan without the AJAX spider), so neither finds its API.
+  WebGoat's lesson endpoints are not linked from crawlable pages. These zeros say the crawl reached nothing, not how well
+  the checks work; they are a real limit of Bosun's headless `scan` against client-rendered sites.
+- **DVWA:** Bosun found path traversal (File Inclusion), the open redirect and stored XSS (`xss_s`); it **missed SQL
+  injection (both pages), command injection and reflected XSS (`xss_r`)**, which ZAP found. Bosun's request time was
+  seconds against ZAP's twelve minutes and it used about an eighth of the memory, but it also found less. ZAP also raised time-based
+  command-injection alerts on many pages the module list does not mark as vulnerable, probably noise (there is no
+  false-positive truth, so they are counted as findings only). Bosun's reflected-XSS finding on `/vulnerabilities/csp/` and its session
+  findings are outside the truth.
+- **VAmPI:** Bosun found the SQL injection in `/users/v1/{username}` (boolean-based); ZAP, given the same OpenAPI
+  file, did not. Bosun also reported reflected XSS on JSON responses of that API; with no `safe` entries this is not
+  scored, but it is probably not exploitable.
+- **Cost:** Bosun used 32 to 199 MiB and seconds; ZAP used 1.0 to 1.9 GiB and 2 to 12 minutes. Part of the time gap
+  is the checks Bosun does not run.
+
+Findings from the harness's first live run, fixed in this work: the first signed-in DVWA scan found nothing because
+Bosun's crawl obeyed DVWA's `Disallow: /` and then logged itself out (new `bosun scan --ignore-robots` and
+`--exclude TEXT`); `memory.peak` replaced `docker stats`, which read 0 for scans under a second; a login that raced the
+database start is retried and verified; stale reports from an earlier run are deleted; a failed target no longer
+discards the others' results; ZAP is given the API definition for API targets.
 
 Repeat each release (roadmap, WP-72).

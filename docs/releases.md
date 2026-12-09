@@ -46,6 +46,18 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   update (medium, CWE-362). Testbed: `POST /likes` (lost updates) and `/likes-safe` (atomic).
 - Tests in `bosun-active/tests/core_checks.rs`, one per item, each with a quiet twin.
 
+## WP-72 (partly): first live scanner benchmark run (2026-12-09)
+
+The `bench/` harness ran live for the first time: Bosun and ZAP 2.17.0 against Juice Shop, DVWA (signed in), WebGoat
+(signed in) and VAmPI (OpenAPI), with hand-written ground truth for all four. Results are in `docs/benchmarks.md`:
+detection 0/4, 3/8, 0/8 and 1/1 for Bosun against 0/4, 7/8, 0/8 and 0/1 for ZAP, with Bosun using 32 to 199 MiB and
+seconds against ZAP's 1.0 to 1.9 GiB and minutes. The honest reading is that Bosun's headless crawl reaches nothing on a
+single-page app and misses DVWA's SQL injection, command injection and reflected XSS. Not done: the OWASP Benchmark and
+crAPI, so there is no false-positive rate yet; WP-72 stays open for them. Added to the product: `bosun scan
+--ignore-robots` and `--exclude TEXT` (crawl option `exclude`, API field `exclude` on `POST /crawl`), each with a test.
+Harness fixes: cgroup peak memory, verified and retried logins, per-target error handling, ZAP API scans and stale
+output removal.
+
 ## WP-54 leftovers and WP-86 leftovers: Nuclei import, per-insertion-point requests, test ideas, token cap (2026-12-09)
 
 - **WP-54: importing a Nuclei template.** `POST /checks/import` (tester; audited `check.import`; `save: false` only

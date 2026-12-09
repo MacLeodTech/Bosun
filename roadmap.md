@@ -97,8 +97,8 @@ Unblocked engineering first, in this order. Items name the work package or doc t
      (no). The rail "Organizer" clipping at 900 px height did not reproduce: a test finds every rail button reachable at
      both sizes, so it needs the owner's look in a browser.
    - WP-78: a phone scan of the QR code on the guided setup page (everything else in WP-78 is done; needs the owner).
-5. **WP-72: scanner benchmarks against ZAP.** The first large package. Run the harness, add ground truth for four of five
-   targets, DVWA and WebGoat logins, crAPI; publish the numbers. A 1.0 gate item.
+5. **WP-72: scanner benchmarks against ZAP.** Run once on 2026-12-09 for Juice Shop, DVWA, WebGoat and VAmPI (numbers in
+   `docs/benchmarks.md`). Left: the OWASP Benchmark and crAPI, which would also give a false-positive rate. A 1.0 gate item.
 6. **Scanner leftovers:** WP-56 (what is left is small: a real-browser run of the login recorder, multi-step logins), WP-63 (the polish list under
    its entry), WP-53 (a real-browser run on the testbed once it has script-built pages).
 7. **WP-86: AI assistance** is done (explain, test ideas, check drafting, call and token caps, `bosun ai`; see
@@ -235,7 +235,7 @@ what is left.
 | [~] | WP-56 | `bosun-auth`, the authorisation matrix, token refresh and recorded browser logins (done). Left: a real-browser run, multi-step logins | 6 | M | WP-54, WP-68 |
 | [~] | WP-63 | Advanced checks: all seven kinds done. Left: the polish lists under its entry | 8 | M | WP-40, WP-53, WP-54 |
 | [~] | WP-53 | Browser crawler and the `BrowserEngine` trait. Left: a real-browser run on the testbed (needs script-built pages), the seccomp profile under rootless Docker, the first CI run of the Podman step | 6 | S | WP-01, WP-21, WP-24 |
-| [ ] | WP-72 | Scanner benchmarks against ZAP: the harness exists; run it and publish the numbers | 6 | M | WP-55 |
+| [~] | WP-72 | Scanner benchmarks against ZAP: four of six targets run and published; OWASP Benchmark and crAPI left | 6 | M | WP-55 |
 | [~] | WP-22 | Desktop packaging and updates. Bundles built unsigned. Left: the updater, signing, notarisation, MSIX, Flatpak, winget submission, a macOS and Windows smoke run | 3 | L | WP-19, WP-21 |
 | [~] | WP-21 | Browser provisioning. Left: a real download and unpack run on macOS and Windows | 3 | S | WP-01 |
 | [~] | WP-24 | Docker and Podman. Left: run the Podman job and Quadlet unit on a real runner and VM; compose under `podman compose` | 3 | S | WP-23 |
@@ -332,10 +332,13 @@ described here.
 
 - **Do:** run Bosun and ZAP against OWASP Juice Shop, DVWA, WebGoat, VAmPI/crAPI and the OWASP Benchmark; compare
   detection rate, false positives, scan time and peak memory. Publish the results and repeat each release.
-- **Landed:** the harness in `bench/` (compose targets, `run.py`, scoring tests, manual `bench` workflow) and the method
-  and an empty results table in `docs/benchmarks.md`. **Left:** a real run (the harness is untested against live
-  containers), ground truth for four of the five targets (the OWASP Benchmark reads its own `expectedresults` CSV),
-  DVWA and WebGoat logins, crAPI.
+- **Landed:** the harness in `bench/` and a first live run (2026-12-09) of Bosun and ZAP on Juice Shop, DVWA (signed in),
+  WebGoat (signed in) and VAmPI, with ground truth for those four and the logins; results and caveats in
+  `docs/benchmarks.md`. The run found harness bugs (fixed) and two Bosun gaps: the crawl obeyed `robots.txt` and followed
+  logout links (new `bosun scan --ignore-robots`, `--exclude`). **Left:** the OWASP Benchmark (needs a Maven build and a
+  multi-hour scan) and crAPI; neither has run, so no false-positive rate exists yet. Scanner weaknesses the numbers show:
+  no coverage of single-page apps (Juice Shop 0 of 4, both tools), and on DVWA misses of SQL injection, command injection
+  and reflected XSS that ZAP finds (3 of 8 against 7 of 8). Those are follow-up work, not fixed here.
 - **Done when:** the numbers are published in the docs site.
 
 #### WP-58 Lookout: what is left (deferred, needs a VPS)

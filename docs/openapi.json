@@ -15792,6 +15792,13 @@
             "description": "The least time between two request starts, milliseconds (at most 60000).",
             "minimum": 0
           },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Never request a URL whose path and query contain one of these strings (a `logout` link, say)."
+          },
           "follow_resources": {
             "type": [
               "boolean",

@@ -1,6 +1,13 @@
 {
   "target": "vampi",
-  "status": "unpopulated",
-  "vulns": [],
+  "status": "populated",
+  "source": "VAmPI README list of vulnerabilities; only the injection issue has a class here. BOLA, mass assignment, excessive data exposure, user enumeration and JWT weaknesses are left out.",
+  "vulns": [
+    {
+      "class": "sqli",
+      "path": "/users/v1/",
+      "note": "SQL Injection in GET /users/v1/{username}"
+    }
+  ],
   "safe": []
 }

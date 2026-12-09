@@ -1,6 +1,28 @@
 {
   "target": "juice-shop",
-  "status": "unpopulated",
-  "vulns": [],
+  "status": "populated",
+  "source": "OWASP Juice Shop challenge list (pwning.owasp-juice.shop): the injection and redirect challenges that need no login. DOM XSS, NoSQL injection, SSRF and the file-based challenges are left out: no class in classes.json fits them or they need a signed-in session.",
+  "vulns": [
+    {
+      "class": "sqli",
+      "path": "/rest/products/search",
+      "note": "Database Schema / User Credentials: UNION SELECT through the q parameter"
+    },
+    {
+      "class": "sqli",
+      "path": "/rest/user/login",
+      "note": "Login Admin: SQL injection in the email field of the JSON login"
+    },
+    {
+      "class": "redirect",
+      "path": "/redirect",
+      "note": "Allowlist Bypass: the to parameter is checked with a substring test"
+    },
+    {
+      "class": "xxe",
+      "path": "/file-upload",
+      "note": "XXE Data Access: the upload parses XML (needs a POST of an XML file)"
+    }
+  ],
   "safe": []
 }

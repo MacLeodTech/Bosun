@@ -248,6 +248,29 @@ async fn depth_page_limit_and_robots_option() {
 }
 
 #[tokio::test]
+async fn excluded_urls_are_never_requested() {
+    let (outside, _) = serve(None).await;
+    let (addr, hits) = serve(Some(outside.port())).await;
+    let o = Options {
+        exclude: vec!["/old".into(), "q=hello".into()],
+        ..opts(addr.port())
+    };
+    let r = crawl(&engine(addr.port()), &o, &(), &Stop::new()).await.unwrap();
+    let hits = hits.lock().unwrap();
+    assert!(
+        hits.iter().any(|h| h == "GET /a"),
+        "the rest of the site is still crawled"
+    );
+    assert!(
+        !hits
+            .iter()
+            .any(|h| h.contains("/old") || h.contains("/new") || h.contains("q=hello")),
+        "{hits:?}"
+    );
+    assert!(!urls(&r).iter().any(|u| u.contains("/old")));
+}
+
+#[tokio::test]
 async fn posts_forms_only_when_asked() {
     let (outside, _) = serve(None).await;
     let (addr, hits) = serve(Some(outside.port())).await;

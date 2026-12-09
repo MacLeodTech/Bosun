@@ -167,3 +167,34 @@ async fn a_yaml_check_cannot_reach_another_host_or_leave_the_scope() {
     assert!(r.findings.is_empty());
     assert!(!r.refused.is_empty());
 }
+
+const PER_POINT: &str = r#"
+version: 1
+id: reflects-marker
+info: { name: A value is reflected unescaped, severity: low }
+requests:
+  - insertion-point: true
+    payloads: ["zz<i>qq", "zz<b>qq"]
+    matchers:
+      - { type: word, words: ["zz<b>qq"] }
+"#;
+
+#[tokio::test]
+async fn an_insertion_point_request_runs_once_per_point_and_finds_only_the_unescaped_one() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    // `/search` reflects `q` as it is; `/greet` escapes `name`.
+    let targets = [
+        target(format!("http://127.0.0.1:{port}/search?q=a")),
+        target(format!("http://127.0.0.1:{port}/greet?name=a")),
+    ];
+    let r = run(port, &options(&[PER_POINT], &["reflects-marker"]), &targets).await;
+    assert_eq!(r.findings.len(), 1, "{:?}", r.findings);
+    let f = &r.findings[0];
+    assert_eq!(f.check, "reflects-marker");
+    assert_eq!(f.point, "query:q");
+    assert!(f.url.ends_with("/search"), "{}", f.url);
+    // Opt-in like every YAML check: nothing named, nothing sent for it.
+    let r = run(port, &options(&[PER_POINT], &[]), &targets).await;
+    assert!(r.findings.iter().all(|f| f.check != "reflects-marker"));
+}

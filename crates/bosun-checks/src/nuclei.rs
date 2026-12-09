@@ -285,6 +285,8 @@ fn convert_request(r: NRequest) -> Result<Request, CheckError> {
         path: r.path,
         headers,
         body: r.body,
+        insertion_point: false,
+        payloads: Vec::new(),
         matchers_condition: cond(&r.matchers_condition)?,
         matchers,
         extractors,
@@ -391,6 +393,16 @@ pub fn import(text: &str) -> Result<Compiled, CheckError> {
     Compiled::new(check)
 }
 
+/// Convert a Nuclei template into the text of a check in the YAML check language, ready to store. The text is read
+/// back with the loader before it is returned, so what comes out always loads.
+pub fn import_yaml(text: &str) -> Result<String, CheckError> {
+    let c = import(text)?;
+    let yaml = serde_saphyr::to_string(&c.check)
+        .map_err(|e| CheckError(format!("could not write the converted check: {e}")))?;
+    crate::lang::parse(&yaml)?;
+    Ok(yaml)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,6 +432,16 @@ mod tests {
             c.eval_request(0, &m(b"HTTP/1.1 200 OK\r\n\r\nnothing", 200))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn the_converted_text_loads_and_keeps_the_source_notice() {
+        let yaml = import_yaml(GIT).unwrap();
+        let c = crate::lang::parse(&yaml).unwrap();
+        assert_eq!(c.check.id, "nuclei-git-config");
+        assert_eq!(c.check.requests[0].path, ["{{BaseURL}}/.git/config"]);
+        assert!(yaml.contains("ProjectDiscovery"), "{yaml}");
+        assert!(import_yaml("id: x\ninfo: {name: X, severity: low}\n").is_err());
     }
 
     #[test]

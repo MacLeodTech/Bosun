@@ -345,6 +345,44 @@ fn history_scope_rules_intercept_ca_and_events_work_against_a_running_engine() {
     ok(&["rules", "set", &write("none.json", "[]")]);
     assert!(json(&["rules", "get", "--json"]).as_array().unwrap().is_empty());
 
+    // Check import: a dry run prints the converted check and saves nothing; a real run saves it; a template the
+    // importer cannot convert is refused by name.
+    let tpl = write(
+        "git.yaml",
+        "id: git-config\ninfo:\n  name: Git Config Exposure\n  severity: medium\nhttp:\n  - method: GET\n    path: ['{{BaseURL}}/.git/config']\n    matchers:\n      - type: word\n        words: ['[core]']\n",
+    );
+    let dry = json(&["check", "import", &tpl, "--dry-run", "--json"]);
+    assert_eq!(
+        (dry["saved"].as_bool(), dry["check_id"].as_str()),
+        (Some(false), Some("nuclei-git-config"))
+    );
+    assert!(dry["yaml"].as_str().unwrap().contains("requests"));
+    let saved = json(&["check", "import", &tpl, "--json"]);
+    assert_eq!(saved["saved"], true);
+    let bad = write(
+        "dns.yaml",
+        "id: x\ninfo: {name: X, severity: low}\ndns:\n  - name: x\n",
+    );
+    let o = bosun(data.path(), cdir.path())
+        .args(["check", "import", &bad])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("dns"));
+
+    // AI helpers: with no endpoint set up they fail with the explanation and send nothing.
+    for args in [
+        ["ai", "ideas", "1"].as_slice(),
+        ["ai", "draft", "--description", "x"].as_slice(),
+    ] {
+        let o = bosun(data.path(), cdir.path()).args(args).output().unwrap();
+        assert!(!o.status.success(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains("not set up"),
+            "{args:?}"
+        );
+    }
+
     // Intercept: on, status, an empty queue, off.
     ok(&["intercept", "on", "--responses"]);
     let st = json(&["intercept", "status", "--json"]);

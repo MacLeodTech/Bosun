@@ -22,7 +22,7 @@
 
   /** Optional AI help: the button exists only when an admin has saved an endpoint. */
   let aiOn = $state(false);
-  let aiOpen = $state(false);
+  let aiOpen = $state<'explain' | 'ideas' | null>(null);
   onMount(() => {
     if (session.can('tester')) api.get<{ configured: boolean }>('/ai').then((s) => (aiOn = s.configured)).catch(() => {});
   });
@@ -225,10 +225,10 @@
       <span class="spacer"></span>
       <button onclick={copyUrl}>Copy URL</button>
       {#if session.can('tester')}<button onclick={toRepeater} title="Open this request in the Repeater">Send to Repeater</button>{/if}
-      {#if aiOn && selected.status !== null && selected.status !== undefined}<button onclick={() => (aiOpen = !aiOpen)} aria-expanded={aiOpen}>Explain with AI</button>{/if}
+      {#if aiOn && selected.status !== null && selected.status !== undefined}<button onclick={() => (aiOpen = aiOpen === 'explain' ? null : 'explain')} aria-expanded={aiOpen === 'explain'}>Explain with AI</button><button onclick={() => (aiOpen = aiOpen === 'ideas' ? null : 'ideas')} aria-expanded={aiOpen === 'ideas'}>Test ideas</button>{/if}
       {#if session.can('tester')}<button onclick={remove}>Delete</button>{/if}
     </div>
-    {#if aiOpen && aiOn}<AiExplain flowId={selected.id} onclose={() => (aiOpen = false)} />{/if}
+    {#if aiOpen && aiOn}{#key aiOpen}<AiExplain mode={aiOpen} flowId={selected.id} onclose={() => (aiOpen = null)} />{/key}{/if}
     {#if selected.error}<p class="error pad">{selected.error}</p>{/if}
     {#if v.detailTab === 'ws'}
       <div class="ws">

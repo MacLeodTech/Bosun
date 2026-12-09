@@ -1645,6 +1645,16 @@ impl Client {
         .await
     }
 
+    /// Convert a Nuclei template into a YAML check and, with `save`, store it (tester). The stored check is an active
+    /// check that runs only when a scan names it. A 400 error says why a template cannot be converted.
+    pub async fn import_nuclei_check(&self, template: &str, save: bool) -> Result<ImportedCheck> {
+        self.json(
+            self.req(Method::POST, "/checks/import")
+                .json(&json!({ "template": template, "save": save })),
+        )
+        .await
+    }
+
     pub async fn replace_check(&self, id: i64, yaml: &str) -> Result<CustomCheck> {
         self.json(
             self.req(Method::PUT, &format!("/checks/{id}"))
@@ -1742,6 +1752,25 @@ impl Client {
     pub async fn ai_explain(&self, flow_id: FlowId, text: &str) -> Result<AiExplanation> {
         self.json(
             self.req(Method::POST, "/ai/explain")
+                .json(&serde_json::json!({ "flow_id": flow_id, "text": text })),
+        )
+        .await
+    }
+
+    /// What a test-ideas call about `flow_id` would send: the request and the response. Makes no connection (tester).
+    pub async fn ai_ideas_preview(&self, flow_id: FlowId) -> Result<AiPreview> {
+        self.json(
+            self.req(Method::POST, "/ai/ideas/preview")
+                .json(&serde_json::json!({ "flow_id": flow_id })),
+        )
+        .await
+    }
+
+    /// Send the approved `text` to the configured model and return its test ideas as untrusted plain text (tester).
+    /// Nothing the text proposes is sent: the caller does that, through the scope gate.
+    pub async fn ai_ideas(&self, flow_id: FlowId, text: &str) -> Result<AiExplanation> {
+        self.json(
+            self.req(Method::POST, "/ai/ideas")
                 .json(&serde_json::json!({ "flow_id": flow_id, "text": text })),
         )
         .await

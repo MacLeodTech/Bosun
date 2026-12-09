@@ -100,6 +100,29 @@ pub struct CheckValidation {
     pub name: Option<String>,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CheckImportBody {
+    /// The text of a Nuclei template (YAML).
+    pub template: String,
+    /// Store the converted check (the default). `false` only converts and validates, so it can be reviewed.
+    #[serde(default = "yes")]
+    pub save: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CheckImported {
+    /// The converted check, in the YAML check language (with a `source` block that keeps Nuclei's notice).
+    pub yaml: String,
+    pub check_id: String,
+    pub name: String,
+    /// The stored check, when `save` was set.
+    pub check: Option<CheckView>,
+}
+
 /// Load `yaml` with the check loader and apply the extra rules for stored checks. Returns the check id.
 pub(crate) fn validate(yaml: &str) -> Result<(String, String), String> {
     let c = parse(yaml).map_err(|e| e.0)?;
@@ -146,6 +169,55 @@ pub async fn validate_only(State(_st): State<AppState>, caller: Caller, Json(b):
         },
     })
     .into_response())
+}
+
+/// Convert a Nuclei template with the library importer, validate it like any stored check and, unless told not to,
+/// save it. An imported check is a YAML check with `requests`: it runs only in active scans that name it or the
+/// `active-custom-yaml` group, never on its own.
+pub async fn import(State(st): State<AppState>, caller: Caller, Json(b): Json<CheckImportBody>) -> R {
+    caller.require(Role::Tester)?;
+    let template = b.template;
+    let yaml = blocking(move || bosun_checks::nuclei::import_yaml(&template))
+        .await?
+        .map_err(|e| invalid(&e.0))?;
+    let (check_id, name) = validate(&yaml).map_err(|e| invalid(&e))?;
+    if !b.save {
+        return Ok(Json(CheckImported {
+            yaml,
+            check_id,
+            name,
+            check: None,
+        })
+        .into_response());
+    }
+    let p = st.project();
+    let (cid, text) = (check_id.clone(), yaml.clone());
+    let stored = blocking(move || {
+        let id = p.check_add(&cid, &text, now_ms())?;
+        p.check(id)
+    })
+    .await?
+    .map_err(store_err)?;
+    caller
+        .audit(
+            &st,
+            "check.import",
+            &format!("custom check `{check_id}` imported from a Nuclei template"),
+        )
+        .await;
+    let check = stored
+        .map(view)
+        .ok_or_else(|| internal("the new check is missing"))?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CheckImported {
+            yaml,
+            check_id,
+            name,
+            check: Some(check),
+        }),
+    )
+        .into_response())
 }
 
 pub async fn add(State(st): State<AppState>, caller: Caller, Json(b): Json<CheckBody>) -> R {

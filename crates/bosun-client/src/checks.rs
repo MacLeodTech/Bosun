@@ -65,6 +65,17 @@ pub struct EncryptionInfo {
     pub kdf_p: Option<u32>,
 }
 
+/// The outcome of `Client::import_nuclei_check`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ImportedCheck {
+    /// The converted check, in the YAML check language.
+    pub yaml: String,
+    pub check_id: String,
+    pub name: String,
+    /// The stored check; `None` when only converted.
+    pub check: Option<CustomCheck>,
+}
+
 /// The outcome of `Client::validate_check`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CheckValidation {

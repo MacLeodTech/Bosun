@@ -658,6 +658,7 @@ pub fn router(st: AppState) -> Router {
         )
         .route("/checks", get(checks::list).post(checks::add))
         .route("/checks/validate", post(checks::validate_only))
+        .route("/checks/import", post(checks::import))
         .route(
             "/checks/{id}",
             axum::routing::put(checks::replace)
@@ -674,6 +675,8 @@ pub fn router(st: AppState) -> Router {
         .route("/ai", get(ai::get).put(ai::put))
         .route("/ai/preview", post(ai::preview))
         .route("/ai/explain", post(ai::explain))
+        .route("/ai/ideas/preview", post(ai::ideas_preview))
+        .route("/ai/ideas", post(ai::ideas))
         .route("/ai/draft/preview", post(ai::draft_preview))
         .route("/ai/draft", post(ai::draft))
         .route("/notifications", get(notify::get).put(notify::put))

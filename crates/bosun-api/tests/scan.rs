@@ -458,7 +458,7 @@ async fn a_recorded_technology_makes_the_fingerprint_check_try_its_usual_dbms_fi
 }
 
 #[tokio::test]
-async fn a_stored_yaml_check_with_requests_runs_in_a_scan_that_names_it() {
+async fn a_stored_yaml_check_with_requests_runs_in_a_scan() {
     let s = stack(true).await;
     let (c, csrf) = s.admin().await;
     in_scope(&s, &c, &csrf).await;
@@ -466,19 +466,19 @@ async fn a_stored_yaml_check_with_requests_runs_in_a_scan_that_names_it() {
     let yaml = "version: 1\nid: about-team\ninfo: {name: The about page lists the team, severity: low}\nrequests:\n  - path: ['{{RootURL}}/about']\n    matchers: [{type: word, words: ['/about/team']}]\n";
     let (st, v) = post(&s, &c, &csrf, "/checks", json!({ "yaml": yaml })).await;
     assert_eq!(st, StatusCode::CREATED, "{v}");
-    // A check that needs a callback is refused when stored: nothing here could run it.
+    // A check that needs a callback is stored too; it runs only when the scan has an OAST server.
     let oast = yaml
         .replace("/about']", "/about?u={{interactsh-url}}']")
         .replace("about-team", "about-oast");
-    let (st, _) = post(&s, &c, &csrf, "/checks", json!({ "yaml": oast })).await;
-    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, v) = post(&s, &c, &csrf, "/checks", json!({ "yaml": oast })).await;
+    assert_eq!(st, StatusCode::CREATED, "{v}");
     let target = json!([{ "url": format!("http://127.0.0.1:{}/safe?id=1", tb.addr.port()) }]);
-    // Not named: the stored check sends nothing.
+    // Other checks named: the stored check sends nothing.
     let body = json!({ "targets": target, "checks": ["active-sqli-error"] });
     let (st, v) = post(&s, &c, &csrf, "/scan/scans", body).await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    // Named: it runs and its finding is an issue.
-    let body = json!({ "targets": target, "checks": ["active-custom-yaml"] });
+    // Nothing named: it runs (the one needing a callback is skipped) and its finding is an issue.
+    let body = json!({ "targets": target });
     let (st, v) = post(&s, &c, &csrf, "/scan/scans", body).await;
     assert_eq!(st, StatusCode::OK, "{v}");
     let id = v["id"].as_u64().unwrap();
@@ -497,12 +497,7 @@ async fn a_stored_yaml_check_with_requests_runs_in_a_scan_that_names_it() {
         .iter()
         .map(|f| f["check"].as_str().unwrap())
         .collect();
-    assert_eq!(found, ["custom-about-team"], "{d}");
+    assert_eq!(found, ["about-team"], "{d}");
     assert!(tb.hits().iter().any(|h| h == "GET /about"), "{:?}", tb.hits());
-    assert!(
-        get(&s, &c, "/issues")
-            .await
-            .to_string()
-            .contains("custom-about-team")
-    );
+    assert!(get(&s, &c, "/issues").await.to_string().contains("about-team"));
 }

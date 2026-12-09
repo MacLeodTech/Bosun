@@ -207,7 +207,31 @@ fn header_pair(h: &str) -> Result<(String, String), Response> {
     Ok((k.trim().to_string(), v.trim().to_string()))
 }
 
-pub(crate) fn build(b: &ScanStartBody) -> Result<(Options, Vec<Target>), Response> {
+/// The most YAML checks one scan runs.
+const MAX_CUSTOM: usize = 64;
+
+/// The project's enabled active checks written in the YAML check language (WP-54), compiled. A stored check that
+/// no longer compiles is skipped.
+pub(crate) async fn custom_active(st: &AppState) -> Vec<Arc<bosun_checks::Compiled>> {
+    let p = st.project();
+    tokio::task::spawn_blocking(move || p.checks_enabled())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|(_, yaml)| bosun_checks::lang::parse(yaml).ok())
+        .filter(|c| !c.is_passive())
+        .take(MAX_CUSTOM)
+        .map(Arc::new)
+        .collect()
+}
+
+/// [`build`] knowing the project's YAML active checks, which `checks` may name.
+pub(crate) fn build(
+    b: &ScanStartBody,
+    custom: &[Arc<bosun_checks::Compiled>],
+) -> Result<(Options, Vec<Target>), Response> {
     let bad = |m: &str| reject(StatusCode::BAD_REQUEST, m);
     if b.targets.is_empty() || b.targets.len() > MAX_TARGETS {
         return Err(bad("give 1 to 2000 targets"));
@@ -231,6 +255,7 @@ pub(crate) fn build(b: &ScanStartBody) -> Result<(Options, Vec<Target>), Respons
             .map(|h| header_pair(h))
             .collect::<Result<_, _>>()?,
         verify_tls: b.verify_tls,
+        custom: custom.to_vec(),
         fingerprint_confirmed: b
             .confirm_fingerprint
             .iter()
@@ -253,10 +278,10 @@ pub(crate) fn build(b: &ScanStartBody) -> Result<(Options, Vec<Target>), Respons
         if s.wait_secs.is_some_and(|w| !(1..=300).contains(&w)) {
             return Err(bad("oast.wait_secs is 1 to 300"));
         }
-        checked.checks.retain(|c| !bosun_active::is_oast_check(c));
+        checked.checks.retain(|c| {
+            !bosun_active::is_oast_check(c) && !custom.iter().any(|k| k.check.id == *c && k.uses_oast())
+        });
     }
-    // The project's YAML checks are read when the scan starts (see `prepare`), not here.
-    checked.checks.retain(|c| c != bosun_active::CUSTOM_YAML);
     checked.validate().map_err(|e| bad(&e.to_string()))?;
     let mut targets = Vec::new();
     for t in &b.targets {
@@ -607,26 +632,11 @@ async fn dbms_hints(st: &AppState, confirmed: &[String]) -> Vec<(String, String)
     .unwrap_or_default()
 }
 
-/// The project's enabled YAML checks the engine can run (they have `requests` and need no callback), compiled.
-async fn custom_checks(st: &AppState) -> Vec<Arc<bosun_checks::Compiled>> {
-    let p = st.project();
-    let rows = tokio::task::spawn_blocking(move || p.checks_enabled())
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_default();
-    rows.iter()
-        .filter_map(|(_, yaml)| bosun_checks::lang::parse(yaml).ok())
-        .filter(bosun_active::custom::runnable)
-        .take(bosun_active::custom::MAX_CHECKS)
-        .map(Arc::new)
-        .collect()
-}
-
 type Prepared = (Options, Vec<Target>, Option<Arc<bosun_auth::Session>>);
 
 async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
-    let (opts, targets) = match build(b) {
+    let custom = custom_active(st).await;
+    let (opts, targets) = match build(b, &custom) {
         Ok(x) => x,
         Err(r) => return Err(why(r).await),
     };
@@ -640,12 +650,6 @@ async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
     let mut opts = opts;
     if opts.checks.iter().any(|c| bosun_active::is_intrusive(c)) {
         opts.dbms_hints = dbms_hints(st, &opts.fingerprint_confirmed).await;
-    }
-    if opts.checks.iter().any(|c| c == bosun_active::CUSTOM_YAML) {
-        opts.custom = custom_checks(st).await;
-        if opts.custom.is_empty() {
-            return Err("no enabled YAML check with `requests` to run (active-custom-yaml)".into());
-        }
     }
     if let Some(spec) = &b.oast {
         let view = crate::oast::view(st, "scan")
@@ -815,7 +819,8 @@ fn evict(jobs: &mut Vec<Arc<Job>>) {
 pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<ScanStartBody>) -> R {
     caller.require(Role::Tester)?;
     // Everything is checked now, so a mistake is a 400 and not a failure later in the queue.
-    let (opts, targets) = build(&b)?;
+    let custom = custom_active(&st).await;
+    let (opts, targets) = build(&b, &custom)?;
     if let Some(s) = &b.session {
         crate::sessionspec::build(&st, s).await?;
     }

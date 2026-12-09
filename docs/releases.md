@@ -34,14 +34,6 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   viewer, never markup. e2e: `e2e/tests/05-history.spec.ts` (the Intruder and Findings tests).
 
 
-## WP-54: YAML checks with `requests:` run in scans (2026-12-09)
-
-A scan that names `active-custom-yaml` (opt-in) runs the project's enabled YAML checks that have a `requests:` section:
-each request template is sent to every target's own origin, through `Gate::check` as source `scanner`, within
-`max_requests`, and a matched request is a finding with rule `custom-<id>`. Custom checks with `requests` can now be
-stored (checks with an out-of-band part are still refused). Tested against the testbed, including a path that tries
-to name another host and a target outside the scope. Left: checks that use `{{interactsh-url}}`.
-
 ## WP-86: optional AI assistance, first slice (2026-12-09)
 
 - **What it is.** An admin saves a model endpoint (Settings, AI assistance: OpenAI-compatible such as Ollama or
@@ -78,6 +70,34 @@ to name another host and a target outside the scope. Left: checks that use `{{in
   and `bosun-testbed` is deliberately unused by code (it only unifies features), and the new cargo lint flagged it.
   `cargo machete` still checks for unused dependencies.
 - **Left in WP-78:** a scan with a real phone (owner); WireGuard is not planned.
+
+## WP-54 and WP-55: YAML active checks (with callbacks) and wider blind XXE (2026-12-09)
+
+- **WP-54: checks written in the YAML language now run.** A check with a `requests` section can be stored
+  (`POST /checks` no longer insists on `passive`; an active check's id may not be a built-in active check's id) and a
+  scan runs it: once per origin the scan reaches, each request template expanded (`{{BaseURL}}`, `{{RootURL}}`,
+  `{{Hostname}}`, `{{Host}}`, `{{Port}}`, `{{Scheme}}`), every request through the scan engine's `send` and so the scope
+  gate, the request cap, pause and stop. The URL after expansion must still begin with the target's own origin followed
+  by `/`, `?` or nothing, so a variable cannot move a request to another host. With `checks` empty every enabled stored
+  active check runs; naming its id in `checks` runs only it (a stored check's rule is its own id; `bosun_active::Options::custom`, built by the API from the
+  project's enabled checks; schedules use them too).
+- **`{{interactsh-url}}` and `interactsh_protocol` / `interactsh_request` matchers.** A request that carries the
+  variable gets a fresh host from the scan's OAST session (WP-59) with its own tag. A request with an interactsh
+  matcher is not judged when the answer arrives: it waits and is matched against the interaction that the tag names, so
+  a callback proves only the request that carried it. A check that needs a callback does not run in a scan without an
+  OAST server (quietly when nothing is named, a 400 when named). Files: `crates/bosun-active/src/yaml.rs`,
+  `crates/bosun-api/src/scan.rs` (`custom_active`), `crates/bosun-api/src/checks.rs`.
+  Tests: `crates/bosun-active/tests/oast.rs` (a YAML check is proven by the testbed's blind `/fetch` through a real
+  Lookout and the `-safe` twin is quiet; a plain YAML check runs without OAST and a hooked one does not; a request that
+  would leave the origin is not sent), `crates/bosun-api/tests/scan_oast.rs` (stored through the API, run in a scan,
+  not run without a server).
+- **WP-55: wider blind XXE.** Above low strength `active-xxe-oast` also sends an XInclude (`xxe:oast-xinclude`), an
+  external DTD (`xxe:oast-external-dtd`) and, for a JSON or form request, the same request as XML with an external entity
+  (`xxe:oast-content-type-switch`), besides the entity and parameter-entity forms. Testbed targets each with a `-safe`
+  twin: `POST /blind-xml-xinclude`, `/blind-xml-dtd`, `/api/convert-blind`. Test: `wider_blind_xxe_variants_...` and
+  `low_strength_blind_xxe_sends_only_the_entity_form` in `crates/bosun-active/tests/oast.rs`.
+- **Left:** the Nuclei importer is still library-only (no command or screen), and the UI has no editor hint for active
+  checks; a YAML check runs once per origin, not per insertion point.
 
 ## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
 

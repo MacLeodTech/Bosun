@@ -152,3 +152,132 @@ async fn naming_the_oast_check_without_a_server_or_with_a_missing_key_is_refused
     let st: Value = c.get(s.url("/oast")).send().await.unwrap().json().await.unwrap();
     assert!(st["settings"].is_null(), "{st}");
 }
+
+const YAML_BLIND: &str = r#"
+version: 1
+id: yaml-blind-fetch
+info:
+  name: Blind fetch of an injected host (YAML)
+  severity: high
+  confidence: certain
+  cwe: [918]
+requests:
+  - method: GET
+    path: ["{{BaseURL}}/fetch?url=http://{{interactsh-url}}/"]
+    matchers:
+      - type: word
+        part: interactsh_protocol
+        words: ["http"]
+"#;
+
+/// WP-54: an active YAML check that uses `{{interactsh-url}}` is stored (it used to be refused), and a scan with an
+/// OAST server runs it and reports the callback; the same check is not run without a server.
+#[tokio::test]
+async fn a_stored_yaml_check_with_an_interactsh_url_runs_in_a_scan_and_is_proven_by_the_callback() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    let key = new_client_key();
+    let lo: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let mut cfg = Config {
+        domain: "oast.test".into(),
+        public_ipv4: Some("192.0.2.7".parse().unwrap()),
+        dns_listen: None,
+        smtp_listen: None,
+        http_listen: Some(lo),
+        api_listen: lo,
+        clients: vec![ClientCfg {
+            name: "scanner".into(),
+            key_sha256: hash_key(&key),
+        }],
+        ..Config::default()
+    };
+    cfg.validate().unwrap();
+    let lookout = bosun_lookout::start(&cfg).await.unwrap();
+    let tb = bosun_testbed::start_with_fetch("127.0.0.1:0", None, lookout.addrs.http)
+        .await
+        .unwrap();
+    let post = |path: &str, body: Value| {
+        let (c, csrf, url) = (c.clone(), csrf.clone(), s.url(path));
+        async move {
+            let r = c
+                .post(url)
+                .header("x-csrf-token", csrf)
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            (r.status(), r.json::<Value>().await.unwrap_or_default())
+        }
+    };
+    let r = c
+        .put(s.url("/scope"))
+        .header("x-csrf-token", &csrf)
+        .json(&json!({ "include": [{ "host": "127.0.0.1", "allow_private": true }] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let (st, v) = post("/checks", json!({ "yaml": YAML_BLIND })).await;
+    assert_eq!(st, StatusCode::CREATED, "{v}");
+    let (st, v) = post(
+        "/vault",
+        json!({ "name": "lookout", "kind": "oast_key", "secret": key }),
+    )
+    .await;
+    assert!(st.is_success(), "{v}");
+    let vault_id = v["id"].as_i64().unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let run = |body: Value| {
+        let (c, url) = (c.clone(), s.url("/scan/scans"));
+        let (st, csrf) = (s.url(""), csrf.clone());
+        async move {
+            let r = c
+                .post(&url)
+                .header("x-csrf-token", &csrf)
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            let v: Value = r.json().await.unwrap();
+            let id = v["id"].as_u64().unwrap();
+            let mut d = Value::Null;
+            for _ in 0..200 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                d = c
+                    .get(format!("{st}/scan/scans/{id}"))
+                    .send()
+                    .await
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if d["state"] == "done" || d["state"] == "failed" {
+                    break;
+                }
+            }
+            d
+        }
+    };
+    let found = |d: &Value| -> Vec<String> {
+        d["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["check"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let oast = json!({ "api_url": format!("http://{}", lookout.addrs.api.unwrap()), "vault_key": vault_id, "wait_secs": 5 });
+    let d = run(json!({
+        "targets": [{ "url": format!("{base}/about") }],
+        "strength": "low",
+        "checks": ["yaml-blind-fetch"],
+        "oast": oast,
+    }))
+    .await;
+    assert_eq!(d["state"], "done", "{d}");
+    assert_eq!(found(&d), vec!["yaml-blind-fetch".to_string()], "{d}");
+    // Without an OAST server the check needs a callback it cannot get: it does not run, and says nothing.
+    let d = run(json!({ "targets": [{ "url": format!("{base}/about") }], "strength": "low" })).await;
+    assert_eq!(d["state"], "done", "{d}");
+    assert!(!found(&d).contains(&"yaml-blind-fetch".to_string()), "{d}");
+}

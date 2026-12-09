@@ -56,6 +56,7 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
             host_header(sh, req, point).await;
         }
         crate::extra::whole(sh, req).await;
+        crate::yaml::run(sh, req).await;
         return;
     }
     if o.enabled(SQLI_ERROR) {

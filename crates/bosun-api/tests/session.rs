@@ -162,3 +162,61 @@ async fn scans_and_crawls_sign_in_with_a_vault_password_and_stop_on_a_wrong_one(
         "{audit}"
     );
 }
+
+#[tokio::test]
+async fn a_session_may_name_a_refresh_call_that_can_use_the_vault() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    c.put(s.url("/scope"))
+        .header("x-csrf-token", &csrf)
+        .json(&json!({ "include": [{ "host": "127.0.0.1", "allow_private": true }] }))
+        .send()
+        .await
+        .unwrap();
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    let (_, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/vault",
+        json!({ "name": "alice pw", "kind": "password", "secret": "alicepw" }),
+    )
+    .await;
+    let good = v["id"].as_i64().unwrap();
+    let with_refresh = |body: &str| {
+        let mut sp = spec(port, good);
+        sp["login"]["body"] = json!(format!("user=alice&pass={{{{vault:{good}|url}}}}&remember=1"));
+        sp["refresh"] = json!({
+            "request": { "url": format!("http://127.0.0.1:{port}/auth/refresh"), "body": body },
+            "capture": { "kind": "cookies" },
+        });
+        sp
+    };
+    let target = format!("http://127.0.0.1:{port}/app/orders/1?q=a");
+    let (st, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({ "targets": [{ "url": target }], "checks": ["active-xss-reflected"], "session": with_refresh("") }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let id = v["id"].as_u64().unwrap();
+    assert_eq!(
+        until_ended(&s, &c, &format!("/scan/scans/{id}")).await["state"],
+        "done"
+    );
+
+    // The refresh request is checked like the login: a missing vault entry is a 400.
+    let (st, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({ "targets": [{ "url": target }], "session": with_refresh("token={{vault:99999}}") }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+}

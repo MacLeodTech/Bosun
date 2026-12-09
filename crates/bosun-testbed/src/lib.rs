@@ -38,7 +38,7 @@
 //!   `GET /nested/b64?token=` (Base64 text), `GET /nested/json?filter=` (JSON, `/user/name`), `GET /nested/b64json?data=`
 //!   (Base64 of that JSON) and `POST /graphql-vars` (variable `name`).
 //! - The logged-in area (see `auth.rs`): `POST /login`, `/app`, `/app/orders/{id}` (IDOR; `/app/orders-safe/{id}`),
-//!   `/app/admin/users` (no role check; `/app/admin-safe/users`), `/api/token` and `/api/me` (bearer).
+//!   `/app/admin/users` (no role check; `/app/admin-safe/users`), `/api/token` and `/api/me` (bearer), `POST /auth/refresh` (a refresh token renews an expired session).
 //!
 //! SQL injection fingerprint targets (WP-83, see `sqlsim.rs`): `/sqli/error/{mysql,pg,mssql}`, `/sqli/blind/{mysql,pg,mssql,sqlite}` and `/sqli/time/{mysql,pg,mssql}`, `/sqli/diff/*` and `/sqli/diffstr/*` (pages that carry a nonce and need no error), and `-hdr` variants that send a stack's headers, each with a `-safe` twin. They hold no tables.
 //!
@@ -206,6 +206,8 @@ struct State {
     seq: std::sync::atomic::AtomicU64,
     /// Signed-in sessions: (token, user), see `auth.rs`.
     sessions: Mutex<Vec<(String, String)>>,
+    /// Refresh tokens: (token, user), see `auth.rs`.
+    refresh_tokens: Mutex<Vec<(String, String)>>,
     /// Pages a shared cache holds, by key (`/cached`, see `extra.rs`).
     cache: Mutex<std::collections::HashMap<String, String>>,
     /// Whether `/.well-known/openid-configuration` is served (a weak provider document). Off by default so a

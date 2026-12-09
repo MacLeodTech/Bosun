@@ -295,7 +295,9 @@ This document says what is protected, from whom, and how. Code comments refer ba
   written to the history; the requests that follow carry the session cookie or token and are recorded like any request,
   so the history holds a session credential (project data, as sensitive as the target's own traffic). A secret with a
   line break or NUL is refused. The audit entry says a login macro was used and nothing else. A failed sign-in is never
-  repeated (account lockout), and a run signs in at most 25 times.
+  repeated (account lockout), and a run signs in at most 25 times. An optional refresh call is a second request of the
+  same kind (same gate, vault placeholders, not recorded as a flow); it carries the session's own cookies or token, not
+  the credentials, a failed refresh falls back to the one sign-in, and a run refreshes at most 25 times.
 - *Credential vault (WP-68).* Named secrets (auth configs, passwords, tokens, later OAST keys) in the project table
   `vault`. Each secret is sealed with the data key, with a purpose bound to its row id, before it reaches the project
   file, so a copied or exported project holds ciphertext only. No endpoint returns a secret: lists and results carry

@@ -5018,6 +5018,15 @@ export interface components {
             /** @description Shown once; each works once. */
             recovery_codes: string[];
         };
+        /**
+         * @description A token refresh call: renews the session without signing in again. It is sent with the session's current
+         *     `Cookie` and `Authorization` headers (so a refresh token captured at login goes with it), and what `capture` keeps
+         *     from the answer replaces the same cookie or header of the session. If it fails, the session signs in again.
+         */
+        RefreshSpec: {
+            capture: components["schemas"]["CaptureSpec"];
+            request: components["schemas"]["LoginSpec"];
+        };
         RenameProject: {
             name: string;
         };
@@ -5440,6 +5449,7 @@ export interface components {
             capture: components["schemas"]["CaptureSpec"];
             expiry?: components["schemas"]["ExpirySpec"] | null;
             login: components["schemas"]["LoginSpec"];
+            refresh?: components["schemas"]["RefreshSpec"] | null;
         };
         SetupBody: {
             code: string;

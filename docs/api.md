@@ -108,7 +108,11 @@ redirect to a login page). The first request signs in; every request then carrie
 means the session ended signs in again and repeats the request. The login may name vault entries as `{{vault:ID}}`,
 `{{vault:ID|url}}` (percent-encoded) or `{{vault:ID|json}}` (escaped for a JSON string); they are opened on the server and
 only go into the login request. A failed sign-in ends the scan (state `failed`, with the reason) or stops the crawl, and is
-not tried again, so a wrong password cannot lock the account. At most 25 sign-ins per run. 400 for a missing vault entry,
+not tried again, so a wrong password cannot lock the account. At most 25 sign-ins per run.
+`session.refresh` (`request`, same fields as `login`, and `capture`) is a token refresh call: when the session ends, it is sent first,
+with the session's current `Cookie` and `Authorization` headers, and what it captures replaces the same cookie or header
+(a refresh token set at login stays). The credentials are not sent again. If the refresh fails or captures nothing, the
+session signs in again (and does not try the refresh again until it has). At most 25 refreshes per run. 400 for a missing vault entry,
 a bad pattern or header.
 
 ## Content and parameter discovery

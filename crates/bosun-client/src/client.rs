@@ -1272,6 +1272,11 @@ impl Client {
         Ok(r.stopped)
     }
 
+    /// A QR code of the CA page address, as SVG path data.
+    pub async fn ca_qr(&self) -> Result<CaQr> {
+        self.json(self.req(Method::GET, "/ca/qr")).await
+    }
+
     pub async fn ca_info(&self) -> Result<CaInfo> {
         self.json(self.req(Method::GET, "/ca")).await
     }

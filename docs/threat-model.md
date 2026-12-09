@@ -1224,7 +1224,8 @@ nftables, macOS pf) or system proxy settings (Windows) that send this machine's 
 ## Guided device setup (WP-78)
 
 The "Phone & emulator setup" panel (`web/src/pages/Devices.svelte`, logic in `web/src/lib/guidedsetup.ts`) adds no
-endpoint and no listener. It reads `GET /proxy`, `GET /ca` and `GET /flows` with the signed-in user's own role.
+listener. It reads `GET /proxy`, `GET /ca`, `GET /ca/qr` and `GET /flows` with the signed-in user's own role.
+`GET /ca/qr` is read-only and holds a fixed text (`http://bosun/`), so it exposes nothing the CA page does not.
 
 - **Commands are text.** Nothing is run on the device or the computer; the owner copies them. The only free input is
   the address the device uses for this computer, and it is accepted only as a host name or IP address

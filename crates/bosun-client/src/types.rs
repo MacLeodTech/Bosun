@@ -418,6 +418,13 @@ pub struct ProxyInfo {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct CaQr {
+    pub text: String,
+    pub size: i32,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct CaInfo {
     pub fingerprint_sha256: String,
     pub spki_sha256: String,

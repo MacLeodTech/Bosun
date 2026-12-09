@@ -534,6 +534,7 @@ pub fn router(st: AppState) -> Router {
         .route("/proxy/capture-plan", get(listeners::capture_plan))
         .route("/tools/stop", put(h::set_stopped))
         .route("/ca", get(h::ca_info))
+        .route("/ca/qr", get(h::ca_qr))
         .route("/ca/cert.pem", get(h::ca_pem))
         .route("/browser", get(h::browser_info))
         .route("/browser/install", post(h::install_browser))

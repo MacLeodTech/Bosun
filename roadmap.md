@@ -94,8 +94,7 @@ Unblocked engineering first, in this order. Items name the work package or doc t
      page through `e2e/helpers.ts`, the `curl_parse` fuzz target has run green in CI, and the `ErrorState` decision is made
      (no). The rail "Organizer" clipping at 900 px height did not reproduce: a test finds every rail button reachable at
      both sizes, so it needs the owner's look in a browser.
-   - WP-78: a QR code for the CA address on the guided setup page (the guided setup, the reverse listener form and the
-     tool engine's key log are done; the QR code needs a dependency or an encoder, the owner decides).
+   - WP-78: a phone scan of the QR code on the guided setup page (everything else in WP-78 is done; needs the owner).
 5. **WP-72: scanner benchmarks against ZAP.** The first large package. Run the harness, add ground truth for four of five
    targets, DVWA and WebGoat logins, crAPI; publish the numbers. A 1.0 gate item.
 6. **Scanner leftovers:** WP-54 (YAML checks that wait for an out-of-band callback; the `requests:` section runs in scans
@@ -152,7 +151,7 @@ the plugin work of Phase 8 (WP-61, WP-62) went out in v0.4.0. `docs/releases.md`
 delivered.
 
 **Phase 9: teams, more front ends and 1.0.** Open:
-- WP-30, then WP-64; WP-65, WP-66, WP-67, WP-74; WP-86; the WP-78 QR code.
+- WP-30, then WP-64; WP-65, WP-66, WP-67, WP-74; WP-86.
 - Gate for 1.0: the docs complete, scanner benchmarks published (WP-72), and an external security review (the owner
   decides whether to commission one).
 
@@ -233,7 +232,7 @@ what is left.
 
 | Status | WP | Title and what is left | Phase | Size | Depends on |
 |---|---|---|---|---|---|
-| [~] | WP-78 | Proxy modes: reverse listener (with its UI form), TLS key log (proxy and tool engine), per-OS capture plans and guided phone and emulator setup done. Left: a QR code for the CA address | 9 | M | WP-32 |
+| [~] | WP-78 | Proxy modes: reverse listener (with its UI form), TLS key log (proxy and tool engine), per-OS capture plans and guided phone and emulator setup done. Left: a phone scan of the QR code (owner) | 9 | M | WP-32 |
 | [~] | WP-54 | Active scan engine and the testbed. Left: YAML checks that use `{{interactsh-url}}` (they are refused when stored; a `requests:` check without a callback runs in scans that name `active-custom-yaml`) | 6 | M | WP-40, WP-49, WP-50 |
 | [~] | WP-55 | Core active checks. Left: wider out-of-band XXE coverage | 6 | S | WP-54 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix. Left: recorded browser logins, token refresh calls | 6 | M | WP-54, WP-68 |
@@ -368,10 +367,10 @@ described here.
 
 #### WP-78 Proxy modes: what is left
 
-- A QR code for the `http://bosun/` CA address on the guided setup page, if the owner approves a dependency or a
-  small encoder. WireGuard is not planned. (Guided setup landed on 2026-12-09, the reverse listener form and the tool
-  engine's TLS key log on 2026-12-08; see `docs/releases.md`.)
-- **Done when:** the QR code renders and a phone can scan it.
+- The QR code for the `http://bosun/` CA address is on the guided setup page (`qrcodegen`, approved 2026-12-09). Left:
+  scan it with a real phone (owner). WireGuard is not planned. (Guided setup and the QR code landed on 2026-12-09, the
+  reverse listener form and the tool engine's TLS key log on 2026-12-08; see `docs/releases.md`.)
+- **Done when:** a phone can scan the code and reach the CA page through the proxy.
 
 #### WP-86 Optional AI assistance · Phase 9 · L
 

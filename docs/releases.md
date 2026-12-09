@@ -68,12 +68,16 @@ to name another host and a target outside the scope. Left: checks that use `{{in
   address, the per-device proxy for iPhone and iPad, Android phone, Android emulator (`adb reverse` and the
   `http_proxy` setting, or `10.0.2.2`) and iOS Simulator (`networksetup`, `xcrun simctl keychain`), the CA address
   (`http://bosun/`, a page the proxy serves itself) with its fingerprint, and a connectivity check that waits for a new
-  proxy flow and shows it. No new endpoint: it reads `/proxy`, `/ca` and `/flows`. No QR code: drawing one needs a
-  library or a hand-written encoder, and the address is short; a dependency needs the owner's approval.
+  proxy flow and shows it. It reads `/proxy`, `/ca` and `/flows`, and `GET /ca/qr` (added the same day): a QR code of
+  `http://bosun/` made by the `qrcodegen` crate (approved 2026-12-09; MIT, no dependencies of its own) and sent as SVG
+  path data that the panel draws inline, so it stays inside the CSP. Read-only, viewer role, nothing to audit.
 - Docs: `docs/site/phones-and-emulators.md`. Tests: `web/tests/guidedsetup.test.ts`, `e2e/tests/devices.spec.ts` (own
   engine; steps per platform, the loopback note, the check seeing a test client), and a proxy test that the CA fetch is
   not recorded while the next request is. Threat model: "Guided device setup".
-- **Left in WP-78:** a QR code for the CA address (needs an owner decision on a dependency); WireGuard is not planned.
+- **Also:** `[workspace.lints.cargo] unused_dependencies = "allow"`: the `openssl-src` build-dependency of `bosun-http`
+  and `bosun-testbed` is deliberately unused by code (it only unifies features), and the new cargo lint flagged it.
+  `cargo machete` still checks for unused dependencies.
+- **Left in WP-78:** a scan with a real phone (owner); WireGuard is not planned.
 
 ## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
 

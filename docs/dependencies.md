@@ -19,6 +19,7 @@ fit found and nothing wrong seen", not an audit of the crate's code.
 | API clients (Lookout, trackers, OIDC) | `reqwest` | A second HTTP client, on purpose: scan traffic needs exact control and goes through `bosun-http`; integrations with other services do not. |
 | TLS | `rustls` + `tokio-rustls` with `ring`, `webpki-roots` | No OpenSSL in the default build (enforced in `deny.toml`). `openssl` is only the opt-in `legacy-tls` feature, for targets that speak SSLv3 or TLS 1.0. |
 | Certificates | `rcgen`, `x509-parser`, `p12-keystore` | `p12-keystore` is small and pure Rust; client certificates (PKCS#12) need it. I did not survey alternatives. |
+| QR code | `qrcodegen` | Draws the QR code of the CA page address in the phone setup panel (approved 2026-12-09). MIT, no dependencies, about 1,200 lines. Chosen over a hand-written encoder, whose mistakes would give codes that do not scan. |
 | Signing | `ring` (Ed25519) | Used for advisory feeds and plugin packages. |
 | At-rest encryption and passwords | `chacha20poly1305`, `argon2`, `hmac`, `sha2`, `subtle`, `rand` | RustCrypto. `ring` has ChaCha20-Poly1305 too, but not Argon2, and moving one cipher over would only add churn. |
 | Hashes for the Decoder | `md-5`, `sha1` | Needed because the Decoder offers them. |

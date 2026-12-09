@@ -26,6 +26,35 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## WP-56: recorded browser logins (2026-12-09)
+
+`POST /login-recordings` (tester; audited as `auth.record_login`) starts Bosun's own browser, opens a login page, types
+the username and the password (a vault entry, opened on the server) into the first form with a password field,
+submits it, and returns the requests the browser made. Every place the password appears (plain, percent-encoded, JSON
+escaped, `+` for a space) is a `{{vault:ID}}`, `{{vault:ID|url}}` or `{{vault:ID|json}}` placeholder; `Cookie`,
+`Authorization` and the browser's own headers are dropped; the answer also has a `draft` session (the last request that
+sent the password as the login, and a suggested capture: cookies, or a token in a JSON body sent as a `Bearer` header).
+A password that is still in a request in a form that cannot be replaced (base64 in a body, say) refuses the whole
+recording (422), and one shorter than 4 characters is refused. The recorded requests are not stored as flows.
+`GET /login-macros`, `PUT` and `DELETE /login-macros/{name}` keep reviewed macros in the project (the same shape as a
+scan's `session`; checked as a scan checks it; at most 50; saves and deletes are audited). New panel **Recorded
+logins**: record, pick which request is the login, edit it, choose the capture and expiry rules, save by name.
+Code: `bosun-browser` has `BrowserPage::login` (CDP driver and mock) and `login::LoginFill` (whose `Debug` prints
+nothing); `bosun-auth` has `record` (`record`, `Secret`, `RecordedRequest`, `Recording`); `bosun-client` has
+`record_login`, `login_macros`, `put_login_macro` and `delete_login_macro`. No new dependency (`bosun-auth` now uses the
+workspace's `serde_json`).
+Tests: `bosun-auth` `record` unit tests (form, JSON and plain forms, a secret that is a piece of the placeholder text,
+base64 refused, short secrets refused, static loads skipped, nothing of the secret in the serialised recording);
+`bosun-browser` driver tests (the credentials reach the page as string literals, the form's POST is reported, a page
+without a password field is an error, an out-of-scope login page is not loaded); `bosun-api` `loginrec` unit tests (a
+scripted engine: the password is in neither the recording nor the draft, the gate refuses an out-of-scope page, an
+unreplaceable password is refused) and `tests/loginrec.rs` (save, list, delete, roles, audit, no secret in the list, the
+project file or the audit log); the client coverage test; an e2e test of the panel.
+Left: a run against a real browser (the CDP script that fills the form is only tested against a scripted transport);
+logins that need a page-load token (CSRF) or several steps, a second factor, or fields that are not the first
+username-then-password pair; a saved macro cannot yet be chosen by name in a scan or crawl body (copy its `session`);
+no `bosun` subcommand.
+
 ## WP-80: viewer rollout to Intruder results and Findings (2026-12-09)
 
 - The Intruder results list and the Findings panel show the selected flow's request and response in the shared
@@ -129,7 +158,7 @@ the same cookie (by name) or header, and the credentials are not sent. A refresh
 `RefreshMacro`, `Session::with_refresh` and `Session::refreshes`. The testbed gained `remember=1` on `POST /login` (sets
 an `rt=` cookie), `POST /auth/expire-access` and `POST /auth/refresh`. Tests: a scan of the logged-in area stays logged
 in through a refresh with one sign-in and one refresh; a failed refresh falls back to a sign-in; the API accepts a
-refresh spec and refuses a missing vault entry in it. Left: recording a login from the browser.
+refresh spec and refuses a missing vault entry in it. (Recording a login from the browser followed, see above.)
 
 ## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
 

@@ -9,6 +9,7 @@
 //! - [`driver`]: the CDP implementation of the trait.
 //! - [`domxss`]: DOM XSS by wrapping the page's sinks and putting canaries in its sources.
 //! - [`desync`]: client-side desync, by watching which connection answers what.
+//! - [`login`]: typing credentials into a login form and recording the requests it sends (WP-56).
 //! - [`pool`]: one browser started on demand, a page per task, stopped when idle.
 //! - [`crawl`]: the crawler, generic over the engine.
 //! - [`mock`]: an engine that serves a scripted site, for tests.
@@ -26,6 +27,7 @@ pub mod domxss;
 pub mod driver;
 pub mod engine;
 pub mod launch;
+pub mod login;
 pub mod mock;
 pub mod observe;
 pub mod pool;

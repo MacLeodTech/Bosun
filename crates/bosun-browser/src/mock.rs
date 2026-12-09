@@ -114,6 +114,18 @@ pub type Tracer = dyn Fn(&str, &str, Option<&str>) -> Trace + Send + Sync;
 /// browser saw.
 pub type Fetcher = dyn Fn(&str, &str) -> Vec<Observed> + Send + Sync;
 
+/// Plays a login form for [`BrowserPage::login`]: given the page URL and the credentials, what the browser saw.
+pub type LoginPlayer = dyn Fn(&str, &crate::login::LoginFill) -> Vec<Observed> + Send + Sync;
+
+#[derive(Clone, Default)]
+struct LoginSlot(Option<Arc<LoginPlayer>>);
+
+impl std::fmt::Debug for LoginSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LoginSlot(..)")
+    }
+}
+
 #[derive(Clone, Default)]
 struct FetcherSlot(Option<Arc<Fetcher>>);
 
@@ -139,6 +151,7 @@ pub struct MockEngine {
     stats: Arc<Stats>,
     tracer: TracerSlot,
     fetcher: FetcherSlot,
+    login: LoginSlot,
 }
 
 impl MockEngine {
@@ -148,6 +161,7 @@ impl MockEngine {
             stats: Arc::default(),
             tracer: TracerSlot::default(),
             fetcher: FetcherSlot::default(),
+            login: LoginSlot::default(),
         }
     }
     /// Make [`BrowserPage::trace`] answer with `f` (the policy is still asked about the URL first).
@@ -163,6 +177,15 @@ impl MockEngine {
     #[must_use]
     pub fn with_fetcher(mut self, f: impl Fn(&str, &str) -> Vec<Observed> + Send + Sync + 'static) -> Self {
         self.fetcher = FetcherSlot(Some(Arc::new(f)));
+        self
+    }
+    /// Make [`BrowserPage::login`] answer with `f`.
+    #[must_use]
+    pub fn with_login(
+        mut self,
+        f: impl Fn(&str, &crate::login::LoginFill) -> Vec<Observed> + Send + Sync + 'static,
+    ) -> Self {
+        self.login = LoginSlot(Some(Arc::new(f)));
         self
     }
     pub fn launches(&self) -> usize {
@@ -224,6 +247,26 @@ impl Drop for MockBrowserPage {
 }
 
 impl BrowserPage for MockBrowserPage {
+    async fn login(
+        &mut self,
+        url: &str,
+        fill: &crate::login::LoginFill,
+    ) -> Result<Vec<Observed>, BrowserError> {
+        self.policy.check(url).map_err(BrowserError::Navigation)?;
+        let f = self
+            .engine
+            .login
+            .0
+            .clone()
+            .ok_or_else(|| BrowserError::Protocol("this mock has no login player".into()))?;
+        let seen = f(url, fill);
+        // The browser would have been refused these requests, so they do not appear.
+        Ok(seen
+            .into_iter()
+            .filter(|o| self.policy.check(&o.url).is_ok())
+            .collect())
+    }
+
     async fn fetches(&mut self, target: &str, script: &str) -> Result<Vec<Observed>, BrowserError> {
         self.policy.check(target).map_err(BrowserError::Navigation)?;
         let f = self

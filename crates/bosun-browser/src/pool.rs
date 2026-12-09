@@ -81,6 +81,20 @@ impl<E: BrowserEngine> PooledPage<E> {
     }
 }
 
+impl<E: BrowserEngine> PooledPage<E> {
+    /// See [`BrowserPage::login`].
+    pub async fn login(
+        &mut self,
+        url: &str,
+        fill: &crate::login::LoginFill,
+    ) -> Result<Vec<crate::observe::Observed>, BrowserError> {
+        match self.page.as_mut() {
+            Some(p) => p.login(url, fill).await,
+            None => Err(BrowserError::Protocol("page already released".into())),
+        }
+    }
+}
+
 impl<E: BrowserEngine> Drop for PooledPage<E> {
     fn drop(&mut self) {
         drop(self.page.take());

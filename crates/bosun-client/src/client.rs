@@ -1133,6 +1133,37 @@ impl Client {
         self.json(self.req(Method::POST, "/auth-matrix").json(body)).await
     }
 
+    /// Record a browser login (WP-56): Bosun's browser types the username and the password (a vault entry) into the
+    /// form at `url` and submits it. `body` is the `RecordLoginBody` of the API: `url`, `username` or
+    /// `username_vault_id`, and `password_vault_id`. Returns the `recording` (each request, the password replaced by a
+    /// vault placeholder) and a `draft` session to review and save with [`Client::put_login_macro`]. Needs a
+    /// browser on the server.
+    pub async fn record_login(&self, body: &serde_json::Value) -> Result<serde_json::Value> {
+        self.json(self.req(Method::POST, "/login-recordings").json(body))
+            .await
+    }
+
+    /// The project's saved login macros: `{ "macros": [{ "name", "session" }] }`.
+    pub async fn login_macros(&self) -> Result<serde_json::Value> {
+        self.json(self.req(Method::GET, "/login-macros")).await
+    }
+
+    /// Save a login macro by name. `session` is the `session` object a scan takes (`login`, `capture`, optionally
+    /// `expiry` and `refresh`).
+    pub async fn put_login_macro(&self, name: &str, session: &serde_json::Value) -> Result<()> {
+        self.unit(
+            self.req(Method::PUT, &format!("/login-macros/{}", enc(name)))
+                .json(session),
+        )
+        .await
+    }
+
+    /// Delete a saved login macro.
+    pub async fn delete_login_macro(&self, name: &str) -> Result<()> {
+        self.unit(self.req(Method::DELETE, &format!("/login-macros/{}", enc(name))))
+            .await
+    }
+
     /// Start an active scan. `body` is the `ScanStartBody` of the API: `targets` (each a `url`, optionally with
     /// `method`, `headers`, `body`, `content_type`) and optionally `checks`, `strength`, `concurrency`, `delay_ms`,
     /// `max_requests`, and `session` (a login macro that keeps the scan signed in). Returns the scan as it starts.

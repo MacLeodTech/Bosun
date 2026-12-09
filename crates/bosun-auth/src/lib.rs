@@ -6,9 +6,13 @@
 //!
 //! - [`session`]: a login macro that signs in, keeps the session's headers and signs in again when it expires.
 //!
+//! - [`record`]: turn the requests of a login recorded in the browser into steps for a macro, with the password swapped
+//!   for a vault placeholder.
+//!
 //! Every request goes through [`bosun_http::Engine`], so through the scope gate.
 
 pub mod matrix;
+pub mod record;
 pub mod session;
 
 pub use matrix::{

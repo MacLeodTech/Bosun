@@ -22,6 +22,7 @@ import Rules from '../pages/Rules.svelte';
 import Target from '../pages/Target.svelte';
 import Projects from '../pages/Projects.svelte';
 import AuthMatrix from '../pages/AuthMatrix.svelte';
+import LoginRecorder from '../pages/LoginRecorder.svelte';
 import Devices from '../pages/Devices.svelte';
 import Vault from '../pages/Vault.svelte';
 import PluginPanels from '../pages/PluginPanels.svelte';
@@ -65,6 +66,7 @@ export const panels: PanelDef[] = [
   { id: 'technology', title: 'Technology', component: Technology, group: 'scan', icon: icons.technology },
   { id: 'analysis', title: 'Host analysis', component: Analysis, group: 'scan', icon: icons.analysis },
   { id: 'authmatrix', title: 'Access matrix', component: AuthMatrix, group: 'scan', icon: icons.authmatrix },
+  { id: 'loginrec', title: 'Recorded logins', component: LoginRecorder, group: 'scan', icon: icons.loginrec },
   { id: 'target', title: 'Target', component: Target, group: 'project', icon: icons.target },
   { id: 'organizer', title: 'Organizer', component: Organizer, group: 'project', icon: icons.organizer },
   { id: 'import', title: 'Import', component: Import, group: 'project', icon: icons.import },

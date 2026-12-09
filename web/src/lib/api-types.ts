@@ -1397,6 +1397,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/login-macros": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The saved login macros of the project, by name. They hold vault placeholders, never secrets. Needs the viewer role or above. */
+        get: operations["list_login_macros"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/login-macros/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Save (or replace) a login macro: the same session description a scan takes (login request, capture, expiry, refresh). It is checked as a scan checks it, including that every vault placeholder names an existing entry. At most 50 per project. Needs the tester role or above; audited as auth.login_macro_save. */
+        put: operations["put_login_macro"];
+        post?: never;
+        /** @description Delete a login macro. Needs the tester role or above; audited as auth.login_macro_delete. */
+        delete: operations["delete_login_macro"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/login-recordings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Record a browser login (WP-56). Bosun opens the login page in its own browser, types the username and the password (a vault entry, opened on the server) into the form, submits it, and returns the requests the browser made with every place the password appears replaced by a {{vault:ID}} placeholder, plus a draft session (login request and capture rule) to review and save. A recording that would still hold the password is refused (422). Every request goes through the scope gate; the requests are not stored as flows. Needs a browser (409 without one) and the tester role or above; audited as auth.record_login by URL and vault entry id, never by value. */
+        post: operations["record_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/map-rules": {
         parameters: {
             query?: never;
@@ -3093,6 +3145,14 @@ export interface components {
             update_content_length?: boolean;
             verify_tls?: boolean;
         };
+        /** @description How the session could be kept from the login answer. Strings, so the API maps it to its own capture rule. */
+        CaptureHint: {
+            header?: string | null;
+            /** @description `cookies`, `body` or `none`. */
+            kind: string;
+            pattern?: string | null;
+            prefix?: string | null;
+        };
         /** @description The generated plan. All of it is text for a person to read and run. */
         CapturePlan: {
             listener: string;
@@ -4115,6 +4175,13 @@ export interface components {
             password: string;
             username: string;
         };
+        LoginMacro: {
+            name: string;
+            session: components["schemas"]["SessionSpec"];
+        };
+        LoginMacroList: {
+            macros: components["schemas"]["LoginMacro"][];
+        };
         /** @description The answer to a password sign-in: a session, or a request for the second factor (no session yet). */
         LoginReply: components["schemas"]["Me"] | components["schemas"]["SecondFactor"];
         /** @description The login request. */
@@ -5095,6 +5162,51 @@ export interface components {
             end: number;
             message: string;
             start: number;
+        };
+        RecordLoginBody: {
+            /**
+             * Format: int64
+             * @description The vault entry holding the password. It is typed into the form and replaced by a placeholder in the result.
+             */
+            password_vault_id: number;
+            /** @description The login page: an absolute `http` or `https` URL inside the scope. */
+            url: string;
+            /** @description The username to type, when it is not a secret. */
+            username?: string | null;
+            /**
+             * Format: int64
+             * @description A vault entry holding the username, instead of `username`.
+             */
+            username_vault_id?: number | null;
+        };
+        RecordLoginResult: {
+            draft?: components["schemas"]["SessionSpec"] | null;
+            /** @description What the browser sent, secrets replaced by placeholders, to review and edit. */
+            recording: components["schemas"]["Recording"];
+        };
+        /** @description One recorded request with its secrets replaced. Fields match the API's login request. */
+        RecordedStep: {
+            body?: string | null;
+            content_type?: string | null;
+            /** @description A secret was in this request (now a placeholder). */
+            has_secret: boolean;
+            /** @description Each `Name: value`. */
+            headers: string[];
+            /** @description Position in the recording, from 0. */
+            index: number;
+            method: string;
+            resource: string;
+            /** @description The answer set a cookie. */
+            sets_cookie: boolean;
+            /** Format: int32 */
+            status?: number | null;
+            url: string;
+        };
+        Recording: {
+            capture: components["schemas"]["CaptureHint"];
+            /** @description The step that looks like the login request: the last one that sent a secret. */
+            login_step?: number | null;
+            steps: components["schemas"]["RecordedStep"][];
         };
         RecoveryCodes: {
             /** @description Shown once; each works once. */
@@ -11291,6 +11403,231 @@ export interface operations {
             };
             /** @description No such issue */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    list_login_macros: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginMacroList"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    put_login_macro: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 1 to 64 characters */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionSpec"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad macro or name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many macros */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    delete_login_macro: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The macro's name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such macro */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    record_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordLoginBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordLoginResult"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No browser available */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The password could not be removed from the recording */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The browser could not record the login */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -17,6 +17,7 @@ use crate::domxss::{self, Trace};
 use crate::engine::{
     Browser, BrowserEngine, BrowserError, BrowserPage, PageSnapshot, RequestPolicy, parse_snapshot,
 };
+use crate::login::{self, LoginFill};
 use crate::observe::{self, Observed, Recorder};
 use crate::transport::{Connector, Transport};
 
@@ -218,6 +219,34 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
                 break;
             }
         }
+        Ok(self.s.rec.take())
+    }
+
+    async fn login(&mut self, url: &str, fill: &LoginFill) -> Result<Vec<Observed>, BrowserError> {
+        self.load(url).await?;
+        let answer = self.evaluate(&crate::login::fill_script(fill)).await?;
+        match answer.as_str() {
+            login::SUBMITTED => {}
+            login::NO_PASSWORD_FIELD => {
+                return Err(BrowserError::Protocol("the page has no password field".into()));
+            }
+            login::NO_USERNAME_FIELD => {
+                return Err(BrowserError::Protocol(
+                    "the page has no username field before its password field".into(),
+                ));
+            }
+            _ => return Err(BrowserError::Protocol("the login form script failed".into())),
+        }
+        // The submit starts a navigation or a script request: keep answering requests until it has settled.
+        self.s.loaded = false;
+        let end = Instant::now() + self.settle * 2;
+        while Instant::now() < end {
+            match timeout_at(end, self.s.pump()).await {
+                Err(_) => break,
+                Ok(r) => r?,
+            }
+        }
+        self.collect_bodies().await;
         Ok(self.s.rec.take())
     }
 }
@@ -640,6 +669,106 @@ mod tests {
         assert_eq!(doc.body, b"<p>hi</p>");
         assert_eq!((img.resource.as_str(), img.bytes), ("Image", 10));
         assert!(img.body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_login_types_the_credentials_and_reports_what_the_form_sent() {
+        let sent_scripts = Arc::new(Mutex::new(Vec::new()));
+        let conn = ScriptedConnector::new({
+            let sent = sent_scripts.clone();
+            move || {
+                let sent = sent.clone();
+                ScriptedTransport::new(move |m| {
+                    let id = m["id"].clone();
+                    let reply = |result: Value| {
+                        json!({"id": id, "result": result, "sessionId": m.get("sessionId")}).to_string()
+                    };
+                    let ev = |method: &str, params: Value| {
+                        json!({"method": method, "params": params, "sessionId": "S1"}).to_string()
+                    };
+                    match m["method"].as_str().unwrap_or("") {
+                        "Target.createBrowserContext" => vec![reply(json!({"browserContextId": "C"}))],
+                        "Target.createTarget" => vec![reply(json!({"targetId": "T"}))],
+                        "Target.attachToTarget" => vec![reply(json!({"sessionId": "S1"}))],
+                        "Page.navigate" => vec![
+                            reply(json!({"frameId": "F"})),
+                            ev("Page.loadEventFired", json!({})),
+                        ],
+                        "Runtime.evaluate" => {
+                            sent.lock()
+                                .unwrap()
+                                .push(m["params"]["expression"].as_str().unwrap().to_string());
+                            // The form's POST is made as the script submits it.
+                            vec![
+                                ev(
+                                    "Network.requestWillBeSent",
+                                    json!({"requestId": "p1", "timestamp": 1.0, "type": "Document",
+                                    "request": {"url": "http://ok.test/session", "method": "POST",
+                                    "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+                                    "postData": "u=alice&p=hunter22"}}),
+                                ),
+                                reply(json!({"result": {"type": "string", "value": "submitted"}})),
+                            ]
+                        }
+                        _ => vec![reply(json!({}))],
+                    }
+                })
+            }
+        });
+        let mut cfg = CdpConfig::new("ws://127.0.0.1:1/x");
+        cfg.settle = Duration::ZERO;
+        let b = CdpEngine::new(conn, cfg).launch().await.unwrap();
+        let mut p = b.new_page(Arc::new(Allow("http://ok.test"))).await.unwrap();
+        let fill = LoginFill {
+            username: "alice".into(),
+            password: "hunter22".into(),
+        };
+        let seen = p.login("http://ok.test/login", &fill).await.unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].method, "POST");
+        assert_eq!(seen[0].post_data.as_deref(), Some("u=alice&p=hunter22"));
+        let script = sent_scripts.lock().unwrap()[0].clone();
+        assert!(script.contains(r#""hunter22""#) && script.contains(r#""alice""#));
+        // A login page the policy refuses is not loaded.
+        let e = p.login("http://evil.test/login", &fill).await.unwrap_err();
+        assert!(matches!(e, BrowserError::Navigation(_)));
+    }
+
+    #[tokio::test]
+    async fn a_page_without_a_password_field_is_an_error() {
+        let conn = ScriptedConnector::new(|| {
+            ScriptedTransport::new(|m| {
+                let id = m["id"].clone();
+                let reply = |result: Value| {
+                    json!({"id": id, "result": result, "sessionId": m.get("sessionId")}).to_string()
+                };
+                match m["method"].as_str().unwrap_or("") {
+                    "Target.createBrowserContext" => vec![reply(json!({"browserContextId": "C"}))],
+                    "Target.createTarget" => vec![reply(json!({"targetId": "T"}))],
+                    "Target.attachToTarget" => vec![reply(json!({"sessionId": "S1"}))],
+                    "Page.navigate" => vec![
+                        reply(json!({"frameId": "F"})),
+                        json!({"method": "Page.loadEventFired", "params": {}, "sessionId": "S1"}).to_string(),
+                    ],
+                    "Runtime.evaluate" => {
+                        vec![reply(
+                            json!({"result": {"type": "string", "value": "no_password_field"}}),
+                        )]
+                    }
+                    _ => vec![reply(json!({}))],
+                }
+            })
+        });
+        let mut cfg = CdpConfig::new("ws://127.0.0.1:1/x");
+        cfg.settle = Duration::ZERO;
+        let b = CdpEngine::new(conn, cfg).launch().await.unwrap();
+        let mut p = b.new_page(Arc::new(Allow("http://ok.test"))).await.unwrap();
+        let fill = LoginFill {
+            username: "alice".into(),
+            password: "hunter22".into(),
+        };
+        let e = p.login("http://ok.test/", &fill).await.unwrap_err();
+        assert!(e.to_string().contains("no password field"), "{e}");
     }
 
     #[tokio::test]

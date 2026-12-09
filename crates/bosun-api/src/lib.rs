@@ -27,6 +27,7 @@ pub mod imports;
 pub mod intruder;
 pub mod issues;
 pub mod listeners;
+pub mod loginrec;
 pub mod maprules;
 pub mod notify;
 pub mod oast;
@@ -649,6 +650,12 @@ pub fn router(st: AppState) -> Router {
             axum::routing::patch(vault::update).delete(vault::delete),
         )
         .route("/auth-matrix", post(authmatrix::matrix))
+        .route("/login-recordings", post(loginrec::record_login))
+        .route("/login-macros", get(loginrec::list))
+        .route(
+            "/login-macros/{name}",
+            axum::routing::put(loginrec::put).delete(loginrec::delete),
+        )
         .route("/checks", get(checks::list).post(checks::add))
         .route("/checks/validate", post(checks::validate_only))
         .route(

@@ -298,6 +298,21 @@ This document says what is protected, from whom, and how. Code comments refer ba
   repeated (account lockout), and a run signs in at most 25 times. An optional refresh call is a second request of the
   same kind (same gate, vault placeholders, not recorded as a flow); it carries the session's own cookies or token, not
   the credentials, a failed refresh falls back to the one sign-in, and a run refreshes at most 25 times.
+- *Recorded browser logins (WP-56).* `POST /login-recordings` is tester-only and audited by login URL (without its
+  query) and vault entry id, never by value. The server opens the password (and a vault username) and types it into
+  a page in Bosun's own browser (the crawler's launch: clean environment, own profile, sandbox, only gate-approved
+  addresses resolvable); every request the browser makes, the login page included, goes through `Gate::check` as source
+  `crawler`. The password is in the page and in the server's memory for the call, in no log and in no `Debug` output
+  (`LoginFill`, `Secret` and `RecordedRequest` print nothing of it). What comes back and what is saved holds
+  `{{vault:ID}}` placeholders only: the plain, percent-encoded, JSON-escaped and form (`+`) forms are replaced in the URL,
+  headers and body in one pass; `Cookie`, `Authorization` and `Referer` are dropped; and a recording in which the
+  password (or its base64) is still present after that is refused whole, so a form that hides it from the replacer fails
+  closed. Passwords shorter than 4 characters are refused (they would match unrelated text). The recorded requests are
+  not stored as flows, so they are not in the history. The login page is untrusted: it is loaded in the browser, never in
+  the UI's origin, and a page script that sees the typed password can send it to wherever the gate lets the page reach,
+  so record only against pages in scope that you would type that password into. Response bodies are used on the server
+  to suggest a capture rule and are not returned. Saved macros (`PUT /login-macros/{name}`, tester, audited) are project
+  settings in the shape of a scan's `session`, checked the same way, and hold placeholders only.
 - *Credential vault (WP-68).* Named secrets (auth configs, passwords, tokens, later OAST keys) in the project table
   `vault`. Each secret is sealed with the data key, with a purpose bound to its row id, before it reaches the project
   file, so a copied or exported project holds ciphertext only. No endpoint returns a secret: lists and results carry

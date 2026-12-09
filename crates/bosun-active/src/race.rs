@@ -47,6 +47,76 @@ fn refused(a: &Answer) -> bool {
     (400..500).contains(&a.status) && a.status != 429 && a.status != 408
 }
 
+/// The whole numbers in `s`, in order.
+fn numbers(s: &str) -> Vec<u64> {
+    s.split(|c: char| !c.is_ascii_digit())
+        .filter(|p| !p.is_empty() && p.len() < 18)
+        .filter_map(|p| p.parse().ok())
+        .collect()
+}
+
+/// A request that is never refused may still count something (likes, stock, a balance). Two requests one after
+/// the other are the baseline: a number in the answer that goes up by exactly one from the first to the second
+/// is a counter. Several answers of the burst that show the same value of it then lost an update: each read the
+/// counter before the others had written theirs. A request that does not count (no number changes, or it changes
+/// by something else) is never reported.
+async fn counter(sh: &Shared, req: &Req, burst: &[Answer], after: &Answer, copies: usize, how: &str) {
+    let Some(next) = sh.send(req, req.bytes(None)).await else {
+        return;
+    };
+    if !ok(after) || !ok(&next) {
+        return;
+    }
+    let (a, b) = (numbers(&after.body), numbers(&next.body));
+    if a.len() != b.len() {
+        return;
+    }
+    let Some(k) = (0..a.len()).find(|&i| b[i] == a[i] + 1) else {
+        return;
+    };
+    // The numbers that were already there must not move on their own: any other position that changed makes the
+    // answer too lively to tell a counter from a clock or an id.
+    if (0..a.len()).any(|i| i != k && a[i] != b[i]) {
+        return;
+    }
+    let seen: Vec<u64> = burst
+        .iter()
+        .filter(|x| ok(x))
+        .filter_map(|x| numbers(&x.body).get(k).copied())
+        .collect();
+    let mut distinct = seen.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    if seen.len() < 2 || distinct.len() == seen.len() {
+        return;
+    }
+    report(
+        sh,
+        req,
+        &Point::Whole,
+        next.flow_id,
+        Hit {
+            check: RACE_CONDITION,
+            title: "Race condition: updates of a counter were lost",
+            severity: Severity::Medium,
+            confidence: Confidence::Firm,
+            payload: format!("{copies} copies of the request sent {how}"),
+            detail: format!(
+                "Two requests one after the other raised a number in the answer from {} to {} (a counter). Of {} \
+                 identical requests sent at the same time ({how}) that succeeded, only {} distinct values of it \
+                 came back: requests that overlap read the counter before the others had written theirs, so some \
+                 of the updates were lost. An atomic counter gives every request its own value.",
+                a[k],
+                b[k],
+                seen.len(),
+                distinct.len()
+            ),
+            remediation: "Update the counter in one atomic step (`UPDATE ... SET n = n + 1`, an atomic increment, or a lock around the read and the write) instead of reading it and writing it back.",
+            cwe: 362,
+        },
+    );
+}
+
 pub(crate) async fn race(sh: &Shared, req: &Req) {
     if !matches!(req.method(), "POST" | "PUT" | "PATCH" | "DELETE") {
         return;
@@ -78,6 +148,7 @@ pub(crate) async fn race(sh: &Shared, req: &Req) {
         return;
     };
     if !refused(&after) {
+        counter(sh, req, &burst, &after, copies, how).await;
         return;
     }
     report(

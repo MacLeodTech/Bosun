@@ -7,7 +7,23 @@ pub const CACHE_POISONING: &str = "active-cache-poisoning";
 pub const CACHE_DECEPTION: &str = "active-cache-deception";
 
 /// Headers that proxies and frameworks read but caches rarely include in the cache key.
-const HEADERS: &[&str] = &["X-Forwarded-Host", "X-Host", "X-Forwarded-Server"];
+const HEADERS: &[&str] = &[
+    "X-Forwarded-Host",
+    "X-Host",
+    "X-Forwarded-Server",
+    "X-HTTP-Host-Override",
+    "X-Original-Host",
+    "Forwarded",
+];
+
+/// The value of an unkeyed header that carries `host`: `Forwarded` wraps it in a `host=` parameter.
+fn header_value(name: &str, host: &str) -> String {
+    if name == "Forwarded" {
+        format!("host={host}")
+    } else {
+        host.to_string()
+    }
+}
 
 /// The name of the parameter that gives every probe its own cache entry.
 const BUSTER: &str = "bsncb";
@@ -32,7 +48,8 @@ pub(crate) async fn poisoning(sh: &Shared, req: &Req) {
     for name in &HEADERS[..n] {
         let host = format!("{}.invalid", sh.marker());
         let keyed = req.with_param(BUSTER, &sh.marker());
-        let Some(first) = sh.send(&keyed, keyed.bytes_with(None, &[(name, &host)])).await else {
+        let value = header_value(name, &host);
+        let Some(first) = sh.send(&keyed, keyed.bytes_with(None, &[(name, &value)])).await else {
             return;
         };
         if !reflects(&first, &host) {
@@ -52,7 +69,7 @@ pub(crate) async fn poisoning(sh: &Shared, req: &Req) {
                     title: "Web cache poisoning",
                     severity: Severity::High,
                     confidence: Confidence::Certain,
-                    payload: format!("{name}: {host}"),
+                    payload: format!("{name}: {value}"),
                     detail: format!(
                         "The value of `{name}` came back in the answer, and a later request for the same URL \
                          without that header got the same value: a cache stored the poisoned answer and serves \
@@ -81,6 +98,10 @@ fn ok(a: &Answer) -> bool {
 /// 3. the page under `/<marker>.css`, signed in, which must be the very same page as (1);
 /// 4. that same path as a stranger: if it is the signed-in page, a cache kept it.
 ///
+/// Steps 3 and 4 are tried with the suffix after a `/`, and (above low strength) after a `;`, an encoded slash
+/// (`%2f`), an encoded newline (`%0a`) and an encoded dot-segment (`%2f%2e%2e%2f`): the delimiters a cache and an
+/// origin often read differently.
+///
 /// The path in (3) and (4) is made up by the scanner, so no real visitor can be handed the page.
 pub(crate) async fn deception(sh: &Shared, req: &Req) {
     if req.method() != "GET" || !(req.has_credentials() || sh.has_session()) {
@@ -99,39 +120,60 @@ pub(crate) async fn deception(sh: &Shared, req: &Req) {
     if ok(&public) && public.body == own.body {
         return;
     }
-    let decoy = req.with_path_suffix(&format!("{}.css", sh.marker()));
-    let Some(seen) = sh.send(&decoy, decoy.bytes(None)).await else {
-        return;
+    let n = if sh.opts.strength == Strength::Low {
+        1
+    } else {
+        DECOYS.len()
     };
-    if !ok(&seen) || seen.body != own.body {
-        return;
-    }
-    let stranger = decoy.anonymous();
-    let Some(got) = sh.send_anonymous(&stranger, stranger.bytes(None)).await else {
-        return;
-    };
-    if ok(&got) && got.body == own.body {
-        report(
-            sh,
-            req,
-            &Point::Whole,
-            got.flow_id,
-            Hit {
-                check: CACHE_DECEPTION,
-                title: "Web cache deception",
-                severity: Severity::High,
-                confidence: Confidence::Certain,
-                payload: format!("GET {}", decoy.base_url()),
-                detail: format!(
-                    "The signed-in page also answers under a path ending in `.css`, and a request for that path \
-                     with no cookies or credentials got the signed-in page ({} bytes) back: a cache stored it \
-                     because the path looks static. An attacker who gets a user to open such a link can then read \
-                     that user's page. Proven on a path only this probe used.",
-                    own.body.len()
-                ),
-                remediation: "Make the cache key and the storing rule depend on what the server answered (Cache-Control: private/no-store on personal pages, and honour it), and answer 404 for paths the page does not have instead of ignoring the extra segment.",
-                cwe: 524,
-            },
-        );
+    for (delim, how) in &DECOYS[..n] {
+        let decoy = if delim.is_empty() {
+            req.with_path_suffix(&format!("{}.css", sh.marker()))
+        } else {
+            req.with_raw_path_suffix(&format!("{delim}{}.css", sh.marker()))
+        };
+        let Some(seen) = sh.send(&decoy, decoy.bytes(None)).await else {
+            return;
+        };
+        if !ok(&seen) || seen.body != own.body {
+            continue;
+        }
+        let stranger = decoy.anonymous();
+        let Some(got) = sh.send_anonymous(&stranger, stranger.bytes(None)).await else {
+            return;
+        };
+        if ok(&got) && got.body == own.body {
+            report(
+                sh,
+                req,
+                &Point::Whole,
+                got.flow_id,
+                Hit {
+                    check: CACHE_DECEPTION,
+                    title: "Web cache deception",
+                    severity: Severity::High,
+                    confidence: Confidence::Certain,
+                    payload: format!("GET {}", decoy.base_url()),
+                    detail: format!(
+                        "The signed-in page also answers under a path ending in `.css` ({how}), and a request for \
+                         that path with no cookies or credentials got the signed-in page ({} bytes) back: a cache \
+                         stored it because the path looks static. An attacker who gets a user to open such a link \
+                         can then read that user's page. Proven on a path only this probe used.",
+                        own.body.len()
+                    ),
+                    remediation: "Make the cache key and the storing rule depend on what the server answered (Cache-Control: private/no-store on personal pages, and honour it), and answer 404 for paths the page does not have instead of ignoring the extra segment or delimiter.",
+                    cwe: 524,
+                },
+            );
+            return;
+        }
     }
 }
+
+/// The suffixes tried, `(what goes before the marker, what to call it)`. The empty one is a `/` added by the request.
+const DECOYS: &[(&str, &str)] = &[
+    ("", "an extra path segment"),
+    (";", "after a `;`"),
+    ("%2f", "after an encoded slash"),
+    ("%0a", "after an encoded newline"),
+    ("%2f%2e%2e%2f", "after an encoded dot-segment"),
+];

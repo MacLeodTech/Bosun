@@ -34,6 +34,35 @@ const CL_TE: Probe = Probe {
     meaning: "the front end reads the body by Content-Length and the back end by Transfer-Encoding",
 };
 
+/// [`CL_TE`] with the `Transfer-Encoding` header written so that a strict front end does not recognise it (and so
+/// frames by `Content-Length`) while a lenient back end still does. Tried at medium strength and up.
+const OBFUSCATED: &[Probe] = &[
+    Probe {
+        name: "CL.TE (`Transfer-Encoding: xchunked`)",
+        headers: &["Transfer-Encoding: xchunked", "Content-Length: 4"],
+        ..CL_TE
+    },
+    Probe {
+        name: "CL.TE (a space before the colon)",
+        headers: &["Transfer-Encoding : chunked", "Content-Length: 4"],
+        ..CL_TE
+    },
+    Probe {
+        name: "CL.TE (a tab before the value)",
+        headers: &["Transfer-Encoding:\tchunked", "Content-Length: 4"],
+        ..CL_TE
+    },
+    Probe {
+        name: "CL.TE (a second `Transfer-Encoding` header)",
+        headers: &[
+            "Transfer-Encoding: chunked",
+            "Transfer-Encoding: identity",
+            "Content-Length: 4",
+        ],
+        ..CL_TE
+    },
+];
+
 /// A front end that frames by `Transfer-Encoding` (the chunks end at `0`) in front of a back end that frames by
 /// `Content-Length` (6): the back end is left waiting for one more byte. Riskier than [`CL_TE`]: a back-end
 /// connection left waiting for a byte takes the first byte of the next request sent over it, so it runs only at
@@ -81,11 +110,13 @@ pub(crate) async fn smuggling(sh: &Shared, req: &Req) {
 }
 
 async fn http1(sh: &Shared, req: &Req) {
-    let probes: &[&Probe] = if sh.opts.strength == Strength::High {
-        &[&CL_TE, &TE_CL]
-    } else {
-        &[&CL_TE]
-    };
+    let mut probes: Vec<&Probe> = vec![&CL_TE];
+    if sh.opts.strength == Strength::High {
+        probes.push(&TE_CL);
+    }
+    if sh.opts.strength != Strength::Low {
+        probes.extend(OBFUSCATED);
+    }
     for p in probes {
         if answered_at_once(sh, req).await.is_none() {
             return;

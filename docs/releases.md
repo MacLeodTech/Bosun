@@ -26,6 +26,26 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## WP-63 polish: cache, smuggling, OAuth request and counter race checks (2026-12-09)
+
+- **Cache deception:** after the `/<marker>.css` suffix, above low strength also `;<marker>.css`, `%2f`, `%0a` and an
+  encoded dot-segment (`%2f%2e%2e%2f`) suffixes (`Req::with_raw_path_suffix`); the finding names the variant. The
+  testbed's `/profile` answers for the delimiters only (an extra segment is a 404).
+- **Cache poisoning:** six unkeyed headers instead of three (`X-HTTP-Host-Override`, `X-Original-Host` and
+  `Forwarded: host=` added); one at low strength. Testbed: `/cached-alt`.
+- **Request smuggling:** four CL.TE probes with an obfuscated `Transfer-Encoding` (`xchunked`, a space before the
+  colon, a tab before the value, a second header) after the plain ones, above low strength. Each costs one request
+  unless the server hangs on it. Testbed: `Framing::ClTeObfuscated` (a strict front end, a lenient back end).
+- **`active-oauth-authorization`** (new, on by default like the redirect check; GET with `response_type` and
+  `client_id` that is answered by a redirect carrying a code or token): no `state` (medium, CWE-352); no PKCE, or a
+  `code_challenge` that can be left out (low and medium, CWE-345); and above low strength `response_type=token`
+  honoured for a client that asks for `code` (low, CWE-757). A request the server refuses reports nothing. Testbed:
+  `/oauth2/authorize` and `/oauth2-safe/authorize`.
+- **Race:** a request that is never refused is now checked as a counter: two requests in a row must raise a number in
+  the answer by exactly one (nothing else may change), and repeated values among the burst's answers are a lost
+  update (medium, CWE-362). Testbed: `POST /likes` (lost updates) and `/likes-safe` (atomic).
+- Tests in `bosun-active/tests/core_checks.rs`, one per item, each with a quiet twin.
+
 ## WP-54 leftovers and WP-86 leftovers: Nuclei import, per-insertion-point requests, test ideas, token cap (2026-12-09)
 
 - **WP-54: importing a Nuclei template.** `POST /checks/import` (tester; audited `check.import`; `save: false` only

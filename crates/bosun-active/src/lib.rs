@@ -164,11 +164,11 @@ pub const CHECKS: &[(&str, &str)] = &[
     ),
     (
         cache::CACHE_POISONING,
-        "Web cache poisoning: a value sent in an unkeyed header (`X-Forwarded-Host` and similar) comes back in the page, and a later request for the same URL without the header gets the poisoned page from a cache. Probed under a cache-busting parameter, so no real visitor is served the probe",
+        "Web cache poisoning: a value sent in an unkeyed header (`X-Forwarded-Host`, `X-Host`, `X-Forwarded-Server`, `X-HTTP-Host-Override`, `X-Original-Host`, `Forwarded`; only the first at low strength) comes back in the page, and a later request for the same URL without the header gets the poisoned page from a cache. Probed under a cache-busting parameter, so no real visitor is served the probe",
     ),
     (
         cache::CACHE_DECEPTION,
-        "Web cache deception: a signed-in page is also served under a made-up path ending in `.css`, and a stranger asking for that path gets the signed-in user's page from a cache. The path is one only this probe uses, so no real visitor is served it",
+        "Web cache deception: a signed-in page is also served under a made-up path ending in `.css` (after a `/`; above low strength also after `;`, `%2f`, `%0a` or an encoded dot-segment), and a stranger asking for that path gets the signed-in user's page from a cache. The path is one only this probe uses, so no real visitor is served it",
     ),
     (
         smuggle::REQUEST_SMUGGLING,
@@ -177,6 +177,10 @@ pub const CHECKS: &[(&str, &str)] = &[
     (
         oauth::OAUTH_REDIRECT_URI,
         "OAuth redirect_uri: a request with a `redirect_uri` parameter is redirected to a host the scanner made up (and, at medium strength, to the registered host followed by a name of the scanner's), so authorization codes can be sent to anyone",
+    ),
+    (
+        oauth::OAUTH_AUTHORIZATION,
+        "OAuth authorization request (a GET with `response_type` and `client_id` that the endpoint answers with a redirect carrying a code or token): no `state`, no PKCE (or a `code_challenge` that can be left out), and at medium strength the implicit flow (`response_type=token`) offered to a client that asks for `code`",
     ),
     (
         oauth::OIDC_CONFIG,

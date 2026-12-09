@@ -976,8 +976,7 @@ const QR_QUIET: i32 = 4;
 
 pub async fn ca_qr(caller: Caller) -> R {
     caller.require(Role::Viewer)?;
-    let code = qrcodegen::QrCode::encode_text(CA_PAGE, qrcodegen::QrCodeEcc::Medium)
-        .map_err(internal)?;
+    let code = qrcodegen::QrCode::encode_text(CA_PAGE, qrcodegen::QrCodeEcc::Medium).map_err(internal)?;
     let mut path = String::new();
     for y in 0..code.size() {
         for x in 0..code.size() {

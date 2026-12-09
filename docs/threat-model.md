@@ -549,7 +549,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   read never matches (negative matchers included). Findings copy only short strings (hosts of mixed-content URLs, claim
   names of a JWT, library versions, extracted values cut at 120 characters), never a token, a password or a query
   string. The loader is fuzzed (`check_language`). The code checks run behind the scanner's `catch_unwind`. Active
-  checks, once the scan engine sends them (WP-54), go through the scope gate like every other tool.
+  checks (WP-54) are sent by the scan engine and go through the scope gate like every other tool: a stored check with `requests` only describes requests, each is expanded against the target's own origin (a request whose URL would not start with that origin is not sent), and one that uses `{{interactsh-url}}` needs the scan's OAST session and is matched only against the callback its own tag names.
 - *Custom checks (WP-50).* A project can store its own passive checks (`/checks`, table `checks`). The text goes
   through the same loader and caps as above before it is stored (256 KiB, 200 checks per project, a `passive` section
   required, ids of built-in rules refused) and is compiled again when the scanner loads it, so a file edited by hand
@@ -1012,7 +1012,7 @@ internet sent to that server.
 - **The blind checks run commands on the target, by design.** `active-cmdi-oast` sends `curl` and `nslookup`
   commands to the OAST host and `active-sqli-oast` sends statements that call out (`xp_dirtree`, `UTL_HTTP`,
   `load_file`, `dblink_connect`); none of them reads, writes or deletes anything, but they do run if the target is
-  vulnerable. `active-xxe-oast` adds an external entity that points at the OAST host. They are in the default set
+  vulnerable. `active-xxe-oast` adds an external entity that points at the OAST host and, above low strength, an XInclude, an external DTD and (for a JSON or form request) the request again as XML; each only makes the parser fetch a URL on the OAST host. They are in the default set
   only when the scan has an OAST session, like the SSRF check.
 - **`active-jwt-jku-oast` sends a token with a foreign key-set URL.** Each token the request carries is sent again
   with `jku` (and above low strength `x5u`) set to the OAST host and its original signature kept, so no forged token

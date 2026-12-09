@@ -91,6 +91,17 @@ async fn run_checks(
     strength: Strength,
     wait: Duration,
 ) -> (Vec<(String, String, String)>, bosun_active::Report) {
+    run_custom(paths, checks, strength, wait, Vec::new()).await
+}
+
+/// [`run_checks`] with YAML checks (WP-54) that the scan may run too.
+async fn run_custom(
+    paths: &[(String, Option<(String, String)>)],
+    checks: &[&str],
+    strength: Strength,
+    wait: Duration,
+    custom: Vec<Arc<bosun_checks::Compiled>>,
+) -> (Vec<(String, String, String)>, bosun_active::Report) {
     let env = lookout().await;
     let http = env.lookout.addrs.http.unwrap();
     let api = env.lookout.addrs.api.unwrap();
@@ -132,6 +143,7 @@ async fn run_checks(
             client: Arc::new(client),
             wait,
         }),
+        custom,
         ..Options::default()
     };
     let r = scan(&engine, &opts, &targets, Arc::new(()), &Control::new())
@@ -298,7 +310,10 @@ async fn blind_xxe_is_found_and_the_twin_is_quiet() {
 /// The wider blind XXE variants (WP-55), each against its own planted target and a safe twin.
 #[tokio::test]
 async fn wider_blind_xxe_variants_are_found_each_on_its_own_target_and_the_twins_are_quiet() {
-    let xml = ("application/xml".to_string(), "<order><item>boat</item></order>".to_string());
+    let xml = (
+        "application/xml".to_string(),
+        "<order><item>boat</item></order>".to_string(),
+    );
     let json = ("application/json".to_string(), "{\"a\":1}".to_string());
     let targets: Vec<(String, Option<(String, String)>)> = vec![
         ("/blind-xml-xinclude".into(), Some(xml.clone())),
@@ -323,7 +338,10 @@ async fn wider_blind_xxe_variants_are_found_each_on_its_own_target_and_the_twins
 
 #[tokio::test]
 async fn low_strength_blind_xxe_sends_only_the_entity_form() {
-    let xml = ("application/xml".to_string(), "<order><item>boat</item></order>".to_string());
+    let xml = (
+        "application/xml".to_string(),
+        "<order><item>boat</item></order>".to_string(),
+    );
     let targets = vec![
         ("/blind-xml-xinclude".to_string(), Some(xml.clone())),
         ("/blind-xml-dtd".to_string(), Some(xml)),
@@ -420,4 +438,102 @@ async fn rebinding_is_not_reported_for_pages_too_short_to_compare_or_missing() {
 fn the_rebinding_check_is_an_out_of_band_check_and_not_destructive() {
     assert!(bosun_active::is_oast_check(DNS_REBINDING_OAST));
     assert!(!bosun_active::is_destructive(DNS_REBINDING_OAST));
+}
+
+fn yaml(text: &str) -> Arc<bosun_checks::Compiled> {
+    Arc::new(bosun_checks::lang::parse(text).unwrap())
+}
+
+fn blind_check(id: &str, path: &str, protocol: &str) -> Arc<bosun_checks::Compiled> {
+    yaml(&format!(
+        "version: 1\nid: {id}\ninfo: {{name: Blind fetch, severity: high, confidence: certain, cwe: [918]}}\n\
+         requests:\n  - method: GET\n    path: ['{{{{BaseURL}}}}{path}?url=http://{{{{interactsh-url}}}}/']\n    \
+         matchers:\n      - {{type: word, part: interactsh_protocol, words: [{protocol}]}}\n"
+    ))
+}
+
+#[tokio::test]
+async fn a_yaml_check_with_an_interactsh_url_is_proven_by_the_testbed_callback_and_its_twin_is_quiet() {
+    let custom = vec![
+        blind_check("yaml-blind-fetch", "/fetch", "http"),
+        blind_check("yaml-blind-fetch-safe", "/fetch-safe", "http"),
+    ];
+    let (got, r) = run_custom(
+        &[("/".into(), None)],
+        &[],
+        Strength::Low,
+        Duration::from_secs(5),
+        custom,
+    )
+    .await;
+    let yaml_found: Vec<_> = got.iter().filter(|g| g.0.starts_with("yaml-")).collect();
+    assert_eq!(
+        yaml_found,
+        vec![&(
+            "yaml-blind-fetch".to_string(),
+            "/fetch".to_string(),
+            "yaml:yaml-blind-fetch".to_string()
+        )],
+        "{:?}",
+        r.findings
+    );
+    let f = r.findings.iter().find(|f| f.check == "yaml-blind-fetch").unwrap();
+    assert_eq!(f.severity, bosun_active::Severity::High);
+    assert_eq!(f.confidence, bosun_active::Confidence::Certain);
+    assert!(
+        f.payload.starts_with("GET /fetch?url=http") && f.payload.contains("bsn"),
+        "{}",
+        f.payload
+    );
+}
+
+#[tokio::test]
+async fn a_plain_yaml_check_runs_without_oast_and_one_that_needs_a_callback_does_not() {
+    let plain = yaml(
+        "version: 1\nid: yaml-about\ninfo: {name: About page, severity: info}\nrequests:\n  - path: ['{{BaseURL}}/about']\n    matchers: [{type: word, words: ['the crew'], part: body}, {type: status, status: [200]}]\n    matchers-condition: or\n",
+    );
+    let hooked = yaml(
+        "version: 1\nid: yaml-hooked\ninfo: {name: Hooked, severity: info}\nrequests:\n  - path: ['{{BaseURL}}/about']\n    headers: {X-Probe: '{{interactsh-url}}'}\n    matchers: [{type: status, status: [200]}]\n",
+    );
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let engine = Engine::new(gate(&[tb.addr.port()]), MemoryBudget::new(64 << 20));
+    let t = target(format!("http://127.0.0.1:{}/", tb.addr.port()));
+    let opts = Options {
+        custom: vec![plain, hooked],
+        ..Options::default()
+    };
+    let r = scan(&engine, &opts, &[t.clone()], Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let ids: Vec<&str> = r
+        .findings
+        .iter()
+        .map(|f| f.check.as_str())
+        .filter(|c| c.starts_with("yaml-"))
+        .collect();
+    assert_eq!(ids, vec!["yaml-about"], "{:?}", r.findings);
+    // Naming the one that needs a callback, with no OAST session, is refused up front.
+    let named = Options {
+        checks: vec!["yaml-hooked".into()],
+        ..opts
+    };
+    assert!(named.validate().is_err());
+}
+
+#[tokio::test]
+async fn a_yaml_request_that_could_leave_the_origin_is_not_sent() {
+    // `{{BaseURL}}` followed by a host-looking suffix would change the authority.
+    let c = yaml(
+        "version: 1\nid: yaml-escape\ninfo: {name: x, severity: low}\nrequests:\n  - path: ['{{BaseURL}}.evil.test/']\n    matchers: [{type: status, status: [200]}]\n",
+    );
+    let (got, r) = run_custom(
+        &[("/".into(), None)],
+        &[],
+        Strength::Low,
+        Duration::from_secs(1),
+        vec![c],
+    )
+    .await;
+    assert!(got.iter().all(|g| g.0 != "yaml-escape"), "{got:?}");
+    assert!(r.requests < 10);
 }

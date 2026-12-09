@@ -1250,6 +1250,7 @@ mod tests {
             body: body.into(),
             flow_id: 0,
             tls: None,
+            raw: Vec::new(),
         }
     }
 

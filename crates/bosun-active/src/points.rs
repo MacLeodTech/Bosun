@@ -235,6 +235,16 @@ impl Req {
         })
     }
 
+    /// `scheme://authority`: where a YAML check's `{{BaseURL}}` and `{{RootURL}}` point.
+    pub fn origin(&self) -> String {
+        format!("{}://{}", self.scheme.as_str(), self.authority)
+    }
+
+    /// The authority (`host` or `host:port`) as the target wrote it.
+    pub fn authority(&self) -> &str {
+        &self.authority
+    }
+
     /// The URL without a query, for reports and the refused list.
     pub fn base_url(&self) -> String {
         format!("{}://{}{}", self.scheme.as_str(), self.authority, self.path)

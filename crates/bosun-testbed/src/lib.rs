@@ -510,16 +510,15 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             }
         }
         ("POST", "/blind-note") => blind(st, oast::Kind::Note, &param(body, "text")),
-        ("GET", "/blind-cmd-safe" | "/blind-sql-safe") | (
+        ("GET", "/blind-cmd-safe" | "/blind-sql-safe")
+        | (
             "POST",
             "/blind-xml-safe"
             | "/blind-xml-xinclude-safe"
             | "/blind-xml-dtd-safe"
             | "/api/convert-blind-safe"
             | "/blind-note-safe",
-        ) => {
-            html("queued")
-        }
+        ) => html("queued"),
         ("GET", "/about") => html("<a href=\"/\">home</a><a href=\"/about/team\">team</a>"),
         ("GET", "/about/team") => html("the crew"),
         ("GET", "/search") => html(&format!("Results for {}", param(query, "q"))),

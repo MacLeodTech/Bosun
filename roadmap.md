@@ -97,8 +97,7 @@ Unblocked engineering first, in this order. Items name the work package or doc t
    - WP-78: guided phone and emulator setup (the reverse listener form and the tool engine's key log are done).
 5. **WP-72: scanner benchmarks against ZAP.** The first large package. Run the harness, add ground truth for four of five
    targets, DVWA and WebGoat logins, crAPI; publish the numbers. A 1.0 gate item.
-6. **Scanner leftovers:** WP-54 (run checks written in WP-50's language; the `requests:` section parses but nothing runs
-   it), WP-55 (wider out-of-band XXE), WP-56 (recorded browser logins, token refresh calls), WP-63 (the polish list under
+6. **Scanner leftovers:** WP-56 (recorded browser logins, token refresh calls), WP-63 (the polish list under
    its entry), WP-53 (a real-browser run on the testbed once it has script-built pages).
 7. **WP-86: AI assistance.** The proposal (`docs/proposals/ai-assistance.md`) has the owner's decisions; the first slice
    is a per-project call cap and the "explain this response" helper behind a configured endpoint.
@@ -231,8 +230,7 @@ what is left.
 | Status | WP | Title and what is left | Phase | Size | Depends on |
 |---|---|---|---|---|---|
 | [~] | WP-78 | Proxy modes: reverse listener (with its UI form), TLS key log (proxy and tool engine) and per-OS capture plans done. Left: guided phone and emulator setup | 9 | M | WP-32 |
-| [~] | WP-54 | Active scan engine and the testbed. Left: checks written in WP-50's language (nothing runs a `requests:` section yet) | 6 | M | WP-40, WP-49, WP-50 |
-| [~] | WP-55 | Core active checks. Left: wider out-of-band XXE coverage | 6 | S | WP-54 |
+| [~] | WP-54 | Active scan engine and the testbed. Left: a command or screen to import Nuclei templates (library-only), per-insertion-point YAML requests | 6 | M | WP-40, WP-49, WP-50 |
 | [~] | WP-56 | `bosun-auth` and the authorisation matrix. Left: recorded browser logins, token refresh calls | 6 | M | WP-54, WP-68 |
 | [~] | WP-63 | Advanced checks: all seven kinds done. Left: the polish lists under its entry | 8 | M | WP-40, WP-53, WP-54 |
 | [~] | WP-53 | Browser crawler and the `BrowserEngine` trait. Left: a real-browser run on the testbed (needs script-built pages), the seccomp profile under rootless Docker, the first CI run of the Podman step | 6 | S | WP-01, WP-21, WP-24 |
@@ -313,13 +311,8 @@ described here.
 
 #### WP-54 Active scan engine: what is left
 
-- Checks written in WP-50's language. The `requests:` section of a check parses but nothing runs it; the Nuclei
-  importer is library-only. **Done when:** a scan of the testbed runs a YAML check with a request template.
-
-#### WP-55 Core active checks: what is left
-
-- Wider out-of-band XXE coverage (blind XXE variants through WP-59's callback channel). **Done when:** each variant has a
-  testbed target with a negative case.
+- The Nuclei importer is library-only: no command or screen imports a template. A YAML check runs once per origin, not
+  once per insertion point. **Done when:** a template can be imported from the CLI or UI and then run in a scan.
 
 #### WP-56 `bosun-auth`: what is left
 

@@ -1,7 +1,8 @@
-//! Custom passive checks: the project's own YAML checks, run by the passive scanner next to the built-in ones.
+//! Custom checks: the project's own YAML checks. A check with a `passive` section runs on recorded traffic next to
+//! the built-in ones; one with `requests` is an active check that the active scanner sends (WP-54).
 //!
 //! The text is validated with the `bosun-checks` loader (its size caps and regex limits) before it is stored, and
-//! the scanner compiles it again when it loads it. A check is data: it cannot run code or send a request. Every
+//! the scanner compiles it again when it loads it. A check is data: it cannot run code, and an active one only describes requests that the scan engine sends through the scope gate. Every
 //! change is audited. A new or changed check applies to new traffic at once and to recorded traffic after a
 //! rescan (`POST /issues/rescan`).
 
@@ -102,12 +103,10 @@ pub struct CheckValidation {
 /// Load `yaml` with the check loader and apply the extra rules for stored checks. Returns the check id.
 fn validate(yaml: &str) -> Result<(String, String), String> {
     let c = parse(yaml).map_err(|e| e.0)?;
-    if !c.is_passive() {
-        return Err(
-            "a stored check needs a `passive` section (active checks arrive with the active scanner)".into(),
-        );
-    }
-    if bosun_scan::RULES.iter().any(|i| *i == c.check.id) || bosun_checks::all_ids().contains(&c.check.id) {
+    if bosun_scan::RULES.iter().any(|i| *i == c.check.id)
+        || bosun_checks::all_ids().contains(&c.check.id)
+        || bosun_active::CHECKS.iter().any(|(i, _)| *i == c.check.id)
+    {
         return Err(format!(
             "`{}` is the id of a built-in check; pick another id",
             c.check.id

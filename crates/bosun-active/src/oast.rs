@@ -135,11 +135,13 @@ impl std::fmt::Debug for OastOptions {
 
 /// A probe that was sent and may still be called back.
 pub(crate) struct Pending {
-    check: &'static str,
-    url: String,
-    point: String,
-    payload: String,
-    flow_id: i64,
+    pub(crate) check: String,
+    pub(crate) url: String,
+    /// A YAML check's request whose interactsh matchers wait for the callback (WP-54).
+    pub(crate) yaml: Option<crate::yaml::Deferred>,
+    pub(crate) point: String,
+    pub(crate) payload: String,
+    pub(crate) flow_id: i64,
 }
 
 /// Names that suggest the value is fetched by the server; at low strength only these points are probed.
@@ -188,11 +190,12 @@ async fn fire(
         .insert(
             tag,
             Pending {
-                check,
+                check: check.into(),
                 url: req.base_url(),
                 point,
                 payload,
                 flow_id: a.flow_id,
+                yaml: None,
             },
         );
 }
@@ -279,7 +282,10 @@ pub(crate) async fn xxe(sh: &Shared, req: &Req) {
     let mut shapes: Vec<(&str, Build)> = vec![("xxe:oast-entity", crate::extra::with_entity)];
     if sh.opts.strength != Strength::Low {
         shapes.extend([
-            ("xxe:oast-parameter-entity", crate::extra::with_parameter_entity as Build),
+            (
+                "xxe:oast-parameter-entity",
+                crate::extra::with_parameter_entity as Build,
+            ),
             ("xxe:oast-xinclude", crate::extra::with_xinclude),
             ("xxe:oast-external-dtd", crate::extra::with_external_dtd),
         ]);
@@ -311,7 +317,16 @@ async fn xxe_switch(sh: &Shared, req: &Req, ct: &str) {
     );
     let r = req.with_body(req.method(), "application/xml", &doc);
     let raw = r.bytes(None);
-    fire(sh, &r, XXE_OAST, probe.tag, "xxe:oast-content-type-switch".into(), doc, raw).await;
+    fire(
+        sh,
+        &r,
+        XXE_OAST,
+        probe.tag,
+        "xxe:oast-content-type-switch".into(),
+        doc,
+        raw,
+    )
+    .await;
 }
 
 /// Tokens the request carries, each sent again with its `jku` and `x5u` headers pointing at the OAST host (the
@@ -403,11 +418,12 @@ pub(crate) async fn dns_rebinding(sh: &Shared, req: &Req) {
                 .insert(
                     probe.tag.clone(),
                     Pending {
-                        check: DNS_REBINDING_OAST,
+                        check: DNS_REBINDING_OAST.into(),
                         url: page.base_url(),
                         point: "Host".into(),
                         payload: point,
                         flow_id: a.flow_id,
+                        yaml: None,
                     },
                 );
         }
@@ -472,9 +488,11 @@ pub(crate) async fn collect(sh: &Shared) -> Option<String> {
                         seen.insert(tag, h);
                     }
                 }
-                let all = pending
-                    .keys()
-                    .all(|t| seen.get(t).is_some_and(|h| h.protocol == Protocol::Http));
+                // A YAML check's probe is settled by any callback (its matchers say which protocol counts).
+                let all = pending.iter().all(|(t, p)| {
+                    seen.get(t)
+                        .is_some_and(|h| p.yaml.is_some() || h.protocol == Protocol::Http)
+                });
                 if all {
                     break;
                 }
@@ -499,10 +517,14 @@ pub(crate) async fn collect(sh: &Shared) -> Option<String> {
         let (Some(p), Some(h)) = (pending.get(tag), seen.get(tag)) else {
             continue;
         };
+        if let Some(d) = &p.yaml {
+            crate::yaml::report_callback(sh, p, d, h);
+            continue;
+        }
         let http = h.protocol == Protocol::Http;
-        let k = kind(p.check);
+        let k = kind(&p.check);
         sh.report(Finding {
-            check: p.check.into(),
+            check: p.check.clone(),
             title: if http { k.title } else { k.title_dns }.into(),
             severity: if http { k.severity } else { Severity::Medium },
             // A request proves the call; a bare name lookup may come from a resolver or a filter on the way,

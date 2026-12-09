@@ -425,6 +425,7 @@ pub(crate) fn probe_documents(text: &str) -> usize {
         with_entity(text, "file:///x"),
         with_xinclude(text, "file:///x"),
         with_parameter_entity(text, "file:///x"),
+        with_external_dtd(text, "http://x/"),
     ];
     docs.iter().flatten().count() + tokens(text.as_bytes()).len()
 }

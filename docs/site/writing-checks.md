@@ -261,15 +261,24 @@ requests:
     matchers: [{type: word, words: ["[core]"]}]
 ```
 
-Today this is parsed and validated (paths must start with `{{BaseURL}}`, `{{RootURL}}` or `/`, so a check cannot
-pick another host; known variables are `BaseURL`, `RootURL`, `Hostname`, `Host`, `Port`, `Scheme` and
-`interactsh-url`), but:
+Paths must start with `{{BaseURL}}`, `{{RootURL}}` or `/`, so a check cannot pick another host; the known
+variables are `BaseURL` and `RootURL` (the target's `scheme://host:port`), `Hostname`, `Host`, `Port`, `Scheme` and
+`interactsh-url`. A check with `requests` is stored like any other (`POST /api/v1/checks`) and runs in an active
+scan: once for each origin the scan reaches, with every request going through the scope gate like any other request
+from a tool. With no checks named, every enabled stored active check runs; name its `id` in `checks` to run only it.
 
-- the active scan engine's checks are written in Rust and do not read YAML yet, and
-- `POST /api/v1/checks` refuses a check without a `passive` section ("a stored check needs a `passive` section").
+`{{interactsh-url}}` is a fresh host on the scan's out-of-band (OAST) server, one per request. Matchers with
+`part: interactsh_protocol` (`dns`, `http` or `smtp`) or `interactsh_request` are matched against the call the target
+makes to that host, which may come well after the answer; the finding is reported when it does. A check that uses
+`{{interactsh-url}}` or an interactsh matcher needs an OAST server in the scan and is skipped without one (naming it
+then is an error).
 
-So an active YAML check cannot be saved or run, and nothing on this page should be read as saying it can. When it
-can, every request will still go through the scope gate like any other request from a tool.
+```text
+requests:
+  - method: GET
+    path: ["{{BaseURL}}/fetch?url=http://{{interactsh-url}}/"]
+    matchers: [{type: word, part: interactsh_protocol, words: ["http"]}]
+```
 
 The `bosun-checks` library can also convert a subset of Nuclei templates into this language (and refuses by name
 any feature it cannot convert, such as `raw` requests, `payloads`, `dsl` or `flow`, rather than dropping it). There

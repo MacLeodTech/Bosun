@@ -27,6 +27,7 @@ mod points;
 mod race;
 mod smuggle;
 mod tokens;
+mod yaml;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -297,6 +298,10 @@ pub struct Options {
     /// `sqlite`, `oracle`. The caller derives it from the technology fingerprint (WP-82), which lives in a crate this
     /// one does not use. It only changes the order of the fingerprint check's probes; none is skipped.
     pub dbms_hints: Vec<(String, String)>,
+    /// Active checks written in the YAML check language (WP-54), already compiled. They run against each target
+    /// when `checks` is empty or names their id; one that uses `{{interactsh-url}}` or an interactsh matcher part
+    /// needs [`Options::oast`] and does not run without it.
+    pub custom: Vec<Arc<bosun_checks::Compiled>>,
 }
 
 impl Default for Options {
@@ -315,6 +320,7 @@ impl Default for Options {
             fingerprint_confirmed: Vec::new(),
             fingerprint_budget: fingerprint::POINT_BUDGET,
             dbms_hints: Vec::new(),
+            custom: Vec::new(),
         }
     }
 }
@@ -334,11 +340,26 @@ impl Options {
         if !(1..=300).contains(&self.timeout_secs) {
             return bad("timeout_secs is 1 to 300");
         }
-        if let Some(c) = self.checks.iter().find(|c| !CHECKS.iter().any(|(id, _)| id == c)) {
+        if let Some(c) = self
+            .checks
+            .iter()
+            .find(|c| !CHECKS.iter().any(|(id, _)| id == *c) && self.custom_check(c).is_none())
+        {
             return Err(ScanError::BadOption(format!("no such check: {c}")));
         }
-        if self.oast.is_none() && self.checks.iter().any(|c| oast::is_oast_check(c)) {
+        if self.oast.is_none()
+            && self
+                .checks
+                .iter()
+                .any(|c| oast::is_oast_check(c) || self.custom_check(c).is_some_and(|k| k.uses_oast()))
+        {
             return bad("the out-of-band checks need an OAST server");
+        }
+        if let Some(c) = self.custom.iter().find(|c| c.is_passive()) {
+            return Err(ScanError::BadOption(format!(
+                "`{}` is a passive check; only checks with `requests` run here",
+                c.check.id
+            )));
         }
         if self.checks.iter().any(|c| c == fingerprint::SQLI_FINGERPRINT)
             && !self
@@ -352,6 +373,18 @@ impl Options {
             return bad("headers must be `Name: value` on a single line");
         }
         Ok(())
+    }
+
+    fn custom_check(&self, id: &str) -> Option<&bosun_checks::Compiled> {
+        self.custom.iter().map(AsRef::as_ref).find(|c| c.check.id == id)
+    }
+
+    /// Whether the YAML check `c` runs: named, or nothing named; and its OAST session, if it needs one, exists.
+    fn custom_enabled(&self, c: &bosun_checks::Compiled) -> bool {
+        if c.uses_oast() && self.oast.is_none() {
+            return false;
+        }
+        self.checks.is_empty() || self.checks.contains(&c.check.id)
     }
 
     fn enabled(&self, id: &str) -> bool {
@@ -522,6 +555,8 @@ pub(crate) struct Answer {
     pub body: String,
     pub flow_id: i64,
     pub tls: Option<bosun_http::TlsInfo>,
+    /// The response exactly as received (for the YAML checks, which match on the raw message).
+    pub raw: Vec<u8>,
 }
 
 impl Shared {
@@ -739,6 +774,7 @@ impl Shared {
             body: String::from_utf8_lossy(&bytes).into_owned(),
             flow_id,
             tls: ex.tls.clone(),
+            raw: ex.response.clone(),
         })
     }
 

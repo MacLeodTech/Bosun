@@ -26,6 +26,13 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## WP-80: viewer rollout to Intruder results and Findings (2026-12-09)
+
+- The Intruder results list and the Findings panel show the selected flow's request and response in the shared
+  viewer (`MessageView`, which wraps `CodeView`), through a new `web/src/components/FlowMessages.svelte` that loads a
+  flow the way the History detail does (head and first page, more on demand). Target content stays text in the
+  viewer, never markup. e2e: `e2e/tests/05-history.spec.ts` (the Intruder and Findings tests).
+
 
 ## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
 

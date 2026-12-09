@@ -8,6 +8,7 @@
   import VirtualList from '../components/VirtualList.svelte';
   import Toolbar from '../components/Toolbar.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import FlowMessages from '../components/FlowMessages.svelte';
   import type { MenuItem } from '../lib/menu';
   import { bytesToText, b64ToBytes } from '../lib/bytes';
   import type { components } from '../lib/api-types';
@@ -67,6 +68,7 @@
   /** Results row height in px (lib/rowheight.ts); the row CSS reads the same value from --row-h. */
   const rowH = $derived(appearance.rowH);
   const shown = $derived(sortRows(filterRows(rows, filter), sortKey, asc));
+  const activeFlow = $derived(shown[activeRow]?.flow_id ?? null);
   const cols = $derived(6 + matchLabels.length + extractLabels.length);
 
   // One payload set per position for pitchfork and cluster bomb, one set otherwise.
@@ -580,6 +582,9 @@
         </VirtualList>
       </div>
       <p class="muted small count tnum">{shown.length} of {rows.length} shown</p>
+      {#if activeFlow != null}
+        {#key activeFlow}<FlowMessages flowId={activeFlow} />{/key}
+      {/if}
     {:else}
       <EmptyState title={attacks.length ? 'No attack chosen.' : 'No attack has run yet.'}>
         {attacks.length ? 'Choose one above to see its results.' : 'Mark positions in the request, pick payloads and press "Start attack". Results appear here as they arrive.'}

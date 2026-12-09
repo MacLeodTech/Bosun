@@ -3,3 +3,8 @@
 # libssl3 in the distroless base image. The fix is in Debian but the newest distroless image does not have it yet.
 # Bosun does not use OpenSSL (TLS is rustls) and never speaks DTLS, so the base image's libssl3 is not reachable.
 CVE-2026-84782 exp:2026-12-14
+
+# libc6 in the distroless base image. Fixed in Debian (2.36-9+deb12u15) but the newest distroless image does not have it yet.
+# The flaw is an unsanitised OUTPUT_CHARSET environment variable in glibc's charset handling. Bosun and Lookout never call
+# iconv or gconv with a charset from the environment, and the container's environment is set by the operator, not by a target.
+CVE-2026-136270 exp:2026-12-14

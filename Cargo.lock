@@ -605,7 +605,7 @@ checksum = "dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c"
 
 [[package]]
 name = "bosun"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -644,7 +644,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-active"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "bosun-auth",
@@ -667,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-api"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "axum",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-auth"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bosun-http",
  "bosun-model",
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-browser"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bosun-crawl",
  "bosun-http",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-ca"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -785,7 +785,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-checks"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "bosun-model",
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-client"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bosun-model",
  "bytes",
@@ -819,7 +819,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-codec"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "brotli",
@@ -837,7 +837,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-crawl"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bosun-auth",
  "bosun-http",
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-desktop"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-discover"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bosun-auth",
  "bosun-crawl",
@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-http"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bosun-model",
  "bosun-proxy",
@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-import"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "proptest",
@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-intruder"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bosun-codec",
  "bosun-http",
@@ -939,7 +939,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-lookout"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -973,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-model"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "httparse",
  "proptest",
@@ -984,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-oast"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes 0.9.4",
  "axum",
@@ -1004,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-plugin"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "bosun-model",
@@ -1022,14 +1022,14 @@ dependencies = [
 
 [[package]]
 name = "bosun-plugin-api"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "bosun-proxy"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "bosun-ca",
@@ -1073,7 +1073,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-report"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "jsonschema",
@@ -1086,7 +1086,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-scan"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bosun-checks",
  "bosun-model",
@@ -1097,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-scope"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bosun-model",
  "proptest",
@@ -1109,7 +1109,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-sequencer"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proptest",
  "regex",
@@ -1121,7 +1121,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-store"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "bosun-model",
@@ -1144,7 +1144,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-testbed"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "bosun-lookout",

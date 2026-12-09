@@ -20,17 +20,12 @@ Guiding goals, which apply to every milestone:
 Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs/releases.md`.
 
 ---
-## Where we are (2026-12-07): resume here
+## Where we are (2026-12-08): resume here
 
-**Released:** v0.3.0 (2026-12-03) and v0.2.0 (2026-11-28), with signed binaries for six targets, multi-arch images,
+**Released:** v0.4.0 (2026-12-08), v0.3.0 (2026-12-03) and v0.2.0 (2026-11-28), with signed binaries for six targets, multi-arch images,
 an SBOM and checksums (`docs/releases-verify.md`). The desktop shell and its unsigned installers, the docs site
 (published on GitHub Pages), the Chrome for Testing download, encrypted projects and the reverse proxy mode are in
-v0.3.0.
-
-**On `main`, not yet in a release:** the plugin host and SDK (WP-61, WP-62), portable mode, `bosun run` and the
-docs that lead with them (WP-88 to WP-90), the scanner-drop fix, the UI overhaul round 2 (PR #75: rail, tabs,
-rebindable shortcuts, themes, density, scope chip, curl paste, Repeater editing) and the dependency updates. A v0.4.0
-is due once `main` is green and the dependency work below is in; see "Next".
+v0.3.0. The plugin host and SDK, portable mode and `bosun run` are in v0.4.0.
 
 **Repo state:** `MacLeodTech/Bosun` is public. `main` is protected with required checks, and CI runs on GitHub-hosted
 runners only (never the homelab pools; no `RUNNER` variable). The working tree is `main` plus one working branch at a
@@ -93,9 +88,7 @@ Unblocked engineering first, in this order. Items name the work package or doc t
 2. **Dependency ports.** Done: `aes` 0.9 (#78) and `rsa` 0.10 in `bosun-oast` (the pinned older RustCrypto crates are
    gone). Left: `rsa` 0.9 via `openidconnect` (see "CI health"), `aes` 0.8 via `keyring`, and `openssl-src` 400 once
    `openssl-sys` supports it.
-3. **Cut v0.4.0.** Run `Platform checks` (`platforms.yml`) on `main` so the `bosun run` step has run on macOS and
-   Windows, and check `release.yml` with a `workflow_dispatch` run (the desktop bundles built for v0.3.0; confirm they
-   still do). Release notes come from `docs/releases.md`. Then delete the "On `main`, not yet in a release" paragraph.
+3. **v0.4.0 is cut** (2026-12-08); the item number stays so the references below hold.
 4. **Cheap leftovers**, any order, one branch each:
    - UI (`docs/ui-overhaul-plan.md`, "Progress"): done: `e2e/tests/ui.spec.ts` is split into numbered files that share one
      page through `e2e/helpers.ts`, the `curl_parse` fuzz target has run green in CI, and the `ErrorState` decision is made
@@ -152,7 +145,7 @@ Sizes: **S** is about a session, **M** a few sessions, **L** should be split int
 ### Phase plan
 
 **Phases 0 to 8: done**, apart from the leftovers in the index. v0.2.0 closed Phase 3 and v0.3.0 carried Phases 4 to 7;
-the plugin work of Phase 8 (WP-61, WP-62) is on `main` and goes out in v0.4.0. `docs/releases.md` has what each phase
+the plugin work of Phase 8 (WP-61, WP-62) went out in v0.4.0. `docs/releases.md` has what each phase
 delivered.
 
 **Phase 9: teams, more front ends and 1.0.** Open:

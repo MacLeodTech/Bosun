@@ -2,7 +2,7 @@
 //! target of the scan.
 //!
 //! A check cannot choose a host: the request is always sent to the target's own origin (the `Host` header and the
-//! connection come from the target, whatever the path text says), through [`Shared::send`] like every other check,
+//! connection come from the target, whatever the path text says), through `Shared::send` like every other check,
 //! so the scope gate, the request cap, the pause and stop switches and flow recording (as `FlowSource::Scanner`)
 //! all apply. Checks that need an out-of-band callback are not run here yet.
 

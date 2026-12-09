@@ -9,6 +9,9 @@
 //! - `GET /app/admin/users`: needs a session but not the admin role (vertical bypass); `/app/admin-safe/users`
 //!   checks the role.
 //! - `GET /app/ledger` exists only for a signed-in session (404 otherwise), for signed-in discovery.
+//! - `POST /login` with `remember=1` also sets an `rt=` refresh cookie. `POST /auth/expire-access` ends every session
+//!   but keeps the refresh tokens; `POST /auth/refresh` with a valid `rt=` cookie sets a new `sid=` (the user is not
+//!   asked for a password), and answers 401 for an unknown token.
 //! - `GET /api/token` returns a bearer token for a session; `GET /api/me` accepts `Authorization: Bearer`.
 
 use super::{Reply, Rq, State, html};
@@ -61,10 +64,42 @@ fn login(rq: &Rq<'_>, st: &State) -> Reply {
     }
     let n = st.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let sid = format!("s{n:x}{:x}", u.len() * 7919 + n as usize * 104729);
-    sessions(st).push((sid.clone(), u));
-    Reply::new(302, "text/html", "ok")
-        .header(format!("Set-Cookie: sid={sid}; Path=/; HttpOnly"))
-        .header("Location: /app")
+    let remember = form(rq.body, "remember") == "1";
+    sessions(st).push((sid.clone(), u.clone()));
+    let mut r = Reply::new(302, "text/html", "ok").header(format!("Set-Cookie: sid={sid}; Path=/; HttpOnly"));
+    if remember {
+        let rt = format!("r{sid}");
+        refresh_tokens(st).push((rt.clone(), u));
+        r = r.header(format!("Set-Cookie: rt={rt}; Path=/; HttpOnly"));
+    }
+    r.header("Location: /app")
+}
+
+fn refresh_tokens(st: &State) -> std::sync::MutexGuard<'_, Vec<(String, String)>> {
+    st.refresh_tokens
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn refresh(rq: &Rq<'_>, st: &State) -> Reply {
+    let rt = rq
+        .header("cookie")
+        .split(';')
+        .filter_map(|c| c.trim().strip_prefix("rt="))
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let Some(user) = refresh_tokens(st)
+        .iter()
+        .find(|(t, _)| *t == rt)
+        .map(|(_, u)| u.clone())
+    else {
+        return Reply::new(401, "text/html", "bad refresh token");
+    };
+    let n = st.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let sid = format!("f{n:x}{:x}", user.len() * 7919 + n as usize * 104729);
+    sessions(st).push((sid.clone(), user));
+    Reply::new(200, "text/html", "refreshed").header(format!("Set-Cookie: sid={sid}; Path=/; HttpOnly"))
 }
 
 fn orders(rq: &Rq<'_>, st: &State, id: &str, check_owner: bool) -> Reply {
@@ -108,6 +143,11 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
             sessions(st).clear();
             html("expired")
         }
+        ("POST", "/auth/expire-access") => {
+            sessions(st).clear();
+            html("access tokens expired")
+        }
+        ("POST", "/auth/refresh") => refresh(rq, st),
         ("GET", "/app") => match user_of(rq, st) {
             Some(u) => html(&format!("Welcome {u}")),
             None => login_required(),

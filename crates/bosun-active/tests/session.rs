@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use bosun_active::{Control, Options, Sink, Target, scan_with_session};
-use bosun_auth::{Capture, Expiry, LoginMacro, Session};
+use bosun_auth::{Capture, Expiry, LoginMacro, RefreshMacro, Session};
 use bosun_http::{Engine, Exchange, SendOptions};
 use bosun_model::{Scheme, Target as Origin};
 use bosun_proxy::budget::MemoryBudget;
@@ -147,4 +147,98 @@ async fn bad_credentials_stop_the_scan_with_a_reason() {
     let why = r.session_error.unwrap();
     assert!(why.contains("did not give a session"), "{why}");
     assert!(r.stopped);
+}
+
+fn post(port: u16, path: &str, form: &str) -> (Origin, Vec<u8>) {
+    (
+        Origin::new(Scheme::Http, "127.0.0.1", port),
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{form}",
+            form.len()
+        )
+        .into_bytes(),
+    )
+}
+
+#[tokio::test]
+async fn a_scan_stays_logged_in_through_a_token_refresh_without_signing_in_again() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    let e = engine(port);
+    // The login asks for a refresh token too (`remember=1`).
+    let mut l = login(port, "alice", "alicepw");
+    let (t, request) = post(port, "/login", "user=alice&pass=alicepw&remember=1");
+    l.request = request;
+    let (_, refresh_request) = post(port, "/auth/refresh", "");
+    let session = Arc::new(
+        Session::new(e.clone(), l, Expiry::default()).with_refresh(RefreshMacro {
+            target: t,
+            request: refresh_request,
+            capture: Capture::Cookies,
+        }),
+    );
+    session.headers().await.unwrap();
+    // End the access tokens behind the scan's back; the refresh tokens survive.
+    let (t, expire) = post(port, "/auth/expire-access", "");
+    e.send(&t, &expire, &SendOptions::default()).await.unwrap();
+
+    let seen = Arc::new(Statuses::default());
+    let opts = Options {
+        checks: vec!["active-xss-reflected".into()],
+        concurrency: 4,
+        ..Options::default()
+    };
+    let r = scan_with_session(
+        &e,
+        &opts,
+        &targets(port),
+        seen.clone(),
+        &Control::new(),
+        Some(session.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.session_error, None);
+    assert_eq!(session.sign_ins(), 1, "the password was sent once, at the start");
+    assert_eq!(session.refreshes(), 1);
+    let got = seen.0.lock().unwrap().clone();
+    assert!(got.iter().filter(|(_, s)| *s == 200).count() >= 4, "{got:?}");
+}
+
+#[tokio::test]
+async fn a_refresh_that_fails_falls_back_to_signing_in() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    let e = engine(port);
+    // No `remember`, so there is no refresh token and the refresh call answers 401.
+    let (t, refresh_request) = post(port, "/auth/refresh", "");
+    let session = Arc::new(
+        Session::new(e.clone(), login(port, "alice", "alicepw"), Expiry::default()).with_refresh(
+            RefreshMacro {
+                target: t,
+                request: refresh_request,
+                capture: Capture::Cookies,
+            },
+        ),
+    );
+    session.headers().await.unwrap();
+    let (t, expire) = post(port, "/auth/expire-access", "");
+    e.send(&t, &expire, &SendOptions::default()).await.unwrap();
+    let seen = Arc::new(Statuses::default());
+    let r = scan_with_session(
+        &e,
+        &Options {
+            checks: vec!["active-xss-reflected".into()],
+            ..Options::default()
+        },
+        &targets(port),
+        seen.clone(),
+        &Control::new(),
+        Some(session.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.session_error, None);
+    assert_eq!(session.sign_ins(), 2);
+    assert!(seen.0.lock().unwrap().iter().any(|(_, s)| *s == 200));
 }

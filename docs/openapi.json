@@ -19844,6 +19844,22 @@
           }
         }
       },
+      "RefreshSpec": {
+        "type": "object",
+        "description": "A token refresh call: renews the session without signing in again. It is sent with the session's current\n`Cookie` and `Authorization` headers (so a refresh token captured at login goes with it), and what `capture` keeps\nfrom the answer replaces the same cookie or header of the session. If it fails, the session signs in again.",
+        "required": [
+          "request",
+          "capture"
+        ],
+        "properties": {
+          "capture": {
+            "$ref": "#/components/schemas/CaptureSpec"
+          },
+          "request": {
+            "$ref": "#/components/schemas/LoginSpec"
+          }
+        }
+      },
       "RenameProject": {
         "type": "object",
         "required": [
@@ -21027,6 +21043,17 @@
           },
           "login": {
             "$ref": "#/components/schemas/LoginSpec"
+          },
+          "refresh": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RefreshSpec",
+                "description": "Renew an ended session with this request before signing in again."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

@@ -233,7 +233,7 @@ what is left.
 | [~] | WP-78 | Proxy modes: reverse listener (with its UI form), TLS key log (proxy and tool engine) and per-OS capture plans done. Left: guided phone and emulator setup | 9 | M | WP-32 |
 | [~] | WP-54 | Active scan engine and the testbed. Left: checks written in WP-50's language (nothing runs a `requests:` section yet) | 6 | M | WP-40, WP-49, WP-50 |
 | [~] | WP-55 | Core active checks. Left: wider out-of-band XXE coverage | 6 | S | WP-54 |
-| [~] | WP-56 | `bosun-auth` and the authorisation matrix. Left: recorded browser logins, token refresh calls | 6 | M | WP-54, WP-68 |
+| [~] | WP-56 | `bosun-auth` and the authorisation matrix. Left: recorded browser logins | 6 | M | WP-54, WP-68 |
 | [~] | WP-63 | Advanced checks: all seven kinds done. Left: the polish lists under its entry | 8 | M | WP-40, WP-53, WP-54 |
 | [~] | WP-53 | Browser crawler and the `BrowserEngine` trait. Left: a real-browser run on the testbed (needs script-built pages), the seccomp profile under rootless Docker, the first CI run of the Podman step | 6 | S | WP-01, WP-21, WP-24 |
 | [ ] | WP-72 | Scanner benchmarks against ZAP: the harness exists; run it and publish the numbers | 6 | M | WP-55 |
@@ -323,8 +323,9 @@ described here.
 
 #### WP-56 `bosun-auth`: what is left
 
-- Recording a login from the browser, and token refresh calls (a refresh request, as opposed to signing in again).
-  Credentials live in the vault. **Done when:** a scan of the testbed's logged-in area stays logged in through a refresh.
+- Recording a login from the browser (token refresh calls are done: `session.refresh`, see `docs/releases.md`). Not
+  started: it needs the browser's recorded requests turned into a login macro (the Chrome driver exists in
+  `bosun-browser`), with the password swapped for a vault placeholder, and a UI to review it. Credentials live in the vault.
 
 #### WP-63 Advanced checks: polish, none blocking
 

@@ -80,6 +80,17 @@ pub struct LoginMacro {
     pub capture: Capture,
 }
 
+/// A token refresh call: a request that renews the session without signing in again (the credentials stay in the
+/// vault and are not sent). It goes out with the session's current headers (`Cookie`, `Authorization`) in place of
+/// its own, and what `capture` keeps from the answer is merged into them: a cookie replaces the cookie of the same
+/// name, any other header the header of the same name.
+#[derive(Debug, Clone)]
+pub struct RefreshMacro {
+    pub target: Target,
+    pub request: Vec<u8>,
+    pub capture: Capture,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
     #[error("the login request was refused: {0}")]
@@ -101,16 +112,20 @@ struct State {
     /// The first sign-in failure. Nothing signs in again after it: a wrong password must not be tried over and
     /// over (it could lock the account).
     failed: Option<String>,
+    /// A refresh that did not work is not tried again until the next sign-in.
+    refresh_failed: bool,
 }
 
 /// A live session. Share it behind an `Arc`.
 pub struct Session {
     engine: Engine,
     login: LoginMacro,
+    refresh_macro: Option<RefreshMacro>,
     pub expiry: Expiry,
     state: tokio::sync::Mutex<State>,
     generation: AtomicU64,
     sign_ins: AtomicU32,
+    refreshes: AtomicU32,
 }
 
 impl Session {
@@ -118,11 +133,25 @@ impl Session {
         Self {
             engine,
             login,
+            refresh_macro: None,
             expiry,
             state: tokio::sync::Mutex::default(),
             generation: AtomicU64::new(0),
             sign_ins: AtomicU32::new(0),
+            refreshes: AtomicU32::new(0),
         }
+    }
+
+    /// Renew the session with this request when it ends, and sign in only if the refresh does not work.
+    #[must_use]
+    pub fn with_refresh(mut self, refresh: RefreshMacro) -> Self {
+        self.refresh_macro = Some(refresh);
+        self
+    }
+
+    /// How many times this session has been renewed by a refresh call.
+    pub fn refreshes(&self) -> u32 {
+        self.refreshes.load(Ordering::SeqCst)
     }
 
     /// How many times this session has signed in.
@@ -139,13 +168,47 @@ impl Session {
         Ok((st.headers.clone(), self.generation.load(Ordering::SeqCst)))
     }
 
-    /// Sign in again, unless another caller already has since `stale` (the generation the failing request used).
+    /// Renew the session (with the refresh call if there is one, else by signing in again), unless another caller
+    /// already has since `stale` (the generation the failing request used).
     pub async fn refresh(&self, stale: u64) -> Result<(), SessionError> {
         let mut st = self.state.lock().await;
         if self.generation.load(Ordering::SeqCst) != stale && st.signed_in {
             return Ok(());
         }
+        if st.signed_in && !st.refresh_failed && self.refresh_macro.is_some() {
+            if self.try_refresh(&mut st).await {
+                return Ok(());
+            }
+            st.refresh_failed = true;
+        }
         self.sign_in(&mut st).await
+    }
+
+    /// One refresh call; false if it was refused, failed, or gave nothing to keep.
+    async fn try_refresh(&self, st: &mut State) -> bool {
+        let Some(m) = &self.refresh_macro else {
+            return false;
+        };
+        if self.refreshes.fetch_add(1, Ordering::SeqCst) >= MAX_SIGN_INS {
+            self.refreshes.fetch_sub(1, Ordering::SeqCst);
+            return false;
+        }
+        let opts = SendOptions {
+            source: FlowSource::Scanner,
+            update_content_length: true,
+            ..SendOptions::default()
+        };
+        let request = super::matrix::with_identity(&m.request, &st.headers);
+        let Ok(ex) = self.engine.send(&m.target, &request, &opts).await else {
+            return false;
+        };
+        let kept = capture(&m.capture, &ex.response);
+        if kept.is_empty() {
+            return false;
+        }
+        st.headers = merge(&st.headers, kept);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        true
     }
 
     async fn sign_in(&self, st: &mut State) -> Result<(), SessionError> {
@@ -185,6 +248,7 @@ impl Session {
         }
         st.headers = headers;
         st.signed_in = true;
+        st.refresh_failed = false;
         self.generation.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
@@ -203,6 +267,36 @@ fn split(raw: &[u8]) -> (Vec<(String, String)>, String) {
         .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
         .collect();
     (headers, String::from_utf8_lossy(body).into_owned())
+}
+
+/// `new` over `old`: a header replaces the one of the same name; a `Cookie` header replaces cookie by cookie.
+fn merge(old: &[(String, String)], new: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut out = old.to_vec();
+    for (k, v) in new {
+        match out.iter_mut().find(|(ok, _)| ok.eq_ignore_ascii_case(&k)) {
+            Some((_, ov)) if k.eq_ignore_ascii_case("cookie") => {
+                let mut jar: Vec<(String, String)> = ov
+                    .split(';')
+                    .filter_map(|c| c.trim().split_once('='))
+                    .map(|(a, b)| (a.to_string(), b.to_string()))
+                    .collect();
+                for c in v.split(';').filter_map(|c| c.trim().split_once('=')) {
+                    match jar.iter_mut().find(|(n, _)| n == c.0) {
+                        Some(e) => e.1 = c.1.to_string(),
+                        None => jar.push((c.0.to_string(), c.1.to_string())),
+                    }
+                }
+                *ov = jar
+                    .iter()
+                    .map(|(a, b)| format!("{a}={b}"))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+            }
+            Some((_, ov)) => *ov = v,
+            None => out.push((k, v)),
+        }
+    }
+    out
 }
 
 fn capture(rule: &Capture, response: &[u8]) -> Vec<(String, String)> {
@@ -259,6 +353,14 @@ mod tests {
             ..Expiry::default()
         };
         assert!(e.expired(200, &[], "error: session expired"));
+    }
+
+    #[test]
+    fn merge_replaces_cookies_by_name_and_headers_by_name() {
+        let old = vec![h("Cookie", "sid=old; rt=r1"), h("X-A", "1")];
+        let got = merge(&old, vec![h("Cookie", "sid=new; extra=2"), h("x-a", "2")]);
+        assert_eq!(got, [h("Cookie", "sid=new; rt=r1; extra=2"), h("X-A", "2")]);
+        assert_eq!(merge(&[], vec![h("A", "b")]), [h("A", "b")]);
     }
 
     #[test]

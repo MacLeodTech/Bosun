@@ -27,6 +27,17 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
 
+## WP-56: token refresh calls (2026-12-09)
+
+`session.refresh` on a scan or crawl (`request`, `capture`) renews an ended session with a refresh request instead of
+signing in again: it goes out with the session's current `Cookie` and `Authorization` headers, what it captures replaces
+the same cookie (by name) or header, and the credentials are not sent. A refresh that fails falls back to the sign-in
+(which keeps its own rules: one failed sign-in is final, at most 25 sign-ins and 25 refreshes). `bosun-auth` has
+`RefreshMacro`, `Session::with_refresh` and `Session::refreshes`. The testbed gained `remember=1` on `POST /login` (sets
+an `rt=` cookie), `POST /auth/expire-access` and `POST /auth/refresh`. Tests: a scan of the logged-in area stays logged
+in through a refresh with one sign-in and one refresh; a failed refresh falls back to a sign-in; the API accepts a
+refresh spec and refuses a missing vault entry in it. Left: recording a login from the browser.
+
 ## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
 
 - **Reverse listener form.** Settings, Listeners: a "reverse proxy to" field and a "keep the client's Host" box next to

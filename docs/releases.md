@@ -2,6 +2,16 @@
 
 What has been delivered, moved here from `roadmap.md` once it landed. `roadmap.md` lists only what is still to do.
 
+**v0.4.0 was released on 2026-12-08.** It adds the plugin host and SDK (WP-61, WP-62: WASM plugins, `bosun plugin
+list|trust|reload|approve`, plugin memory counted against the memory budget), portable mode, `bosun run` (one command
+through Bosun with nothing changed on the machine) and the docs that lead with them (WP-88 to WP-90), the reverse
+listener form and an opt-in TLS key log for the tool engine (WP-78), and the UI overhaul round 2 (rail, tabs,
+rebindable shortcuts, themes, density, scope chip, curl paste, Repeater editing). Fixes: the scanner drop, and a
+silent vault-list failure in AuthMatrix, Spider and Discover. Dependency updates include `serde_json` (RUSTSEC-2026-0649
+and -0650) and serde 1.0.230. Platform checks now run `bosun run` on macOS and Windows runners; on Windows `curl.exe`
+uses schannel and ignores the per-run CA variables, so pass `--cacert` (see "What it cannot do" in
+`docs/site/proxy-and-ca.md`). The installers are still unsigned.
+
 **v0.3.0 was released on 2026-12-03.** It adds the desktop app and its installers (WP-19, WP-22; unsigned), the Chrome
 for Testing download (WP-21), per-OS local capture plans and the reverse proxy mode (WP-78), encrypted projects
 (WP-29), the SQL injection DBMS hints (WP-83), the new docs site (WP-70) and platform checks on macOS and Windows
@@ -16,7 +26,6 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
-**Merged to `main` after v0.3.0 and not yet in a release (2026-12-07):** the plugin host and SDK (WP-61, WP-62; the plugin CLI, per-call measurement and the memory budget landed 2026-12-08), portable mode, `bosun run` and the docs that lead with them (WP-88 to WP-90), the scanner-drop fix, the UI overhaul round 2 (PR #75), and dependency updates (`serde_json` for RUSTSEC-2026-0649 and -0650, dev-tool bumps).
 
 ## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
 

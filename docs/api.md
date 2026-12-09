@@ -146,6 +146,21 @@ no match; 409: not newer; 400: not a valid feed). A loaded feed replaces the bui
 recorded traffic is scanned again. `DELETE /advisories/feed` goes back to the built-in ones. `bosun advisory keygen
 <file>` and `bosun advisory sign <key> <feed>` make the keys and the signature.
 
+## Recorded browser logins
+
+`POST /login-recordings` (tester; audited as `auth.record_login`) has Bosun's browser open `url` (inside the scope),
+type the username (`username`, or a vault entry `username_vault_id`) and the password (`password_vault_id`, a vault
+entry) into the first form with a password field, and submit it. The answer has `recording` (`steps`: each request with
+`method`, `url`, `headers`, `body`, `content_type`, `status`, `sets_cookie`, `has_secret`; `login_step`; `capture`, a
+hint) and `draft`, a `session` to start from. The password is replaced by `{{vault:ID}}` (or `|url`, `|json`) in
+everything returned; if it cannot be replaced the answer is 422 and nothing is returned. 400 (bad URL, missing vault
+entry, secret under 4 characters), 409 (no browser on this server), 502 (the browser could not load the page or find the
+form). The requests are not stored as flows. `GET /login-macros` lists saved macros, `PUT /login-macros/{name}` saves a
+`session` (the shape a scan takes, validated the same way) and `DELETE` removes one (tester; audited). Instead of copying a
+macro's `session`, name it: scan, crawl, discover and schedule bodies take `session_macro: "<name>"`, resolved on the
+server when the run starts (a schedule resolves it again at each run, so editing the macro changes later runs). An
+unknown name is 404, and giving both `session` and `session_macro` is 422. (The browser crawl takes no session.)
+
 ## The authorisation matrix
 
 `POST /auth-matrix` (tester; audited as `authmatrix.run`) replays recorded flows as each given account and as nobody,

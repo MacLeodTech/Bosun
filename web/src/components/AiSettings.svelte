@@ -17,12 +17,14 @@
   let loaded = $state(false);
   let busy = $state(false);
   let used = $state(0);
-  let f = $state<Required<Pick<Cfg, 'url' | 'model' | 'kind' | 'allow_private' | 'monthly_call_cap' | 'max_body_bytes' | 'timeout_secs'>> & { vault_id: number }>({
+  let tokensUsed = $state(0);
+  let f = $state<Required<Pick<Cfg, 'url' | 'model' | 'kind' | 'allow_private' | 'monthly_call_cap' | 'monthly_token_cap' | 'max_body_bytes' | 'timeout_secs'>> & { vault_id: number }>({
     url: '',
     model: '',
     kind: 'openai',
     allow_private: false,
     monthly_call_cap: 50,
+    monthly_token_cap: 1000000,
     max_body_bytes: 32768,
     timeout_secs: 30,
     vault_id: 0,
@@ -37,12 +39,14 @@
       kind: s.kind ?? 'openai',
       allow_private: !!s.allow_private,
       monthly_call_cap: s.monthly_call_cap ?? 50,
+      monthly_token_cap: s.monthly_token_cap ?? 1000000,
       max_body_bytes: s.max_body_bytes ?? 32768,
       timeout_secs: s.timeout_secs ?? 30,
       vault_id: s.vault_id ?? 0,
     };
     never = (s.never_send ?? []).map((r) => r.host).join('\n');
     used = s.calls_used;
+    tokensUsed = s.tokens_used ?? 0;
   }
 
   async function load() {
@@ -66,7 +70,7 @@
     busy = true;
     try {
       const body: Cfg = off
-        ? { url: '', model: '', kind: 'openai', monthly_call_cap: f.monthly_call_cap, max_body_bytes: f.max_body_bytes, timeout_secs: f.timeout_secs, never_send: neverRules() }
+        ? { url: '', model: '', kind: 'openai', monthly_call_cap: f.monthly_call_cap, monthly_token_cap: f.monthly_token_cap, max_body_bytes: f.max_body_bytes, timeout_secs: f.timeout_secs, never_send: neverRules() }
         : { ...f, url: f.url.trim(), model: f.model.trim(), vault_id: f.vault_id || null, never_send: neverRules() };
       fill(await api.put<State>('/ai', body));
       toasts.push({ text: off ? 'AI assistance is off.' : 'AI settings saved.' });
@@ -110,13 +114,16 @@
         <label class="small">Calls a month
           <input type="number" min="1" max="100000" aria-label="AI monthly call cap" bind:value={f.monthly_call_cap} />
         </label>
+        <label class="small">Tokens a month
+          <input type="number" min="1000" max="1000000000" aria-label="AI monthly token cap" bind:value={f.monthly_token_cap} />
+        </label>
         <label class="small">Bytes a call
           <input type="number" min="1024" max="262144" aria-label="AI byte cap" bind:value={f.max_body_bytes} />
         </label>
         <label class="small">Timeout (seconds)
           <input type="number" min="1" max="900" aria-label="AI call timeout" bind:value={f.timeout_secs} />
         </label>
-        <span class="small muted tnum">{used} of {f.monthly_call_cap} calls used this month</span>
+        <span class="small muted tnum">{used} of {f.monthly_call_cap} calls and {tokensUsed} of {f.monthly_token_cap} tokens used this month</span>
       </div>
       <label class="small never">Never send to a model (one host per line, for example <code>client.example.com</code> or <code>*.corp.example</code>)
         <textarea rows="3" aria-label="Hosts never sent to a model" bind:value={never}></textarea>

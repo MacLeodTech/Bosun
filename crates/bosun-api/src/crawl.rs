@@ -122,11 +122,17 @@ pub struct CrawlStartBody {
     /// Extra headers for every request, each `Name: value`.
     #[serde(default)]
     pub headers: Vec<String>,
+    /// Never request a URL whose path and query contain one of these strings (a `logout` link, say).
+    #[serde(default)]
+    pub exclude: Vec<String>,
     #[serde(default)]
     pub verify_tls: bool,
     /// Sign in before the crawl and again whenever the session ends (vault entries may fill the login).
     #[serde(default)]
     pub session: Option<crate::sessionspec::SessionSpec>,
+    /// The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`.
+    #[serde(default)]
+    pub session_macro: Option<String>,
 }
 
 fn options(b: &CrawlStartBody) -> Result<Options, Response> {
@@ -151,6 +157,7 @@ fn options(b: &CrawlStartBody) -> Result<Options, Response> {
         submit_get_forms: b.submit_get_forms.unwrap_or(d.submit_get_forms),
         submit_post_forms: b.submit_post_forms,
         headers,
+        exclude: b.exclude.clone(),
         verify_tls: b.verify_tls,
         ..d
     };
@@ -438,8 +445,8 @@ pub(crate) fn progress(st: &AppState, job: &Job, force: bool) {
 pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<CrawlStartBody>) -> R {
     caller.require(Role::Tester)?;
     let opts = options(&b)?;
-    let session = match &b.session {
-        Some(s) => Some(crate::sessionspec::build(&st, s).await?),
+    let session = match crate::sessionspec::resolve(&st, &b.session, &b.session_macro).await? {
+        Some(s) => Some(crate::sessionspec::build(&st, &s).await?),
         None => None,
     };
     let job = register(&st, CrawlEngine::Spider, opts.start.clone())?;

@@ -955,6 +955,7 @@ fn the_client_covers_every_documented_operation() {
         ("get", "/checks", "checks"),
         ("post", "/checks", "add_check"),
         ("post", "/checks/validate", "validate_check"),
+        ("post", "/checks/import", "import_nuclei_check"),
         ("put", "/checks/{id}", "replace_check"),
         ("patch", "/checks/{id}", "set_check_enabled"),
         ("delete", "/checks/{id}", "delete_check"),
@@ -970,6 +971,8 @@ fn the_client_covers_every_documented_operation() {
         ("put", "/ai", "put_ai"),
         ("post", "/ai/preview", "ai_preview"),
         ("post", "/ai/explain", "ai_explain"),
+        ("post", "/ai/ideas/preview", "ai_ideas_preview"),
+        ("post", "/ai/ideas", "ai_ideas"),
         ("post", "/ai/draft/preview", "ai_draft_preview"),
         ("post", "/ai/draft", "ai_draft"),
         ("get", "/notifications", "notifications"),
@@ -1009,6 +1012,10 @@ fn the_client_covers_every_documented_operation() {
         ("post", "/advisories/feed", "advisories_load_feed"),
         ("delete", "/advisories/feed", "advisories_reset"),
         ("post", "/auth-matrix", "auth_matrix"),
+        ("post", "/login-recordings", "record_login"),
+        ("get", "/login-macros", "login_macros"),
+        ("put", "/login-macros/{name}", "put_login_macro"),
+        ("delete", "/login-macros/{name}", "delete_login_macro"),
         ("get", "/oast", "oast_status"),
         ("put", "/oast", "oast_set"),
         ("delete", "/oast", "oast_clear"),
@@ -1574,4 +1581,33 @@ async fn the_browser_row_shows_the_source_and_an_available_update_and_installs_f
     let i = c2.browser_info().await.unwrap();
     assert!(i.source.is_none() && !i.can_install && !i.pinned_newer);
     assert_eq!(c2.install_browser().await.unwrap_err().status(), Some(404));
+}
+
+#[tokio::test]
+async fn login_macros_round_trip_through_the_client() {
+    let s = stack(false).await;
+    let c = admin(&s).await;
+    let e = c
+        .create_vault_entry("shop password", "password", "Tr0ub4dor&3-client")
+        .await
+        .unwrap();
+    let spec = serde_json::json!({
+        "login": { "url": "http://shop.test/login", "body": format!("pw={{{{vault:{}|url}}}}", e.id) },
+        "capture": { "kind": "cookies" }
+    });
+    c.put_login_macro("shop login", &spec).await.unwrap();
+    let list = c.login_macros().await.unwrap();
+    assert_eq!(list["macros"][0]["name"], "shop login");
+    assert!(!list.to_string().contains("Tr0ub4dor"));
+    // No browser here: recording says so rather than failing obscurely.
+    let err = c
+        .record_login(&serde_json::json!({ "url": "http://shop.test/login", "username": "a", "password_vault_id": e.id }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.status(), Some(409));
+    c.delete_login_macro("shop login").await.unwrap();
+    assert_eq!(
+        c.delete_login_macro("shop login").await.unwrap_err().status(),
+        Some(404)
+    );
 }

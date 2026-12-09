@@ -201,6 +201,14 @@ pub trait BrowserPage: Send + 'static {
         target: &str,
         script: &str,
     ) -> impl Future<Output = Result<Vec<crate::observe::Observed>, BrowserError>> + Send;
+    /// Load the login page at `url`, type `fill` into its form, submit it, and report every request the browser
+    /// made on the way, with what came back. The policy is asked about each one. Fails when the page has no
+    /// password field or no username field before it.
+    fn login(
+        &mut self,
+        url: &str,
+        fill: &crate::login::LoginFill,
+    ) -> impl Future<Output = Result<Vec<crate::observe::Observed>, BrowserError>> + Send;
 }
 
 #[cfg(test)]

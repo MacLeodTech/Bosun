@@ -22,7 +22,9 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
 ## What is scanned
 
 - A URL: it is crawled (`--max-depth`, `--max-pages`), and the pages, `GET` forms and (only with `--post-forms`)
-  `POST` forms found become the targets. `--no-crawl` scans just the URL.
+  `POST` forms found become the targets. `--no-crawl` scans just the URL. The crawl obeys `robots.txt`; give
+  `--ignore-robots` when you own the site and it disallows everything (DVWA does). `--exclude TEXT` (repeatable) keeps the crawl away from URLs containing the text, such as a
+  `logout` link that would end the session of a signed-in scan (`-H 'Cookie: ...'`).
 - `--import FILE --import-format openapi|har|postman|burp|graphql|urls` scans the requests of an API definition or
   a recording instead; give `--base-url` when the file has no server. Imports are parsed by the same code as
   `bosun import`.

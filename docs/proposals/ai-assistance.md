@@ -1,6 +1,7 @@
 # Proposal: optional AI assistance (WP-86)
 
-Status: draft for the owner's decision. No code exists. Nothing here is built until it is accepted.
+Status: built (WP-86): explain, check drafting, test ideas, the call cap and a token cap, and `bosun ai ideas|draft`.
+The text below is the original proposal.
 
 ## What it would do
 

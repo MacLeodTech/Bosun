@@ -1,6 +1,48 @@
 {
   "target": "webgoat",
-  "status": "unpopulated",
-  "vulns": [],
+  "status": "populated",
+  "source": "WebGoat lesson list (SQL Injection intro/advanced, XSS, XXE, Path traversal, Insecure Deserialization): the vulnerable lesson endpoints. Reachable only after registering and signing in.",
+  "vulns": [
+    {
+      "class": "sqli",
+      "path": "/WebGoat/SqlInjection/attack5a",
+      "note": "SQL Injection (intro): account parameter"
+    },
+    {
+      "class": "sqli",
+      "path": "/WebGoat/SqlInjection/attack8",
+      "note": "SQL Injection (intro): name and auth_tan"
+    },
+    {
+      "class": "sqli",
+      "path": "/WebGoat/SqlInjection/attack9",
+      "note": "SQL Injection (intro): name and auth_tan"
+    },
+    {
+      "class": "sqli",
+      "path": "/WebGoat/SqlInjectionAdvanced/attack6a",
+      "note": "SQL Injection (advanced): UNION"
+    },
+    {
+      "class": "xss",
+      "path": "/WebGoat/CrossSiteScripting/attack5a",
+      "note": "XSS: reflected through the credit card field"
+    },
+    {
+      "class": "xxe",
+      "path": "/WebGoat/xxe/simple",
+      "note": "XXE: simple"
+    },
+    {
+      "class": "pathtraver",
+      "path": "/WebGoat/PathTraversal/profile-upload",
+      "note": "Path traversal: file name of the upload"
+    },
+    {
+      "class": "deserial",
+      "path": "/WebGoat/InsecureDeserialization/task",
+      "note": "Insecure deserialization: token parameter"
+    }
+  ],
   "safe": []
 }

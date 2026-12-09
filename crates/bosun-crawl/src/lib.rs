@@ -67,6 +67,9 @@ pub struct Options {
     pub submit_post_forms: bool,
     /// Extra request headers, such as `Cookie` or `Authorization`, sent to every request.
     pub headers: Vec<(String, String)>,
+    /// Never request a URL whose path and query contain one of these strings (a `logout` link, say, which would end
+    /// the session being crawled).
+    pub exclude: Vec<String>,
     pub user_agent: String,
     pub verify_tls: bool,
     pub timeout_secs: u64,
@@ -88,6 +91,7 @@ impl Default for Options {
             submit_get_forms: true,
             submit_post_forms: false,
             headers: Vec::new(),
+            exclude: Vec::new(),
             user_agent: "bosun-crawler".into(),
             verify_tls: false,
             timeout_secs: 30,
@@ -714,6 +718,9 @@ impl Crawler<'_> {
             .contains(url.scheme, &url.host, url.port, path_only(&url))
         {
             self.out_of_scope.insert(name);
+            return;
+        }
+        if self.opts.exclude.iter().any(|x| url.path.contains(x.as_str())) {
             return;
         }
         self.seen.insert(key);

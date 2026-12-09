@@ -487,3 +487,113 @@ async fn a_race_on_a_single_use_action_is_found_and_the_atomic_twin_is_quiet() {
         r.findings
     );
 }
+
+#[tokio::test]
+async fn cache_deception_finds_a_delimiter_the_origin_ignores_and_the_extra_segment_variant_misses() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let t = vec![Target {
+        headers: vec![("Cookie".into(), "user=alice".into())],
+        ..get(format!("{base}/profile"))
+    }];
+    let run = |strength| {
+        let opts = Options {
+            checks: vec!["active-cache-deception".into()],
+            strength,
+            concurrency: 1,
+            ..Options::default()
+        };
+        let (e, t) = (engine(tb.addr.port()), t.clone());
+        async move { scan(&e, &opts, &t, Arc::new(()), &Control::new()).await.unwrap() }
+    };
+    // `/profile/x.css` is a 404 here: only the delimiters reach the page, and low strength tries `/` only.
+    assert!(run(Strength::Low).await.findings.is_empty());
+    let r = run(Strength::Medium).await;
+    assert_eq!(r.findings.len(), 1, "{:?}", r.findings);
+    assert!(
+        r.findings[0].payload.contains("/profile;"),
+        "{}",
+        r.findings[0].payload
+    );
+    assert!(r.findings[0].detail.contains("`;`"));
+}
+
+#[tokio::test]
+async fn cache_poisoning_tries_the_less_common_unkeyed_headers() {
+    let (got, ..) = found(
+        &["active-cache-poisoning"],
+        Strength::Medium,
+        &["/cached-alt", "/cached-safe"],
+    )
+    .await;
+    assert_eq!(got, want("active-cache-poisoning", "/cached-alt", "request"));
+    // Low strength sends the first header only, which this page does not read.
+    let (low, ..) = found(&["active-cache-poisoning"], Strength::Low, &["/cached-alt"]).await;
+    assert!(low.is_empty(), "{low:?}");
+}
+
+#[tokio::test]
+async fn smuggling_finds_an_obfuscated_transfer_encoding_only_a_lenient_back_end_reads() {
+    use bosun_testbed::Framing;
+    let f = smuggle(Framing::ClTeObfuscated, Strength::Medium).await;
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].detail.contains("xchunked"), "{}", f[0].detail);
+    // Low strength sends the plain probe only, which this server reads strictly.
+    assert!(smuggle(Framing::ClTeObfuscated, Strength::Low).await.is_empty());
+    // Servers that read every spelling the same way stay quiet.
+    assert!(smuggle(Framing::Strict, Strength::Medium).await.is_empty());
+    assert!(smuggle(Framing::TeCl, Strength::Medium).await.is_empty());
+}
+
+#[tokio::test]
+async fn the_oauth_authorization_request_is_checked_for_state_pkce_and_response_type() {
+    let loose =
+        "/oauth2/authorize?client_id=web&response_type=code&redirect_uri=https%3A%2F%2Fapp.example%2Fcb";
+    let with_pkce = "/oauth2/authorize?client_id=web&response_type=code&state=s&code_challenge=abc&code_challenge_method=S256";
+    let strict = "/oauth2-safe/authorize?client_id=web&response_type=code&state=s&code_challenge=abc";
+    let (got, r, _) = found(
+        &["active-oauth-authorization"],
+        Strength::Medium,
+        &[loose, with_pkce, strict, "/search?q=boat"],
+    )
+    .await;
+    // The first request lacks state and PKCE; the second names PKCE but the server does not need it. Both are
+    // offered the implicit flow.
+    let mut expect: Found = [
+        ("/oauth2/authorize", "state"),
+        ("/oauth2/authorize", "code_challenge"),
+        ("/oauth2/authorize", "response_type"),
+        ("/oauth2/authorize", "code_challenge"),
+        ("/oauth2/authorize", "response_type"),
+    ]
+    .iter()
+    .map(|(p, pt)| {
+        (
+            "active-oauth-authorization".to_string(),
+            (*p).to_string(),
+            (*pt).to_string(),
+        )
+    })
+    .collect();
+    expect.sort();
+    assert_eq!(got, expect, "{:?}", r.findings);
+    // Low strength: no response_type probe.
+    let (low, ..) = found(&["active-oauth-authorization"], Strength::Low, &[loose]).await;
+    assert!(
+        low.iter().all(|f| f.2 != "response_type") && low.len() == 2,
+        "{low:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_race_on_a_counter_is_found_by_its_repeated_values_and_the_atomic_counter_is_quiet() {
+    let t = ["POST /likes post=1", "POST /likes-safe post=1"];
+    let (got, r, _) = found(&["active-race-condition"], Strength::Medium, &t).await;
+    assert_eq!(
+        got,
+        want("active-race-condition", "/likes", "request"),
+        "{:?}",
+        r.findings
+    );
+    assert!(r.findings[0].title.contains("counter"));
+}

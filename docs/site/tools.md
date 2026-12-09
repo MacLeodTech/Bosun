@@ -43,6 +43,9 @@ ZAP feature it replaces.
   that answers 200 to everything is not reported.
 - **Scans** runs the active and passive checks you pick against in-scope targets. **Checks** is where you add your own
   ([Writing checks](writing-checks.md)), and `bosun scan` runs the scanner from CI ([Scanning from CI](../ci.md)).
+- **Recorded logins** has Bosun's browser sign in to a login page with a password from the vault, then turns the requests
+  into a login macro you can review, edit and save. The password is never shown or stored: the macro holds a vault
+  placeholder.
 - **Access matrix** replays recorded requests as each of your accounts and as nobody, to find access-control gaps.
 - **OAST** catches out-of-band callbacks (blind injection, server-side request forgery) using Bosun's own
   `bosun-lookout` server or an interactsh server.

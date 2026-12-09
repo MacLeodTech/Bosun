@@ -298,6 +298,21 @@ This document says what is protected, from whom, and how. Code comments refer ba
   repeated (account lockout), and a run signs in at most 25 times. An optional refresh call is a second request of the
   same kind (same gate, vault placeholders, not recorded as a flow); it carries the session's own cookies or token, not
   the credentials, a failed refresh falls back to the one sign-in, and a run refreshes at most 25 times.
+- *Recorded browser logins (WP-56).* `POST /login-recordings` is tester-only and audited by login URL (without its
+  query) and vault entry id, never by value. The server opens the password (and a vault username) and types it into
+  a page in Bosun's own browser (the crawler's launch: clean environment, own profile, sandbox, only gate-approved
+  addresses resolvable); every request the browser makes, the login page included, goes through `Gate::check` as source
+  `crawler`. The password is in the page and in the server's memory for the call, in no log and in no `Debug` output
+  (`LoginFill`, `Secret` and `RecordedRequest` print nothing of it). What comes back and what is saved holds
+  `{{vault:ID}}` placeholders only: the plain, percent-encoded, JSON-escaped and form (`+`) forms are replaced in the URL,
+  headers and body in one pass; `Cookie`, `Authorization` and `Referer` are dropped; and a recording in which the
+  password (or its base64) is still present after that is refused whole, so a form that hides it from the replacer fails
+  closed. Passwords shorter than 4 characters are refused (they would match unrelated text). The recorded requests are
+  not stored as flows, so they are not in the history. The login page is untrusted: it is loaded in the browser, never in
+  the UI's origin, and a page script that sees the typed password can send it to wherever the gate lets the page reach,
+  so record only against pages in scope that you would type that password into. Response bodies are used on the server
+  to suggest a capture rule and are not returned. Saved macros (`PUT /login-macros/{name}`, tester, audited) are project
+  settings in the shape of a scan's `session`, checked the same way, and hold placeholders only.
 - *Credential vault (WP-68).* Named secrets (auth configs, passwords, tokens, later OAST keys) in the project table
   `vault`. Each secret is sealed with the data key, with a purpose bound to its row id, before it reaches the project
   file, so a copied or exported project holds ciphertext only. No endpoint returns a secret: lists and results carry
@@ -493,7 +508,17 @@ This document says what is protected, from whom, and how. Code comments refer ba
   that succeeds but whose write to the vault fails loses a rotated refresh token (the error says so, the
   administrator re-enters it); refresh is triggered by 401 only. The settings form and `bosun issue push` use the same routes and
   roles as the API; no credential is typed into the form (a vault id is picked).
-- *Optional AI assistance (WP-86, first slice: "explain this response").* Off by default: with no endpoint saved,
+- *Optional AI assistance (WP-86: "explain this response", "suggest test ideas", check drafting; a monthly token cap
+  beside the call cap).* Test ideas (`POST /ai/ideas/preview`, `/ai/ideas`, `bosun ai ideas`) follow every rule below:
+  the preview shows the redacted request and response, the byte cap, redaction and the never-send list apply, and the
+  call is counted and audited (`ai.ideas`). Its answer is untrusted text like any other: cut, stripped of control
+  characters, shown in a `<pre>`, never rendered as HTML and never run; it may describe a request, but nothing makes one
+  (the model has no tools and the engine has no path from the answer to the network); a tester who wants to try an idea
+  sends it from the Repeater, through the scope gate. The token cap (`monthly_token_cap`, default 1,000,000, at least
+  1,000) counts the endpoint's reported usage, else four bytes a token; an estimate of the input is reserved under the
+  same lock as the call count, so a call that would pass the cap is refused (429) before anything is sent, and the
+  answer's tokens are added after. The CLI (`bosun ai ideas|draft`) prints the same preview and sends only with
+  `--send`. The first slice: Off by default: with no endpoint saved,
   `POST /ai/preview` and `/ai/explain` answer 409 and the engine makes no connection (tested with a listening mock).
   Settings (`PUT /ai`) are admin only and audited (`ai.update`: endpoint host and port, API kind, model, caps; never a
   key). The endpoint is any OpenAI-compatible or Anthropic API, local or remote; the key is a vault entry opened on the

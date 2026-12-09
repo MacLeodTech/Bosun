@@ -102,6 +102,9 @@ pub struct StartBody {
     /// Sign in first and stay signed in: the login request may name vault entries as `{{vault:ID}}`.
     #[serde(default)]
     pub session: Option<crate::sessionspec::SessionSpec>,
+    /// The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`.
+    #[serde(default)]
+    pub session_macro: Option<String>,
     /// Paths: also try each word with these endings, written without the dot (`php`, `bak`).
     #[serde(default)]
     pub extensions: Vec<String>,
@@ -382,8 +385,8 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sta
     caller.require(Role::Tester)?;
     let mut opts = options(&b)?;
     load_words(&st, &b, &mut opts).await?;
-    let session = match &b.session {
-        Some(s) => Some(crate::sessionspec::build(&st, s).await?),
+    let session = match crate::sessionspec::resolve(&st, &b.session, &b.session_macro).await? {
+        Some(s) => Some(crate::sessionspec::build(&st, &s).await?),
         None => None,
     };
     let job = {

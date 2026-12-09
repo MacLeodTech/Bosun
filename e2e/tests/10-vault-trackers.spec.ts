@@ -207,3 +207,23 @@ test('issue trackers: Jira refreshes its OAuth token with a JSON request, and Li
     await tracker.stop();
   }
 });
+
+test('recorded logins: a macro with a vault placeholder is saved, listed and deleted; no secret is on the page', async () => {
+  const secret = 'e2e-login-password-VALUE-77';
+  await addVault('e2e login password', 'password', secret);
+  const entries = await page.evaluate(async () => (await (await fetch('/api/v1/vault', { credentials: 'same-origin' })).json()).entries);
+  const id = entries.find((e: { name: string }) => e.name === 'e2e login password').id;
+  await page.getByRole('navigation').getByRole('button', { name: 'Recorded logins' }).click();
+  const p = page.getByRole('tabpanel', { name: 'Recorded logins', exact: true });
+  await expect(p.getByRole('button', { name: 'Record login' })).toBeDisabled();
+  await p.getByLabel('URL', { exact: true }).fill('http://shop.example/login');
+  await p.getByLabel('Body', { exact: true }).fill(`user=alice&pw={{vault:${id}|url}}`);
+  await p.getByLabel('Macro name').fill('e2e login');
+  await p.getByRole('button', { name: 'Save macro' }).click();
+  await expect(p.getByRole('status')).toContainText('Saved');
+  const list = p.getByRole('list', { name: 'Saved macros' });
+  await expect(list).toContainText('e2e login');
+  await expect(page.locator('body')).not.toContainText(secret);
+  await list.getByRole('button', { name: 'Delete' }).click();
+  await expect(p.getByText('No saved login macros.')).toBeVisible();
+});

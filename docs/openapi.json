@@ -621,6 +621,188 @@
         }
       }
     },
+    "/ai/ideas": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "description": "Send the approved text to the configured model and return its test ideas as plain text. The answer is untrusted: it is cut to a fixed size, stripped of control characters, never run, never rendered as HTML, and no request it describes is made; the tester sends one themselves through the Repeater, which goes through the scope gate. Same refusals and caps as explain: 403 for a flow on, or text naming, a host marked never send to a model; 413 over the byte cap; 429 at the monthly call or token cap; 409 when not set up. Audited with a byte count and a hash. Needs the tester role.",
+        "operationId": "ai_ideas",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplainBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplainReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed, or the host is marked never send to a model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such flow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "AI assistance is not set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over the byte cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The monthly call or token cap is reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The endpoint did not answer usably",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ai/ideas/preview": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "description": "Show exactly what a test-ideas call about a flow would send: the instruction, and the request and response redacted and cut to the byte cap. Makes no connection and uses no call. Same refusals as explain preview. Needs the tester role.",
+        "operationId": "ai_ideas_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed, or the host is marked never send to a model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such flow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "AI assistance is not set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ai/preview": {
       "post": {
         "tags": [
@@ -2098,6 +2280,87 @@
           },
           "400": {
             "description": "Not a valid check; the message says what is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The id is taken, or the project holds the most checks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/checks/import": {
+      "post": {
+        "tags": [
+          "checks"
+        ],
+        "description": "Convert a Nuclei template (a compatible subset: http requests with word, regex and status matchers; anything else is refused by name) into a check in the YAML check language, validate it like any stored check and, unless `save` is false, store it. The stored check is an active check: it runs only in active scans that name `active-custom-yaml` or its own id. Needs the tester role or above; audited when saved.",
+        "operationId": "import_check",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Converted, not stored (`save` was false)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckImported"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Converted and stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckImported"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a template this build can convert; the message says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -6634,6 +6897,266 @@
           },
           "404": {
             "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/login-macros": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "description": "The saved login macros of the project, by name. They hold vault placeholders, never secrets. Needs the viewer role or above.",
+        "operationId": "list_login_macros",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginMacroList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/login-macros/{name}": {
+      "put": {
+        "tags": [
+          "scan"
+        ],
+        "description": "Save (or replace) a login macro: the same session description a scan takes (login request, capture, expiry, refresh). It is checked as a scan checks it, including that every vault placeholder names an existing entry. At most 50 per project. Needs the tester role or above; audited as auth.login_macro_save.",
+        "operationId": "put_login_macro",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "1 to 64 characters",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionSpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Saved"
+          },
+          "400": {
+            "description": "Bad macro or name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Too many macros",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "scan"
+        ],
+        "description": "Delete a login macro. Needs the tester role or above; audited as auth.login_macro_delete.",
+        "operationId": "delete_login_macro",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The macro's name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such macro",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/login-recordings": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "description": "Record a browser login (WP-56). Bosun opens the login page in its own browser, types the username and the password (a vault entry, opened on the server) into the form, submits it, and returns the requests the browser made with every place the password appears replaced by a {{vault:ID}} placeholder, plus a draft session (login request and capture rule) to review and save. A recording that would still hold the password is refused (422). Every request goes through the scope gate; the requests are not stored as flows. Needs a browser (409 without one) and the tester role or above; audited as auth.record_login by URL and vault entry id, never by value.",
+        "operationId": "record_login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordLoginBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordLoginResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No browser available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The password could not be removed from the recording",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The browser could not record the login",
             "content": {
               "application/json": {
                 "schema": {
@@ -13577,6 +14100,12 @@
             "description": "The most calls this project may make in a calendar month (UTC). Reaching it blocks further calls.",
             "minimum": 0
           },
+          "monthly_token_cap": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most tokens this project may use in a calendar month (UTC), input and output together. A call is\ncounted by the endpoint's own report when it gives one, otherwise by an estimate of four bytes a token.\nA call whose input alone would pass the cap is refused before it is sent.",
+            "minimum": 0
+          },
           "never_send": {
             "type": "array",
             "items": {
@@ -13613,7 +14142,8 @@
             "type": "object",
             "required": [
               "configured",
-              "calls_used"
+              "calls_used",
+              "tokens_used"
             ],
             "properties": {
               "calls_used": {
@@ -13625,6 +14155,12 @@
               "configured": {
                 "type": "boolean",
                 "description": "`true` when an endpoint is saved. When `false` the explain button is absent and nothing is sent."
+              },
+              "tokens_used": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Tokens used this calendar month (UTC), counted as `monthly_token_cap` says.",
+                "minimum": 0
               }
             }
           }
@@ -14410,6 +14946,37 @@
           }
         }
       },
+      "CaptureHint": {
+        "type": "object",
+        "description": "How the session could be kept from the login answer. Strings, so the API maps it to its own capture rule.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "header": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "description": "`cookies`, `body` or `none`."
+          },
+          "pattern": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CapturePlan": {
         "type": "object",
         "description": "The generated plan. All of it is text for a person to read and run.",
@@ -14712,6 +15279,53 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        }
+      },
+      "CheckImportBody": {
+        "type": "object",
+        "required": [
+          "template"
+        ],
+        "properties": {
+          "save": {
+            "type": "boolean",
+            "description": "Store the converted check (the default). `false` only converts and validates, so it can be reviewed."
+          },
+          "template": {
+            "type": "string",
+            "description": "The text of a Nuclei template (YAML)."
+          }
+        }
+      },
+      "CheckImported": {
+        "type": "object",
+        "required": [
+          "yaml",
+          "check_id",
+          "name"
+        ],
+        "properties": {
+          "check": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CheckView",
+                "description": "The stored check, when `save` was set."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "yaml": {
+            "type": "string",
+            "description": "The converted check, in the YAML check language (with a `source` block that keeps Nuclei's notice)."
           }
         }
       },
@@ -15178,6 +15792,13 @@
             "description": "The least time between two request starts, milliseconds (at most 60000).",
             "minimum": 0
           },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Never request a URL whose path and query contain one of these strings (a `logout` link, say)."
+          },
           "follow_resources": {
             "type": [
               "boolean",
@@ -15227,6 +15848,13 @@
                 "type": "null"
               }
             ]
+          },
+          "session_macro": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`."
           },
           "start": {
             "type": "array",
@@ -15994,6 +16622,13 @@
               }
             ]
           },
+          "session_macro": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`."
+          },
           "vault_wordlist": {
             "type": [
               "integer",
@@ -16113,7 +16748,9 @@
           "valid",
           "bytes_sent",
           "calls_used",
-          "calls_cap"
+          "calls_cap",
+          "tokens_used",
+          "tokens_cap"
         ],
         "properties": {
           "bytes_sent": {
@@ -16148,6 +16785,16 @@
               "string",
               "null"
             ]
+          },
+          "tokens_cap": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "tokens_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "valid": {
             "type": "boolean",
@@ -16391,7 +17038,9 @@
           "truncated",
           "bytes_sent",
           "calls_used",
-          "calls_cap"
+          "calls_cap",
+          "tokens_used",
+          "tokens_cap"
         ],
         "properties": {
           "bytes_sent": {
@@ -16411,6 +17060,16 @@
           "text": {
             "type": "string",
             "description": "The model's answer as plain text. Untrusted: show it as text, never as HTML, never run it."
+          },
+          "tokens_cap": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "tokens_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "truncated": {
             "type": "boolean",
@@ -17539,6 +18198,35 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "LoginMacro": {
+        "type": "object",
+        "required": [
+          "name",
+          "session"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "session": {
+            "$ref": "#/components/schemas/SessionSpec"
+          }
+        }
+      },
+      "LoginMacroList": {
+        "type": "object",
+        "required": [
+          "macros"
+        ],
+        "properties": {
+          "macros": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LoginMacro"
+            }
           }
         }
       },
@@ -19499,7 +20187,9 @@
           "model",
           "local",
           "calls_used",
-          "calls_cap"
+          "calls_cap",
+          "tokens_used",
+          "tokens_cap"
         ],
         "properties": {
           "bytes": {
@@ -19539,6 +20229,16 @@
           "text": {
             "type": "string",
             "description": "The captured text, redacted and cut to the byte cap. This is what is sent when the user presses Send; they\nmay shorten it first."
+          },
+          "tokens_cap": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "tokens_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "truncated": {
             "type": "boolean",
@@ -20668,6 +21368,152 @@
           }
         }
       },
+      "RecordLoginBody": {
+        "type": "object",
+        "required": [
+          "url",
+          "password_vault_id"
+        ],
+        "properties": {
+          "password_vault_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The vault entry holding the password. It is typed into the form and replaced by a placeholder in the result."
+          },
+          "url": {
+            "type": "string",
+            "description": "The login page: an absolute `http` or `https` URL inside the scope."
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The username to type, when it is not a secret."
+          },
+          "username_vault_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A vault entry holding the username, instead of `username`."
+          }
+        }
+      },
+      "RecordLoginResult": {
+        "type": "object",
+        "required": [
+          "recording"
+        ],
+        "properties": {
+          "draft": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionSpec",
+                "description": "A session to start from: the step that sent the password as the login, and the suggested capture."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recording": {
+            "$ref": "#/components/schemas/Recording",
+            "description": "What the browser sent, secrets replaced by placeholders, to review and edit."
+          }
+        }
+      },
+      "RecordedStep": {
+        "type": "object",
+        "description": "One recorded request with its secrets replaced. Fields match the API's login request.",
+        "required": [
+          "index",
+          "method",
+          "url",
+          "headers",
+          "resource",
+          "sets_cookie",
+          "has_secret"
+        ],
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_secret": {
+            "type": "boolean",
+            "description": "A secret was in this request (now a placeholder)."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Each `Name: value`."
+          },
+          "index": {
+            "type": "integer",
+            "description": "Position in the recording, from 0.",
+            "minimum": 0
+          },
+          "method": {
+            "type": "string"
+          },
+          "resource": {
+            "type": "string"
+          },
+          "sets_cookie": {
+            "type": "boolean",
+            "description": "The answer set a cookie."
+          },
+          "status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "Recording": {
+        "type": "object",
+        "required": [
+          "steps",
+          "capture"
+        ],
+        "properties": {
+          "capture": {
+            "$ref": "#/components/schemas/CaptureHint"
+          },
+          "login_step": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The step that looks like the login request: the last one that sent a secret.",
+            "minimum": 0
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordedStep"
+            }
+          }
+        }
+      },
       "RecoveryCodes": {
         "type": "object",
         "required": [
@@ -21315,6 +22161,13 @@
                 "type": "null"
               }
             ]
+          },
+          "session_macro": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`."
           },
           "strength": {
             "type": [

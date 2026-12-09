@@ -27,6 +27,7 @@ pub mod imports;
 pub mod intruder;
 pub mod issues;
 pub mod listeners;
+pub mod loginrec;
 pub mod maprules;
 pub mod notify;
 pub mod oast;
@@ -649,8 +650,15 @@ pub fn router(st: AppState) -> Router {
             axum::routing::patch(vault::update).delete(vault::delete),
         )
         .route("/auth-matrix", post(authmatrix::matrix))
+        .route("/login-recordings", post(loginrec::record_login))
+        .route("/login-macros", get(loginrec::list))
+        .route(
+            "/login-macros/{name}",
+            axum::routing::put(loginrec::put).delete(loginrec::delete),
+        )
         .route("/checks", get(checks::list).post(checks::add))
         .route("/checks/validate", post(checks::validate_only))
+        .route("/checks/import", post(checks::import))
         .route(
             "/checks/{id}",
             axum::routing::put(checks::replace)
@@ -667,6 +675,8 @@ pub fn router(st: AppState) -> Router {
         .route("/ai", get(ai::get).put(ai::put))
         .route("/ai/preview", post(ai::preview))
         .route("/ai/explain", post(ai::explain))
+        .route("/ai/ideas/preview", post(ai::ideas_preview))
+        .route("/ai/ideas", post(ai::ideas))
         .route("/ai/draft/preview", post(ai::draft_preview))
         .route("/ai/draft", post(ai::draft))
         .route("/notifications", get(notify::get).put(notify::put))
@@ -724,13 +734,18 @@ pub async fn serve(st: AppState, listener: TcpListener, shutdown: impl std::futu
         };
         // Our own proxy's outbound connections must never reach the API (a proxied page asking the proxy
         // for http://127.0.0.1:8090/ would otherwise arrive here as a local request).
-        if st.inner.loop_guard.is_own(&peer) {
+        if st
+            .inner
+            .loop_guard
+            .is_own(&peer, stream.local_addr().ok().as_ref())
+        {
             tracing::warn!(%peer, "refused an API connection that came from the proxy itself");
             continue;
         }
         let Some(permit) = st.inner.conn_limit.try_acquire() else {
             continue;
         };
+        let local = stream.local_addr().ok();
         let app = app.clone();
         let st = st.clone();
         let ui_tls = ui_tls.clone();
@@ -745,7 +760,7 @@ pub async fn serve(st: AppState, listener: TcpListener, shutdown: impl std::futu
                 let app = app.clone();
                 // Checked again per request: the proxy registers an outbound connection just after the TCP
                 // handshake, which can be after we accepted it, but always before it sends a request.
-                let own = guard.is_own(&peer);
+                let own = guard.is_own(&peer, local.as_ref());
                 async move {
                     if own {
                         tracing::warn!(%peer, "refused an API request that came from the proxy itself");

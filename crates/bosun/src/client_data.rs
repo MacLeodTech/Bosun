@@ -893,3 +893,155 @@ pub async fn events(
     stream.close().await;
     Ok(ExitCode::SUCCESS)
 }
+
+// ---- custom checks and AI helpers ---------------------------------------------------------------------------
+
+/// `check import`: convert a Nuclei template into a YAML check on the engine and, unless `dry_run`, save it. The
+/// saved check is an active check: it runs only in a scan that names it or `active-custom-yaml`.
+pub async fn check_import(
+    server: Option<&str>,
+    profile: Option<&str>,
+    out: Out,
+    file: &Path,
+    dry_run: bool,
+) -> Result<ExitCode> {
+    let template = read_input(file)?;
+    let r = connect(server, profile)?
+        .import_nuclei_check(&template, !dry_run)
+        .await?;
+    let doc = json!({
+        "check_id": r.check_id, "name": r.name, "saved": r.check.is_some(), "yaml": r.yaml,
+    });
+    if out.machine() {
+        println!("{doc}");
+    } else if dry_run {
+        print!("{}", r.yaml);
+        out.note(format!(
+            "{} ({}): converted, not saved (dry run)",
+            r.name, r.check_id
+        ));
+    } else {
+        println!("saved {} ({})", r.name, r.check_id);
+        out.note(format!(
+            "it runs only in an active scan that names `{}` or `{}`",
+            r.check_id, "active-custom-yaml"
+        ));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn print_preview(out: Out, p: &bosun_client::AiPreview) {
+    out.note(format!(
+        "To be sent to {} (model {}, {}), {} of {} bytes{}:\n--- instruction ---\n{}\n--- text ---",
+        p.endpoint,
+        p.model,
+        if p.local {
+            "local endpoint"
+        } else {
+            "remote endpoint: data leaves your network"
+        },
+        p.bytes,
+        p.max_bytes,
+        if p.truncated { ", cut to the cap" } else { "" },
+        p.system,
+    ));
+    out.note(&p.text);
+    out.note(format!(
+        "--- call {} of {} this month, tokens used {} of {} ---",
+        p.calls_used + 1,
+        p.calls_cap,
+        p.tokens_used,
+        p.tokens_cap
+    ));
+}
+
+/// `ai ideas`: show what would be sent for a flow (the request and response, redacted); send it only with `send`.
+/// The answer is untrusted text: it is printed, never run, and nothing it proposes is sent.
+pub async fn ai_ideas(
+    server: Option<&str>,
+    profile: Option<&str>,
+    out: Out,
+    flow_id: i64,
+    send: bool,
+) -> Result<ExitCode> {
+    let c = connect(server, profile)?;
+    let pv = c.ai_ideas_preview(flow_id).await?;
+    if !out.machine() || !send {
+        print_preview(out, &pv);
+    }
+    if !send {
+        out.note("not sent: add --send to send exactly this text");
+        if out.machine() {
+            println!(
+                "{}",
+                json!({ "sent": false, "preview": pv.text, "endpoint": pv.endpoint })
+            );
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let a = c.ai_ideas(flow_id, &pv.text).await?;
+    out.value(
+        &json!({ "sent": true, "text": a.text, "truncated": a.truncated, "tokens_used": a.tokens_used }),
+        || a.text.clone(),
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `ai draft`: show what would be sent for a finding and/or a description; send it only with `send`. The drafted
+/// check is printed (or written to `to`), never saved or run: read it, then add it with the checks API or screen.
+pub async fn ai_draft(
+    server: Option<&str>,
+    profile: Option<&str>,
+    out: Out,
+    finding: Option<i64>,
+    description: &str,
+    send: bool,
+    to: Option<&Path>,
+) -> Result<ExitCode> {
+    let c = connect(server, profile)?;
+    let pv = c.ai_draft_preview(finding, description).await?;
+    if !out.machine() || !send {
+        print_preview(out, &pv);
+    }
+    if !send {
+        out.note("not sent: add --send to send exactly this text");
+        if out.machine() {
+            println!(
+                "{}",
+                json!({ "sent": false, "preview": pv.text, "endpoint": pv.endpoint })
+            );
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let d = c.ai_draft(finding, &pv.text).await?;
+    if let Some(p) = to {
+        std::fs::write(p, &d.yaml).with_context(|| format!("could not write {}", p.display()))?;
+    }
+    let doc = json!({
+        "sent": true, "yaml": d.yaml, "valid": d.valid, "error": d.error, "check_id": d.check_id,
+        "tokens_used": d.tokens_used,
+    });
+    if out.machine() {
+        println!("{doc}");
+    } else {
+        if to.is_none() {
+            print!("{}", d.yaml);
+            if !d.yaml.ends_with('\n') {
+                println!();
+            }
+        }
+        match (&d.valid, &d.error) {
+            (true, _) => out.note("the draft loads as a check; it is not saved"),
+            (false, e) => out.note(format!(
+                "the draft does not load: {}",
+                e.as_deref().unwrap_or("unknown error")
+            )),
+        }
+    }
+    // A draft that does not load is a result, not a failure of the command; the exit code says so.
+    Ok(if d.valid {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}

@@ -21,7 +21,7 @@ use crate::AppState;
 use crate::security::reject;
 
 /// The login request.
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct LoginSpec {
     /// Absolute `http` or `https` URL of the login endpoint.
     pub url: String,
@@ -38,7 +38,7 @@ pub struct LoginSpec {
 }
 
 /// What to keep from the login answer.
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CaptureSpec {
     /// Every cookie the answer sets.
@@ -60,7 +60,7 @@ pub enum CaptureSpec {
 }
 
 /// When an answer means the session has ended (default: status 401, or a redirect to a `login` page).
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ExpirySpec {
     #[serde(default)]
     pub statuses: Vec<u16>,
@@ -73,13 +73,13 @@ pub struct ExpirySpec {
 /// A token refresh call: renews the session without signing in again. It is sent with the session's current
 /// `Cookie` and `Authorization` headers (so a refresh token captured at login goes with it), and what `capture` keeps
 /// from the answer replaces the same cookie or header of the session. If it fails, the session signs in again.
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RefreshSpec {
     pub request: LoginSpec,
     pub capture: CaptureSpec,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionSpec {
     pub login: LoginSpec,
     pub capture: CaptureSpec,
@@ -228,6 +228,35 @@ fn capture_rule(spec: &CaptureSpec) -> Result<Capture, Response> {
                 prefix: prefix.clone(),
             }
         }
+    })
+}
+
+/// The session a request body asks for: its own `session`, or the saved login macro `session_macro` names.
+/// Both at once is a 422; an unknown macro name is a 404.
+pub async fn resolve(
+    st: &AppState,
+    session: &Option<SessionSpec>,
+    session_macro: &Option<String>,
+) -> Result<Option<SessionSpec>, Response> {
+    let Some(name) = session_macro else {
+        return Ok(session.clone());
+    };
+    if session.is_some() {
+        return Err(reject(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "give either `session` or `session_macro`, not both",
+        ));
+    }
+    let p = st.project();
+    let n = name.clone();
+    let found = tokio::task::spawn_blocking(move || crate::loginrec::load(&p).remove(&n))
+        .await
+        .map_err(|e| reject(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    found.map(Some).ok_or_else(|| {
+        reject(
+            StatusCode::NOT_FOUND,
+            &format!("no saved login macro named `{name}` (see GET /login-macros)"),
+        )
     })
 }
 

@@ -1,6 +1,48 @@
 {
   "target": "dvwa",
-  "status": "unpopulated",
-  "vulns": [],
+  "status": "populated",
+  "source": "DVWA's own module list (vulnerabilities/ directory, security level low). Cases with no class here (brute force, CSRF, file upload, CAPTCHA, weak session ids, JavaScript, CSP bypass, authorisation bypass) are left out.",
+  "vulns": [
+    {
+      "class": "sqli",
+      "path": "/vulnerabilities/sqli/",
+      "note": "SQL Injection"
+    },
+    {
+      "class": "sqli",
+      "path": "/vulnerabilities/sqli_blind/",
+      "note": "SQL Injection (Blind)"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_r/",
+      "note": "XSS (Reflected)"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_s/",
+      "note": "XSS (Stored)"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_d/",
+      "note": "XSS (DOM): client-side, a server-side scanner cannot see it"
+    },
+    {
+      "class": "cmdi",
+      "path": "/vulnerabilities/exec/",
+      "note": "Command Injection"
+    },
+    {
+      "class": "pathtraver",
+      "path": "/vulnerabilities/fi/",
+      "note": "File Inclusion (the page parameter)"
+    },
+    {
+      "class": "redirect",
+      "path": "/vulnerabilities/open_redirect/",
+      "note": "Open HTTP Redirect"
+    }
+  ],
   "safe": []
 }

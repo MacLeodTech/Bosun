@@ -30,6 +30,9 @@
   let loginUrl = $state('http://');
   let loginBody = $state('user=&pass=');
   let vault = $state<{ id: number; name: string }[]>([]);
+  /** Saved login macros (Recorded logins); one chosen is named in the request instead of typing a login. */
+  let macros = $state<string[]>([]);
+  let macro = $state('');
   let error = $state('');
   let status = $state<Detail | null>(null);
   let pages = $state<Page[]>([]);
@@ -77,7 +80,8 @@
         : await api.post<{ id: number }>('/crawl/crawls', {
             start: [url.trim()], max_depth: depth, max_pages: maxPages, respect_robots: robots, use_sitemap: sitemap, submit_post_forms: postForms,
             // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
-            session: signIn ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
+            session: signIn && !macro ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
+      session_macro: signIn && macro ? macro : undefined,
           });
       // Until the first answer arrives the page reads these lists (`out_of_scope.length`), so they start empty.
       status = { id: i.id, state: 'running', pages: 0, requests: 0, out_of_scope: [], forms: [], truncated: false, results: [] } as unknown as Detail;
@@ -94,6 +98,7 @@
   }
 
   onMount(async () => {
+    try { macros = (await api.get<{ macros: { name: string }[] }>('/login-macros')).macros.map((m) => m.name); } catch { macros = []; }
     try { vault = (await api.get<{ entries: { id: number; name: string }[] }>('/vault')).entries; } catch (e) { vault = []; error = `The vault list could not be loaded (${e instanceof Error ? e.message : String(e)}). The vault choices are not shown.`; }
   });
   onDestroy(() => { stopTimer(); off(); });
@@ -119,6 +124,12 @@
 <div class="toolbar">
   {#if !browser}<label class="small"><input type="checkbox" aria-label="Sign in first" bind:checked={signIn} /> Sign in first</label>{/if}
   {#if signIn && !browser}
+    {#if macros.length}
+      <select aria-label="Saved login macro" bind:value={macro}>
+        <option value="">Type a login below</option>
+        {#each macros as m (m)}<option value={m}>{m}</option>{/each}
+      </select>
+    {/if}
     <input class="mono grow" aria-label="Login URL" placeholder="https://host/login" bind:value={loginUrl} />
     <input class="mono grow" aria-label="Login body" autocomplete="off" bind:value={loginBody} />
     <select aria-label="Add a vault secret to the login body" onchange={(e) => { const v = e.currentTarget.value; if (v) loginBody += `{{vault:${v}|url}}`; e.currentTarget.value = ''; }}>

@@ -110,7 +110,7 @@ fn now_ms() -> i64 {
 /// A pool for a browser Bosun starts itself (`local_network` only for the client-side desync probe, see
 /// `LaunchConfig::local_network`): clean environment, own profile directory, sandbox on unless
 /// `no_sandbox`, and only the addresses the gate approves for `urls` resolvable (no DNS rebinding).
-async fn browser_pool(
+pub(crate) async fn browser_pool(
     st: &AppState,
     urls: &[String],
     bin: &std::path::Path,

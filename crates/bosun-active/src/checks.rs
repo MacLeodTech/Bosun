@@ -59,6 +59,7 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
         crate::yaml::run(sh, req).await;
         return;
     }
+    crate::yaml::run_point(sh, req, point).await;
     if o.enabled(SQLI_ERROR) {
         sqli_error(sh, req, point).await;
     }

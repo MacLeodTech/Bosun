@@ -125,6 +125,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ai/ideas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Send the approved text to the configured model and return its test ideas as plain text. The answer is untrusted: it is cut to a fixed size, stripped of control characters, never run, never rendered as HTML, and no request it describes is made; the tester sends one themselves through the Repeater, which goes through the scope gate. Same refusals and caps as explain: 403 for a flow on, or text naming, a host marked never send to a model; 413 over the byte cap; 429 at the monthly call or token cap; 409 when not set up. Audited with a byte count and a hash. Needs the tester role. */
+        post: operations["ai_ideas"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/ideas/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Show exactly what a test-ideas call about a flow would send: the instruction, and the request and response redacted and cut to the byte cap. Makes no connection and uses no call. Same refusals as explain preview. Needs the tester role. */
+        post: operations["ai_ideas_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ai/preview": {
         parameters: {
             query?: never;
@@ -528,6 +562,23 @@ export interface paths {
         put?: never;
         /** @description Add a custom passive check written in the YAML check language. The text is validated with the check loader (size and pattern limits, a `passive` section, an id that is not a built-in's); a new check applies to new traffic at once and to recorded traffic after a rescan. Needs the tester role or above; audited. */
         post: operations["add_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/checks/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Convert a Nuclei template (a compatible subset: http requests with word, regex and status matchers; anything else is refused by name) into a check in the YAML check language, validate it like any stored check and, unless `save` is false, store it. The stored check is an active check: it runs only in active scans that name `active-custom-yaml` or its own id. Needs the tester role or above; audited when saved. */
+        post: operations["import_check"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1391,6 +1442,58 @@ export interface paths {
         get: operations["issue_tracker"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/login-macros": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The saved login macros of the project, by name. They hold vault placeholders, never secrets. Needs the viewer role or above. */
+        get: operations["list_login_macros"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/login-macros/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Save (or replace) a login macro: the same session description a scan takes (login request, capture, expiry, refresh). It is checked as a scan checks it, including that every vault placeholder names an existing entry. At most 50 per project. Needs the tester role or above; audited as auth.login_macro_save. */
+        put: operations["put_login_macro"];
+        post?: never;
+        /** @description Delete a login macro. Needs the tester role or above; audited as auth.login_macro_delete. */
+        delete: operations["delete_login_macro"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/login-recordings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Record a browser login (WP-56). Bosun opens the login page in its own browser, types the username and the password (a vault entry, opened on the server) into the form, submits it, and returns the requests the browser made with every place the password appears replaced by a {{vault:ID}} placeholder, plus a draft session (login request and capture rule) to review and save. A recording that would still hold the password is refused (422). Every request goes through the scope gate; the requests are not stored as flows. Needs a browser (409 without one) and the tester role or above; audited as auth.record_login by URL and vault entry id, never by value. */
+        post: operations["record_login"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2787,6 +2890,13 @@ export interface components {
              */
             monthly_call_cap?: number;
             /**
+             * Format: int32
+             * @description The most tokens this project may use in a calendar month (UTC), input and output together. A call is
+             *     counted by the endpoint's own report when it gives one, otherwise by an estimate of four bytes a token.
+             *     A call whose input alone would pass the cap is refused before it is sent.
+             */
+            monthly_token_cap?: number;
+            /**
              * @description Hosts whose content is never sent to a model (a client may forbid it). Every AI call refuses a flow or
              *     finding on a matching host, and refuses any text that names one. Same rule shape as the scope.
              */
@@ -2814,6 +2924,11 @@ export interface components {
             calls_used: number;
             /** @description `true` when an endpoint is saved. When `false` the explain button is absent and nothing is sent. */
             configured: boolean;
+            /**
+             * Format: int64
+             * @description Tokens used this calendar month (UTC), counted as `monthly_token_cap` says.
+             */
+            tokens_used: number;
         };
         Analysis: {
             /** @description Bit positions off one half beyond chance, and how many bit positions there are. */
@@ -3093,6 +3208,14 @@ export interface components {
             update_content_length?: boolean;
             verify_tls?: boolean;
         };
+        /** @description How the session could be kept from the login answer. Strings, so the API maps it to its own capture rule. */
+        CaptureHint: {
+            header?: string | null;
+            /** @description `cookies`, `body` or `none`. */
+            kind: string;
+            pattern?: string | null;
+            prefix?: string | null;
+        };
         /** @description The generated plan. All of it is text for a person to read and run. */
         CapturePlan: {
             listener: string;
@@ -3184,6 +3307,19 @@ export interface components {
         };
         CheckEnabled: {
             enabled: boolean;
+        };
+        CheckImportBody: {
+            /** @description Store the converted check (the default). `false` only converts and validates, so it can be reviewed. */
+            save?: boolean;
+            /** @description The text of a Nuclei template (YAML). */
+            template: string;
+        };
+        CheckImported: {
+            check?: components["schemas"]["CheckView"] | null;
+            check_id: string;
+            name: string;
+            /** @description The converted check, in the YAML check language (with a `source` block that keeps Nuclei's notice). */
+            yaml: string;
         };
         CheckList: {
             checks: components["schemas"]["CheckView"][];
@@ -3318,6 +3454,8 @@ export interface components {
              * @description The least time between two request starts, milliseconds (at most 60000).
              */
             delay_ms?: number | null;
+            /** @description Never request a URL whose path and query contain one of these strings (a `logout` link, say). */
+            exclude?: string[];
             /** @description Follow `script`, `img` and similar sources too (default true). */
             follow_resources?: boolean | null;
             /** @description Extra headers for every request, each `Name: value`. */
@@ -3335,6 +3473,8 @@ export interface components {
             /** @description Do not fetch what `robots.txt` disallows (default true). */
             respect_robots?: boolean | null;
             session?: components["schemas"]["SessionSpec"] | null;
+            /** @description The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`. */
+            session_macro?: string | null;
             /** @description Where to begin: absolute `http` or `https` URLs (at least one). */
             start: string[];
             /** @description Send `GET` forms with the values the page gives them (default true). */
@@ -3582,6 +3722,8 @@ export interface components {
             /** @description Params: send the names in a `POST` body instead of the query. */
             post?: boolean;
             session?: components["schemas"]["SessionSpec"] | null;
+            /** @description The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`. */
+            session_macro?: string | null;
             /**
              * Format: int64
              * @description More names, one per line, from the secret of this vault entry (a wordlist kept out of the project's plain
@@ -3641,6 +3783,10 @@ export interface components {
             /** @description What is wrong, when it is not valid. */
             error?: string | null;
             name?: string | null;
+            /** Format: int32 */
+            tokens_cap: number;
+            /** Format: int64 */
+            tokens_used: number;
             /** @description The YAML loads as a check (the same loader as a hand-written one, and the same rules for a stored one). */
             valid: boolean;
             /** @description The YAML the model wrote, with any Markdown fence removed. Untrusted text for the user to read and edit. */
@@ -3724,6 +3870,10 @@ export interface components {
             calls_used: number;
             /** @description The model's answer as plain text. Untrusted: show it as text, never as HTML, never run it. */
             text: string;
+            /** Format: int32 */
+            tokens_cap: number;
+            /** Format: int64 */
+            tokens_used: number;
             /** @description The answer was cut to the size limit. */
             truncated: boolean;
         };
@@ -4114,6 +4264,13 @@ export interface components {
         LoginBody: {
             password: string;
             username: string;
+        };
+        LoginMacro: {
+            name: string;
+            session: components["schemas"]["SessionSpec"];
+        };
+        LoginMacroList: {
+            macros: components["schemas"]["LoginMacro"][];
         };
         /** @description The answer to a password sign-in: a session, or a request for the second factor (no session yet). */
         LoginReply: components["schemas"]["Me"] | components["schemas"]["SecondFactor"];
@@ -4794,6 +4951,10 @@ export interface components {
              *     may shorten it first.
              */
             text: string;
+            /** Format: int32 */
+            tokens_cap: number;
+            /** Format: int64 */
+            tokens_used: number;
             /** @description The text was cut to fit the cap. */
             truncated: boolean;
         };
@@ -5096,6 +5257,51 @@ export interface components {
             message: string;
             start: number;
         };
+        RecordLoginBody: {
+            /**
+             * Format: int64
+             * @description The vault entry holding the password. It is typed into the form and replaced by a placeholder in the result.
+             */
+            password_vault_id: number;
+            /** @description The login page: an absolute `http` or `https` URL inside the scope. */
+            url: string;
+            /** @description The username to type, when it is not a secret. */
+            username?: string | null;
+            /**
+             * Format: int64
+             * @description A vault entry holding the username, instead of `username`.
+             */
+            username_vault_id?: number | null;
+        };
+        RecordLoginResult: {
+            draft?: components["schemas"]["SessionSpec"] | null;
+            /** @description What the browser sent, secrets replaced by placeholders, to review and edit. */
+            recording: components["schemas"]["Recording"];
+        };
+        /** @description One recorded request with its secrets replaced. Fields match the API's login request. */
+        RecordedStep: {
+            body?: string | null;
+            content_type?: string | null;
+            /** @description A secret was in this request (now a placeholder). */
+            has_secret: boolean;
+            /** @description Each `Name: value`. */
+            headers: string[];
+            /** @description Position in the recording, from 0. */
+            index: number;
+            method: string;
+            resource: string;
+            /** @description The answer set a cookie. */
+            sets_cookie: boolean;
+            /** Format: int32 */
+            status?: number | null;
+            url: string;
+        };
+        Recording: {
+            capture: components["schemas"]["CaptureHint"];
+            /** @description The step that looks like the login request: the last one that sent a secret. */
+            login_step?: number | null;
+            steps: components["schemas"]["RecordedStep"][];
+        };
         RecoveryCodes: {
             /** @description Shown once; each works once. */
             recovery_codes: string[];
@@ -5319,6 +5525,8 @@ export interface components {
             max_requests?: number | null;
             oast?: components["schemas"]["OastSpec"] | null;
             session?: components["schemas"]["SessionSpec"] | null;
+            /** @description The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`. */
+            session_macro?: string | null;
             /** @description `low`, `medium` (default) or `high`: more insertion points and probes. */
             strength?: string | null;
             /** @description The requests to test (1 to 2000). */
@@ -6457,6 +6665,162 @@ export interface operations {
             };
             /** @description The endpoint did not answer usably */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    ai_ideas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExplainBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplainReply"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed, or the host is marked never send to a model */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such flow */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description AI assistance is not set up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Over the byte cap */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The monthly call or token cap is reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The endpoint did not answer usably */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    ai_ideas_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewReply"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed, or the host is marked never send to a model */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such flow */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description AI assistance is not set up */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7742,6 +8106,75 @@ export interface operations {
                 };
             };
             /** @description Not a valid check; the message says what is wrong */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The id is taken, or the project holds the most checks */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    import_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckImportBody"];
+            };
+        };
+        responses: {
+            /** @description Converted, not stored (`save` was false) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckImported"];
+                };
+            };
+            /** @description Converted and stored */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckImported"];
+                };
+            };
+            /** @description Not a template this build can convert; the message says why */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -11291,6 +11724,231 @@ export interface operations {
             };
             /** @description No such issue */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    list_login_macros: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginMacroList"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    put_login_macro: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 1 to 64 characters */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionSpec"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad macro or name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many macros */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    delete_login_macro: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The macro's name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such macro */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    record_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordLoginBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordLoginResult"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No browser available */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The password could not be removed from the recording */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The browser could not record the login */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

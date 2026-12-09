@@ -26,6 +26,102 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## WP-63 polish: cache, smuggling, OAuth request and counter race checks (2026-12-09)
+
+- **Cache deception:** after the `/<marker>.css` suffix, above low strength also `;<marker>.css`, `%2f`, `%0a` and an
+  encoded dot-segment (`%2f%2e%2e%2f`) suffixes (`Req::with_raw_path_suffix`); the finding names the variant. The
+  testbed's `/profile` answers for the delimiters only (an extra segment is a 404).
+- **Cache poisoning:** six unkeyed headers instead of three (`X-HTTP-Host-Override`, `X-Original-Host` and
+  `Forwarded: host=` added); one at low strength. Testbed: `/cached-alt`.
+- **Request smuggling:** four CL.TE probes with an obfuscated `Transfer-Encoding` (`xchunked`, a space before the
+  colon, a tab before the value, a second header) after the plain ones, above low strength. Each costs one request
+  unless the server hangs on it. Testbed: `Framing::ClTeObfuscated` (a strict front end, a lenient back end).
+- **`active-oauth-authorization`** (new, on by default like the redirect check; GET with `response_type` and
+  `client_id` that is answered by a redirect carrying a code or token): no `state` (medium, CWE-352); no PKCE, or a
+  `code_challenge` that can be left out (low and medium, CWE-345); and above low strength `response_type=token`
+  honoured for a client that asks for `code` (low, CWE-757). A request the server refuses reports nothing. Testbed:
+  `/oauth2/authorize` and `/oauth2-safe/authorize`.
+- **Race:** a request that is never refused is now checked as a counter: two requests in a row must raise a number in
+  the answer by exactly one (nothing else may change), and repeated values among the burst's answers are a lost
+  update (medium, CWE-362). Testbed: `POST /likes` (lost updates) and `/likes-safe` (atomic).
+- Tests in `bosun-active/tests/core_checks.rs`, one per item, each with a quiet twin.
+
+## WP-72 (partly): first live scanner benchmark run (2026-12-09)
+
+The `bench/` harness ran live for the first time: Bosun and ZAP 2.17.0 against Juice Shop, DVWA (signed in), WebGoat
+(signed in) and VAmPI (OpenAPI), with hand-written ground truth for all four. Results are in `docs/benchmarks.md`:
+detection 0/4, 3/8, 0/8 and 1/1 for Bosun against 0/4, 7/8, 0/8 and 0/1 for ZAP, with Bosun using 32 to 199 MiB and
+seconds against ZAP's 1.0 to 1.9 GiB and minutes. The honest reading is that Bosun's headless crawl reaches nothing on a
+single-page app and misses DVWA's SQL injection, command injection and reflected XSS. Not done: the OWASP Benchmark and
+crAPI, so there is no false-positive rate yet; WP-72 stays open for them. Added to the product: `bosun scan
+--ignore-robots` and `--exclude TEXT` (crawl option `exclude`, API field `exclude` on `POST /crawl`), each with a test.
+Harness fixes: cgroup peak memory, verified and retried logins, per-target error handling, ZAP API scans and stale
+output removal.
+
+## WP-54 leftovers and WP-86 leftovers: Nuclei import, per-insertion-point requests, test ideas, token cap (2026-12-09)
+
+- **WP-54: importing a Nuclei template.** `POST /checks/import` (tester; audited `check.import`; `save: false` only
+  converts), `bosun-client` `import_nuclei_check`, `bosun check import <file|-> [--dry-run]`, and an Import Nuclei
+  template box on the Checks screen that converts and opens the result in the editor to read before saving. The
+  converter (`bosun_checks::nuclei::import_yaml`) writes the check as YAML (the check types now derive `Serialize`) and
+  reads it back with the loader before returning it. The stored check is a YAML active check: opt-in through
+  `active-custom-yaml` or its own id, never on its own.
+- **WP-54: per-insertion-point requests.** A request with `insertion-point: true` and 1 to 8 literal `payloads` runs
+  once per insertion point of each request the scan reaches instead of once per origin (`yaml::run_point`); no
+  `method`, `path`, `headers`, `body`, `{{variables}}` or interactsh parts. Documented in `docs/site/writing-checks.md`.
+- **WP-86: test ideas.** `POST /ai/ideas/preview` and `POST /ai/ideas` (tester; audited `ai.ideas`), `bosun-client`
+  `ai_ideas_preview`, `ai_ideas`, and a Test ideas button in the flow detail. The preview adds the (redacted) request to
+  the response. Same byte cap, redaction, never-send list and caps as explain; the answer is plain text, never run, and
+  any request it describes is made by the tester in the Repeater, through the gate.
+- **WP-86: token cap.** `monthly_token_cap` in the AI settings (default 1,000,000; 1,000 to 1,000,000,000) beside the
+  call cap; counted from the endpoint's reported usage, else four bytes a token; the input is reserved before sending
+  so a call that would pass the cap is refused with 429 unsent. `GET /ai` and the replies carry `tokens_used`.
+- **WP-86: CLI.** `bosun ai ideas <flow>` and `bosun ai draft [--finding N] [--description TEXT] [--to FILE]` print
+  the preview and send only with `--send`; a draft is printed, never saved.
+- **Tests.** `crates/bosun-checks` (insertion-point rules, import_yaml round trip), `crates/bosun-active/tests/custom_yaml.rs`
+  (per-point run: found on the unescaped parameter only, opt-in), `crates/bosun-api/tests/checks.rs` (import: preview,
+  refusal by name, saved, id taken), `crates/bosun-api/tests/ai.rs` (ideas, token cap), unit tests in `ai.rs`, and
+  `crates/bosun/tests/client_cmds.rs` (`check import`, `ai` without an endpoint).
+- **Left:** a CLI run of `ai ideas|draft --send` against a mock endpoint; a Playwright case for the import box and the
+  Test ideas button; per-insertion-point requests have no `{{variables}}` or OAST hook.
+
+## WP-56: saved login macros by name (2026-12-09)
+
+Scan, crawl, discover and schedule request bodies take `session_macro: "<name>"` in place of a copied `session`: the
+server looks the macro up (`GET /login-macros`) and runs the same checks and sign-in as for a `session`. Unknown name:
+404; both fields: 422. Schedules keep the name and resolve it at each run. Tests: `crates/bosun-api/tests/session_macro.rs`.
+Also added: a CLI test of `bosun ai ideas --send` and `bosun ai draft --send` against a mock model endpoint, and
+Playwright cases for the Nuclei import box and the Test ideas button.
+
+## WP-56: recorded browser logins (2026-12-09)
+
+`POST /login-recordings` (tester; audited as `auth.record_login`) starts Bosun's own browser, opens a login page, types
+the username and the password (a vault entry, opened on the server) into the first form with a password field,
+submits it, and returns the requests the browser made. Every place the password appears (plain, percent-encoded, JSON
+escaped, `+` for a space) is a `{{vault:ID}}`, `{{vault:ID|url}}` or `{{vault:ID|json}}` placeholder; `Cookie`,
+`Authorization` and the browser's own headers are dropped; the answer also has a `draft` session (the last request that
+sent the password as the login, and a suggested capture: cookies, or a token in a JSON body sent as a `Bearer` header).
+A password that is still in a request in a form that cannot be replaced (base64 in a body, say) refuses the whole
+recording (422), and one shorter than 4 characters is refused. The recorded requests are not stored as flows.
+`GET /login-macros`, `PUT` and `DELETE /login-macros/{name}` keep reviewed macros in the project (the same shape as a
+scan's `session`; checked as a scan checks it; at most 50; saves and deletes are audited). New panel **Recorded
+logins**: record, pick which request is the login, edit it, choose the capture and expiry rules, save by name.
+Code: `bosun-browser` has `BrowserPage::login` (CDP driver and mock) and `login::LoginFill` (whose `Debug` prints
+nothing); `bosun-auth` has `record` (`record`, `Secret`, `RecordedRequest`, `Recording`); `bosun-client` has
+`record_login`, `login_macros`, `put_login_macro` and `delete_login_macro`. No new dependency (`bosun-auth` now uses the
+workspace's `serde_json`).
+Tests: `bosun-auth` `record` unit tests (form, JSON and plain forms, a secret that is a piece of the placeholder text,
+base64 refused, short secrets refused, static loads skipped, nothing of the secret in the serialised recording);
+`bosun-browser` driver tests (the credentials reach the page as string literals, the form's POST is reported, a page
+without a password field is an error, an out-of-scope login page is not loaded); `bosun-api` `loginrec` unit tests (a
+scripted engine: the password is in neither the recording nor the draft, the gate refuses an out-of-scope page, an
+unreplaceable password is refused) and `tests/loginrec.rs` (save, list, delete, roles, audit, no secret in the list, the
+project file or the audit log); the client coverage test; an e2e test of the panel.
+Left: a run against a real browser (the CDP script that fills the form is only tested against a scripted transport);
+logins that need a page-load token (CSRF) or several steps, a second factor, or fields that are not the first
+username-then-password pair; a saved macro cannot yet be chosen by name in a scan or crawl body (copy its `session`);
+no `bosun` subcommand.
+
 ## WP-80: viewer rollout to Intruder results and Findings (2026-12-09)
 
 - The Intruder results list and the Findings panel show the selected flow's request and response in the shared
@@ -51,7 +147,7 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   key or text; Anthropic headers; the gate refuses a loopback name), unit tests in `ai.rs`, and
   `e2e/tests/13-ai-explain.spec.ts` (button absent until configured, preview, send, hostile answer shown as text, cap).
   Threat model: "Optional AI assistance".
-- **Left in WP-86:** test ideas; a CLI subcommand; a token (not call) cap.
+- **Left in WP-86:** test ideas, a CLI subcommand and a token cap: done, see the entry above.
 
 ## WP-86: never-send block, check drafting, call timeout (2026-12-09)
 
@@ -129,7 +225,7 @@ the same cookie (by name) or header, and the credentials are not sent. A refresh
 `RefreshMacro`, `Session::with_refresh` and `Session::refreshes`. The testbed gained `remember=1` on `POST /login` (sets
 an `rt=` cookie), `POST /auth/expire-access` and `POST /auth/refresh`. Tests: a scan of the logged-in area stays logged
 in through a refresh with one sign-in and one refresh; a failed refresh falls back to a sign-in; the API accepts a
-refresh spec and refuses a missing vault entry in it. Left: recording a login from the browser.
+refresh spec and refuses a missing vault entry in it. (Recording a login from the browser followed, see above.)
 
 ## WP-78: reverse listener form and the tool engine's TLS key log (2026-12-08)
 

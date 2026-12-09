@@ -108,3 +108,38 @@ async fn a_custom_check_is_validated_stored_switched_and_fires_on_recorded_traff
         assert!(log.iter().any(|e| e.action == action), "{action} was not audited");
     }
 }
+
+const NUCLEI: &str = "id: git-config\ninfo:\n  name: Git Config Exposure\n  author: pdteam\n  severity: medium\nhttp:\n  - method: GET\n    path:\n      - '{{BaseURL}}/.git/config'\n    matchers:\n      - type: word\n        words: ['[core]']\n";
+
+#[tokio::test]
+async fn a_nuclei_template_is_imported_validated_and_stored_as_an_active_check() {
+    let s = stack(true).await;
+    let c = Client::new(format!("http://127.0.0.1:{}", s.api.port())).unwrap();
+    c.setup(&s.code, "admin", "a long enough password").await.unwrap();
+
+    // Convert only: nothing is stored.
+    let preview = c.import_nuclei_check(NUCLEI, false).await.unwrap();
+    assert_eq!(preview.check_id, "nuclei-git-config");
+    assert!(preview.check.is_none() && preview.yaml.contains("requests"));
+    assert!(c.checks().await.unwrap().is_empty());
+    // What cannot be converted is a 400 that names the feature; nothing is stored.
+    let e = c
+        .import_nuclei_check("id: x\ninfo: {name: X, severity: low}\ndns:\n  - name: x\n", true)
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("dns"), "{e}");
+    assert!(c.import_nuclei_check("not: a template", true).await.is_err());
+    // Saved: the stored text loads, is enabled, and the id is then taken.
+    let saved = c.import_nuclei_check(NUCLEI, true).await.unwrap();
+    let stored = saved.check.unwrap();
+    assert_eq!(
+        (stored.check_id.as_str(), stored.severity.as_str()),
+        ("nuclei-git-config", "medium")
+    );
+    assert!(c.validate_check(&stored.yaml).await.unwrap().valid);
+    assert!(
+        c.import_nuclei_check(NUCLEI, true).await.is_err(),
+        "the id is taken"
+    );
+    assert_eq!(c.checks().await.unwrap().len(), 1);
+}

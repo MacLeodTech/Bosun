@@ -1221,6 +1221,26 @@ nftables, macOS pf) or system proxy settings (Windows) that send this machine's 
   exempt; transparent capture would need a WFP driver, which is not planned.
 - **Not tested against a live firewall.** The generated rules need root (and macOS for pf); tests check the text.
 
+## Guided device setup (WP-78)
+
+The "Phone & emulator setup" panel (`web/src/pages/Devices.svelte`, logic in `web/src/lib/guidedsetup.ts`) adds no
+endpoint and no listener. It reads `GET /proxy`, `GET /ca` and `GET /flows` with the signed-in user's own role.
+
+- **Commands are text.** Nothing is run on the device or the computer; the owner copies them. The only free input is
+  the address the device uses for this computer, and it is accepted only as a host name or IP address
+  (`validHost`, unit-tested with shell metacharacters), because it ends up inside copied shell commands. The port comes
+  from the proxy's own address.
+- **The CA download is the existing `http://bosun/` page**, answered by the proxy for clients already using it. It
+  serves the public certificate only (never the key), is not recorded as a flow and needs no sign-in. The panel
+  shows the fingerprint so the device's copy can be compared. Test: `crates/bosun-proxy/tests/proxy.rs`
+  (`device_setup_fetches_the_ca_unrecorded_then_a_test_request_is_recorded`).
+- **Reaching the proxy from a phone** means a non-loopback listener. The panel says to widen `allow_clients` and turn
+  on proxy login rather than doing it; the open-proxy refusal and the scope gate are unchanged.
+- **The check shows target content** (method, host, path of the first flow) as escaped text, as History does; no
+  `{@html}`. It reads the flow list only and sends nothing.
+- **A CA on a phone** has the risk the CA section already states (anything signed by it is trusted on that device);
+  the steps tell the owner to limit it first and to remove it afterwards.
+
 ## The plugin host (WP-61)
 
 `bosun-plugin` runs third-party code (WebAssembly modules) inside the engine process. A plugin is untrusted; the host

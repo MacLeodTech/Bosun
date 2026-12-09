@@ -1,7 +1,8 @@
 <script lang="ts">
-  // Checks: the project's own passive checks, written in the YAML check language. They run in the passive scanner
-  // beside the built-in ones and show up in the Issues panel. A check is data (matchers over recorded traffic): it
-  // cannot run code or send anything. The server validates the text and says what is wrong; it is only ever shown
+  // Checks: the project's own checks, written in the YAML check language. A passive check runs in the passive scanner
+  // beside the built-in ones and shows up in the Issues panel. A check with `requests` is active: it runs only in an
+  // active scan that names it. A Nuclei template can be imported (converted on the server, shown here to review, saved
+  // by hand). A check is data: it cannot run code. The server validates the text and says what is wrong; it is only ever shown
   // as text here.
   import { onMount } from 'svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -13,6 +14,7 @@
 
   type Check = components['schemas']['CheckView'];
   type Validation = components['schemas']['CheckValidation'];
+  type Imported = components['schemas']['CheckImported'];
 
   const TEMPLATE = `version: 1
 id: my-check
@@ -37,6 +39,8 @@ passive:
   let problem = $state('');
   let okNote = $state('');
   let busy = $state(false);
+  /** The Nuclei template being pasted, or null when the import box is closed. */
+  let template = $state<string | null>(null);
   const canEdit = $derived(session.can('tester'));
 
   async function load() {
@@ -64,7 +68,31 @@ passive:
     problem = '';
     okNote = '';
   }
+  function openImport() {
+    template = '';
+    problem = '';
+    okNote = '';
+  }
+
+  /** Convert on the server without saving, then show the result in the editor to read and save. */
+  async function convert() {
+    problem = '';
+    busy = true;
+    try {
+      const r = await api.post<Imported>('/checks/import', { template: template ?? '', save: false });
+      template = null;
+      editing = 0;
+      yaml = r.yaml;
+      okNote = `Converted: ${r.name} (${r.check_id}). Read it, then Save. It runs only in an active scan that names it.`;
+    } catch (e) {
+      problem = fail(e);
+    } finally {
+      busy = false;
+    }
+  }
+
   function close() {
+    template = null;
     editing = null;
     problem = '';
     okNote = '';
@@ -130,10 +158,11 @@ passive:
 </script>
 
 <div class="toolbar">
-  <span class="muted small">Your own passive checks. Findings appear in the Issues panel.</span>
+  <span class="muted small">Your own checks. Passive ones find issues in recorded traffic; active ones run only in a scan that names them.</span>
   <span class="spacer"></span>
   {#if canEdit}
     <button onclick={create}>Add check</button>
+    <button onclick={openImport} title="Convert a Nuclei template into a check">Import Nuclei template</button>
     <button onclick={rescan} title="Scan the whole history again with the current checks">Rescan history</button>
   {/if}
 </div>
@@ -161,7 +190,17 @@ passive:
       </tbody>
     </table>
   </div>
-  {#if editing !== null}
+  {#if template !== null}
+    <div class="editor">
+      <label for="nuclei-template" class="small muted">Nuclei template (YAML). Features Bosun cannot run are refused by name.</label>
+      <textarea id="nuclei-template" class="mono" spellcheck="false" bind:value={template}></textarea>
+      {#if problem}<p class="error" role="alert">{problem}</p>{/if}
+      <div class="toolbar">
+        <button class="primary" onclick={convert} disabled={busy || !template.trim()}>Convert</button>
+        <button onclick={close}>Cancel</button>
+      </div>
+    </div>
+  {:else if editing !== null}
     <div class="editor">
       <label for="check-yaml" class="small muted">{editing === 0 ? 'New check' : 'Edit check'} (YAML)</label>
       <textarea id="check-yaml" class="mono" spellcheck="false" bind:value={yaml}></textarea>

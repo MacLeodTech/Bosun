@@ -238,6 +238,25 @@ enum Cmd {
         #[command(subcommand)]
         cmd: RulesCmd,
     },
+    /// Custom YAML checks: import a Nuclei template as a check.
+    Check {
+        #[command(flatten)]
+        conn: Conn,
+        #[command(flatten)]
+        out: client_data::Out,
+        #[command(subcommand)]
+        cmd: CheckCmd,
+    },
+    /// Optional AI assistance (needs an endpoint an admin set up): test ideas for a request, and check drafting.
+    /// Each command shows what would be sent first and sends only with `--send`.
+    Ai {
+        #[command(flatten)]
+        conn: Conn,
+        #[command(flatten)]
+        out: client_data::Out,
+        #[command(subcommand)]
+        cmd: AiCmd,
+    },
     /// Show and manage the plugins an engine found (trust keys, reload, approve capabilities).
     Plugin {
         #[command(flatten)]
@@ -443,6 +462,48 @@ enum ScopeCmd {
         /// Let the rule match loopback and private addresses.
         #[arg(long)]
         allow_private: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum CheckCmd {
+    /// Convert a Nuclei template (a file, or `-` for stdin) into a YAML check with the library importer and save it
+    /// (Tester role; audited). A template with a feature the importer cannot do is refused by name. The check is
+    /// opt-in: it runs only in an active scan that names `active-custom-yaml` or its own id.
+    Import {
+        file: PathBuf,
+        /// Convert and validate, print the check, save nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum AiCmd {
+    /// Suggest test ideas for one recorded flow. The request (secrets redacted) and the response are shown, and
+    /// sent to the model only with `--send`. The answer is untrusted text: nothing in it is run or sent.
+    Ideas {
+        /// The flow id (from `history`).
+        flow_id: i64,
+        /// Send the text shown, instead of only showing it.
+        #[arg(long)]
+        send: bool,
+    },
+    /// Draft a YAML check from a finding and/or a description. Shown first, sent only with `--send`. The draft is
+    /// printed, never saved or run.
+    Draft {
+        /// An issue id to draft from.
+        #[arg(long)]
+        finding: Option<i64>,
+        /// What the check should find, in your words.
+        #[arg(long, default_value = "")]
+        description: String,
+        /// Send the text shown, instead of only showing it.
+        #[arg(long)]
+        send: bool,
+        /// Write the drafted YAML to this file instead of printing it.
+        #[arg(long)]
+        to: Option<PathBuf>,
     },
 }
 
@@ -1348,6 +1409,30 @@ fn run(cli: Cli) -> Result<ExitCode> {
                         )
                         .await
                     }
+                }
+            });
+        }
+        Cmd::Check { conn, out, cmd } => {
+            let (sv, pf) = (conn.server.as_deref(), conn.profile.as_deref());
+            return tokio::runtime::Runtime::new()?.block_on(async {
+                match cmd {
+                    CheckCmd::Import { file, dry_run } => {
+                        client_data::check_import(sv, pf, out, &file, dry_run).await
+                    }
+                }
+            });
+        }
+        Cmd::Ai { conn, out, cmd } => {
+            let (sv, pf) = (conn.server.as_deref(), conn.profile.as_deref());
+            return tokio::runtime::Runtime::new()?.block_on(async {
+                match cmd {
+                    AiCmd::Ideas { flow_id, send } => client_data::ai_ideas(sv, pf, out, flow_id, send).await,
+                    AiCmd::Draft {
+                        finding,
+                        description,
+                        send,
+                        to,
+                    } => client_data::ai_draft(sv, pf, out, finding, &description, send, to.as_deref()).await,
                 }
             });
         }

@@ -26,6 +26,33 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## WP-54 leftovers and WP-86 leftovers: Nuclei import, per-insertion-point requests, test ideas, token cap (2026-12-09)
+
+- **WP-54: importing a Nuclei template.** `POST /checks/import` (tester; audited `check.import`; `save: false` only
+  converts), `bosun-client` `import_nuclei_check`, `bosun check import <file|-> [--dry-run]`, and an Import Nuclei
+  template box on the Checks screen that converts and opens the result in the editor to read before saving. The
+  converter (`bosun_checks::nuclei::import_yaml`) writes the check as YAML (the check types now derive `Serialize`) and
+  reads it back with the loader before returning it. The stored check is a YAML active check: opt-in through
+  `active-custom-yaml` or its own id, never on its own.
+- **WP-54: per-insertion-point requests.** A request with `insertion-point: true` and 1 to 8 literal `payloads` runs
+  once per insertion point of each request the scan reaches instead of once per origin (`yaml::run_point`); no
+  `method`, `path`, `headers`, `body`, `{{variables}}` or interactsh parts. Documented in `docs/site/writing-checks.md`.
+- **WP-86: test ideas.** `POST /ai/ideas/preview` and `POST /ai/ideas` (tester; audited `ai.ideas`), `bosun-client`
+  `ai_ideas_preview`, `ai_ideas`, and a Test ideas button in the flow detail. The preview adds the (redacted) request to
+  the response. Same byte cap, redaction, never-send list and caps as explain; the answer is plain text, never run, and
+  any request it describes is made by the tester in the Repeater, through the gate.
+- **WP-86: token cap.** `monthly_token_cap` in the AI settings (default 1,000,000; 1,000 to 1,000,000,000) beside the
+  call cap; counted from the endpoint's reported usage, else four bytes a token; the input is reserved before sending
+  so a call that would pass the cap is refused with 429 unsent. `GET /ai` and the replies carry `tokens_used`.
+- **WP-86: CLI.** `bosun ai ideas <flow>` and `bosun ai draft [--finding N] [--description TEXT] [--to FILE]` print
+  the preview and send only with `--send`; a draft is printed, never saved.
+- **Tests.** `crates/bosun-checks` (insertion-point rules, import_yaml round trip), `crates/bosun-active/tests/custom_yaml.rs`
+  (per-point run: found on the unescaped parameter only, opt-in), `crates/bosun-api/tests/checks.rs` (import: preview,
+  refusal by name, saved, id taken), `crates/bosun-api/tests/ai.rs` (ideas, token cap), unit tests in `ai.rs`, and
+  `crates/bosun/tests/client_cmds.rs` (`check import`, `ai` without an endpoint).
+- **Left:** a CLI run of `ai ideas|draft --send` against a mock endpoint; a Playwright case for the import box and the
+  Test ideas button; per-insertion-point requests have no `{{variables}}` or OAST hook.
+
 ## WP-80: viewer rollout to Intruder results and Findings (2026-12-09)
 
 - The Intruder results list and the Findings panel show the selected flow's request and response in the shared
@@ -51,7 +78,7 @@ Newest first. Each entry keeps the work package's original brief (why, do, done 
   key or text; Anthropic headers; the gate refuses a loopback name), unit tests in `ai.rs`, and
   `e2e/tests/13-ai-explain.spec.ts` (button absent until configured, preview, send, hostile answer shown as text, cap).
   Threat model: "Optional AI assistance".
-- **Left in WP-86:** test ideas; a CLI subcommand; a token (not call) cap.
+- **Left in WP-86:** test ideas, a CLI subcommand and a token cap: done, see the entry above.
 
 ## WP-86: never-send block, check drafting, call timeout (2026-12-09)
 

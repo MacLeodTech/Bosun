@@ -621,6 +621,188 @@
         }
       }
     },
+    "/ai/ideas": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "description": "Send the approved text to the configured model and return its test ideas as plain text. The answer is untrusted: it is cut to a fixed size, stripped of control characters, never run, never rendered as HTML, and no request it describes is made; the tester sends one themselves through the Repeater, which goes through the scope gate. Same refusals and caps as explain: 403 for a flow on, or text naming, a host marked never send to a model; 413 over the byte cap; 429 at the monthly call or token cap; 409 when not set up. Audited with a byte count and a hash. Needs the tester role.",
+        "operationId": "ai_ideas",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplainBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplainReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed, or the host is marked never send to a model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such flow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "AI assistance is not set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over the byte cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The monthly call or token cap is reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The endpoint did not answer usably",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ai/ideas/preview": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "description": "Show exactly what a test-ideas call about a flow would send: the instruction, and the request and response redacted and cut to the byte cap. Makes no connection and uses no call. Same refusals as explain preview. Needs the tester role.",
+        "operationId": "ai_ideas_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed, or the host is marked never send to a model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such flow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "AI assistance is not set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ai/preview": {
       "post": {
         "tags": [
@@ -2098,6 +2280,87 @@
           },
           "400": {
             "description": "Not a valid check; the message says what is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The id is taken, or the project holds the most checks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/checks/import": {
+      "post": {
+        "tags": [
+          "checks"
+        ],
+        "description": "Convert a Nuclei template (a compatible subset: http requests with word, regex and status matchers; anything else is refused by name) into a check in the YAML check language, validate it like any stored check and, unless `save` is false, store it. The stored check is an active check: it runs only in active scans that name `active-custom-yaml` or its own id. Needs the tester role or above; audited when saved.",
+        "operationId": "import_check",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Converted, not stored (`save` was false)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckImported"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Converted and stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckImported"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a template this build can convert; the message says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -13577,6 +13840,12 @@
             "description": "The most calls this project may make in a calendar month (UTC). Reaching it blocks further calls.",
             "minimum": 0
           },
+          "monthly_token_cap": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most tokens this project may use in a calendar month (UTC), input and output together. A call is\ncounted by the endpoint's own report when it gives one, otherwise by an estimate of four bytes a token.\nA call whose input alone would pass the cap is refused before it is sent.",
+            "minimum": 0
+          },
           "never_send": {
             "type": "array",
             "items": {
@@ -13613,7 +13882,8 @@
             "type": "object",
             "required": [
               "configured",
-              "calls_used"
+              "calls_used",
+              "tokens_used"
             ],
             "properties": {
               "calls_used": {
@@ -13625,6 +13895,12 @@
               "configured": {
                 "type": "boolean",
                 "description": "`true` when an endpoint is saved. When `false` the explain button is absent and nothing is sent."
+              },
+              "tokens_used": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Tokens used this calendar month (UTC), counted as `monthly_token_cap` says.",
+                "minimum": 0
               }
             }
           }
@@ -14712,6 +14988,53 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        }
+      },
+      "CheckImportBody": {
+        "type": "object",
+        "required": [
+          "template"
+        ],
+        "properties": {
+          "save": {
+            "type": "boolean",
+            "description": "Store the converted check (the default). `false` only converts and validates, so it can be reviewed."
+          },
+          "template": {
+            "type": "string",
+            "description": "The text of a Nuclei template (YAML)."
+          }
+        }
+      },
+      "CheckImported": {
+        "type": "object",
+        "required": [
+          "yaml",
+          "check_id",
+          "name"
+        ],
+        "properties": {
+          "check": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CheckView",
+                "description": "The stored check, when `save` was set."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "yaml": {
+            "type": "string",
+            "description": "The converted check, in the YAML check language (with a `source` block that keeps Nuclei's notice)."
           }
         }
       },
@@ -16113,7 +16436,9 @@
           "valid",
           "bytes_sent",
           "calls_used",
-          "calls_cap"
+          "calls_cap",
+          "tokens_used",
+          "tokens_cap"
         ],
         "properties": {
           "bytes_sent": {
@@ -16148,6 +16473,16 @@
               "string",
               "null"
             ]
+          },
+          "tokens_cap": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "tokens_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "valid": {
             "type": "boolean",
@@ -16391,7 +16726,9 @@
           "truncated",
           "bytes_sent",
           "calls_used",
-          "calls_cap"
+          "calls_cap",
+          "tokens_used",
+          "tokens_cap"
         ],
         "properties": {
           "bytes_sent": {
@@ -16411,6 +16748,16 @@
           "text": {
             "type": "string",
             "description": "The model's answer as plain text. Untrusted: show it as text, never as HTML, never run it."
+          },
+          "tokens_cap": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "tokens_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "truncated": {
             "type": "boolean",
@@ -19499,7 +19846,9 @@
           "model",
           "local",
           "calls_used",
-          "calls_cap"
+          "calls_cap",
+          "tokens_used",
+          "tokens_cap"
         ],
         "properties": {
           "bytes": {
@@ -19539,6 +19888,16 @@
           "text": {
             "type": "string",
             "description": "The captured text, redacted and cut to the byte cap. This is what is sent when the user presses Send; they\nmay shorten it first."
+          },
+          "tokens_cap": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "tokens_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "truncated": {
             "type": "boolean",

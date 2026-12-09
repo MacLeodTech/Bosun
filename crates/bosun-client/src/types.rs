@@ -874,6 +874,9 @@ pub struct AiConfig {
     #[serde(default)]
     pub allow_private: bool,
     pub monthly_call_cap: u32,
+    /// The most tokens a month, input and output together.
+    #[serde(default = "default_ai_token_cap")]
+    pub monthly_token_cap: u32,
     pub max_body_bytes: u32,
     /// The longest one call may take, in seconds (1 to 900).
     #[serde(default = "default_ai_timeout")]
@@ -881,6 +884,10 @@ pub struct AiConfig {
     /// Hosts whose content is never sent to a model.
     #[serde(default)]
     pub never_send: Vec<ScopeRule>,
+}
+
+fn default_ai_token_cap() -> u32 {
+    1_000_000
 }
 
 fn default_ai_timeout() -> u32 {
@@ -896,6 +903,7 @@ impl Default for AiConfig {
             vault_id: None,
             allow_private: false,
             monthly_call_cap: 50,
+            monthly_token_cap: 1_000_000,
             max_body_bytes: 32 * 1024,
             timeout_secs: 30,
             never_send: Vec::new(),
@@ -910,6 +918,8 @@ pub struct AiState {
     pub config: AiConfig,
     pub configured: bool,
     pub calls_used: u32,
+    #[serde(default)]
+    pub tokens_used: u64,
 }
 
 /// What an explain call would send.
@@ -925,6 +935,10 @@ pub struct AiPreview {
     pub local: bool,
     pub calls_used: u32,
     pub calls_cap: u32,
+    #[serde(default)]
+    pub tokens_used: u64,
+    #[serde(default)]
+    pub tokens_cap: u32,
 }
 
 /// The model's answer: untrusted plain text.
@@ -935,6 +949,10 @@ pub struct AiExplanation {
     pub bytes_sent: usize,
     pub calls_used: u32,
     pub calls_cap: u32,
+    #[serde(default)]
+    pub tokens_used: u64,
+    #[serde(default)]
+    pub tokens_cap: u32,
 }
 
 /// A drafted check: untrusted text for the user to read. Never stored by the engine.
@@ -948,6 +966,10 @@ pub struct AiDraft {
     pub bytes_sent: usize,
     pub calls_used: u32,
     pub calls_cap: u32,
+    #[serde(default)]
+    pub tokens_used: u64,
+    #[serde(default)]
+    pub tokens_cap: u32,
 }
 
 #[cfg(test)]

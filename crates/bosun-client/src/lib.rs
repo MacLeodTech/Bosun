@@ -14,7 +14,7 @@
 //! cookie and sends the CSRF token for you.
 
 mod checks;
-pub use checks::{ClientCert, EncryptionInfo, VaultEntry};
+pub use checks::{ClientCert, EncryptionInfo, ImportedCheck, VaultEntry};
 mod client;
 mod error;
 mod events;

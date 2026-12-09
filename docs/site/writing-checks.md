@@ -277,6 +277,40 @@ requests:
     matchers: [{type: word, part: interactsh_protocol, words: ["http"]}]
 ```
 
-The `bosun-checks` library can also convert a subset of Nuclei templates into this language (and refuses by name
-any feature it cannot convert, such as `raw` requests, `payloads`, `dsl` or `flow`, rather than dropping it). There
-is no command or screen for importing them yet.
+### Once per insertion point
+
+A request that sets `insertion-point: true` is not sent once per origin. For each insertion point of each request the
+scan reaches (a query or form parameter, a JSON or XML value, a cookie, a header, the last path segment, and so on, as
+for the built-in checks), the scan's own request goes out with each of the request's `payloads` put in that point, and
+the matchers judge each answer. The first payload that matches is reported for that point; the finding's `point` is the
+insertion point (for example `query:q`).
+
+```text
+requests:
+  - insertion-point: true
+    payloads: ["zz<i>qq", "zz<b>qq"]
+    matchers: [{type: word, words: ["zz<b>qq"]}]
+```
+
+Such a request sends the scan's own request, so it must not set `method`, `path`, `headers` or `body`; it needs 1 to
+8 `payloads`, each 1 to 256 characters of literal text (no `{{variables}}`; the engine encodes the value for the place
+it goes). It cannot use `{{interactsh-url}}` or an interactsh matcher. A check can mix per-origin and per-point
+requests. The strength of the scan decides which points are tested, as for the built-in checks, and every request goes
+through the scope gate. It is opt-in in the same way as any YAML check.
+
+### Importing a Nuclei template
+
+A subset of Nuclei templates can be converted into this language (any feature it cannot convert, such as `raw`
+requests, `payloads`, `dsl` or `flow`, is refused by name rather than dropped). Import one with the CLI, the API or
+the Checks screen:
+
+```text
+bosun check import template.yaml --dry-run     # convert and validate; print the check, save nothing
+bosun check import template.yaml               # convert, validate and save (Tester role; audited)
+```
+
+`POST /api/v1/checks/import` takes `{"template": "...", "save": true}`; with `"save": false` it only converts and
+returns the YAML. On the Checks screen, Import Nuclei template converts the pasted text and opens the result in the
+editor for you to read before you save it. The saved check keeps a `source` block with Nuclei's licence notice. The
+id is `nuclei-` plus the template id; it is an active check and, like every YAML check, runs only in an active scan
+that names `active-custom-yaml` or its own id.

@@ -125,6 +125,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ai/ideas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Send the approved text to the configured model and return its test ideas as plain text. The answer is untrusted: it is cut to a fixed size, stripped of control characters, never run, never rendered as HTML, and no request it describes is made; the tester sends one themselves through the Repeater, which goes through the scope gate. Same refusals and caps as explain: 403 for a flow on, or text naming, a host marked never send to a model; 413 over the byte cap; 429 at the monthly call or token cap; 409 when not set up. Audited with a byte count and a hash. Needs the tester role. */
+        post: operations["ai_ideas"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/ideas/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Show exactly what a test-ideas call about a flow would send: the instruction, and the request and response redacted and cut to the byte cap. Makes no connection and uses no call. Same refusals as explain preview. Needs the tester role. */
+        post: operations["ai_ideas_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ai/preview": {
         parameters: {
             query?: never;
@@ -528,6 +562,23 @@ export interface paths {
         put?: never;
         /** @description Add a custom passive check written in the YAML check language. The text is validated with the check loader (size and pattern limits, a `passive` section, an id that is not a built-in's); a new check applies to new traffic at once and to recorded traffic after a rescan. Needs the tester role or above; audited. */
         post: operations["add_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/checks/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Convert a Nuclei template (a compatible subset: http requests with word, regex and status matchers; anything else is refused by name) into a check in the YAML check language, validate it like any stored check and, unless `save` is false, store it. The stored check is an active check: it runs only in active scans that name `active-custom-yaml` or its own id. Needs the tester role or above; audited when saved. */
+        post: operations["import_check"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2787,6 +2838,13 @@ export interface components {
              */
             monthly_call_cap?: number;
             /**
+             * Format: int32
+             * @description The most tokens this project may use in a calendar month (UTC), input and output together. A call is
+             *     counted by the endpoint's own report when it gives one, otherwise by an estimate of four bytes a token.
+             *     A call whose input alone would pass the cap is refused before it is sent.
+             */
+            monthly_token_cap?: number;
+            /**
              * @description Hosts whose content is never sent to a model (a client may forbid it). Every AI call refuses a flow or
              *     finding on a matching host, and refuses any text that names one. Same rule shape as the scope.
              */
@@ -2814,6 +2872,11 @@ export interface components {
             calls_used: number;
             /** @description `true` when an endpoint is saved. When `false` the explain button is absent and nothing is sent. */
             configured: boolean;
+            /**
+             * Format: int64
+             * @description Tokens used this calendar month (UTC), counted as `monthly_token_cap` says.
+             */
+            tokens_used: number;
         };
         Analysis: {
             /** @description Bit positions off one half beyond chance, and how many bit positions there are. */
@@ -3184,6 +3247,19 @@ export interface components {
         };
         CheckEnabled: {
             enabled: boolean;
+        };
+        CheckImportBody: {
+            /** @description Store the converted check (the default). `false` only converts and validates, so it can be reviewed. */
+            save?: boolean;
+            /** @description The text of a Nuclei template (YAML). */
+            template: string;
+        };
+        CheckImported: {
+            check?: components["schemas"]["CheckView"] | null;
+            check_id: string;
+            name: string;
+            /** @description The converted check, in the YAML check language (with a `source` block that keeps Nuclei's notice). */
+            yaml: string;
         };
         CheckList: {
             checks: components["schemas"]["CheckView"][];
@@ -3641,6 +3717,10 @@ export interface components {
             /** @description What is wrong, when it is not valid. */
             error?: string | null;
             name?: string | null;
+            /** Format: int32 */
+            tokens_cap: number;
+            /** Format: int64 */
+            tokens_used: number;
             /** @description The YAML loads as a check (the same loader as a hand-written one, and the same rules for a stored one). */
             valid: boolean;
             /** @description The YAML the model wrote, with any Markdown fence removed. Untrusted text for the user to read and edit. */
@@ -3724,6 +3804,10 @@ export interface components {
             calls_used: number;
             /** @description The model's answer as plain text. Untrusted: show it as text, never as HTML, never run it. */
             text: string;
+            /** Format: int32 */
+            tokens_cap: number;
+            /** Format: int64 */
+            tokens_used: number;
             /** @description The answer was cut to the size limit. */
             truncated: boolean;
         };
@@ -4794,6 +4878,10 @@ export interface components {
              *     may shorten it first.
              */
             text: string;
+            /** Format: int32 */
+            tokens_cap: number;
+            /** Format: int64 */
+            tokens_used: number;
             /** @description The text was cut to fit the cap. */
             truncated: boolean;
         };
@@ -6466,6 +6554,162 @@ export interface operations {
             };
         };
     };
+    ai_ideas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExplainBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplainReply"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed, or the host is marked never send to a model */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such flow */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description AI assistance is not set up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Over the byte cap */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The monthly call or token cap is reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The endpoint did not answer usably */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    ai_ideas_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewReply"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed, or the host is marked never send to a model */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such flow */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description AI assistance is not set up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     ai_preview: {
         parameters: {
             query?: never;
@@ -7742,6 +7986,75 @@ export interface operations {
                 };
             };
             /** @description Not a valid check; the message says what is wrong */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The id is taken, or the project holds the most checks */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    import_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckImportBody"];
+            };
+        };
+        responses: {
+            /** @description Converted, not stored (`save` was false) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckImported"];
+                };
+            };
+            /** @description Converted and stored */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckImported"];
+                };
+            };
+            /** @description Not a template this build can convert; the message says why */
             400: {
                 headers: {
                     [name: string]: unknown;

@@ -54,7 +54,7 @@ use std::ops::Range;
 
 use bosun_store::{Confidence, Evidence, EvidencePart, Severity};
 use regex::bytes::{Regex, RegexBuilder};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::head::Head;
 
@@ -77,6 +77,8 @@ const MAX_EXTRACTED: usize = 8;
 const AROUND_WINDOW: usize = 2048;
 /// How many matches of one regex are tried against its look-around tests.
 const MAX_CANDIDATES: usize = 4096;
+
+const MAX_PAYLOADS: usize = 8;
 
 /// The variables a request template may use.
 pub const VARIABLES: &[&str] = &[
@@ -104,7 +106,7 @@ fn err<T>(m: impl Into<String>) -> Result<T, CheckError> {
     Err(CheckError(m.into()))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Sev {
     Info,
@@ -113,7 +115,7 @@ pub enum Sev {
     High,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Conf {
     Tentative,
@@ -146,43 +148,43 @@ fn firm() -> Conf {
     Conf::Firm
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Info {
     pub name: String,
     pub severity: Sev,
     #[serde(default = "firm")]
     pub confidence: Conf,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub remediation: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cwe: Vec<u32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owasp: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reference: Vec<String>,
 }
 
 /// Where an imported or ported check came from. Kept so notices and licences travel with the check.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
     pub origin: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub author: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub license: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notice: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Cond {
     And,
@@ -190,7 +192,7 @@ pub enum Cond {
     Or,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Part {
     #[default]
@@ -205,7 +207,7 @@ pub enum Part {
     InteractshRequest,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MatcherKind {
     Word,
@@ -214,72 +216,76 @@ pub enum MatcherKind {
     Size,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Matcher {
     #[serde(rename = "type")]
     pub kind: MatcherKind,
     #[serde(default)]
     pub part: Part,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regex: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub status: Vec<u16>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<u64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<u64>,
-    #[serde(default, rename = "followed-by")]
+    #[serde(default, rename = "followed-by", skip_serializing_if = "Vec::is_empty")]
     pub followed_by: Vec<String>,
-    #[serde(default, rename = "not-followed-by")]
+    #[serde(default, rename = "not-followed-by", skip_serializing_if = "Vec::is_empty")]
     pub not_followed_by: Vec<String>,
-    #[serde(default, rename = "preceded-by")]
+    #[serde(default, rename = "preceded-by", skip_serializing_if = "Vec::is_empty")]
     pub preceded_by: Vec<String>,
-    #[serde(default, rename = "not-preceded-by")]
+    #[serde(default, rename = "not-preceded-by", skip_serializing_if = "Vec::is_empty")]
     pub not_preceded_by: Vec<String>,
     #[serde(default)]
     pub condition: Cond,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub negative: bool,
-    #[serde(default, rename = "case-insensitive")]
+    #[serde(
+        default,
+        rename = "case-insensitive",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     pub case_insensitive: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExtractorKind {
     Regex,
     Kval,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Extractor {
     #[serde(rename = "type")]
     pub kind: ExtractorKind,
     #[serde(default)]
     pub part: Part,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regex: Vec<String>,
     #[serde(default)]
     pub group: usize,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kval: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Passive {
     #[serde(default, rename = "matchers-condition")]
     pub matchers_condition: Cond,
     pub matchers: Vec<Matcher>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extractors: Vec<Extractor>,
 }
 
@@ -287,34 +293,47 @@ fn get() -> String {
     "GET".into()
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    #[serde(default = "get")]
+    #[serde(default = "get", skip_serializing_if = "String::is_empty")]
     pub method: String,
+    /// Not used by an `insertion-point` request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub headers: BTreeMap<String, String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub body: String,
+    /// Run once per insertion point of each request the scan reaches (not once per origin): the scan's own request
+    /// goes out with each of `payloads` put in the point. Then `method`, `path`, `headers` and `body` must not be set.
+    #[serde(
+        default,
+        rename = "insertion-point",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub insertion_point: bool,
+    /// The values put in an insertion point (1 to 8, literal text: no variables).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub payloads: Vec<String>,
     #[serde(default, rename = "matchers-condition")]
     pub matchers_condition: Cond,
     pub matchers: Vec<Matcher>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extractors: Vec<Extractor>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Check {
     pub version: u32,
     pub id: String,
     pub info: Info,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passive: Option<Passive>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requests: Vec<Request>,
 }
 
@@ -529,6 +548,12 @@ fn valid_request(r: &Request) -> Result<(), CheckError> {
     if r.method.is_empty() || r.method.len() > 16 || !r.method.bytes().all(|b| b.is_ascii_uppercase()) {
         return err("request method must be upper-case letters");
     }
+    if r.insertion_point {
+        return valid_point_request(r);
+    }
+    if !r.payloads.is_empty() {
+        return err("`payloads` belong to a request with `insertion-point: true`");
+    }
     if r.path.is_empty() || r.path.len() > MAX_PATHS {
         return err(format!("a request needs 1 to {MAX_PATHS} paths"));
     }
@@ -553,6 +578,29 @@ fn valid_request(r: &Request) -> Result<(), CheckError> {
         template_ok(v)?;
     }
     template_ok(&r.body)
+}
+
+fn valid_point_request(r: &Request) -> Result<(), CheckError> {
+    if r.method != "GET" || !r.path.is_empty() || !r.headers.is_empty() || !r.body.is_empty() {
+        return err(
+            "an `insertion-point` request sends the scan's own request: do not set `method`, `path`, `headers` or `body`",
+        );
+    }
+    if r.payloads.is_empty() || r.payloads.len() > MAX_PAYLOADS {
+        return err(format!(
+            "an `insertion-point` request needs 1 to {MAX_PAYLOADS} payloads"
+        ));
+    }
+    if r.payloads
+        .iter()
+        .any(|p| p.is_empty() || p.len() > 256 || p.contains("{{"))
+    {
+        return err("a payload is 1 to 256 characters of literal text (no `{{`)");
+    }
+    if r.matchers.iter().any(|m| is_oast(m.part)) {
+        return err("an `insertion-point` request cannot wait for a callback");
+    }
+    Ok(())
 }
 
 /// Every `{{name}}` must be a known variable and closed.
@@ -1186,6 +1234,34 @@ mod tests {
             expand("{{BaseURL}}/x{{ nope }}", &[("BaseURL", "http://h")]),
             "http://h/x{{ nope }}"
         );
+    }
+
+    #[test]
+    fn insertion_point_requests_are_checked() {
+        let m = "matchers: [{type: word, words: [boom]}]";
+        let ok = check(&format!(
+            "requests:\n  - insertion-point: true\n    payloads: [\"'\", 'x\"y']\n    {m}\n"
+        ))
+        .unwrap();
+        assert!(ok.check.requests[0].insertion_point);
+        assert_eq!(ok.check.requests[0].payloads.len(), 2);
+        for (extra, want) in [
+            ("", "payloads"),
+            ("payloads: ['{{BaseURL}}']", "literal"),
+            ("payloads: [a]\n    path: ['/x']", "own request"),
+            ("payloads: [a]\n    method: POST", "own request"),
+        ] {
+            let e = check(&format!(
+                "requests:\n  - insertion-point: true\n    {extra}\n    {m}\n"
+            ))
+            .unwrap_err();
+            assert!(e.0.contains(want), "{extra}: {e}");
+        }
+        let e = check(&format!(
+            "requests:\n  - path: ['/']\n    payloads: [a]\n    {m}\n"
+        ))
+        .unwrap_err();
+        assert!(e.0.contains("insertion-point"), "{e}");
     }
 
     #[test]

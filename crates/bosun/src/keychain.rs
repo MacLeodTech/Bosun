@@ -133,7 +133,21 @@ pub fn resolve_source(cfg: &Config, paths: &Paths) -> Resolved {
 pub fn load_key_with(cfg: &Config, paths: &Paths, store: &dyn SecretStore) -> Result<DataKey> {
     match resolve_source(cfg, paths) {
         Resolved::Keychain => load_from_store(paths, store),
-        _ => DataKey::resolve(cfg.data_key_file.as_deref(), &paths.key()).map_err(Into::into),
+        Resolved::File => {
+            // Never make a new key for an install whose CA is already sealed: it would not open that CA. The usual
+            // cause is a key that was moved into the keychain while this run is not told to look there.
+            if !paths.key().exists() && paths.ca().join("ca.key.sealed").exists() {
+                bail!(
+                    "there is no data key at {}, but the CA is already sealed with one. If the key was moved to the \
+                     OS keychain, set data_key_store = \"keychain\" (or BOSUN_DATA_KEY_STORE=keychain)",
+                    paths.key().display()
+                );
+            }
+            DataKey::resolve(None, &paths.key()).map_err(Into::into)
+        }
+        Resolved::Env | Resolved::ExplicitFile => {
+            DataKey::resolve(cfg.data_key_file.as_deref(), &paths.key()).map_err(Into::into)
+        }
     }
 }
 
@@ -170,6 +184,13 @@ fn encode(key: &DataKey) -> String {
 pub fn migrate(cfg: &Config, paths: &Paths, to: KeySource, store: &dyn SecretStore) -> Result<String> {
     if matches!(resolve_source(cfg, paths), Resolved::Env | Resolved::ExplicitFile) {
         bail!("the key comes from BOSUN_DATA_KEY or BOSUN_DATA_KEY_FILE; nothing to migrate");
+    }
+    if to == KeySource::Keychain && cfg.is_portable() {
+        bail!(
+            "portable mode keeps everything in {} and nothing in the OS keychain; use --data-dir to leave portable \
+             mode first",
+            paths.data.display()
+        );
     }
     let key_file = paths.key();
     match to {
@@ -312,6 +333,32 @@ mod tests {
         assert!(s.get().unwrap().is_none());
         let k3 = load_key_with(&cfg, &paths, &s).unwrap();
         assert_eq!(k3.export(), key.export());
+    }
+
+    /// Regression: after `key migrate --to keychain`, a run that is not told to use the keychain made a new
+    /// `data.key` that could not open the sealed CA (and `doctor` did the same).
+    #[test]
+    fn a_sealed_ca_without_a_key_file_is_an_error_not_a_new_key() {
+        let (_d, paths, cfg) = setup();
+        let key = DataKey::generate();
+        std::fs::create_dir_all(paths.ca()).unwrap();
+        bosun_ca::CertificateAuthority::load_or_create(&paths.ca(), &key).unwrap();
+        let e = load_key_with(&cfg, &paths, &MemoryKeychain::default()).unwrap_err();
+        assert!(e.to_string().contains("data_key_store"), "{e}");
+        assert!(!paths.key().exists(), "no key file may be written");
+    }
+
+    /// Regression: `key migrate --to keychain` put the key in the OS keychain in portable mode.
+    #[test]
+    fn migrate_to_the_keychain_is_refused_in_portable_mode() {
+        let (_d, paths, mut cfg) = setup();
+        cfg.portable = true;
+        DataKey::load_or_create(&paths.key()).unwrap();
+        let s = MemoryKeychain::default();
+        let e = migrate(&cfg, &paths, KeySource::Keychain, &s).unwrap_err();
+        assert!(e.to_string().contains("portable"), "{e}");
+        assert!(s.get().unwrap().is_none());
+        assert!(paths.key().exists());
     }
 
     #[test]

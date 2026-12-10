@@ -2,6 +2,19 @@
 
 What has been delivered, moved here from `roadmap.md` once it landed. `roadmap.md` lists only what is still to do.
 
+**v0.5.0 was released on 2026-12-10.** It adds YAML request checks, callback-capable ones included (WP-54), with
+Nuclei template import (`bosun check import`, an import box on the Checks screen) and per-insertion-point requests;
+blind XXE variants (WP-55); saved login macros by name, token refresh and recorded browser logins (WP-56); AI explain,
+test ideas and check drafting with a token cap, a never-send block and redaction (WP-86; opt-in, nothing is sent unless
+you ask); guided device setup with a QR code (WP-78); the shared viewer rollout (WP-80); more cache, smuggling, OAuth
+and race checks (WP-63); `bosun scan --ignore-robots` and `--exclude`; and the first live scanner benchmark run
+(`docs/benchmarks.md`). Fixes: the capture user pattern accepts the usernames the OS allows; `bosun doctor` never
+creates a key; a sealed CA with no key file next to it is now an error on `serve` instead of a silent new key; the
+reuse test skips where `127.0.0.2` cannot be bound (macOS); the desktop shell shows the engine's last error in a notice
+window instead of closing with no message (adds the `data-url` crate). Checked by hand on Windows: `install.ps1`, `bosun
+run`, Open browser, and the desktop installer, uninstall and keychain. Known: `bosun completions` overflows the stack in
+a Windows debug build (the release binary is fine). The installers are still unsigned.
+
 **v0.4.0 was released on 2026-12-08.** It adds the plugin host and SDK (WP-61, WP-62: WASM plugins, `bosun plugin
 list|trust|reload|approve`, plugin memory counted against the memory budget), portable mode, `bosun run` (one command
 through Bosun with nothing changed on the machine) and the docs that lead with them (WP-88 to WP-90), the reverse

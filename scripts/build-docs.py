@@ -23,7 +23,7 @@ REPO = "https://github.com/MacLeodTech/Bosun/"
 REPO_URL = REPO + "blob/main/"
 SITE_URL = "https://macleodtech.github.io/Bosun/"
 # Bump with each release; shown on the landing page.
-RELEASE = ("v0.4.0", "2026-12-08")
+RELEASE = ("v0.5.0", "2026-12-10")
 
 # (section, [(source file relative to docs/ or None for the generated API page, output name, title override)])
 # The order is the reading order: the sidebar and the previous/next links both follow it.

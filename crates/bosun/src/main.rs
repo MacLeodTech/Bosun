@@ -947,7 +947,7 @@ enum CaptureCmd {
         /// The invisible listener to send traffic to; must be a loopback address.
         #[arg(long, default_value = "127.0.0.1:8081")]
         listener: std::net::SocketAddr,
-        /// The user Bosun runs as; its own traffic is not captured (^[_a-z][a-z0-9_-]{0,31}$; unused for windows).
+        /// The user Bosun runs as; its own traffic is not captured (^[A-Za-z_][A-Za-z0-9._-]{0,31}$; unused for windows).
         #[arg(long, default_value = "bosun")]
         run_as: String,
         /// Destination TCP ports to capture, comma-separated (at most 16).

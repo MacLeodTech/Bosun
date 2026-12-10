@@ -389,8 +389,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
   The desktop apps keep the data key in the OS keychain for new installs (`data_key_store = "keychain"`;
   Credential Manager, macOS Keychain, Secret Service), so copying the data directory alone no longer yields it.
   An existing `data.key` stays until `bosun key migrate --to keychain` moves it (the CA key is opened with the
-  moved key before the file is overwritten and removed). A missing keychain entry is an error, never a silently
-  generated new key, so the sealed CA is not orphaned. Anything running as the same OS user can still ask the
+  moved key before the file is overwritten and removed). A missing keychain entry, or a missing key file next to a
+  sealed CA, is an error, never a silently generated new key, so the sealed CA is not orphaned. Anything running as the same OS user can still ask the
   keychain for the key; `doctor` reports where it lives. The real keychain is not exercised in CI (tests use an
   in-memory store).
 - *The UI's certificate.* The interception CA never issues the UI's certificate, so nobody is pushed to trust it in
@@ -1250,7 +1250,7 @@ nftables, macOS pf) or system proxy settings (Windows) that send this machine's 
   needs the viewer role, changes nothing and writes no audit entry because no state changes.
 - **The output is shell text, so input is parsed, not pasted.** The listener must be a loopback address with a
   non-zero port; ports are `u16`, 1 to 16 distinct values, never the listener's own; the exempt user must match
-  `^[_a-z][a-z0-9_-]{0,31}$` and the OS is one of three names. The text is built from the parsed values only. A
+  `^[A-Za-z_][A-Za-z0-9._-]{0,31}$` and the OS is one of three names. The text is built from the parsed values only. A
   regression test feeds `bosun; rm -rf /`, quotes, newlines and command substitutions to the planner and the API.
 - **No loops.** The rules exempt the user Bosun runs as, so the proxy's own upstream connections are not captured and
   sent back to it, and they never touch loopback destinations. If Bosun runs as another user, or the exemption is

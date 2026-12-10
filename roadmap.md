@@ -20,9 +20,9 @@ Guiding goals, which apply to every milestone:
 Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs/releases.md`.
 
 ---
-## Where we are (2026-12-08): resume here
+## Where we are (2026-12-10): resume here
 
-**Released:** v0.4.0 (2026-12-08), v0.3.0 (2026-12-03) and v0.2.0 (2026-11-28), with signed binaries for six targets, multi-arch images,
+**Released:** v0.5.0 (2026-12-10), v0.4.0 (2026-12-08), v0.3.0 (2026-12-03) and v0.2.0 (2026-11-28), with signed binaries for six targets, multi-arch images,
 an SBOM and checksums (`docs/releases-verify.md`). The desktop shell and its unsigned installers, the docs site
 (published on GitHub Pages), the Chrome for Testing download, encrypted projects and the reverse proxy mode are in
 v0.3.0. The plugin host and SDK, portable mode and `bosun run` are in v0.4.0.

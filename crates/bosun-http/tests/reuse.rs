@@ -172,6 +172,14 @@ impl Resolver for Switching {
 
 #[tokio::test]
 async fn a_pooled_connection_is_only_used_for_an_address_the_gate_just_pinned() {
+    // The second address must be one this machine owns. Linux treats all of 127.0.0.0/8 as loopback; macOS only
+    // has 127.0.0.1 unless `sudo ifconfig lo0 alias 127.0.0.2 up` was run, so the test cannot run there without it.
+    if std::net::TcpListener::bind("127.0.0.2:0").is_err() {
+        eprintln!(
+            "skipped: 127.0.0.2 is not a local address here (macOS: sudo ifconfig lo0 alias 127.0.0.2 up)"
+        );
+        return;
+    }
     let (addr, accepted) = keepalive_server(OK, 0).await;
     let ip = Arc::new(Mutex::new("127.0.0.1".parse::<IpAddr>().unwrap()));
     let scope = Scope::compile(ScopeSpec {

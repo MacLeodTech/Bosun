@@ -314,8 +314,8 @@ described here.
 - Done (see `docs/releases.md`): token refresh calls, and recording a login in the browser (`POST /login-recordings`,
   saved macros, the Recorded logins panel; the password is a vault placeholder throughout).
 - **Left:** a run of the recorder against a real Chrome (only scripted transports so far; a Playwright case needs a
-  testbed login page); logins that need a token read from the login page first (CSRF) or have several steps, or a second
-  factor; a `bosun` subcommand for recording.
+  testbed login page); logins with several steps, or a second factor; a UI field and a recorder suggestion for the new `prefetch` (a token
+  read from the login page first, done 2026-12-10); a `bosun` subcommand for recording.
 
 #### WP-63 Advanced checks: polish, none blocking
 

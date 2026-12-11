@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum::response::Response;
-use bosun_auth::{Capture, Expiry, LoginMacro, RefreshMacro, Session};
+use bosun_auth::{Capture, Expiry, LoginMacro, Prefetch, RefreshMacro, Session};
 use bosun_model::Target;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,17 @@ pub struct RefreshSpec {
     pub capture: CaptureSpec,
 }
 
+/// A request sent before every sign-in to read a one-time token (a CSRF token) from the login page. The first capture
+/// group of `pattern` on its answer replaces `{{token}}`, `{{token|url}}` or `{{token|json}}` in the login request; the
+/// cookies the page sets go with the login request.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PrefetchSpec {
+    /// The login page (usually a `GET`; the method defaults to `GET` here).
+    pub request: LoginSpec,
+    /// A regular expression with one capture group, for example `name="csrf" value="([^"]+)"`.
+    pub pattern: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionSpec {
     pub login: LoginSpec,
@@ -88,6 +99,9 @@ pub struct SessionSpec {
     /// Renew an ended session with this request before signing in again.
     #[serde(default)]
     pub refresh: Option<RefreshSpec>,
+    /// Read a one-time token from the login page before every sign-in.
+    #[serde(default)]
+    pub prefetch: Option<PrefetchSpec>,
 }
 
 fn bad(msg: &str) -> Response {
@@ -267,7 +281,9 @@ pub async fn build(st: &AppState, spec: &SessionSpec) -> Result<Arc<Session>, Re
     bosun_crawl::parse_url(&l.url)
         .ok_or_else(|| bad("the login URL is not an absolute http or https URL"))?;
     let mut ids = BTreeSet::new();
-    let parts = std::iter::once(l).chain(spec.refresh.as_ref().map(|r| &r.request));
+    let parts = std::iter::once(l)
+        .chain(spec.refresh.as_ref().map(|r| &r.request))
+        .chain(spec.prefetch.as_ref().map(|p| &p.request));
     for part in parts {
         for t in part
             .headers
@@ -312,6 +328,23 @@ pub async fn build(st: &AppState, spec: &SessionSpec) -> Result<Arc<Session>, Re
             })
         }
     };
+    let prefetch = match &spec.prefetch {
+        None => None,
+        Some(p) => {
+            let mut page = p.request.clone();
+            page.method.get_or_insert_with(|| "GET".into());
+            let (target, request) = raw_request(&page, &secrets)?;
+            let pattern = Regex::new(&p.pattern).map_err(|e| bad(&format!("the prefetch pattern: {e}")))?;
+            if pattern.captures_len() < 2 {
+                return Err(bad("the prefetch pattern needs one capture group"));
+            }
+            Some(Prefetch {
+                target,
+                request,
+                pattern,
+            })
+        }
+    };
     let expiry = match &spec.expiry {
         None => Expiry::default(),
         Some(e) => Expiry {
@@ -328,6 +361,9 @@ pub async fn build(st: &AppState, spec: &SessionSpec) -> Result<Arc<Session>, Re
     let mut session = Session::new(st.inner.repeater.clone(), login, expiry);
     if let Some(r) = refresh {
         session = session.with_refresh(r);
+    }
+    if let Some(p) = prefetch {
+        session = session.with_prefetch(p);
     }
     Ok(Arc::new(session))
 }

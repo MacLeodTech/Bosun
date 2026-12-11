@@ -146,8 +146,12 @@ and `Session::with_prefetch`, `PrefetchSpec` in `bosun-api`. The testbed gained 
 `bosun-auth` `tests/prefetch.rs` (signs in with the token, fails without it, a missing token is not retried) and a
 `fill_token` unit test, and `bosun-api` `tests/session.rs` (the scan signs in through the API; a pattern with no match
 fails the scan; one with no capture group is a 400). No new dependency.
-Left: a login with several steps, a second factor, or a token read from a response header; no UI field in the Recorded
-logins panel (the recorder does not suggest a prefetch yet); no `bosun` subcommand.
+The Scans and Spider pages have two optional fields under "Sign in first" (token page URL and token pattern, shown when
+a login is typed rather than a saved macro); the form sends them as `prefetch` (`web/src/lib/loginsession.ts`, with unit
+tests, and an end-to-end case that checks the request the form sends).
+Left: a login with several steps, a second factor, or a token read from a response header; the recorder does not
+suggest a prefetch yet (it would have to spot a hidden token field in the recorded login), and a saved macro cannot be
+edited to add one in the UI; no `bosun` subcommand.
 
 ## WP-80: viewer rollout to Intruder results and Findings (2026-12-09)
 

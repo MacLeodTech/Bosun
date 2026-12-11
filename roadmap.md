@@ -324,8 +324,8 @@ described here.
   `max_requests`; no full-scan-through-the-API test against a real browser.
 - **Client-side desync:** one probe per origin, from the first URL; the smuggled request is a `GET` only (no `POST`
   pause, no cookie or `Host` variants); HTTP/1.1 only; the `POST` body is not varied; no Playwright case.
-- **The rest:** the smuggling checks are timing only (no confirming request that is read as two; the obfuscations are
-  CL.TE only); the race check needs a state-changing request given as a target; the OAuth request check does not read
+- **The rest:** the smuggling checks confirm CL.TE only (a request that is read as two, at medium strength and up; TE.CL, the
+  HTTP/2 downgrade forms and low strength are timing only, and the obfuscations are CL.TE only); the race check needs a state-changing request given as a target; the OAuth request check does not read
   the token endpoint (no code-reuse or verifier check) and does not look at POST authorization requests.
 
 #### WP-72 Scanner benchmarks against ZAP

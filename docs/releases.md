@@ -39,6 +39,20 @@ them as carried over. Everything below is on `main`. Work packages (WP-nn) keep 
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
 
+## WP-63: smuggling is confirmed by a request that is read as two (2026-12-10)
+
+- **Request smuggling, CL.TE:** after the two hangs, at medium strength and up, the check sends a `POST` whose body is
+  an empty chunk followed by the start of a request for `/bosun-smuggle-<marker>` (`Content-Length` covers all of it),
+  and on the same connection a `GET` of the page. If that `GET` is answered as the missing path is (the statuses of
+  the page and the missing path are measured on their own first and must differ), twice in a row, the finding is
+  "HTTP request smuggling", certain, and its detail says confirmed. Otherwise it stays "Possible ...", firm, timing
+  only, as before. Low strength and TE.CL stay timing only (a half-read request can take someone else's bytes on a
+  shared back-end connection). The probes use `Shared::send_chained` (a kept connection) and `Req::framing_probe_open`.
+- Testbed: the `ClTe` and `ClTeObfuscated` servers keep the connection open for a request that does not ask to close
+  it, and hand the bytes the back end did not read to the next request on it; `/bosun-smuggle-*` is a 404.
+- Test: `smuggling_is_confirmed_by_a_request_that_the_back_end_reads_as_two` (CL.TE and the obfuscated server are
+  confirmed; low strength and TE.CL are not).
+
 ## WP-63 polish: cache, smuggling, OAuth request and counter race checks (2026-12-09)
 
 - **Cache deception:** after the `/<marker>.css` suffix, above low strength also `;<marker>.css`, `%2f`, `%0a` and an

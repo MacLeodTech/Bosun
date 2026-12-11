@@ -4,7 +4,7 @@ import { startEngine } from '../engine';
 import fs from 'node:fs';
 import path from 'node:path';
 import { viaProxy } from '../target';
-import { useSharedPage, page, signOut, BROWSER, USER, PASSWORD, TARGET, pageErrors } from '../helpers';
+import { useSharedPage, page, signOut, BROWSER, USER, PASSWORD, TARGET, TESTBED, pageErrors, layoutMenu } from '../helpers';
 
 useSharedPage();
 
@@ -30,6 +30,24 @@ test('spider: "Use a real browser" crawls pages with the browser the engine foun
   const hist = await page.evaluate(async () => (await fetch('/api/v1/flows?limit=200', { credentials: 'same-origin' })).text());
   expect(hist).toContain('crawler');
   await sp.getByLabel('Use a real browser').uncheck();
+});
+
+test('scans: the DOM XSS check runs in a real browser, reports the page that writes the fragment into the DOM and not its safe twin', async () => {
+  test.skip(!BROWSER, 'no browser: set BOSUN_BROWSER or run `npx playwright install chromium`');
+  test.setTimeout(120_000);
+  await layoutMenu('Reset layout');
+  await page.getByRole('navigation').getByRole('button', { name: 'Scans' }).click();
+  const sc = page.getByRole('tabpanel', { name: 'Scans', exact: true });
+  await sc.getByLabel('URLs to scan').fill(`${TESTBED}/dom/hash\n${TESTBED}/dom/hash-safe`);
+  await sc.getByText('Checks (all that are not destructive)').click();
+  await sc.getByLabel('active-dom-xss', { exact: false }).check();
+  await sc.getByTestId('scans-start').click();
+  await expect(sc.getByTestId('scans-list').getByTestId('scan-state').first()).toContainText('Done', { timeout: 100_000 });
+  const found = sc.getByTestId('scans-findings');
+  await expect(found).toContainText('active-dom-xss');
+  await expect(found).toContainText(`${TESTBED}/dom/hash`);
+  // Only the page that writes into the DOM is reported; the twin that uses textContent is not.
+  await expect(found.getByRole('row', { name: /dom\/hash-safe/ })).toHaveCount(0);
 });
 
 test('spider: with no browser on the machine the real-browser crawl says so', async ({ browser }) => {

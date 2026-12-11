@@ -319,7 +319,8 @@ described here.
 
 #### WP-63 Advanced checks: polish, none blocking
 
-- **DOM XSS:** a Playwright case through the UI; `location = ...` assignments as a sink (the property cannot be wrapped:
+- **DOM XSS:** (the Playwright case through the UI is done: `tests/12-browser-and-more.spec.ts` scans the testbed's
+  `/dom/hash` and its safe twin in a real browser); `location = ...` assignments as a sink (the property cannot be wrapped:
   watch navigations instead); findings have no flow (`flow_id` 0) and the browser's loads do not count against
   `max_requests`; no full-scan-through-the-API test against a real browser.
 - **Client-side desync:** one probe per origin, from the first URL; the smuggled request is a `GET` only (no `POST`

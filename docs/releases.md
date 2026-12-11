@@ -149,6 +149,24 @@ logins that need a page-load token (CSRF) or several steps, a second factor, or 
 username-then-password pair; a saved macro cannot yet be chosen by name in a scan or crawl body (copy its `session`);
 no `bosun` subcommand.
 
+## WP-56: logins that need a token from the login page (2026-12-10)
+
+A `session` may carry `prefetch`: `{ "request": { "url": ... }, "pattern": "<regex with one capture group>" }`. Before
+every sign-in the session sends that request (a `GET` unless it names a method), reads the first capture group of
+`pattern` from the answer and puts it into the login request where it says `{{token}}`, `{{token|url}}` or
+`{{token|json}}`. The cookies the page sets go with the login request. A page without a match, or a token that is
+empty, over 4 KiB or has a line break, ends the sign-in with the reason and is not retried. Code: `bosun_auth::Prefetch`
+and `Session::with_prefetch`, `PrefetchSpec` in `bosun-api`. The testbed gained `GET` and `POST /csrf/login`. Tests:
+`bosun-auth` `tests/prefetch.rs` (signs in with the token, fails without it, a missing token is not retried) and a
+`fill_token` unit test, and `bosun-api` `tests/session.rs` (the scan signs in through the API; a pattern with no match
+fails the scan; one with no capture group is a 400). No new dependency.
+The Scans and Spider pages have two optional fields under "Sign in first" (token page URL and token pattern, shown when
+a login is typed rather than a saved macro); the form sends them as `prefetch` (`web/src/lib/loginsession.ts`, with unit
+tests, and an end-to-end case that checks the request the form sends).
+Left: a login with several steps, a second factor, or a token read from a response header; the recorder does not
+suggest a prefetch yet (it would have to spot a hidden token field in the recorded login), and a saved macro cannot be
+edited to add one in the UI; no `bosun` subcommand.
+
 ## WP-80: viewer rollout to Intruder results and Findings (2026-12-09)
 
 - The Intruder results list and the Findings panel show the selected flow's request and response in the shared

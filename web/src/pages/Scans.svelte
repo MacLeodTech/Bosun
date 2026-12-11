@@ -9,6 +9,7 @@
   import { css } from '../lib/style';
   import { session } from '../lib/session.svelte';
   import type { components } from '../lib/api-types';
+  import { loginSession } from '../lib/loginsession';
   import Toolbar from '../components/Toolbar.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ErrorState from '../components/ErrorState.svelte';
@@ -44,6 +45,9 @@
   let signIn = $state(false);
   let loginUrl = $state('http://');
   let loginBody = $state('user=&pass=');
+  // A one-time token (CSRF) read from the login page first; it goes where the body says `{{token}}`.
+  let tokenUrl = $state('');
+  let tokenPattern = $state('');
   let vault = $state<{ id: number; name: string; kind: string }[]>([]);
   /** Saved login macros (Recorded logins); one chosen is named in the request instead of typing a login. */
   let macros = $state<string[]>([]);
@@ -126,7 +130,7 @@
       checks: named,
       confirm_fingerprint: intrusiveNamed && confirmIntrusive ? [...new Set(targets.map((t) => hostPort(t.url)).filter((h): h is string => !!h))] : [],
       // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
-      session: signIn && !macro ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
+      session: signIn && !macro ? loginSession(loginUrl, loginBody, tokenUrl, tokenPattern) : undefined,
       session_macro: signIn && macro ? macro : undefined,
       // Out-of-band checks: the Lookout server's API address and the vault entry holding its key.
       oast: useOast && oast?.settings ? { wait_secs: oastWait } : undefined,
@@ -272,6 +276,10 @@
       <option value="">add a vault secret…</option>
       {#each vault as v (v.id)}<option value={String(v.id)}>{v.name}</option>{/each}
     </select>
+    {#if !macro}
+      <input class="mono grow" aria-label="Token page URL" placeholder="token page URL (optional, for a CSRF token)" bind:value={tokenUrl} />
+      <input class="mono grow" aria-label="Token pattern" placeholder={'pattern with one group, e.g. name="csrf" value="([^"]+)"'} autocomplete="off" bind:value={tokenPattern} />
+    {/if}
   {/if}
 </Toolbar>
 <Toolbar label="OAST options for this scan">

@@ -104,6 +104,7 @@ fn draft(rec: &bosun_auth::record::Recording) -> Option<SessionSpec> {
         capture,
         expiry: None,
         refresh: None,
+        prefetch: None,
     })
 }
 

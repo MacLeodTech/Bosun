@@ -20151,6 +20151,24 @@
           }
         }
       },
+      "PrefetchSpec": {
+        "type": "object",
+        "description": "A request sent before every sign-in to read a one-time token (a CSRF token) from the login page. The first capture\ngroup of `pattern` on its answer replaces `{{token}}`, `{{token|url}}` or `{{token|json}}` in the login request; the\ncookies the page sets go with the login request.",
+        "required": [
+          "request",
+          "pattern"
+        ],
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "description": "A regular expression with one capture group, for example `name=\"csrf\" value=\"([^\"]+)\"`."
+          },
+          "request": {
+            "$ref": "#/components/schemas/LoginSpec",
+            "description": "The login page (usually a `GET`; the method defaults to `GET` here)."
+          }
+        }
+      },
       "PrefsReply": {
         "type": "object",
         "required": [
@@ -22735,6 +22753,17 @@
           },
           "login": {
             "$ref": "#/components/schemas/LoginSpec"
+          },
+          "prefetch": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PrefetchSpec",
+                "description": "Read a one-time token from the login page before every sign-in."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "refresh": {
             "oneOf": [

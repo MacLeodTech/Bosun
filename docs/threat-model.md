@@ -297,7 +297,13 @@ This document says what is protected, from whom, and how. Code comments refer ba
   line break or NUL is refused. The audit entry says a login macro was used and nothing else. A failed sign-in is never
   repeated (account lockout), and a run signs in at most 25 times. An optional refresh call is a second request of the
   same kind (same gate, vault placeholders, not recorded as a flow); it carries the session's own cookies or token, not
-  the credentials, a failed refresh falls back to the one sign-in, and a run refreshes at most 25 times.
+  the credentials, a failed refresh falls back to the one sign-in, and a run refreshes at most 25 times. An optional
+  `prefetch` request reads a one-time token (a CSRF token) from the login page before each sign-in: it is a request of
+  the same kind (gate, not recorded as a flow, counted in the same 25 sign-ins), and the token it reads is text from
+  the target. It is put into the login request only where the macro says `{{token}}`, `{{token|url}}` or
+  `{{token|json}}`; a token that is empty, longer than 4 KiB or holds a line break or NUL ends the sign-in with an
+  error, so a hostile login page cannot add a header. The cookies the page sets go with the login request in place of
+  its own `Cookie` and `Authorization` headers, and nothing from the page is ever rendered or audited.
 - *Recorded browser logins (WP-56).* `POST /login-recordings` is tester-only and audited by login URL (without its
   query) and vault entry id, never by value. The server opens the password (and a vault username) and types it into
   a page in Bosun's own browser (the crawler's launch: clean environment, own profile, sandbox, only gate-approved

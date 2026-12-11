@@ -80,6 +80,20 @@ pub struct LoginMacro {
     pub capture: Capture,
 }
 
+/// Longest token read from a login page.
+pub const MAX_PREFETCH_TOKEN: usize = 4096;
+
+/// A request sent before every sign-in, to read a one-time token (a CSRF token, say) from the login page. The first
+/// capture group of `pattern` on its answer replaces `{{token}}` (as it is), `{{token|url}}` (percent-encoded) or
+/// `{{token|json}}` (escaped for a JSON string) in the login request. The cookies the answer sets go with the login
+/// request in place of any `Cookie` or `Authorization` header it has.
+#[derive(Debug, Clone)]
+pub struct Prefetch {
+    pub target: Target,
+    pub request: Vec<u8>,
+    pub pattern: Regex,
+}
+
 /// A token refresh call: a request that renews the session without signing in again (the credentials stay in the
 /// vault and are not sent). It goes out with the session's current headers (`Cookie`, `Authorization`) in place of
 /// its own, and what `capture` keeps from the answer is merged into them: a cookie replaces the cookie of the same
@@ -121,6 +135,7 @@ pub struct Session {
     engine: Engine,
     login: LoginMacro,
     refresh_macro: Option<RefreshMacro>,
+    prefetch: Option<Prefetch>,
     pub expiry: Expiry,
     state: tokio::sync::Mutex<State>,
     generation: AtomicU64,
@@ -134,6 +149,7 @@ impl Session {
             engine,
             login,
             refresh_macro: None,
+            prefetch: None,
             expiry,
             state: tokio::sync::Mutex::default(),
             generation: AtomicU64::new(0),
@@ -147,6 +163,55 @@ impl Session {
     pub fn with_refresh(mut self, refresh: RefreshMacro) -> Self {
         self.refresh_macro = Some(refresh);
         self
+    }
+
+    /// Read a one-time token from the login page before every sign-in.
+    #[must_use]
+    pub fn with_prefetch(mut self, prefetch: Prefetch) -> Self {
+        self.prefetch = Some(prefetch);
+        self
+    }
+
+    /// The login request for this sign-in: with the page's token and cookies in it if there is a prefetch.
+    async fn login_request(&self, opts: &SendOptions) -> Result<Vec<u8>, SessionError> {
+        let Some(p) = &self.prefetch else {
+            return Ok(self.login.request.clone());
+        };
+        let ex = self
+            .engine
+            .send(&p.target, &p.request, opts)
+            .await
+            .map_err(|e| match e {
+                SendError::Refused(e) => SessionError::Refused(e.to_string()),
+                e => SessionError::Send(format!("the login page: {e}")),
+            })?;
+        let (_, body) = split(&ex.response);
+        let token = p
+            .pattern
+            .captures(&body)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().to_string())
+            .ok_or_else(|| {
+                SessionError::Failed(format!(
+                    "the login page (status {:?}) has no token matching the pattern",
+                    ex.status
+                ))
+            })?;
+        if token.is_empty()
+            || token.len() > MAX_PREFETCH_TOKEN
+            || token.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
+        {
+            return Err(SessionError::Failed(
+                "the token from the login page is empty, too long, or has a line break".into(),
+            ));
+        }
+        let request = fill_token(&self.login.request, &token);
+        let cookies = capture(&Capture::Cookies, &ex.response);
+        Ok(if cookies.is_empty() {
+            request
+        } else {
+            super::matrix::with_identity(&request, &cookies)
+        })
     }
 
     /// How many times this session has been renewed by a refresh call.
@@ -233,9 +298,10 @@ impl Session {
             update_content_length: true,
             ..SendOptions::default()
         };
+        let request = self.login_request(&opts).await?;
         let ex = self
             .engine
-            .send(&self.login.target, &self.login.request, &opts)
+            .send(&self.login.target, &request, &opts)
             .await
             .map_err(|e| match e {
                 SendError::Refused(e) => SessionError::Refused(e.to_string()),
@@ -252,6 +318,41 @@ impl Session {
         self.generation.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
+}
+
+/// `request` with `{{token}}`, `{{token|url}}` and `{{token|json}}` replaced by `token`, plain, percent-encoded or
+/// escaped for a JSON string.
+fn fill_token(request: &[u8], token: &str) -> Vec<u8> {
+    let url: String = token
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    let json = serde_json::to_string(token).unwrap_or_default();
+    let json = json[1..json.len().saturating_sub(1)].to_string();
+    let mut out = request.to_vec();
+    for (marker, value) in [
+        ("{{token|url}}", &url),
+        ("{{token|json}}", &json),
+        ("{{token}}", &token.to_string()),
+    ] {
+        let m = marker.as_bytes();
+        let mut i = 0;
+        while i + m.len() <= out.len() {
+            if &out[i..i + m.len()] == m {
+                out.splice(i..i + m.len(), value.bytes());
+                i += value.len();
+            } else {
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 fn split(raw: &[u8]) -> (Vec<(String, String)>, String) {
@@ -361,6 +462,17 @@ mod tests {
         let got = merge(&old, vec![h("Cookie", "sid=new; extra=2"), h("x-a", "2")]);
         assert_eq!(got, [h("Cookie", "sid=new; rt=r1; extra=2"), h("X-A", "2")]);
         assert_eq!(merge(&[], vec![h("A", "b")]), [h("A", "b")]);
+    }
+
+    #[test]
+    fn fill_token_replaces_plain_url_and_json_forms() {
+        let req = b"POST /l HTTP/1.1\r\nX-T: {{token}}\r\n\r\n{\"t\":\"{{token|json}}\"}&t={{token|url}}";
+        let got = fill_token(req, "a\"b c&d");
+        let got = String::from_utf8(got).unwrap();
+        assert!(got.contains("X-T: a\"b c&d\r\n"), "{got}");
+        assert!(got.contains(r#"{"t":"a\"b c&d"}"#), "{got}");
+        assert!(got.ends_with("&t=a%22b%20c%26d"), "{got}");
+        assert_eq!(fill_token(b"no marker", "x"), b"no marker");
     }
 
     #[test]

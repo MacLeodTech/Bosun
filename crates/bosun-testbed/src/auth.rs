@@ -12,6 +12,8 @@
 //! - `POST /login` with `remember=1` also sets an `rt=` refresh cookie. `POST /auth/expire-access` ends every session
 //!   but keeps the refresh tokens; `POST /auth/refresh` with a valid `rt=` cookie sets a new `sid=` (the user is not
 //!   asked for a password), and answers 401 for an unknown token.
+//! - `GET /csrf/login` is a login page with a hidden `token` field and a matching `csrf=` cookie; `POST /csrf/login`
+//!   is `POST /login` that answers 403 unless the form's `token` equals the `csrf=` cookie.
 //! - `GET /api/token` returns a bearer token for a session; `GET /api/me` accepts `Authorization: Bearer`.
 
 use super::{Reply, Rq, State, html};
@@ -132,6 +134,27 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
             html("<form method=\"post\" action=\"/login\"><input name=\"user\"><input name=\"pass\"></form>")
         }
         ("POST", "/login") => login(rq, st),
+        ("GET", "/csrf/login") => {
+            let n = st.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let t = format!("t{n:x}z{:x}", n as usize * 7919 + 17);
+            html(&format!(
+                "<form method=\"post\" action=\"/csrf/login\"><input type=\"hidden\" name=\"token\" value=\"{t}\"><input name=\"user\"><input name=\"pass\"></form>"
+            ))
+            .header(format!("Set-Cookie: csrf={t}; Path=/; HttpOnly"))
+        }
+        ("POST", "/csrf/login") => {
+            let token = form(rq.body, "token");
+            let cookie = rq
+                .header("cookie")
+                .split(';')
+                .filter_map(|c| c.trim().strip_prefix("csrf="))
+                .next()
+                .unwrap_or("");
+            if token.is_empty() || token != cookie {
+                return Some(Reply::new(403, "text/html", "bad token"));
+            }
+            login(rq, st)
+        }
         ("POST", "/logout") => {
             if let Some(me) = user_of(rq, st) {
                 let cookie = rq.header("cookie");

@@ -4923,6 +4923,17 @@ export interface components {
             /** @description Any JSON value, up to 16 KiB and 16 levels deep. */
             value: Record<string, never>;
         };
+        /**
+         * @description A request sent before every sign-in to read a one-time token (a CSRF token) from the login page. The first capture
+         *     group of `pattern` on its answer replaces `{{token}}`, `{{token|url}}` or `{{token|json}}` in the login request; the
+         *     cookies the page sets go with the login request.
+         */
+        PrefetchSpec: {
+            /** @description A regular expression with one capture group, for example `name="csrf" value="([^"]+)"`. */
+            pattern: string;
+            /** @description The login page (usually a `GET`; the method defaults to `GET` here). */
+            request: components["schemas"]["LoginSpec"];
+        };
         PrefsReply: {
             /** @description Each stored key with its JSON value. */
             prefs: Record<string, never>;
@@ -5739,6 +5750,7 @@ export interface components {
             capture: components["schemas"]["CaptureSpec"];
             expiry?: components["schemas"]["ExpirySpec"] | null;
             login: components["schemas"]["LoginSpec"];
+            prefetch?: components["schemas"]["PrefetchSpec"] | null;
             refresh?: components["schemas"]["RefreshSpec"] | null;
         };
         SetupBody: {

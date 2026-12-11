@@ -77,12 +77,12 @@ otherwise busy shared host (the times are indicative, not exact). The raw report
 |---|---|---|---|---|---|---|
 | Juice Shop | Bosun | 0/4 (0%) | n/a | 0 | 0.6 | 45 |
 | Juice Shop | ZAP | 0/4 (0%) | n/a | 80 | 360 | 1912 |
-| DVWA (signed in, low) | Bosun | 3/8 (37.5%) | n/a | 6 | 4.6 | 199 |
-| DVWA (signed in, low) | ZAP | 7/8 (87.5%) | n/a | 238 | 718 | 1627 |
+| DVWA (signed in, low) | Bosun | 7/8 (87.5%) | n/a | 11 | 37 | 207 |
+| DVWA (signed in, low) | ZAP | 7/8 (87.5%) | n/a | 239 | 468 | 1886 |
 | WebGoat (signed in) | Bosun | 0/8 (0%) | n/a | 1 | 0.6 | 32 |
 | WebGoat (signed in) | ZAP | 0/8 (0%) | n/a | 22 | 128 | 1211 |
-| VAmPI (OpenAPI) | Bosun | 1/1 (100%) | n/a | 3 | 2.2 | 69 |
-| VAmPI (OpenAPI) | ZAP | 0/1 (0%) | n/a | 63 | 136 | 1131 |
+| VAmPI (OpenAPI) | Bosun | 1/1 (100%) | n/a | 3 | 1.9 | 44 |
+| VAmPI (OpenAPI) | ZAP | 0/1 (0%) | n/a | 63 | 44 | 1355 |
 | OWASP Benchmark | both | not run | not run | not run | not run | not run |
 | crAPI | both | not run | not run | not run | not run | not run |
 
@@ -95,16 +95,17 @@ What the numbers say, and do not say:
   setup (Bosun's `scan` has no browser step; ZAP's full scan without the AJAX spider), so neither finds its API.
   WebGoat's lesson endpoints are not linked from crawlable pages. These zeros say the crawl reached nothing, not how well
   the checks work; they are a real limit of Bosun's headless `scan` against client-rendered sites.
-- **DVWA:** Bosun found path traversal (File Inclusion), the open redirect and stored XSS (`xss_s`); it **missed SQL
-  injection (both pages), command injection and reflected XSS (`xss_r`)**, which ZAP found. Bosun's request time was
-  seconds against ZAP's twelve minutes and it used about an eighth of the memory, but it also found less. ZAP also raised time-based
-  command-injection alerts on many pages the module list does not mark as vulnerable, probably noise (there is no
-  false-positive truth, so they are counted as findings only). Bosun's reflected-XSS finding on `/vulnerabilities/csp/` and its session
-  findings are outside the truth.
+- **DVWA:** Bosun found 7 of 8: SQL injection (both pages), command injection, reflected and stored XSS, path
+  traversal (File Inclusion) and the open redirect. It missed only DOM XSS (`xss_d`), which is client-side and which a
+  server-side scanner cannot see; ZAP missed the same one. Bosun took 37 seconds against ZAP's eight minutes and used
+  about an eighth of the memory. ZAP also raised time-based command-injection alerts on many pages the module list does
+  not mark as vulnerable, probably noise (there is no false-positive truth, so they are counted as findings only).
+  Bosun also reported SQL injection on `/vulnerabilities/brute/` and reflected XSS on `/vulnerabilities/csp/`, which are
+  outside the truth, as are its session findings.
 - **VAmPI:** Bosun found the SQL injection in `/users/v1/{username}` (boolean-based); ZAP, given the same OpenAPI
   file, did not. Bosun also reported reflected XSS on JSON responses of that API; with no `safe` entries this is not
   scored, but it is probably not exploitable.
-- **Cost:** Bosun used 32 to 199 MiB and seconds; ZAP used 1.0 to 1.9 GiB and 2 to 12 minutes. Part of the time gap
+- **Cost:** Bosun used 32 to 207 MiB and seconds; ZAP used 1.2 to 1.9 GiB and 1 to 8 minutes. Part of the time gap
   is the checks Bosun does not run.
 
 Findings from the harness's first live run, fixed in this work: the first signed-in DVWA scan found nothing because
@@ -112,5 +113,9 @@ Bosun's crawl obeyed DVWA's `Disallow: /` and then logged itself out (new `bosun
 `--exclude TEXT`); `memory.peak` replaced `docker stats`, which read 0 for scans under a second; a login that raced the
 database start is retried and verified; stale reports from an earlier run are deleted; a failed target no longer
 discards the others' results; ZAP is given the API definition for API targets.
+
+**Update, 2026-12-11:** the first DVWA run scored Bosun 3/8 because the crawler skipped forms with `action="#"` (fixed;
+see `docs/releases.md`). The DVWA and VAmPI rows above were re-run through the harness after the fix. The Juice Shop and
+WebGoat rows are from the earlier run and are unchanged by it.
 
 Repeat each release (roadmap, WP-72).

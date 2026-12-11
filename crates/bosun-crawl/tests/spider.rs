@@ -28,7 +28,13 @@ fn site(port: u16, other: u16, req: &str) -> (u16, &'static str, String, String)
              <form action=/search><input name=q value=hello><input type=submit></form>\
              <form action=/post method=post><input name=p value=1></form>"
         )),
-        "GET /a" => page("<a href=/a/deep>deep</a><a href=/>home</a>"),
+        "GET /a" => page(
+            "<a href=/a/deep>deep</a><a href=/>home</a>\
+             <form action=\"#\"><input name=h value=1><input type=submit></form>",
+        ),
+        // A form whose action is only a fragment submits to its own page (DVWA writes all its forms this way).
+        "GET /a?h=1" => page("<a href=/found-by-hash-form>f</a>"),
+        "GET /found-by-hash-form" => page("hash form result"),
         "GET /a/deep" => page("<a href=/a/deeper>deeper</a>"),
         "GET /a/deeper" => page("the end"),
         "GET /b/c.html" => page("<a href=../a>up</a><a href=d.html>d</a>"),
@@ -172,6 +178,8 @@ async fn finds_every_linked_page_and_never_leaves_scope() {
         "/chunked",
         "/search?q=hello",
         "/found-by-form",
+        "/a?h=1",
+        "/found-by-hash-form",
         "/only-in-sitemap",
         "/from-sitemap-page",
     ] {
@@ -194,7 +202,7 @@ async fn finds_every_linked_page_and_never_leaves_scope() {
     assert_eq!(old.status, Some(301));
     assert!(old.location.as_deref().unwrap().ends_with("/new"));
     // Forms are listed; the POST one was not sent.
-    assert_eq!(r.forms.len(), 2);
+    assert_eq!(r.forms.len(), 3);
     assert!(!hits.lock().unwrap().iter().any(|h| h.starts_with("POST")));
 
     // Nothing outside the scope was requested, by port or by name.

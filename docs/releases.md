@@ -58,6 +58,15 @@ crAPI, so there is no false-positive rate yet; WP-72 stays open for them. Added 
 Harness fixes: cgroup peak memory, verified and retried logins, per-target error handling, ZAP API scans and stale
 output removal.
 
+## WP-72 (partly): the crawler follows forms with `action="#"` (2026-12-11)
+
+The DVWA misses in the first benchmark run had one cause: DVWA writes its forms with `action="#"`, and the crawler's
+`join` rejects fragment-only links (right for links), so `record_forms` dropped those forms and the SQL injection,
+reflected XSS and command injection pages were never scanned. An action that is empty or only a fragment now means the
+page the form is on. Regression test: a `action="#"` form in `crates/bosun-crawl/tests/spider.rs`. A scan of DVWA (signed
+in, low) with the fixed debug build, outside the harness, now reports SQL injection on both pages, command injection and
+reflected XSS, besides the three it already found. The published table in `docs/benchmarks.md` is not re-run yet.
+
 ## WP-54 leftovers and WP-86 leftovers: Nuclei import, per-insertion-point requests, test ideas, token cap (2026-12-09)
 
 - **WP-54: importing a Nuclei template.** `POST /checks/import` (tester; audited `check.import`; `save: false` only

@@ -673,7 +673,8 @@ impl Crawler<'_> {
         let base = base.unwrap_or(&item.url);
         let mut sendable = Vec::new();
         for f in &doc.forms {
-            let action = if f.action.trim().is_empty() {
+            // An empty action, or one that is only a fragment (`#`), sends the form to the page it is on.
+            let action = if f.action.trim().is_empty() || f.action.trim().starts_with('#') {
                 Some(item.url.clone())
             } else {
                 join(base, &f.action)

@@ -98,7 +98,7 @@ Unblocked engineering first, in this order. Items name the work package or doc t
      both sizes, so it needs the owner's look in a browser.
    - WP-78: a phone scan of the QR code on the guided setup page (everything else in WP-78 is done; needs the owner).
 5. **WP-72: scanner benchmarks against ZAP.** Run once on 2026-12-09 for Juice Shop, DVWA, WebGoat and VAmPI (numbers in
-   `docs/benchmarks.md`). Left: the OWASP Benchmark and crAPI, which would also give a false-positive rate. A 1.0 gate item.
+   `docs/benchmarks.md`). DVWA re-run 2026-12-11 after a crawler fix (Bosun 7/8). Left: the OWASP Benchmark and crAPI, which would also give a false-positive rate, and single-page-app crawling. A 1.0 gate item.
 6. **Scanner leftovers:** WP-56 (what is left is small: a real-browser run of the login recorder, multi-step logins), WP-63 (the polish list under
    its entry), WP-53 (a real-browser run on the testbed once it has script-built pages).
 7. **WP-86: AI assistance** is done (explain, test ideas, check drafting, call and token caps, `bosun ai`; see
@@ -338,7 +338,9 @@ described here.
   logout links (new `bosun scan --ignore-robots`, `--exclude`). **Left:** the OWASP Benchmark (needs a Maven build and a
   multi-hour scan) and crAPI; neither has run, so no false-positive rate exists yet. Scanner weaknesses the numbers show:
   no coverage of single-page apps (Juice Shop 0 of 4, both tools), and on DVWA misses of SQL injection, command injection
-  and reflected XSS that ZAP finds (3 of 8 against 7 of 8). Those are follow-up work, not fixed here.
+  and reflected XSS that ZAP found (3 of 8 against 7 of 8). Those DVWA misses were a crawler bug (forms with
+  `action="#"` were skipped), fixed 2026-12-11 on `wp-72-dvwa-gaps`; the harness re-run gives Bosun 7 of 8, level with ZAP
+  (both miss DOM XSS). The single-page-app gap is still open.
 - **Done when:** the numbers are published in the docs site.
 
 #### WP-58 Lookout: what is left (deferred, needs a VPS)

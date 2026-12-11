@@ -403,6 +403,28 @@ async fn request_smuggling_is_found_when_front_and_back_end_disagree() {
 }
 
 #[tokio::test]
+async fn smuggling_is_confirmed_by_a_request_that_the_back_end_reads_as_two() {
+    use bosun_testbed::Framing;
+    for mode in [Framing::ClTe, Framing::ClTeObfuscated] {
+        let f = smuggle(mode, Strength::Medium).await;
+        assert_eq!(f.len(), 1, "{mode:?}: {f:?}");
+        assert_eq!(f[0].title, "HTTP request smuggling", "{mode:?}");
+        assert_eq!(f[0].confidence, bosun_active::Confidence::Certain, "{mode:?}");
+        assert!(f[0].detail.contains("Confirmed"), "{}", f[0].detail);
+    }
+    // Low strength never leaves half a request on the connection: timing only.
+    let f = smuggle(Framing::ClTe, Strength::Low).await;
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].title, "Possible HTTP request smuggling");
+    // TE.CL has no confirming request: it stays a timing finding.
+    let f = smuggle(Framing::TeCl, Strength::High).await;
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].title, "Possible HTTP request smuggling");
+    assert_eq!(f[0].confidence, bosun_active::Confidence::Firm);
+    assert!(f[0].detail.contains("Timing only"), "{}", f[0].detail);
+}
+
+#[tokio::test]
 async fn request_smuggling_runs_only_when_named() {
     assert!(bosun_active::is_opt_in("active-request-smuggling"));
 }

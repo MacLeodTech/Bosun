@@ -632,10 +632,21 @@ impl Req {
     /// `Connection: close`. Lengths are the caller's: the request smuggling check sends bodies whose framing
     /// headers disagree on purpose.
     pub fn framing_probe(&self, headers: &[&str], body: &str) -> Vec<u8> {
+        self.post_with_framing(headers, body, true)
+    }
+
+    /// [`Req::framing_probe`] without `Connection: close`: the connection is left open for the request after it
+    /// (the confirming request of the smuggling check sends one that is read as two).
+    pub fn framing_probe_open(&self, headers: &[&str], body: &str) -> Vec<u8> {
+        self.post_with_framing(headers, body, false)
+    }
+
+    fn post_with_framing(&self, headers: &[&str], body: &str, close: bool) -> Vec<u8> {
         let mut out = format!(
-            "POST {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n",
+            "POST {} HTTP/1.1\r\nHost: {}\r\n{}",
             if self.path.is_empty() { "/" } else { &self.path },
-            self.authority
+            self.authority,
+            if close { "Connection: close\r\n" } else { "" }
         );
         for h in headers {
             out.push_str(h);
@@ -644,6 +655,16 @@ impl Req {
         out.push_str("\r\n");
         out.push_str(body);
         out.into_bytes()
+    }
+
+    /// The path of this request without its query, `/` when empty.
+    pub(crate) fn page_path(&self) -> &str {
+        if self.path.is_empty() { "/" } else { &self.path }
+    }
+
+    /// A bodiless `GET` of `path` (exactly as given) with nothing but `Host`, on a connection left open.
+    pub fn get_of(&self, path: &str) -> Vec<u8> {
+        format!("GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n", self.authority).into_bytes()
     }
 
     /// A `POST` of `body` to this request's path over HTTP/2 with exactly the headers given (plus nothing else):

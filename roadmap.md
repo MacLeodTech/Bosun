@@ -47,7 +47,8 @@ landed in #78 (it replaced #73, #74 and #76); the open PRs are routine Dependabo
 - Hands-on look at the new UI in a browser, and the UI-0 baseline (task script times; "before" screenshots). Nothing in
   the overhaul has been checked by eye. Screenshots are made by `BOSUN_E2E_SHOTS=1 npm test` in `e2e/`.
 - The screen-reader pass (NVDA, VoiceOver or Orca) on the dock, tabs, rail, menus and tables (WP-73).
-- The Windows install-script test (WP-88 to WP-90), and the first real use of Open browser on Windows and macOS.
+- The first real use of Open browser on macOS. (The Windows install script, `bosun run`, Open browser and the desktop
+  installer were hand-tested on 2026-12-10.)
 - Scan the QR code in "Phone & emulator setup" with a real phone (WP-78): with the proxy set on the phone, the code
   should open `http://bosun/`. It is made by `qrcodegen` and has not been decoded by anything yet.
 - Look up the pending BOSUN Class 9 filing (serial 98940487) and pick a domain.
@@ -296,7 +297,7 @@ described here.
 - Done: the `bosun run` step has run on macOS and Windows runners (2026-12-08, branch `platforms-windows-cacert`, run
   48141788366). On Windows it needed the CI-side fix: `curl.exe` uses schannel, which ignores the per-run CA variables,
   so the step passes `--cacert "$SSL_CERT_FILE"` and `--ssl-no-revoke`. The README's "unverified" line is replaced.
-- Left: the owner's Windows install-script test.
+- Done (2026-12-10): the owner's Windows install-script test passed; `docs/releases.md` has the full Windows hand-check.
 - Deferred candidate (option B, product side): make `bosun run` work for schannel programs, for example by naming the
   CA in the docs per tool, or an opt-in store-based mode. Only worth it if users hit it; the limit is documented in
   `docs/site/proxy-and-ca.md`.

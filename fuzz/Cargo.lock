@@ -340,10 +340,11 @@ dependencies = [
 
 [[package]]
 name = "bosun-active"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "bosun-auth",
+ "bosun-checks",
  "bosun-crawl",
  "bosun-http",
  "bosun-model",
@@ -360,12 +361,13 @@ dependencies = [
 
 [[package]]
 name = "bosun-auth"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "bosun-http",
  "bosun-model",
  "regex",
  "serde",
+ "serde_json",
  "thiserror",
  "tokio",
  "utoipa",
@@ -373,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-browser"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "bosun-crawl",
  "bosun-http",
@@ -389,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-ca"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -406,7 +408,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-checks"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "bosun-model",
@@ -424,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-codec"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "brotli",
@@ -441,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-crawl"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "bosun-auth",
  "bosun-http",
@@ -479,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-http"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "bosun-model",
  "bosun-proxy",
@@ -497,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-import"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "quick-xml",
@@ -511,7 +513,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-intruder"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "bosun-codec",
  "bosun-http",
@@ -526,7 +528,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-lookout"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -556,7 +558,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-model"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "httparse",
  "serde",
@@ -566,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-oast"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -584,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-plugin"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "bosun-model",
@@ -601,14 +603,14 @@ dependencies = [
 
 [[package]]
 name = "bosun-plugin-api"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "bosun-proxy"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "bosun-ca",
@@ -645,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-report"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "regex",
@@ -657,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-scan"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "bosun-checks",
  "bosun-model",
@@ -667,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-scope"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "bosun-model",
  "regex",
@@ -678,7 +680,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-sequencer"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "regex",
  "serde",
@@ -688,7 +690,7 @@ dependencies = [
 
 [[package]]
 name = "bosun-store"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "argon2",
  "bosun-model",
@@ -708,9 +710,9 @@ dependencies = [
 
 [[package]]
 name = "brotli"
-version = "9.1.3"
+version = "9.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9071f285ed78f04f37d675abaaef5de7689e2f30a216c8dc6795465d81910a13"
+checksum = "8aa80dae1bf2461007e6b64308edc7c59b1aca84e5b0fc59dc0a22606d897a86"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
@@ -1363,9 +1365,9 @@ dependencies = [
 
 [[package]]
 name = "http"
-version = "1.5.0"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0"
+checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
 dependencies = [
  "bytes",
  "itoa",
@@ -2230,9 +2232,9 @@ dependencies = [
 
 [[package]]
 name = "rcgen"
-version = "0.14.10"
+version = "0.14.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8774e05a7d0de114588e6a28fe7e71694b82614ed569d86d8b389dfbc98b8ad8"
+checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
 dependencies = [
  "pem",
  "ring",
@@ -2385,9 +2387,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "log",
  "once_cell",
@@ -2476,7 +2478,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "969cde0349344dbbf58b5f9badbfb8f806db13969364eb8007c057ef687007d9"
 dependencies = [
  "annotate-snippets",
- "base64 0.23.1",
+ "base64 0.22.1",
  "encoding_rs_io",
  "granit-parser",
  "nohash-hasher",

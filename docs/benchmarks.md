@@ -23,7 +23,7 @@ crAPI (named in the roadmap) is a multi-container stack with its own JWT sign-in
 - One scan per tool per target, on a fresh target container (`compose up`, scan, `compose down -v`).
 - **Bosun:** the `bosun:local` image (`scripts/bosun.sh container`) running `bosun scan <url> --allow-private
   --post-forms --ignore-robots --fail-on none --sarif /out/bosun.sarif --json /out/bosun.json`. API targets use `--import` with the target's OpenAPI
-  file. Signed-in targets pass the session as `-H Cookie: ...` and `--exclude logout` (so the crawl does not end its own session). Default strength; `--max-requests` comes from `BENCH_MAX_REQUESTS` (default 20000).
+  file. Signed-in targets pass the session as `-H Cookie: ...` and `--exclude logout` (so the crawl does not end its own session). Default strength; `--max-requests` comes from `BENCH_MAX_REQUESTS` (default 0, no limit).
 - **ZAP:** `ghcr.io/zaproxy/zaproxy:stable` running `zap-full-scan.py -I -m 10 -J zap.json`: spider, passive and active
   scan, ten minutes of spidering at most. Its alerts are read from the JSON report. Signed-in targets get the same cookie from a ZAP replacer rule and a global exclusion of the logout URL. API targets (VAmPI) use `zap-api-scan.py` on the OpenAPI file, with its (empty) `servers` filled in.
 - **Classes.** Findings are put into vulnerability classes (SQL injection, XSS, command injection and so on) in
@@ -83,14 +83,18 @@ otherwise busy shared host (the times are indicative, not exact). The raw report
 | WebGoat (signed in) | ZAP | 0/8 (0%) | n/a | 22 | 128 | 1211 |
 | VAmPI (OpenAPI) | Bosun | 1/1 (100%) | n/a | 3 | 1.9 | 44 |
 | VAmPI (OpenAPI) | ZAP | 0/1 (0%) | n/a | 63 | 44 | 1355 |
-| OWASP Benchmark | both | not run | not run | not run | not run | not run |
+| OWASP Benchmark | Bosun | 86/1415 (6.1%) | 0/1325 (0%) | 88 | 310 | 2203 |
+| OWASP Benchmark | ZAP | not run | not run | not run | not run | not run |
 | crAPI | both | not run | not run | not run | not run | not run |
 
 What the numbers say, and do not say:
 
-- **Not run:** the OWASP Benchmark (built from source; a Maven build and a multi-hour scan of about 2,700 cases did not fit
-  this session) and crAPI (not wired in). Those two are what would give a false-positive rate; until they run there is
-  none for any target.
+- **OWASP Benchmark (Bosun only, 2026-12-11):** 86 of 1,415 real vulnerabilities found (6.1%) and none of the 1,325 safe
+  cases flagged. The scan was cut short: 3 batches of 2,000 targets, 567,733 requests, 18,433 of 21,255 units done, `truncated`
+  true (each batch stops at 200,000 requests). Found: reflected XSS, command injection and boolean SQL injection only; no
+  path traversal, LDAP or XPath injection. Weak crypto, hashing, randomness and cookie cases are not injection bugs, so a
+  DAST scan is not expected to find them. Read it as a floor, not a final rate. ZAP was not run on it.
+- **Not run:** crAPI (not wired in). Until it runs, the Benchmark is the only target with a false-positive rate.
 - **Juice Shop, WebGoat:** both tools score 0. Juice Shop is a single-page app: neither scanner runs JavaScript in this
   setup (Bosun's `scan` has no browser step; ZAP's full scan without the AJAX spider), so neither finds its API.
   WebGoat's lesson endpoints are not linked from crawlable pages. These zeros say the crawl reached nothing, not how well

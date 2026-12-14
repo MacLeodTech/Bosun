@@ -39,7 +39,6 @@ type R = Result<Response, Response>;
 const MAX_RUNNING: usize = 2;
 const MAX_KEPT: usize = 8;
 const MAX_TARGETS: usize = 2_000;
-const MAX_REQUESTS: u64 = 200_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -163,7 +162,7 @@ pub struct ScanStartBody {
     /// The least time between two request starts in one unit, milliseconds (at most 60000).
     #[serde(default)]
     pub delay_ms: Option<u64>,
-    /// The most requests the scan may send (1 to 200000, default 5000).
+    /// The most requests the scan may send. Omitted or 0 means no limit.
     #[serde(default)]
     pub max_requests: Option<u64>,
     /// Extra headers for every request, each `Name: value`.
@@ -266,9 +265,6 @@ pub(crate) fn build(
             .collect(),
         ..d
     };
-    if o.max_requests > MAX_REQUESTS {
-        return Err(bad("max_requests is at most 200000"));
-    }
     // The OAST session is connected when the scan starts; here it only has to be asked for.
     let mut checked = o.clone();
     if let Some(s) = &b.oast {
@@ -862,11 +858,15 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
             &st,
             "scan.start",
             &format!(
-                "scan {}: {} targets, strength {:?}, up to {} requests{}{}{}",
+                "scan {}: {} targets, strength {:?}, {}{}{}{}",
                 id,
                 n_targets,
                 opts.strength,
-                opts.max_requests,
+                if opts.max_requests == 0 {
+                    "no request limit".to_string()
+                } else {
+                    format!("up to {} requests", opts.max_requests)
+                },
                 if with_session {
                     ", signed in by a login macro"
                 } else {

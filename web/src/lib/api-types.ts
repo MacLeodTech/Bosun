@@ -5520,7 +5520,7 @@ export interface components {
             headers?: string[];
             /**
              * Format: int64
-             * @description The most requests the scan may send (1 to 200000, default 5000).
+             * @description The most requests the scan may send. Omitted or 0 means no limit.
              */
             max_requests?: number | null;
             oast?: components["schemas"]["OastSpec"] | null;

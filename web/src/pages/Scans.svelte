@@ -27,7 +27,7 @@
 
   let urls = $state('http://');
   let strength = $state<'low' | 'medium' | 'high'>('medium');
-  let maxRequests = $state(5000);
+  let maxRequests = $state(0);
   let checks = $state<Check[]>([]);
   let named = $state<string[]>([]);
   // The intrusive checks (the SQL injection fingerprint) need the person to confirm the targets of this scan.
@@ -251,7 +251,7 @@
       <option value="low">low</option><option value="medium">medium</option><option value="high">high</option>
     </select>
   </label>
-  <label class="small">Requests <input class="num" type="number" min="1" max="200000" aria-label="Request limit" bind:value={maxRequests} /></label>
+  <label class="small">Requests <input class="num" type="number" min="0" aria-label="Request limit (0 for none)" bind:value={maxRequests} /></label>
   <button class="primary" data-testid="scans-start" disabled={!canSend || urls.trim().length < 8 || (intrusiveNamed && !confirmIntrusive)} onclick={start}>Queue scan</button>
 </Toolbar>
 <Toolbar label="Scan targets">

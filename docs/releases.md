@@ -52,8 +52,8 @@ The `bench/` harness ran live for the first time: Bosun and ZAP 2.17.0 against J
 (signed in) and VAmPI (OpenAPI), with hand-written ground truth for all four. Results are in `docs/benchmarks.md`:
 detection 0/4, 3/8, 0/8 and 1/1 for Bosun against 0/4, 7/8, 0/8 and 0/1 for ZAP, with Bosun using 32 to 199 MiB and
 seconds against ZAP's 1.0 to 1.9 GiB and minutes. The honest reading is that Bosun's headless crawl reaches nothing on a
-single-page app and misses DVWA's SQL injection, command injection and reflected XSS. Not done: the OWASP Benchmark and
-crAPI, so there is no false-positive rate yet; WP-72 stays open for them. Added to the product: `bosun scan
+single-page app and misses DVWA's SQL injection, command injection and reflected XSS. Later the same day the OWASP Benchmark ran for Bosun (86/1415, 0 false positives); `bosun scan` had silently cut a big crawl to 2,000 targets, so it now scans in batches of 2,000. Then added (not yet re-measured on the Benchmark): `active-xpath-injection` and `active-ldap-injection` (error and true/false proofs), cookies the server sets tested as insertion points, and `max_requests` defaulting to no limit (0). Not done: ZAP on the Benchmark and
+crAPI; WP-72 stays open for them. Added to the product: `bosun scan
 --ignore-robots` and `--exclude TEXT` (crawl option `exclude`, API field `exclude` on `POST /crawl`), each with a test.
 Harness fixes: cgroup peak memory, verified and retried logins, per-target error handling, ZAP API scans and stale
 output removal.

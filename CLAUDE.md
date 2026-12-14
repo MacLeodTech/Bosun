@@ -23,11 +23,6 @@
   - anything that changes scope, rules, accounts or tokens writes an audit entry.
 - Keep `docs/threat-model.md` in step with behaviour changes that affect it.
 
-## Navigating the code
-
-If `.codegraph/` exists, use `codegraph_explore` (or `codegraph explore "<symbols or question>"`) before grep/find
-or reading files. If not, use normal search and do not run `codegraph init`.
-
 ## Workflow
 
 - Before a push, run `scripts/preflight.sh` (`--full` for tests and e2e): it runs what CI would fail on, for the files

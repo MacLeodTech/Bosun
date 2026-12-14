@@ -15,6 +15,7 @@ import json
 import os
 import pathlib
 import re
+import ssl
 import subprocess
 import sys
 import time
@@ -30,8 +31,9 @@ COMPOSE = ["docker", "compose", "-f", str(HERE / "compose.yaml")]
 NETWORK = "bosun-bench_default"
 BOSUN_IMAGE = os.environ.get("BOSUN_IMAGE", "bosun:local")
 ZAP_IMAGE = os.environ.get("ZAP_IMAGE", "ghcr.io/zaproxy/zaproxy:stable")
-MAX_REQUESTS = os.environ.get("BENCH_MAX_REQUESTS", "20000")
+MAX_REQUESTS = os.environ.get("BENCH_MAX_REQUESTS", "0")
 SCAN_TIMEOUT = int(os.environ.get("BENCH_SCAN_TIMEOUT", "3600"))
+MAX_PAGES = os.environ.get("BENCH_MAX_PAGES", "200")  # the scan's own default; the Benchmark has ~2,700 pages
 TOOLS = ("bosun", "zap")
 
 
@@ -95,11 +97,22 @@ def image_digest(image):
 # ---- running the scanners ----------------------------------------------------------------------------------------
 
 
-def wait_port(port, timeout=600):
+def probe_url(port, tls=False):
+    return f"{'https' if tls else 'http'}://127.0.0.1:{port}/"
+
+
+def wait_port(port, timeout=600, tls=False):
+    """Wait until the target answers. A TLS target (the Benchmark) is probed over https without verifying its
+    self-signed certificate; plain http to it never counts as an answer."""
+    ctx = None
+    if tls:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         try:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3)
+            urllib.request.urlopen(probe_url(port, tls), timeout=3, context=ctx)
             return
         except urllib.error.HTTPError:
             return  # it answered
@@ -174,6 +187,7 @@ LOGINS = {"dvwa": login_dvwa, "webgoat": login_webgoat}
 
 def scan_bosun(name, t, out, cookie=None):
     args = ["scan", "--allow-private", "--fail-on", "none", "--quiet", "--max-requests", MAX_REQUESTS,
+            "--max-pages", MAX_PAGES,
             "--timeout", str(SCAN_TIMEOUT), "--post-forms", "--ignore-robots", "--sarif", "/out/bosun.sarif", "--json", "/out/bosun.json"]
     if cookie:
         args += ["-H", f"Cookie: {cookie}"]
@@ -303,7 +317,7 @@ def cmd_run(a):
         out.chmod(0o777)
         sh(COMPOSE + ["--profile", name, "up", "-d", "--build"])
         try:
-            wait_port(t["port"])
+            wait_port(t["port"], tls=bool(t.get("tls")))
             if "truth_from_container" in t:
                 cid = sh(COMPOSE + ["--profile", name, "ps", "-q", name]).stdout.strip()
                 sh(["docker", "cp", f"{cid}:{t['truth_from_container']}", str(out / "expected.csv")])

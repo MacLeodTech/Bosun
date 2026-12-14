@@ -96,8 +96,8 @@ pub struct ScanArgs {
     /// Seconds to wait for callbacks after the last probe.
     #[arg(long, default_value_t = 20, requires = "oast_url")]
     pub oast_wait: u32,
-    /// The most requests the scan may send.
-    #[arg(long, default_value_t = 5000)]
+    /// The most requests the scan may send (each batch of 2000 targets). 0, the default, sets no limit.
+    #[arg(long, default_value_t = 0)]
     pub max_requests: u64,
     #[arg(long, default_value_t = 4)]
     pub concurrency: u32,
@@ -399,7 +399,7 @@ async fn scan(
     }
     c.put_scope(&spec).await?;
 
-    let mut targets = match imported {
+    let targets = match imported {
         Some(t) => t,
         None if a.no_crawl => vec![target_json("GET", base.as_str(), &[], None)],
         None => {
@@ -438,17 +438,88 @@ async fn scan(
             found
         }
     };
-    targets.truncate(2000);
-
-    let mut body = json!({
-        "targets": targets, "checks": a.checks, "strength": a.strength,
-        "concurrency": a.concurrency, "max_requests": a.max_requests,
-        "headers": a.headers, "verify_tls": a.verify_tls,
-    });
-    if let (Some(url), Some(key)) = (&a.oast_url, a.oast_key) {
-        body["oast"] = json!({ "api_url": url, "vault_key": key, "wait_secs": a.oast_wait });
+    // The engine takes at most MAX_TARGETS_PER_SCAN targets in one scan, so a big crawl is scanned in batches
+    // (and never cut short without a word). `--max-requests` is the limit of each batch.
+    let batches = batches(targets);
+    if batches.len() > 1 && !a.quiet {
+        eprintln!(
+            "{} batches of up to {MAX_TARGETS_PER_SCAN} targets",
+            batches.len()
+        );
     }
-    let started = c.scan_start(&body).await?;
+    let mut details = Vec::new();
+    let mut last_id = 0;
+    let mut timed_out = false;
+    for batch in batches {
+        let mut body = json!({
+            "targets": batch, "checks": a.checks, "strength": a.strength,
+            "concurrency": a.concurrency, "max_requests": a.max_requests,
+            "headers": a.headers, "verify_tls": a.verify_tls,
+        });
+        if let (Some(url), Some(key)) = (&a.oast_url, a.oast_key) {
+            body["oast"] = json!({ "api_url": url, "vault_key": key, "wait_secs": a.oast_wait });
+        }
+        let (id, d, t) = run_batch(a, c, &body, limit).await?;
+        last_id = id;
+        timed_out = t;
+        details.push(d);
+        if timed_out {
+            break;
+        }
+    }
+    let detail = merge_details(details);
+    finish(a, c, last_id, &detail, timed_out).await
+}
+
+/// The most targets the engine takes in one scan.
+const MAX_TARGETS_PER_SCAN: usize = 2000;
+
+/// The targets in scans of at most [`MAX_TARGETS_PER_SCAN`], in order. At least one batch.
+fn batches(targets: Vec<Value>) -> Vec<Vec<Value>> {
+    if targets.is_empty() {
+        return vec![targets];
+    }
+    targets
+        .chunks(MAX_TARGETS_PER_SCAN)
+        .map(<[Value]>::to_vec)
+        .collect()
+}
+
+/// One scan's details from those of its batches: findings joined, counts added, and the first state that is not
+/// `done` (and its error) kept.
+fn merge_details(mut details: Vec<Value>) -> Value {
+    if details.len() == 1 {
+        return details.remove(0);
+    }
+    let mut out = details.first().cloned().unwrap_or(Value::Null);
+    let join = |key: &str| -> Vec<Value> {
+        details
+            .iter()
+            .flat_map(|d| d[key].as_array().cloned().unwrap_or_default())
+            .collect()
+    };
+    let sum = |key: &str| -> u64 { details.iter().map(|d| d[key].as_u64().unwrap_or(0)).sum() };
+    out["results"] = Value::Array(join("results"));
+    out["refused"] = Value::Array(join("refused"));
+    for k in ["requests", "targets", "units_done", "units_total"] {
+        out[k] = json!(sum(k));
+    }
+    out["truncated"] = json!(details.iter().any(|d| d["truncated"] == true));
+    if let Some(bad) = details.iter().find(|d| d["state"].as_str() != Some("done")) {
+        out["state"] = bad["state"].clone();
+        out["error"] = bad["error"].clone();
+    }
+    out
+}
+
+/// Starts one scan and waits for it. Returns its id, its details and whether the time limit stopped it.
+async fn run_batch(
+    a: &ScanArgs,
+    c: &Client,
+    body: &Value,
+    limit: Option<Instant>,
+) -> Result<(u64, Value, bool)> {
+    let started = c.scan_start(body).await?;
     let id = started["id"]
         .as_u64()
         .context("the engine did not return a scan id")?;
@@ -518,7 +589,7 @@ async fn scan(
     if let Some(s) = events {
         s.close().await;
     }
-    finish(a, c, id, &detail, timed_out).await
+    Ok((id, detail, timed_out))
 }
 
 async fn finish(a: &ScanArgs, c: &Client, scan_id: u64, d: &Value, timed_out: bool) -> Result<ExitCode> {
@@ -538,7 +609,9 @@ async fn finish(a: &ScanArgs, c: &Client, scan_id: u64, d: &Value, timed_out: bo
         eprintln!("{refused} target(s) outside the scope were not contacted");
     }
     if d["truncated"] == true {
-        eprintln!("the request limit ended the scan with work left; raise --max-requests");
+        eprintln!(
+            "the request limit ended the scan with work left; raise --max-requests or use 0 for no limit"
+        );
     }
     if let Some(p) = &a.json {
         std::fs::write(p, serde_json::to_string_pretty(d)? + "\n")
@@ -575,4 +648,36 @@ async fn finish(a: &ScanArgs, c: &Client, scan_id: u64, d: &Value, timed_out: bo
         return Ok(ExitCode::from(4));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    #[test]
+    fn a_big_crawl_is_scanned_in_batches_and_loses_no_target() {
+        let t: Vec<Value> = (0..4_500)
+            .map(|i| json!({ "url": format!("http://x/{i}") }))
+            .collect();
+        let b = batches(t.clone());
+        assert_eq!(b.iter().map(Vec::len).collect::<Vec<_>>(), [2000, 2000, 500]);
+        assert_eq!(b.concat(), t);
+        assert_eq!(batches(Vec::new()).len(), 1);
+    }
+
+    #[test]
+    fn batch_details_add_up_and_keep_the_first_failure() {
+        let a = json!({ "state": "done", "results": [{ "n": 1 }], "requests": 10, "targets": 2, "units_done": 3,
+            "units_total": 3, "truncated": false, "refused": [], "error": null });
+        let b = json!({ "state": "failed", "results": [{ "n": 2 }], "requests": 5, "targets": 1, "units_done": 1,
+            "units_total": 2, "truncated": true, "refused": ["u"], "error": "boom" });
+        let m = merge_details(vec![a, b]);
+        assert_eq!(m["results"].as_array().unwrap().len(), 2);
+        assert_eq!(m["requests"], 15);
+        assert_eq!(m["units_total"], 5);
+        assert_eq!(m["truncated"], true);
+        assert_eq!(m["state"], "failed");
+        assert_eq!(m["error"], "boom");
+        assert_eq!(m["refused"].as_array().unwrap().len(), 1);
+    }
 }

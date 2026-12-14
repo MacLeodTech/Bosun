@@ -98,7 +98,7 @@ Unblocked engineering first, in this order. Items name the work package or doc t
      both sizes, so it needs the owner's look in a browser.
    - WP-78: a phone scan of the QR code on the guided setup page (everything else in WP-78 is done; needs the owner).
 5. **WP-72: scanner benchmarks against ZAP.** Run once on 2026-12-09 for Juice Shop, DVWA, WebGoat and VAmPI (numbers in
-   `docs/benchmarks.md`). DVWA re-run 2026-12-11 after a crawler fix (Bosun 7/8). Left: the OWASP Benchmark and crAPI, which would also give a false-positive rate, and single-page-app crawling. A 1.0 gate item.
+   `docs/benchmarks.md`). DVWA re-run 2026-12-11 after a crawler fix (Bosun 7/8). OWASP Benchmark run 2026-12-11 (Bosun 86/1415, 0 false positives; scan cut short by the request limit; ZAP not run). Built since, on `wp-72-dvwa-gaps` and not yet re-run against the Benchmark: XPath and LDAP injection checks, cookies as insertion points, and no default request cap. Left: re-run the Benchmark to measure them, ZAP on the Benchmark, crAPI, path traversal tuning and single-page-app crawling. A 1.0 gate item.
 6. **Scanner leftovers:** WP-56 (what is left is small: a real-browser run of the login recorder, multi-step logins), WP-63 (the polish list under
    its entry), WP-53 (a real-browser run on the testbed once it has script-built pages).
 7. **WP-86: AI assistance** is done (explain, test ideas, check drafting, call and token caps, `bosun ai`; see

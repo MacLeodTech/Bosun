@@ -21,6 +21,7 @@ mod cache;
 mod checks;
 mod extra;
 mod fingerprint;
+mod injection;
 mod oast;
 mod oauth;
 mod points;
@@ -89,6 +90,14 @@ pub const CHECKS: &[(&str, &str)] = &[
     (
         checks::PATH_TRAVERSAL,
         "Path traversal and local file inclusion: dot-dot sequences make the application return a well-known system file",
+    ),
+    (
+        injection::XPATH_INJECTION,
+        "XPath injection: a lone quote makes the XPath engine complain and a balanced condition does not, or true and false conditions give different answers every time",
+    ),
+    (
+        injection::LDAP_INJECTION,
+        "LDAP injection: a lone bracket makes the directory client complain and a balanced filter does not, or filter wildcards give different answers from random values",
     ),
     (
         checks::OPEN_REDIRECT,
@@ -293,7 +302,8 @@ pub struct Options {
     pub concurrency: u32,
     /// The least time between two request starts in one unit, milliseconds.
     pub delay_ms: u64,
-    /// The most requests the scan may send (1 to 1000000).
+    /// The most requests the scan may send; 0 (the default) sets no limit. A limit is a safety choice of the caller:
+    /// the scan reports `truncated` when it ends with work left because of it.
     pub max_requests: u64,
     /// Extra headers for every request, merged under the target's own.
     pub headers: Vec<(String, String)>,
@@ -325,7 +335,7 @@ impl Default for Options {
             strength: Strength::Medium,
             concurrency: 4,
             delay_ms: 0,
-            max_requests: 5_000,
+            max_requests: 0,
             headers: Vec::new(),
             verify_tls: false,
             timeout_secs: 20,
@@ -344,9 +354,6 @@ impl Options {
         let bad = |m: &str| Err(ScanError::BadOption(m.to_string()));
         if !(1..=32).contains(&self.concurrency) {
             return bad("concurrency is 1 to 32");
-        }
-        if !(1..=1_000_000).contains(&self.max_requests) {
-            return bad("max_requests is 1 to 1000000");
         }
         if !(1..=1000).contains(&self.fingerprint_budget) {
             return bad("fingerprint_budget is 1 to 1000");
@@ -578,6 +585,11 @@ pub(crate) struct Answer {
 }
 
 impl Shared {
+    /// Whether `sent` requests (counting the one being started) pass the caller's limit. 0 is no limit.
+    fn over_budget(&self, sent: u64) -> bool {
+        self.opts.max_requests > 0 && sent > self.opts.max_requests
+    }
+
     /// A marker nobody else sends: `bsn` and 10 hex digits.
     pub(crate) fn marker(&self) -> String {
         let n = self.marker.fetch_add(1, Ordering::SeqCst);
@@ -650,7 +662,7 @@ impl Shared {
             if self.ctl.is_stopped() {
                 return None;
             }
-            if self.requests.fetch_add(1, Ordering::SeqCst) >= self.opts.max_requests {
+            if self.over_budget(self.requests.fetch_add(1, Ordering::SeqCst) + 1) {
                 self.requests.fetch_sub(1, Ordering::SeqCst);
                 self.capped.store(true, Ordering::SeqCst);
                 return None;
@@ -827,7 +839,7 @@ impl Shared {
         }
         let n = reqs.len();
         let n64 = n as u64;
-        if self.requests.fetch_add(n64, Ordering::SeqCst) + n64 > self.opts.max_requests {
+        if self.over_budget(self.requests.fetch_add(n64, Ordering::SeqCst) + n64) {
             self.requests.fetch_sub(n64, Ordering::SeqCst);
             self.capped.store(true, Ordering::SeqCst);
             return None;
@@ -893,7 +905,7 @@ impl Shared {
             if self.ctl.is_stopped() {
                 return None;
             }
-            if self.requests.fetch_add(1, Ordering::SeqCst) >= self.opts.max_requests {
+            if self.over_budget(self.requests.fetch_add(1, Ordering::SeqCst) + 1) {
                 self.requests.fetch_sub(1, Ordering::SeqCst);
                 self.capped.store(true, Ordering::SeqCst);
                 return None;
@@ -959,15 +971,10 @@ pub async fn scan_with_session(
     if targets.is_empty() {
         return Err(ScanError::BadOption("give at least one target".into()));
     }
-    let mut units: Vec<(Arc<Req>, Point)> = Vec::new();
+    let mut reqs: Vec<Req> = Vec::new();
     for t in targets {
-        let req = Arc::new(Req::from_target(t, &opts.headers)?);
-        for p in req.points(opts.strength) {
-            units.push((req.clone(), p));
-        }
-        units.push((req.clone(), Point::Whole));
+        reqs.push(Req::from_target(t, &opts.headers)?);
     }
-    let total = units.len();
     let shared = Arc::new(Shared {
         engine: engine.clone(),
         opts: opts.clone(),
@@ -986,6 +993,20 @@ pub async fn scan_with_session(
         session_error: Mutex::default(),
         pending: Mutex::default(),
     });
+    let tests_points =
+        opts.checks.is_empty() || opts.checks.iter().any(|c| POINT_CHECKS.contains(&c.as_str()));
+    if opts.strength != Strength::Low && tests_points {
+        learn_cookies(&shared, &mut reqs).await;
+    }
+    let mut units: Vec<(Arc<Req>, Point)> = Vec::new();
+    for req in reqs {
+        let req = Arc::new(req);
+        for p in req.points(opts.strength) {
+            units.push((req.clone(), p));
+        }
+        units.push((req.clone(), Point::Whole));
+    }
+    let total = units.len();
     let mut queue = units.into_iter();
     let mut running: JoinSet<()> = JoinSet::new();
     let mut done = 0usize;
@@ -1053,6 +1074,74 @@ pub async fn scan_with_session(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone(),
     })
+}
+
+/// The checks that send their probes in insertion points (a cookie among them), not once per request.
+const POINT_CHECKS: &[&str] = &[
+    checks::SQLI_ERROR,
+    checks::SQLI_BOOLEAN,
+    checks::SQLI_TIME,
+    fingerprint::SQLI_FINGERPRINT,
+    checks::XSS_REFLECTED,
+    checks::XSS_STORED,
+    checks::SSTI,
+    checks::CMD_INJECTION,
+    checks::PATH_TRAVERSAL,
+    checks::OPEN_REDIRECT,
+    checks::CRLF_INJECTION,
+    injection::XPATH_INJECTION,
+    injection::LDAP_INJECTION,
+    oast::SSRF_OAST,
+    oast::CMDI_OAST,
+    oast::SQLI_OAST,
+    oast::XSS_BLIND,
+    checks::DESERIALIZATION,
+];
+
+/// Reads each distinct page once (a plain GET) and gives every target on it the cookies the server set, so a cookie
+/// the application hands out and reads back is tested like a parameter. A page that cannot be read leaves its
+/// targets as they were.
+async fn learn_cookies(sh: &Arc<Shared>, reqs: &mut [Req]) {
+    let mut pages: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    for (i, r) in reqs.iter().enumerate() {
+        pages.entry(r.page_key()).or_default().push(i);
+    }
+    let mut set: JoinSet<(Vec<usize>, Vec<String>)> = JoinSet::new();
+    let mut found: Vec<(Vec<usize>, Vec<String>)> = Vec::new();
+    for (_, idx) in pages {
+        let get = reqs[idx[0]].as_page_get();
+        let sh = sh.clone();
+        while set.len() >= sh.opts.concurrency as usize {
+            if let Some(Ok(x)) = set.join_next().await {
+                found.push(x);
+            }
+        }
+        if sh.ctl.is_stopped() {
+            break;
+        }
+        set.spawn(async move {
+            let cookies = match sh.send(&get, get.bytes(None)).await {
+                Some(a) => a
+                    .headers
+                    .into_iter()
+                    .filter(|(k, _)| k == "set-cookie")
+                    .map(|(_, v)| v)
+                    .collect(),
+                None => Vec::new(),
+            };
+            (idx, cookies)
+        });
+    }
+    while let Some(x) = set.join_next().await {
+        if let Ok(x) = x {
+            found.push(x);
+        }
+    }
+    for (idx, cookies) in found {
+        for i in idx {
+            reqs[i].learn_cookies(cookies.iter().map(String::as_str));
+        }
+    }
 }
 
 /// For the `active_bodies` fuzz target: the XML probe documents (external entity, XInclude, parameter entity) built

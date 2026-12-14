@@ -67,6 +67,38 @@ class Scoring(unittest.TestCase):
     def test_memory(self):
         self.assertEqual(run.parse_mem("123.5MiB "), 123.5 * 2**20)
 
+    def test_probe_url_follows_tls(self):
+        self.assertEqual(run.probe_url(18443, tls=True), "https://127.0.0.1:18443/")
+        self.assertEqual(run.probe_url(13000), "http://127.0.0.1:13000/")
+
+    def test_wait_port_answers_a_self_signed_tls_target(self):
+        # Regression: the probe used plain http, so the Benchmark (TLS only) never counted as up and the run
+        # waited out the full timeout.
+        import http.server
+        import shutil
+        import ssl
+        import subprocess
+        import threading
+
+        if not shutil.which("openssl"):
+            self.skipTest("openssl not installed")
+        with tempfile.TemporaryDirectory() as d:
+            key, crt = f"{d}/k.pem", f"{d}/c.pem"
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt,
+                            "-days", "1", "-subj", "/CN=localhost"], check=True, capture_output=True)
+            srv = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(crt, key)
+            srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            port = srv.server_address[1]
+            try:
+                run.wait_port(port, timeout=10, tls=True)
+                with self.assertRaises(SystemExit):
+                    run.wait_port(port, timeout=1)
+            finally:
+                srv.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

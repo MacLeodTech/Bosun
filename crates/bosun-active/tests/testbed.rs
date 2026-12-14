@@ -279,3 +279,256 @@ fn options_are_validated() {
         .is_err()
     );
 }
+
+#[tokio::test]
+async fn a_scan_has_no_request_limit_unless_the_caller_sets_one() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let opts = Options::default();
+    assert_eq!(opts.max_requests, 0);
+    let r = scan(
+        &engine(tb.addr.port()),
+        &opts,
+        &targets(&base),
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        !r.truncated && r.requests > 5,
+        "{} requests, truncated {}",
+        r.requests,
+        r.truncated
+    );
+    assert_eq!(r.units_done, r.units_total);
+}
+
+/// A page that sets a cookie on a GET and prints it back unescaped on the POST that reads it, the way the OWASP
+/// Benchmark's servlets do. The scan target is the POST, which carries no cookie of its own.
+#[tokio::test]
+async fn a_cookie_the_server_sets_is_tested_like_a_parameter() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = l.accept().await else { return };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let body = if req.starts_with("GET") {
+                    "<html>form</html>".to_string()
+                } else {
+                    let c = req
+                        .lines()
+                        .find_map(|l| l.strip_prefix("Cookie: "))
+                        .and_then(|c| c.split("; ").find_map(|p| p.strip_prefix("note=")))
+                        .unwrap_or("none")
+                        .to_string();
+                    format!("<html>{c}</html>")
+                };
+                let set = if req.starts_with("GET") {
+                    "Set-Cookie: note=hello; Path=/\r\n"
+                } else {
+                    ""
+                };
+                let _ = s
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{set}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            });
+        }
+    });
+    let t = Target {
+        method: Some("POST".into()),
+        body: Some("x=1".into()),
+        ..get(format!("http://127.0.0.1:{port}/form"))
+    };
+    let opts = Options {
+        checks: vec!["active-xss-reflected".into()],
+        ..Options::default()
+    };
+    let r = scan(
+        &engine(port),
+        &opts,
+        std::slice::from_ref(&t),
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        r.findings.iter().any(|f| f.point == "cookie:note"),
+        "{:?}",
+        r.findings.iter().map(|f| &f.point).collect::<Vec<_>>()
+    );
+    // At low strength no cookie is learned, so the cookie is not tested.
+    let low = Options {
+        strength: Strength::Low,
+        ..opts
+    };
+    let r = scan(&engine(port), &low, &[t], Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    assert!(r.findings.iter().all(|f| f.point != "cookie:note"));
+}
+
+/// A one-route server: `answer` gets the request target (path and query) and returns the HTML body.
+async fn serve(answer: fn(&str) -> String) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = l.accept().await else { return };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let target = req.split_whitespace().nth(1).unwrap_or("/");
+                let target = target.replace('+', " ");
+                let target = percent(&target);
+                let body = answer(&target);
+                let _ = s
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            });
+        }
+    });
+    port
+}
+
+fn percent(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+async fn points_found(port: u16, path: &str, check: &str) -> Vec<String> {
+    let opts = Options {
+        checks: vec![check.into()],
+        ..Options::default()
+    };
+    scan(
+        &engine(port),
+        &opts,
+        &[get(format!("http://127.0.0.1:{port}{path}"))],
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap()
+    .findings
+    .into_iter()
+    .map(|f| f.point)
+    .collect()
+}
+
+fn q_of(t: &str) -> &str {
+    t.split_once("q=").map_or("", |x| x.1)
+}
+
+#[tokio::test]
+async fn xpath_injection_is_found_by_error_and_by_condition_and_not_on_echo_or_sql_pages() {
+    // An XPath engine: the value sits in `[@id='...']`.
+    fn xpath(t: &str) -> String {
+        let q = q_of(t);
+        if q.matches('\'').count() % 2 == 1 {
+            return "Error parsing XPath input".into();
+        }
+        if q.contains("count(/*)>") && q.contains("or") && !q.contains("<") {
+            "<p>Alice</p>".into()
+        } else {
+            "<p></p>".into()
+        }
+    }
+    // Only conditions that make the filter true change the answer: no error text.
+    fn xpath_quiet(t: &str) -> String {
+        let q = q_of(t);
+        if q.contains(" or count(/*)>") {
+            "<p>Alice</p>".into()
+        } else {
+            "<p></p>".into()
+        }
+    }
+    // A page that prints its input, and a SQL injection that answers on `or 1=1`-style conditions.
+    fn echo(t: &str) -> String {
+        format!("<p>{}</p>", q_of(t))
+    }
+    fn sql(t: &str) -> String {
+        let q = q_of(t);
+        if q.contains("count(") {
+            "<p>syntax error</p>".into()
+        } else if q.contains("or '1'='1") {
+            "<p>all</p>".into()
+        } else {
+            "<p>none</p>".into()
+        }
+    }
+    let c = "active-xpath-injection";
+    let p = serve(xpath).await;
+    assert_eq!(points_found(p, "/s?q=bob", c).await, ["query:q"]);
+    let p = serve(xpath_quiet).await;
+    assert_eq!(points_found(p, "/s?q=bob", c).await, ["query:q"]);
+    let p = serve(echo).await;
+    assert!(points_found(p, "/s?q=bob", c).await.is_empty());
+    let p = serve(sql).await;
+    assert!(points_found(p, "/s?q=bob", c).await.is_empty());
+}
+
+#[tokio::test]
+async fn ldap_injection_is_found_by_error_and_by_wildcard_and_not_on_echo() {
+    fn ldap(t: &str) -> String {
+        let q = q_of(t);
+        let opens = q.matches('(').count();
+        let closes = q.matches(')').count();
+        if opens != closes {
+            return "javax.naming.directory.InvalidSearchFilterException".into();
+        }
+        "<p>ok</p>".into()
+    }
+    fn ldap_quiet(t: &str) -> String {
+        let q = q_of(t);
+        if q.starts_with('*') {
+            "<p>everyone</p>".into()
+        } else {
+            "<p>nobody</p>".into()
+        }
+    }
+    fn echo(t: &str) -> String {
+        format!("<p>{}</p>", q_of(t))
+    }
+    let c = "active-ldap-injection";
+    let p = serve(ldap).await;
+    assert_eq!(points_found(p, "/s?q=bob", c).await, ["query:q"]);
+    let p = serve(ldap_quiet).await;
+    assert_eq!(points_found(p, "/s?q=bob", c).await, ["query:q"]);
+    let p = serve(echo).await;
+    assert!(points_found(p, "/s?q=bob", c).await.is_empty());
+}

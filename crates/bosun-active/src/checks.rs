@@ -87,6 +87,12 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     if o.enabled(PATH_TRAVERSAL) {
         path_traversal(sh, req, point).await;
     }
+    if o.enabled(crate::injection::XPATH_INJECTION) {
+        crate::injection::xpath(sh, req, point).await;
+    }
+    if o.enabled(crate::injection::LDAP_INJECTION) {
+        crate::injection::ldap(sh, req, point).await;
+    }
     if o.enabled(OPEN_REDIRECT) {
         open_redirect(sh, req, point).await;
     }

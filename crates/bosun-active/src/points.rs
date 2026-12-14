@@ -235,6 +235,44 @@ impl Req {
         })
     }
 
+    /// This request as a plain GET of the same URL: no body, no content type. What a browser sends to read a page
+    /// before it submits a form on it.
+    pub(crate) fn as_page_get(&self) -> Self {
+        let mut r = self.clone();
+        r.method = "GET".into();
+        r.body = Body::None;
+        r.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
+        r
+    }
+
+    /// A key for the page this request reads: scheme, authority and path, so one GET serves every target on it.
+    pub(crate) fn page_key(&self) -> String {
+        format!("{}://{}{}", self.scheme.as_str(), self.authority, self.path)
+    }
+
+    /// Cookies a server set (`Set-Cookie` header values), kept as cookies of this request unless it already sends
+    /// one of that name. Each is then an insertion point and is sent with every request, as a browser would.
+    pub(crate) fn learn_cookies<'a>(&mut self, set_cookie: impl IntoIterator<Item = &'a str>) -> usize {
+        let mut n = 0;
+        for line in set_cookie {
+            let first = line.split(';').next().unwrap_or("");
+            let Some((name, value)) = first.trim().split_once('=') else {
+                continue;
+            };
+            let (name, value) = (name.trim(), value.trim());
+            if name.is_empty()
+                || value.is_empty()
+                || value.contains(['"', ' ', ',', '\r', '\n'])
+                || self.cookies.iter().any(|(k, _)| k == name)
+            {
+                continue;
+            }
+            self.cookies.push((name.to_string(), value.to_string()));
+            n += 1;
+        }
+        n
+    }
+
     /// `scheme://authority`: where a YAML check's `{{BaseURL}}` and `{{RootURL}}` point.
     pub fn origin(&self) -> String {
         format!("{}://{}", self.scheme.as_str(), self.authority)

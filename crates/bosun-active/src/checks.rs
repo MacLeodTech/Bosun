@@ -39,10 +39,68 @@ const SQL_ERRORS: &[&str] = &[
     "sqlite3::",
     "sqlite_error",
     "sqlstate[",
+    // Java stacks and drivers print the exception class, whatever the database underneath.
+    "badsqlgrammarexception",
+    "bad sql grammar",
+    "sqlsyntaxerrorexception",
+    "org.hsqldb",
+    "org.postgresql.util.psqlexception",
+    "com.mysql.jdbc",
+    "com.microsoft.sqlserver",
+    "java.sql.sqlexception",
 ];
 
+/// The text with HTML character references (`&#x3a;`, `&#58;`, `&amp;`, ...) turned into the characters. Pages that
+/// encode what they print (ESAPI, `htmlspecialchars`) hide file contents and error text from a plain search.
+pub(crate) fn decode_entities(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let end = rest
+            .char_indices()
+            .take(12)
+            .find(|(_, c)| *c == ';')
+            .map(|(j, _)| j);
+        let decoded = end.and_then(|j| {
+            let name = &rest[1..j];
+            let c = match name {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ => name.strip_prefix('#').and_then(|n| {
+                    match n.strip_prefix(['x', 'X']) {
+                        Some(h) => u32::from_str_radix(h, 16).ok(),
+                        None => n.parse().ok(),
+                    }
+                    .and_then(char::from_u32)
+                }),
+            };
+            c.map(|c| (c, j))
+        });
+        match decoded {
+            Some((c, j)) => {
+                out.push(c);
+                rest = &rest[j + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn sql_error(body: &str) -> Option<&'static str> {
-    let low = body.to_ascii_lowercase();
+    let low = decode_entities(body).to_ascii_lowercase();
     SQL_ERRORS.iter().copied().find(|e| low.contains(e))
 }
 
@@ -236,6 +294,19 @@ fn sum(sh: &Shared) -> (u64, u64, u64) {
 
 /// A page that answers an always-true condition like the original and an always-false one differently, and keeps
 /// doing so with other constants, is evaluating the condition.
+/// What an answer says apart from the text sent: character references decoded and the payload (the input, when
+/// `orig` is given) blanked out, so a page that echoes the query it ran (an error page, a debug line) answers alike
+/// to conditions that differ only in what they say.
+fn shape(a: &Answer, payload: &str) -> (u16, String) {
+    let body = decode_entities(&a.body);
+    let body = if payload.len() >= 3 {
+        body.replace(payload, "\u{0}")
+    } else {
+        body
+    };
+    (a.status, body)
+}
+
 async fn sqli_boolean(sh: &Shared, req: &Req, point: &Point) {
     let orig = match req.value(point) {
         v if v.is_empty() => "1".to_string(),
@@ -244,31 +315,59 @@ async fn sqli_boolean(sh: &Shared, req: &Req, point: &Point) {
     let Some(base) = sh.send(req, req.bytes(Some((point, &orig)))).await else {
         return;
     };
-    // Each: the suffixes for true, false, another true and another false.
-    let mut variants: Vec<[&str; 4]> = vec![
-        [" AND 1=1", " AND 1=2", " AND 2=2", " AND 2=3"],
-        ["' AND '1'='1", "' AND '1'='2", "' AND '2'='2", "' AND '2'='3"],
+    let base_shape = shape(&base, &orig);
+    // Each: the suffixes for true, false, another true and another false, and which of the two the unchanged
+    // value answers like: `AND` leaves a match a match, `OR` leaves a miss a miss.
+    let mut variants: Vec<([&str; 4], bool)> = vec![
+        ([" AND 1=1", " AND 1=2", " AND 2=2", " AND 2=3"], true),
+        (
+            ["' AND '1'='1", "' AND '1'='2", "' AND '2'='2", "' AND '2'='3"],
+            true,
+        ),
+        ([" OR 1=1", " OR 1=2", " OR 2=2", " OR 2=3"], false),
+        (
+            ["' OR '1'='1", "' OR '1'='2", "' OR '2'='2", "' OR '2'='3"],
+            false,
+        ),
     ];
     if sh.opts.strength != Strength::Low {
-        variants.push([
-            "\" AND \"1\"=\"1",
-            "\" AND \"1\"=\"2",
-            "\" AND \"2\"=\"2",
-            "\" AND \"2\"=\"3",
-        ]);
+        variants.push((
+            [
+                "\" AND \"1\"=\"1",
+                "\" AND \"1\"=\"2",
+                "\" AND \"2\"=\"2",
+                "\" AND \"2\"=\"3",
+            ],
+            true,
+        ));
+        variants.push((
+            [
+                "\" OR \"1\"=\"1",
+                "\" OR \"1\"=\"2",
+                "\" OR \"2\"=\"2",
+                "\" OR \"2\"=\"3",
+            ],
+            false,
+        ));
     }
-    for v in variants {
+    for (v, and) in variants {
         let [t, f, t2, f2] = v.map(|c| format!("{orig}{c}"));
         let Some(at) = sh.send(req, req.bytes(Some((point, &t)))).await else {
             return;
         };
-        if at.status != base.status || at.body != base.body {
+        let st = shape(&at, &t);
+        // The side the unchanged value answers like must look like it.
+        if and && st != base_shape {
             continue;
         }
         let Some(af) = sh.send(req, req.bytes(Some((point, &f)))).await else {
             return;
         };
-        if af.status == at.status && af.body == at.body {
+        let sf = shape(&af, &f);
+        if !and && sf != base_shape {
+            continue;
+        }
+        if sf == st {
             continue;
         }
         let Some(at2) = sh.send(req, req.bytes(Some((point, &t2)))).await else {
@@ -277,7 +376,7 @@ async fn sqli_boolean(sh: &Shared, req: &Req, point: &Point) {
         let Some(af2) = sh.send(req, req.bytes(Some((point, &f2)))).await else {
             return;
         };
-        if at2.body == at.body && at2.status == at.status && af2.body == af.body && af2.status == af.status {
+        if shape(&at2, &t2) == st && shape(&af2, &f2) == sf {
             report(
                 sh,
                 req,
@@ -289,8 +388,8 @@ async fn sqli_boolean(sh: &Shared, req: &Req, point: &Point) {
                     severity: Severity::High,
                     confidence: Confidence::Firm,
                     detail: format!(
-                        "In {} the conditions `{}` and `{}` gave the original page (status {}), and `{}` and \
-                         `{}` gave a different one (status {}), twice with different constants.",
+                        "In {} the conditions `{}` and `{}` gave one page (status {}), and `{}` and `{}` gave a \
+                         different one (status {}), twice with different constants.",
                         req.label(point),
                         v[0].trim(),
                         v[2].trim(),
@@ -565,6 +664,8 @@ async fn cmd_injection(sh: &Shared, req: &Req, point: &Point) {
 
 /// The start of a system file only a traversal could have made the application read.
 pub(crate) fn file_signature(body: &str) -> Option<&'static str> {
+    let decoded = decode_entities(body);
+    let body = decoded.as_str();
     if body.contains("root:x:0:0:") || body.contains("root:*:0:0:") {
         Some("/etc/passwd")
     } else if body.contains("; for 16-bit app support")
@@ -839,5 +940,21 @@ mod tests {
         assert!(file_signature("root:x:0:0:root:/root:/bin/sh").is_some());
         assert!(file_signature("[fonts]\n[extensions]").is_some());
         assert!(file_signature("a page about root").is_none());
+        // Printed through an HTML encoder.
+        assert!(file_signature("root&#x3a;x&#x3a;0&#x3a;0&#x3a;root").is_some());
+    }
+
+    #[test]
+    fn entities_are_decoded() {
+        assert_eq!(decode_entities("a&#x3a;b&#58;c&amp;d&lt;&quot;"), "a:b:c&d<\"");
+        assert_eq!(
+            decode_entities("&#x110000; & &bogus; &#zz;"),
+            "&#x110000; & &bogus; &#zz;"
+        );
+        assert_eq!(decode_entities("plain"), "plain");
+        assert_eq!(
+            sql_error("BadSqlGrammarException: x"),
+            Some("badsqlgrammarexception")
+        );
     }
 }

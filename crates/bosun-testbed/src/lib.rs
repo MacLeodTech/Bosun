@@ -13,6 +13,8 @@
 //! - `GET /render?name=` evaluates `{{a*b}}` and `${a*b}` (template injection);
 //! - `GET /ping?host=` runs `;`, `|`, `&` and `$(..)` commands, `echo` and `sleep` (OS command injection); and `/ping-blind` runs them but prints nothing (only the delay shows);
 //! - `GET /download?file=` reads from a virtual file system without checking `..` (path traversal);
+//! - `GET /download-enc?file=` is `/download` printing the file with every punctuation mark as a character reference (`root&#x3a;x&#x3a;0`), like an ESAPI-encoded page; `/download-enc-safe` checks the name;
+//! - `GET /sqlecho?name=` runs `SELECT .. WHERE name='<name>'`, prints the query (HTML-encoded) with the rows or "No results", and answers a 500 with a Spring-style `BadSqlGrammarException` when the quotes are unbalanced; `/sqlecho-safe` doubles the quotes;
 //! - `GET /fetch?url=` fetches the URL in the background and answers the same page either way (blind SSRF; `/fetch-safe`);
 //! - blind, out-of-band (see `oast.rs`): `GET /blind-cmd?addr=`, `GET /blind-sql?id=`, `POST /blind-xml` (entities), `POST /blind-xml-xinclude`, `POST /blind-xml-dtd` (external DTD), `POST /api/convert-blind` (XML chosen by the `Content-Type`) and `POST /blind-note` (form field `text`), each with a `-safe` twin;
 //! - `GET /go?url=` redirects anywhere (open redirect);
@@ -437,6 +439,55 @@ fn user(id: &str, eval: fn(&str) -> Option<bool>) -> Reply {
     }
 }
 
+/// Every character but letters and digits as a numeric character reference, as a strict HTML encoder prints it.
+fn entity_encode(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_string()
+            } else {
+                format!("&#x{:x};", c as u32)
+            }
+        })
+        .collect()
+}
+
+/// A query built by concatenation that the page prints back: odd quotes are a syntax error (a 500 with the
+/// exception), an `OR` whose two sides are equal matches the row, anything else matches nothing.
+fn sqlecho(name: &str, safe: bool) -> Reply {
+    let name = if safe {
+        name.replace('\'', "''")
+    } else {
+        name.to_string()
+    };
+    let query = format!("SELECT userid FROM users WHERE name='{name}'");
+    let shown = entity_encode(&query);
+    if query.matches('\'').count() % 2 == 1 {
+        return Reply::new(
+            500,
+            "text/html",
+            format!(
+                "<html><body><h1>HTTP Status 500</h1><pre>org.springframework.jdbc.BadSqlGrammarException: bad SQL \
+                 grammar [{shown}]</pre></body></html>"
+            ),
+        );
+    }
+    // Only an `OR` after an odd number of quotes is outside the string literal.
+    let matched = name.split_once(" OR ").is_some_and(|(l, c)| {
+        l.matches('\'').count() % 2 == 1 && {
+            let c = c.trim().trim_end_matches('\'');
+            c.split_once('=')
+                .is_some_and(|(l, r)| l.trim().trim_matches('\'') == r.trim().trim_matches('\''))
+        }
+    });
+    let verdict = if matched {
+        "Your results are: [1]"
+    } else {
+        "No results returned for query:"
+    };
+    html(&format!("{verdict} {shown}"))
+}
+
 fn download(content: Option<&'static str>) -> Reply {
     match content {
         Some(c) => Reply::new(200, "text/plain", c),
@@ -601,6 +652,20 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             let listed = ["report.txt", "notes.txt"].contains(&f.as_str());
             download(read_file("/var/www/docs", &f).filter(|_| listed))
         }
+        ("GET", "/download-enc") => match read_file("/var/www/docs", &param(query, "file")) {
+            Some(c) => html(&format!("The beginning of file is:<br>{}", entity_encode(c))),
+            None => html("Problem getting FileInputStream"),
+        },
+        ("GET", "/download-enc-safe") => {
+            let f = param(query, "file");
+            let listed = ["report.txt", "notes.txt"].contains(&f.as_str());
+            match read_file("/var/www/docs", &f).filter(|_| listed) {
+                Some(c) => html(&format!("The beginning of file is:<br>{}", entity_encode(c))),
+                None => html("Problem getting FileInputStream"),
+            }
+        }
+        ("GET", "/sqlecho") => sqlecho(&param(query, "name"), false),
+        ("GET", "/sqlecho-safe") => sqlecho(&param(query, "name"), true),
         ("GET", "/go") => Reply::new(302, "text/html", "").header(format!(
             "Location: {}",
             param(query, "url").replace(['\r', '\n'], "")

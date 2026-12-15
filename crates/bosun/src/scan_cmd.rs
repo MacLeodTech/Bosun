@@ -448,7 +448,7 @@ async fn scan(
         );
     }
     let mut details = Vec::new();
-    let mut last_id = 0;
+    let mut ids = Vec::new();
     let mut timed_out = false;
     for batch in batches {
         let mut body = json!({
@@ -460,7 +460,7 @@ async fn scan(
             body["oast"] = json!({ "api_url": url, "vault_key": key, "wait_secs": a.oast_wait });
         }
         let (id, d, t) = run_batch(a, c, &body, limit).await?;
-        last_id = id;
+        ids.push(id);
         timed_out = t;
         details.push(d);
         if timed_out {
@@ -468,7 +468,7 @@ async fn scan(
         }
     }
     let detail = merge_details(details);
-    finish(a, c, last_id, &detail, timed_out).await
+    finish(a, c, &ids, &detail, timed_out).await
 }
 
 /// The most targets the engine takes in one scan.
@@ -510,6 +510,40 @@ fn merge_details(mut details: Vec<Value>) -> Value {
         out["error"] = bad["error"].clone();
     }
     out
+}
+
+/// One SARIF document from the reports of several batches: the results and rules of all of them.
+/// A single report is returned as it is.
+fn merge_sarif(reports: &[Vec<u8>]) -> Result<Vec<u8>> {
+    if reports.len() == 1 {
+        return Ok(reports[0].clone());
+    }
+    let mut docs = Vec::new();
+    for r in reports {
+        docs.push(serde_json::from_slice::<Value>(r).context("a batch's SARIF report is not JSON")?);
+    }
+    let Some(mut out) = docs.first().cloned() else {
+        return Ok(Vec::new());
+    };
+    let mut results = Vec::new();
+    let mut rules: Vec<Value> = Vec::new();
+    for d in &docs {
+        results.extend(d["runs"][0]["results"].as_array().cloned().unwrap_or_default());
+        for r in d["runs"][0]["tool"]["driver"]["rules"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if !rules.iter().any(|x| x["id"] == r["id"]) {
+                rules.push(r.clone());
+            }
+        }
+    }
+    out["runs"][0]["results"] = Value::Array(results);
+    if out["runs"][0]["tool"]["driver"]["rules"].is_array() {
+        out["runs"][0]["tool"]["driver"]["rules"] = Value::Array(rules);
+    }
+    Ok(serde_json::to_vec_pretty(&out)?)
 }
 
 /// Starts one scan and waits for it. Returns its id, its details and whether the time limit stopped it.
@@ -592,7 +626,7 @@ async fn run_batch(
     Ok((id, detail, timed_out))
 }
 
-async fn finish(a: &ScanArgs, c: &Client, scan_id: u64, d: &Value, timed_out: bool) -> Result<ExitCode> {
+async fn finish(a: &ScanArgs, c: &Client, scan_ids: &[u64], d: &Value, timed_out: bool) -> Result<ExitCode> {
     let findings = d["results"].as_array().cloned().unwrap_or_default();
     for f in &findings {
         println!(
@@ -618,16 +652,23 @@ async fn finish(a: &ScanArgs, c: &Client, scan_id: u64, d: &Value, timed_out: bo
             .with_context(|| format!("could not write {}", p.display()))?;
     }
     if let Some(p) = &a.sarif {
-        let bytes = c
-            .issues_report(
-                &bosun_client::IssueQuery {
-                    scan: Some(scan_id),
-                    ..Default::default()
-                },
-                "sarif",
-                true,
-            )
-            .await?;
+        // One report per batch, joined: a report holds only the issues of the scan it is asked for.
+        let mut reports = Vec::new();
+        for id in scan_ids {
+            reports.push(
+                c.issues_report(
+                    &bosun_client::IssueQuery {
+                        scan: Some(*id),
+                        ..Default::default()
+                    },
+                    "sarif",
+                    true,
+                )
+                .await?,
+            );
+        }
+        let reports: Vec<Vec<u8>> = reports.iter().map(|b| b.to_vec()).collect();
+        let bytes = merge_sarif(&reports)?;
         std::fs::write(p, &bytes).with_context(|| format!("could not write {}", p.display()))?;
     }
     let worst = findings
@@ -652,6 +693,22 @@ async fn finish(a: &ScanArgs, c: &Client, scan_id: u64, d: &Value, timed_out: bo
 
 #[cfg(test)]
 mod batch_tests {
+    #[test]
+    fn batch_sarif_reports_are_joined_not_dropped() {
+        let one = |rule: &str, n: u32| {
+            serde_json::to_vec(&json!({"runs":[{"tool":{"driver":{"rules":[{"id":rule}]}},
+                "results":(0..n).map(|i| json!({"ruleId":rule,"i":i})).collect::<Vec<_>>()}]}))
+            .unwrap()
+        };
+        let m = super::merge_sarif(&[one("a", 2), one("b", 3), one("a", 1)]).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&m).unwrap();
+        assert_eq!(v["runs"][0]["results"].as_array().unwrap().len(), 6);
+        assert_eq!(
+            v["runs"][0]["tool"]["driver"]["rules"].as_array().unwrap().len(),
+            2
+        );
+    }
+
     use super::*;
 
     #[test]

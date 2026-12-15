@@ -33,7 +33,7 @@ BOSUN_IMAGE = os.environ.get("BOSUN_IMAGE", "bosun:local")
 ZAP_IMAGE = os.environ.get("ZAP_IMAGE", "ghcr.io/zaproxy/zaproxy:stable")
 MAX_REQUESTS = os.environ.get("BENCH_MAX_REQUESTS", "0")
 SCAN_TIMEOUT = int(os.environ.get("BENCH_SCAN_TIMEOUT", "3600"))
-MAX_PAGES = os.environ.get("BENCH_MAX_PAGES", "200")  # the scan's own default; the Benchmark has ~2,700 pages
+MAX_PAGES = os.environ.get("BENCH_MAX_PAGES", "5000")  # the Benchmark has ~2,700 pages; 200 stops the crawl at a tenth of it
 TOOLS = ("bosun", "zap")
 
 

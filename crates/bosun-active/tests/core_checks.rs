@@ -193,6 +193,49 @@ async fn path_traversal_is_found_and_not_in_the_twins() {
     assert_eq!(got, want("active-path-traversal", "/download", "query:file"));
 }
 
+/// The OWASP Benchmark prints what it reads with every punctuation mark as a character reference, so the file's
+/// text is only there once the page is decoded.
+#[tokio::test]
+async fn path_traversal_is_found_in_a_page_that_encodes_what_it_prints() {
+    let (got, ..) = found(
+        &["active-path-traversal"],
+        Strength::Medium,
+        &[
+            "/download-enc?file=report.txt",
+            "/download-enc-safe?file=report.txt",
+        ],
+    )
+    .await;
+    assert_eq!(got, want("active-path-traversal", "/download-enc", "query:file"));
+}
+
+/// A page that prints the query it ran: the boolean check blanks out its own input, and Java error pages (a
+/// Spring `BadSqlGrammarException`, encoded) count as database errors. The safe twin doubles the quotes.
+#[tokio::test]
+async fn sqli_is_found_in_a_page_that_echoes_the_query() {
+    let (got, ..) = found(
+        &["active-sqli-error", "active-sqli-boolean"],
+        Strength::Medium,
+        &["/sqlecho?name=foo", "/sqlecho-safe?name=foo"],
+    )
+    .await;
+    assert_eq!(
+        got,
+        vec![
+            (
+                "active-sqli-boolean".to_string(),
+                "/sqlecho".to_string(),
+                "query:name".to_string()
+            ),
+            (
+                "active-sqli-error".to_string(),
+                "/sqlecho".to_string(),
+                "query:name".to_string()
+            ),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn open_redirect_is_found_and_not_in_the_twin() {
     let (got, ..) = found(

@@ -205,6 +205,18 @@ pub(crate) async fn ldap(sh: &Shared, req: &Req, point: &Point) {
         .collect();
     // For LDAP the condition replaces the value, so it is sent alone.
     if let Some((v, t, f)) = boolean_replacing(sh, req, point, &refs).await {
+        // The same characters without the wildcard (`~` for `*`). A field that only checks its format (a session id
+        // that must be letters and digits) answers `*` and `~` alike and a random value differently; a filter
+        // matches on the `*` alone.
+        for wildcard in [v[0], v[2]] {
+            let twin = wildcard.replace('*', "~");
+            let Some(a) = sh.send(req, req.bytes(Some((point, &twin)))).await else {
+                return;
+            };
+            if same(&a, &t) {
+                return;
+            }
+        }
         report(
             sh,
             req,

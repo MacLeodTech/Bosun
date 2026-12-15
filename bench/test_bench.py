@@ -29,6 +29,22 @@ class Scoring(unittest.TestCase):
         self.assertEqual(s["detection_rate"], 0.5)
         self.assertEqual(s["false_positive_rate"], 1.0)
 
+    def test_an_unreachable_case_counts_against_the_rate_but_not_the_reachable_rate(self):
+        truth = {"vulns": [{"class": "xss", "path": "/a"}, {"class": "xss", "path": "/dom", "reachable": False}], "safe": []}
+        s = run.score([("xss", "x", "/a")], truth)
+        self.assertEqual(s["detection_rate"], 0.5)
+        self.assertEqual(s["detection_rate_reachable"], 1.0)
+        self.assertEqual(s["truth_unreachable"], 1)
+
+    def test_coverage_names_classes_and_checks_nothing_measures(self):
+        classes = {"sqli": {"bosun": ["^active-sqli-"]}, "ssti": {"bosun": ["^active-ssti$"]}}
+        truths = {"t": {"vulns": [{"class": "sqli", "path": "/a"}], "safe": []}}
+        c = run.coverage(truths, classes, ["active-sqli-error", "active-cors"])
+        self.assertEqual(c["no_real"], ["ssti"])
+        self.assertEqual(c["no_safe"], ["sqli", "ssti"])
+        self.assertEqual(c["unmapped_checks"], ["active-cors"])
+        self.assertEqual(c["per_class"]["sqli"]["t"], {"vulns": 1, "safe": 0})
+
     def test_no_truth_is_null(self):
         s = run.score([("sqli", "x", "/a")], {"vulns": [], "safe": []})
         self.assertIsNone(s["detection_rate"])
@@ -51,7 +67,7 @@ class Scoring(unittest.TestCase):
                 continue
             truth = json.loads((run.HERE / t["truth"]).read_text())
             self.assertEqual(truth["status"], "populated", name)
-            self.assertTrue(truth["vulns"], name)
+            self.assertTrue(truth["vulns"] or truth["safe"], name)
             for e in truth["vulns"] + truth["safe"]:
                 self.assertIn(e["class"], CLASSES, f"{name}: {e}")
                 self.assertTrue(e["path"].startswith("/"), f"{name}: {e}")

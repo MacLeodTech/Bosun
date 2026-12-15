@@ -43,6 +43,17 @@ impl FailOn {
     }
 }
 
+/// The worst severity among findings, as a rank. A response-time hint is a note about where to look, not a finding:
+/// it never counts, so `--fail-on info` does not fail a run on one.
+fn worst_rank(findings: &[Value]) -> u8 {
+    findings
+        .iter()
+        .filter(|f| f["check"].as_str() != Some("active-timing-hint"))
+        .map(|f| severity_rank(f["severity"].as_str().unwrap_or("info")))
+        .max()
+        .unwrap_or(0)
+}
+
 fn severity_rank(s: &str) -> u8 {
     match s {
         "high" => 4,
@@ -683,11 +694,7 @@ async fn finish(a: &ScanArgs, c: &Client, scan_ids: &[u64], d: &Value, timed_out
         let bytes = merge_sarif(&reports)?;
         std::fs::write(p, &bytes).with_context(|| format!("could not write {}", p.display()))?;
     }
-    let worst = findings
-        .iter()
-        .map(|f| severity_rank(f["severity"].as_str().unwrap_or("info")))
-        .max()
-        .unwrap_or(0);
+    let worst = worst_rank(&findings);
     let state = d["state"].as_str().unwrap_or("?");
     eprintln!("{} findings, scan {state}", findings.len());
     // Findings that reach the threshold count even when the scan did not finish.
@@ -751,6 +758,14 @@ mod batch_tests {
         assert_eq!(b.iter().map(Vec::len).collect::<Vec<_>>(), [2000, 2000, 500]);
         assert_eq!(b.concat(), t);
         assert_eq!(batches(Vec::new()).len(), 1);
+    }
+
+    #[test]
+    fn a_timing_hint_never_counts_toward_the_fail_threshold() {
+        let hint = serde_json::json!({"check": "active-timing-hint", "severity": "info"});
+        let low = serde_json::json!({"check": "active-cors", "severity": "low"});
+        assert_eq!(super::worst_rank(std::slice::from_ref(&hint)), 0);
+        assert_eq!(super::worst_rank(&[hint, low]), 2);
     }
 
     #[test]

@@ -185,6 +185,20 @@ fn escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+/// Escape only the characters in `which`, as a sloppy or context-blind encoder does.
+fn escape_some(s: &str, which: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            _ if !which.contains(c) => c.to_string(),
+            '&' => "&amp;".into(),
+            '<' => "&lt;".into(),
+            '>' => "&gt;".into(),
+            '"' => "&quot;".into(),
+            _ => "&#39;".into(),
+        })
+        .collect()
+}
+
 /// Pull `"name":"value"` out of a flat JSON object (enough for the testbed; only `\"` and `\\` are unescaped).
 fn json_name(body: &str) -> String {
     let Some((_, r)) = body.split_once("\"name\"") else {
@@ -706,6 +720,62 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
                 None => html("Problem getting FileInputStream"),
             }
         }
+        // A page that has the word "null" in its script whatever it is sent: not a file that opens.
+        ("GET", "/open-noise") => html("<script>var user = null;</script>Done"),
+        // A value in a format the page accepts (letters and digits) is looked up and not found; anything with other
+        // characters is refused as malformed. The two answers differ by character class, not by what matches.
+        ("GET", "/lookup-format") => {
+            if param(query, "id").chars().all(|c| c.is_ascii_alphanumeric()) {
+                Reply::new(302, "text/html", "").header("Location: /login")
+            } else {
+                html("bad format")
+            }
+        }
+        // An include that only accepts names starting with "file" (a prefix filter) and takes a `file://` URL as a path.
+        ("GET", "/include") => {
+            let page = param(query, "page");
+            match page.strip_prefix("file://") {
+                _ if !page.starts_with("file") => html("ERROR: File not found!"),
+                Some(path) => match read_file("/var/www/pages", path) {
+                    Some(c) => Reply::new(200, "text/plain", c),
+                    None => html("ERROR: File not found!"),
+                },
+                None => html("Page one"),
+            }
+        }
+        ("GET", "/include-safe") => {
+            let page = param(query, "page");
+            if ["file1.php", "file2.php"].contains(&page.as_str()) {
+                html("Page one")
+            } else {
+                html("ERROR: File not found!")
+            }
+        }
+        // A redirect that only checks the target still names the app's own page.
+        ("GET", "/go-contains") => {
+            let u = param(query, "url");
+            if u.contains("/app/") && !u.contains(['\r', '\n']) {
+                Reply::new(302, "text/html", "").header(format!("Location: {u}"))
+            } else {
+                Reply::new(500, "text/html", "only the app's pages")
+            }
+        }
+        // Slower when the value has a quote in it: the application does more with it. Nothing on the page says so.
+        ("GET", "/quote-slow") => {
+            let mut r = html("Item 1");
+            if param(query, "id").contains('\'') {
+                r.delay = Duration::from_millis(200);
+            }
+            r
+        }
+        // The same time whatever the value is, but never the same twice: noise only.
+        ("GET", "/jitter") => {
+            static TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let t = TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut r = html("Item 1");
+            r.delay = Duration::from_millis((t.wrapping_mul(2_654_435_761) >> 7) % 120);
+            r
+        }
         ("GET", "/open") => open_file(&param(query, "file"), false),
         ("GET", "/open-safe") => open_file(&param(query, "file"), true),
         ("POST", "/download-hdr") => source_download(rq.header("x-file"), false),
@@ -727,6 +797,62 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             let u = param(query, "url");
             let ok = u.starts_with('/') && !u.starts_with("//") && !u.contains(['\\', '\r', '\n']);
             Reply::new(302, "text/html", "").header(format!("Location: {}", if ok { u } else { "/".into() }))
+        }
+        // Variants of how real pages escape what they print: only some characters, so the context decides.
+        ("GET", "/xss-attr") => html(&format!(
+            "<input value=\"{}\">",
+            escape_some(&param(query, "v"), "<>&")
+        )),
+        ("GET", "/xss-attr-safe") => html(&format!("<input value=\"{}\">", escape(&param(query, "v")))),
+        ("GET", "/xss-text") => html(&format!("<p>{}</p>", escape_some(&param(query, "v"), "\"'&"))),
+        ("GET", "/xss-text-safe") => html(&format!("<p>{}</p>", escape(&param(query, "v")))),
+        ("GET", "/xss-script") => html(&format!(
+            "<script>var q = \"{}\";</script>",
+            escape_some(&param(query, "v"), "<>&")
+        )),
+        ("GET", "/xss-script-safe") => html(&format!(
+            "<script>var q = \"{}\";</script>",
+            param(query, "v")
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\'', "\\'")
+                .replace('<', "\\x3c")
+                .replace('>', "\\x3e")
+        )),
+        // A page that hides its errors: a broken query is a bare 500.
+        ("GET", "/err-generic") => {
+            let id = param(query, "id");
+            if id.matches('\'').count() % 2 == 1 {
+                Reply::new(500, "text/html", "<html>Internal Server Error</html>")
+            } else {
+                html(&format!("Item {}", escape(&id)))
+            }
+        }
+        // Rejects any quote, doubled or not: input validation, not injection.
+        ("GET", "/err-validate") => {
+            let id = param(query, "id");
+            if id.contains(['\'', '"']) {
+                Reply::new(500, "text/html", "<html>Internal Server Error</html>")
+            } else {
+                html(&format!("Item {}", escape(&id)))
+            }
+        }
+        // Redirects that are not a Location header.
+        ("GET", "/go-meta") => html(&format!(
+            "<meta http-equiv=\"refresh\" content=\"0;url={}\">",
+            escape_some(&param(query, "url"), "<>\"")
+        )),
+        ("GET", "/go-refresh") => html("moved").header(format!(
+            "Refresh: 0; url={}",
+            param(query, "url").replace(['\r', '\n'], "")
+        )),
+        ("GET", "/go-meta-safe") => {
+            let u = param(query, "url");
+            let ok = u.starts_with('/') && !u.starts_with("//") && !u.contains(['\\', '\r', '\n']);
+            html(&format!(
+                "<meta http-equiv=\"refresh\" content=\"0;url={}\">",
+                escape(if ok { &u } else { "/" })
+            ))
         }
         ("GET", "/lang") => html("ok").header(format!("Set-Cookie: lang={}", param(query, "set"))),
         ("GET", "/lang-safe") => html("ok").header(format!(

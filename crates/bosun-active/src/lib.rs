@@ -27,6 +27,7 @@ mod oauth;
 mod points;
 mod race;
 mod smuggle;
+mod timing;
 mod tokens;
 mod yaml;
 
@@ -54,6 +55,10 @@ pub const CHECKS: &[(&str, &str)] = &[
     (
         CUSTOM_YAML,
         "The project's enabled YAML checks that send requests (opt-in): each request template is sent to every target's own origin, through the gate, and its matchers decide the finding",
+    ),
+    (
+        timing::TIMING_HINT,
+        "Response-time hint: a point whose answer time moves with one kind of input (a quote, dot-dot sequences, brackets) is noted, never reported as a finding, and gets more probes of the checks that go with it",
     ),
     (
         checks::SQLI_ERROR,
@@ -252,6 +257,7 @@ pub const OPT_IN: &[&str] = &[
 /// The project's YAML checks that have a `requests:` section (WP-54), supplied in [`Options::custom`]. Opt-in: a
 /// check is text a person wrote, and its requests can be any method with any body, so it runs only when named:
 /// either this id (every enabled YAML check) or a check's own id.
+pub use timing::TIMING_HINT;
 pub const CUSTOM_YAML: &str = "active-custom-yaml";
 
 /// Client-side desync, found through the browser like [`DOM_XSS`].
@@ -590,6 +596,26 @@ impl Shared {
         self.opts.max_requests > 0 && sent > self.opts.max_requests
     }
 
+    /// The requests counted so far.
+    pub(crate) fn request_count(&self) -> u64 {
+        self.requests.load(Ordering::SeqCst)
+    }
+
+    /// Whether check `id` has already reported something at this point.
+    pub(crate) fn has_finding(&self, req: &Req, point: &Point, id: &str) -> bool {
+        let (url, label) = (req.base_url(), req.label(point));
+        self.findings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|f| f.check == id && f.url == url && f.point == label)
+    }
+
+    /// The strength in force: the scan's, or the strongest while the extra probes after a timing hint run.
+    pub(crate) fn strength(&self) -> Strength {
+        timing::strength(self.opts.strength)
+    }
+
     /// A marker nobody else sends: `bsn` and 10 hex digits.
     pub(crate) fn marker(&self) -> String {
         let n = self.marker.fetch_add(1, Ordering::SeqCst);
@@ -898,6 +924,7 @@ impl Shared {
         };
         let target = Origin::new(req.scheme, &req.host, req.port);
         let started = Instant::now();
+        let mut limited = false;
         loop {
             while self.ctl.is_paused() && !self.ctl.is_stopped() {
                 tokio::time::sleep(Duration::from_millis(25)).await;
@@ -916,9 +943,15 @@ impl Shared {
             let sent_at = Instant::now();
             match self.engine.send(&target, &raw, &send).await {
                 Ok(ex) => {
-                    return self.answer_of(&ex, sent_at);
+                    let a = self.answer_of(&ex, sent_at)?;
+                    // A request that had to wait for the rate limit is not a clean measurement.
+                    if !limited && framed.is_none() {
+                        timing::record(&raw, a.elapsed);
+                    }
+                    return Some(a);
                 }
                 Err(SendError::Refused(ScopeError::RateLimited(..))) => {
+                    limited = true;
                     self.requests.fetch_sub(1, Ordering::SeqCst);
                     if started.elapsed() > RATE_WAIT {
                         return None;
@@ -1021,7 +1054,7 @@ pub async fn scan_with_session(
             }
             let Some((req, point)) = queue.next() else { break };
             let sh = shared.clone();
-            running.spawn(async move { checks::run(&sh, &req, &point).await });
+            running.spawn(async move { timing::run(&sh, &req, &point).await });
         }
         if running.is_empty() {
             if ctl.is_paused() && !ctl.is_stopped() {

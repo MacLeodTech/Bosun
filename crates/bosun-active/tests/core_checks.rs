@@ -717,3 +717,99 @@ async fn a_race_on_a_counter_is_found_by_its_repeated_values_and_the_atomic_coun
     );
     assert!(r.findings[0].title.contains("counter"));
 }
+
+// --- How real pages differ from the plain testbed echo: partial escaping, hidden errors, other redirects. ---
+
+#[tokio::test]
+async fn reflected_xss_is_found_by_the_character_the_context_needs() {
+    let (got, ..) = found(
+        &["active-xss-reflected"],
+        Strength::Medium,
+        &[
+            "/xss-attr?v=a",
+            "/xss-attr-safe?v=a",
+            "/xss-text?v=a",
+            "/xss-text-safe?v=a",
+            "/xss-script?v=a",
+            "/xss-script-safe?v=a",
+        ],
+    )
+    .await;
+    let paths: Vec<&str> = got.iter().map(|(_, p, _)| p.as_str()).collect();
+    assert_eq!(paths, ["/xss-attr", "/xss-script", "/xss-text"], "{got:?}");
+}
+
+#[tokio::test]
+async fn sql_injection_is_found_when_the_page_hides_the_error_and_not_when_it_rejects_every_quote() {
+    let (got, ..) = found(
+        &["active-sqli-error"],
+        Strength::Medium,
+        &["/err-generic?id=1", "/err-validate?id=1"],
+    )
+    .await;
+    assert_eq!(got, want("active-sqli-error", "/err-generic", "query:id"));
+}
+
+#[tokio::test]
+async fn open_redirect_is_found_in_a_meta_refresh_and_a_refresh_header() {
+    let (got, ..) = found(
+        &["active-open-redirect"],
+        Strength::Medium,
+        &[
+            "/go-meta?url=/a",
+            "/go-refresh?url=/a",
+            "/go-meta-safe?url=/a",
+            "/go-safe?url=/a",
+        ],
+    )
+    .await;
+    let paths: Vec<&str> = got.iter().map(|(_, p, _)| p.as_str()).collect();
+    assert_eq!(paths, ["/go-meta", "/go-refresh"], "{got:?}");
+}
+
+#[tokio::test]
+async fn a_page_with_the_word_null_in_it_is_not_a_file_that_opens() {
+    // DVWA's pages carry `null` in their script; the open-or-not probe for /dev/null ends in the same word.
+    let (got, ..) = found(
+        &["active-path-traversal"],
+        Strength::Medium,
+        &["/open-noise?file=a", "/open?file=a"],
+    )
+    .await;
+    assert_eq!(got, want("active-path-traversal", "/open", "query:file"));
+}
+
+#[tokio::test]
+async fn a_field_that_only_checks_its_format_is_not_ldap_injection() {
+    // `*` is not a valid character, and neither is a bracket; a value of letters and digits is. The page tells the
+    // two kinds apart, as a session cookie's format check does, without any filter in it.
+    let (got, ..) = found(
+        &["active-ldap-injection"],
+        Strength::Medium,
+        &["/lookup-format?id=abc1"],
+    )
+    .await;
+    assert!(got.is_empty(), "{got:?}");
+}
+
+#[tokio::test]
+async fn path_traversal_is_found_through_a_file_url_when_the_name_must_start_with_file() {
+    let (got, ..) = found(
+        &["active-path-traversal"],
+        Strength::Medium,
+        &["/include?page=file1.php", "/include-safe?page=file1.php"],
+    )
+    .await;
+    assert_eq!(got, want("active-path-traversal", "/include", "query:page"));
+}
+
+#[tokio::test]
+async fn open_redirect_is_found_when_the_target_must_still_contain_the_apps_own_path() {
+    let (got, ..) = found(
+        &["active-open-redirect"],
+        Strength::Medium,
+        &["/go-contains?url=/app/home", "/go-safe?url=/app/home"],
+    )
+    .await;
+    assert_eq!(got, want("active-open-redirect", "/go-contains", "query:url"));
+}

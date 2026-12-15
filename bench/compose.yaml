@@ -42,3 +42,12 @@ services:
       context: ./benchmark
       args: {BENCHMARK_REF: "${BENCHMARK_REF:-master}"}
     ports: ["127.0.0.1:18443:8443"]
+  # The clean-application corpus: well-maintained applications with no planted flaw. Every finding on them is a
+  # false positive (or a real bug in the application, to be checked by hand and written up, not scored).
+  gitea:
+    profiles: [gitea]
+    image: docker.io/gitea/gitea:latest
+    environment:
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__database__DB_TYPE: sqlite3
+    ports: ["127.0.0.1:13001:3000"]

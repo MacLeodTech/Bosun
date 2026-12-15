@@ -85,7 +85,8 @@ versus real processing).
    `note`, not a result that counts toward findings.
 6. **Use.** At Medium and High strength, a hinted point is retried with the heavier checks that normally run only on
    a hit (more payload variants, time-based sink checks). That is how "worth poking at" turns into action, and it
-   keeps the extra cost to the points that earned it.
+   keeps the extra cost to the points that earned it. The owner has decided that a hinted point does get these
+   probes.
 7. **Noise.** Timing is affected by load, caches and rate limits. The scan's own concurrency is a source of noise, so
    samples taken while the scan is rate-limited or backing off (`RATE_WAIT`) are discarded.
 
@@ -109,8 +110,26 @@ Two extra baseline sends per point and one confirmation per flagged group. On th
 requests) that is on the order of 2% more traffic. We would measure it with the memory and time columns that the
 harness already reports, and publish the hint count per target beside the findings.
 
-### Open questions for the owner
+### Decisions
 
-- Is two extra baseline sends per point acceptable, or should the hint use only existing exchanges at Low strength?
-- Should hints appear in the default report, or only behind a flag until the clean-app corpus shows the rate?
-- Should a hinted point trigger the heavier checks automatically (item 6), or only be listed?
+- The hint is part of the normal scan, with no flag. It shows in the report as an informational note. The clean-app
+  corpus is the guard on its rate.
+- A hinted point gets more probes (item 6), because the goal is to find more. The extra probes stay bounded: a
+  per-point request cap, and only for the check families whose probe class was flagged.
+- Still open: whether two extra baseline sends per point are acceptable, or whether Low strength should use only
+  existing exchanges.
+
+## Status, 2026-12-15
+
+Built, uncommitted:
+
+- **Targets:** DVWA medium, high and impossible (truth read from the image's source), Gitea as the first clean
+  application, a `reachable` flag in truth entries, `bench/run.py coverage`. crAPI, WordPress, DVGA and WAVSEP are
+  not wired in. Grafana was tried and dropped: a JavaScript shell gives a request-only scan nothing to scan.
+- **Timing hint:** `crates/bosun-active/src/timing.rs`. As designed, with one change: three unmodified requests per
+  point (two before the checks, one after) instead of two, so the baseline reaches the three samples it needs. It is
+  part of the normal scan, an `Info`/`Tentative` note, excluded from `--fail-on`. The extra probes are the checks
+  that go with the flagged input, re-run at the strongest setting, at most 60 requests per point, skipped for a
+  check that already reported at that point. The cost on the Benchmark has not been measured: no baseline run yet.
+- **Not done:** timing samples for header and cookie points under heavy concurrency have only been tried on the
+  testbed; the real-application noise level is the first thing to read from the next baseline run.

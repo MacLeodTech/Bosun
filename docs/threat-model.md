@@ -950,7 +950,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - `unsafe` code is forbidden in every crate.
 - Containers run as nonroot on a distroless base, read-only root, all capabilities dropped.
 - The desktop window exposes no Tauri IPC commands and may only navigate to the engine's own origin; the engine runs
-  as a child process that ends when the shell does.
+  as a child process that ends when the shell does. The response-time hint times the exchanges a point already makes, adds two unmodified requests before the checks and one after, and, when one kind of input is clearly and steadily slower or faster, repeats it three times next to three unmodified requests and sends at most 60 more requests of the checks that kind of input belongs to. These go through the same gate, rate limit and request cap as every other probe; the hint is an `Info`, `Tentative` note and is never a finding, so it never changes a severity, a confidence or a failing exit code.
 
 ## Lookout (the OAST server, WP-58)
 

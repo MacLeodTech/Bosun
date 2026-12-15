@@ -168,8 +168,9 @@ def _retry(what, attempt, tries=40):
     raise SystemExit(f"{what} login failed")
 
 
-def login_dvwa(port):
-    """Create DVWA's database, sign in as admin and set the security level to low. Returns a Cookie header value."""
+def login_dvwa(port, level="low"):
+    """Create DVWA's database, sign in as admin and set the security level (the `security` cookie). Returns a Cookie
+    header value."""
     def token(html):
         m = re.search(r"user_token' value='([0-9a-f]+)", html)
         return m.group(1) if m else ""
@@ -181,7 +182,7 @@ def login_dvwa(port):
                             "user_token": token(call("/login.php"))})
         sid = {c.name: c.value for c in jar}.get("PHPSESSID")
         # Signed in only if a page behind the login answers (it redirects to login.php otherwise).
-        return sid and "Logout" in call("/index.php") and f"PHPSESSID={sid};security=low"  # no space: ZAP splits on it
+        return sid and "Logout" in call("/index.php") and f"PHPSESSID={sid};security={level}"  # no space: ZAP splits on it
     return _retry("DVWA", attempt)
 
 
@@ -291,20 +292,46 @@ def truth_from_csv(text):
 
 
 def score(findings, truth):
-    """Detection rate over real issues and false positives over safe cases; null when there is no truth."""
+    """Detection rate over real issues and false positives over safe cases; null when there is no truth. A real issue
+    marked `reachable: false` (client-side, or a second-order flow) counts against the rate, as it would for a user,
+    and is also left out of `detection_rate_reachable`, so a gap in the scanner shows apart from one in the method."""
     vulns, safe = truth.get("vulns", []), truth.get("safe", [])
     hit = lambda e: any(c == e["class"] and e["path"] in p for c, _r, p in findings)
     tp = sum(1 for e in vulns if hit(e))
     fp = sum(1 for e in safe if hit(e))
+    reach = [e for e in vulns if e.get("reachable", True)]
+    tp_reach = sum(1 for e in reach if hit(e))
     return {
         "findings": len(findings),
         "classified": sum(1 for f in findings if f[0]),
         "true_positives": tp if vulns else None,
         "detection_rate": tp / len(vulns) if vulns else None,
+        "detection_rate_reachable": tp_reach / len(reach) if reach else None,
         "false_positives": fp if safe else None,
         "false_positive_rate": fp / len(safe) if safe else None,
         "truth_vulns": len(vulns),
+        "truth_unreachable": len(vulns) - len(reach),
         "truth_safe": len(safe),
+    }
+
+
+def coverage(truths, classes, checks):
+    """What the truth files measure. `truths` maps a target to its truth, `classes` is classes.json, `checks` the
+    registered check ids. Returns the real and safe cases per class and target, the classes with no real cases and
+    no safe cases anywhere, and the checks that map to no class (so no truth can measure them)."""
+    per = {c: {} for c in classes}
+    for target, truth in truths.items():
+        for kind in ("vulns", "safe"):
+            for e in truth.get(kind, []):
+                if e["class"] in per:
+                    cell = per[e["class"]].setdefault(target, {"vulns": 0, "safe": 0})
+                    cell[kind] += 1
+    mapped = [re.compile(rx) for c in classes.values() for rx in c.get("bosun", [])]
+    return {
+        "per_class": per,
+        "no_real": sorted(c for c, t in per.items() if not any(v["vulns"] for v in t.values())),
+        "no_safe": sorted(c for c, t in per.items() if not any(v["safe"] for v in t.values())),
+        "unmapped_checks": sorted(c for c in checks if not any(m.search(c) for m in mapped)),
     }
 
 
@@ -330,16 +357,18 @@ def cmd_run(a):
         out = out_root / name
         out.mkdir(exist_ok=True)
         out.chmod(0o777)
-        sh(COMPOSE + ["--profile", name, "up", "-d", "--build"])
+        service = t.get("service", name)  # several targets (DVWA's levels) can be one container
+        sh(COMPOSE + ["--profile", service, "up", "-d", "--build"])
         try:
             wait_port(t["port"], tls=bool(t.get("tls")))
             if "truth_from_container" in t:
-                cid = sh(COMPOSE + ["--profile", name, "ps", "-q", name]).stdout.strip()
+                cid = sh(COMPOSE + ["--profile", service, "ps", "-q", service]).stdout.strip()
                 sh(["docker", "cp", f"{cid}:{t['truth_from_container']}", str(out / "expected.csv")])
                 truth = truth_from_csv((out / "expected.csv").read_text())
             else:
                 truth = json.loads((HERE / t["truth"]).read_text())
-            cookie = LOGINS[t["login"]](t["port"]) if "login" in t else None
+            cookie = (LOGINS[t["login"]](t["port"], **({"level": t["level"]} if "level" in t else {}))
+                      if "login" in t else None)
             res = {"truth_status": truth.get("status", "populated"), "tools": {}}
             for tool in tools:
                 for stale in ("bosun.sarif", "bosun.json", "zap.json"):  # never score an earlier run's output
@@ -356,7 +385,7 @@ def cmd_run(a):
         except SystemExit as e:  # one target that will not start or sign in must not lose the others' results
             results["targets"][name] = {"error": str(e)}
         finally:
-            sh(COMPOSE + ["--profile", name, "down", "-v"], check=False)
+            sh(COMPOSE + ["--profile", service, "down", "-v"], check=False)
         write_results(out_root, results)
 
 
@@ -382,6 +411,27 @@ def cmd_score(a):
 def cmd_report(a):
     out_root = pathlib.Path(a.out).resolve()
     write_results(out_root, json.loads((out_root / "results.json").read_text()))
+
+
+def cmd_coverage(_a):
+    """Print what the truth files measure and what they do not: `python3 bench/run.py coverage`."""
+    classes = load_classes()
+    targets = json.loads((HERE / "targets.json").read_text())
+    truths = {}
+    for name, t in targets.items():
+        if "truth_from_container" not in t:  # the Benchmark's truth is its own file, read at run time
+            truths[name] = json.loads((HERE / t["truth"]).read_text())
+    src = HERE.parent / "crates" / "bosun-active" / "src"
+    checks = sorted({m for f in src.glob("*.rs") for m in re.findall(r'"(active-[a-z0-9-]+)"', f.read_text())})
+    c = coverage(truths, classes, checks)
+    print("Cases in the truth files, per class (real/safe), without the OWASP Benchmark (its truth is read from the image):")
+    for cls, per in c["per_class"].items():
+        cells = ", ".join(f"{t} {v['vulns']}/{v['safe']}" for t, v in per.items()) or "none"
+        print(f"  {cls}: {cells}")
+    print("Classes with no real case in any truth file:", ", ".join(c["no_real"]) or "none")
+    print("Classes with no safe case in any truth file:", ", ".join(c["no_safe"]) or "none")
+    print(f"Checks no class maps to, so no truth measures them ({len(c['unmapped_checks'])}):")
+    print("  " + ", ".join(c["unmapped_checks"]))
 
 
 def cmd_down(_a):
@@ -417,10 +467,11 @@ def write_results(out_root, results):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for n, fn in (("run", cmd_run), ("score", cmd_score), ("report", cmd_report), ("down", cmd_down)):
+    for n, fn in (("run", cmd_run), ("score", cmd_score), ("report", cmd_report), ("down", cmd_down),
+                    ("coverage", cmd_coverage)):
         s = sub.add_parser(n)
         s.set_defaults(fn=fn)
-        if n != "down":
+        if n not in ("down", "coverage"):
             s.add_argument("--out", default=str(HERE / "results"))
         if n == "run":
             s.add_argument("--targets")

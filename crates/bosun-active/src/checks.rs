@@ -39,6 +39,14 @@ const SQL_ERRORS: &[&str] = &[
     "sqlite3::",
     "sqlite_error",
     "sqlstate[",
+    "incorrect syntax near",
+    "system.data.sqlclient.sqlexception",
+    "ole db provider for sql server",
+    "db2 sql error",
+    "sqlcode=-",
+    "mysqli_sql_exception",
+    // SQLite: `near "<token>": syntax error`.
+    "\": syntax error",
     // Java stacks and drivers print the exception class, whatever the database underneath.
     "badsqlgrammarexception",
     "bad sql grammar",
@@ -102,6 +110,41 @@ pub(crate) fn decode_entities(s: &str) -> String {
 fn sql_error(body: &str) -> Option<&'static str> {
     let low = decode_entities(body).to_ascii_lowercase();
     SQL_ERRORS.iter().copied().find(|e| low.contains(e))
+}
+
+/// The checks of a kind of input (what a response-time hint was about), by id.
+pub(crate) fn family(kind: &str) -> &'static [&'static str] {
+    use crate::injection::{LDAP_INJECTION, XPATH_INJECTION};
+    match kind {
+        "quote" => &[
+            SQLI_ERROR,
+            SQLI_BOOLEAN,
+            SQLI_TIME,
+            XPATH_INJECTION,
+            LDAP_INJECTION,
+        ],
+        "dots" => &[PATH_TRAVERSAL],
+        "angle" => &[XSS_REFLECTED, SSTI],
+        "shell" => &[CMD_INJECTION],
+        "wild" => &[LDAP_INJECTION, XPATH_INJECTION],
+        _ => &[],
+    }
+}
+
+/// Run one check of [`family`] on one point.
+pub(crate) async fn run_check(sh: &Shared, req: &Req, point: &Point, id: &str) {
+    match id {
+        SQLI_ERROR => sqli_error(sh, req, point).await,
+        SQLI_BOOLEAN => sqli_boolean(sh, req, point).await,
+        SQLI_TIME => sqli_time(sh, req, point).await,
+        PATH_TRAVERSAL => path_traversal(sh, req, point).await,
+        XSS_REFLECTED => xss_reflected(sh, req, point).await,
+        SSTI => ssti(sh, req, point).await,
+        CMD_INJECTION => cmd_injection(sh, req, point).await,
+        crate::injection::XPATH_INJECTION => crate::injection::xpath(sh, req, point).await,
+        crate::injection::LDAP_INJECTION => crate::injection::ldap(sh, req, point).await,
+        _ => {}
+    }
 }
 
 pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
@@ -178,7 +221,7 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
 /// static text. Without the second request the finding would only be tentative, so it is always sent.
 async fn sqli_error(sh: &Shared, req: &Req, point: &Point) {
     let orig = req.value(point);
-    let quotes: &[&str] = if sh.opts.strength == Strength::Low {
+    let quotes: &[&str] = if sh.strength() == Strength::Low {
         &["'"]
     } else {
         &["'", "\""]
@@ -188,12 +231,16 @@ async fn sqli_error(sh: &Shared, req: &Req, point: &Point) {
         let Some(a) = sh.send(req, req.bytes(Some((point, &probe)))).await else {
             return;
         };
-        let Some(err) = sql_error(&a.body) else { continue };
+        let bare = sql_error(&a.body).is_none();
+        if bare && a.status < 500 {
+            continue;
+        }
+        let err = sql_error(&a.body).unwrap_or("an internal server error with no message");
         let control = format!("{orig}{q}{q}");
         let Some(c) = sh.send(req, req.bytes(Some((point, &control)))).await else {
             return;
         };
-        if sql_error(&c.body).is_some() {
+        if sql_error(&c.body).is_some() || (bare && c.status >= 500) {
             // The page says so either way.
             continue;
         }
@@ -201,7 +248,13 @@ async fn sqli_error(sh: &Shared, req: &Req, point: &Point) {
             check: SQLI_ERROR.into(),
             title: "SQL injection (error based)".into(),
             severity: Severity::High,
-            confidence: Confidence::Certain,
+            // A page that hides its errors still failed on the odd quote and not on the even one, but a bare
+            // failure could be anything that chokes on a quote.
+            confidence: if bare {
+                Confidence::Tentative
+            } else {
+                Confidence::Certain
+            },
             url: req.base_url(),
             point: req.label(point),
             payload: probe,
@@ -226,9 +279,22 @@ async fn xss_reflected(sh: &Shared, req: &Req, point: &Point) {
     let Some(a) = sh.send(req, req.bytes(Some((point, &payload)))).await else {
         return;
     };
-    if !is_html(&a) || !a.body.contains(&payload) {
+    if !is_html(&a) {
         return;
     }
+    let detail = if a.body.contains(&payload) {
+        format!(
+            "A value sent in {} comes back in an HTML page with its quotes and angle brackets unescaped.",
+            req.label(point)
+        )
+    } else if let Some(why) = reflection_breaks_out(&a.body, &marker) {
+        format!(
+            "A value sent in {} comes back in an HTML page with {why}.",
+            req.label(point)
+        )
+    } else {
+        return;
+    };
     sh.report(Finding {
         check: XSS_REFLECTED.into(),
         title: "Reflected cross-site scripting".into(),
@@ -237,16 +303,92 @@ async fn xss_reflected(sh: &Shared, req: &Req, point: &Point) {
         url: req.base_url(),
         point: req.label(point),
         payload,
-        detail: format!(
-            "A value sent in {} comes back in an HTML page with its quotes and angle brackets unescaped.",
-            req.label(point)
-        ),
+        detail,
         remediation:
             "Encode untrusted data for the context it is written into, and send a Content-Security-Policy."
                 .into(),
         cwe: vec![79],
         flow_id: a.flow_id,
     });
+}
+
+/// Which of `'` `"` `<` `>` (sent in that order right after the marker) come back as themselves.
+fn surviving(after: &str) -> [bool; 4] {
+    let mut raw = [false; 4];
+    let mut rest = after;
+    for (i, c) in ['\'', '"', '<', '>'].into_iter().enumerate() {
+        if let Some(r) = rest.strip_prefix(c) {
+            raw[i] = true;
+            rest = r;
+        } else if rest.starts_with('&') {
+            let Some(j) = rest.find(';').filter(|j| *j <= 10) else {
+                return raw;
+            };
+            rest = &rest[j + 1..];
+        } else if let Some(r) = rest.strip_prefix('\\') {
+            // `\"`, `\'`, or `\x3c`, `\u003c`.
+            let skip = match r.chars().next() {
+                Some('x') => 3,
+                Some('u') => 5,
+                _ => 1,
+            };
+            rest = r.get(skip..).unwrap_or("");
+        } else {
+            return raw;
+        }
+    }
+    raw
+}
+
+/// A marker reflected with only some of its characters escaped is still a way out when the character left alone is
+/// the one the place it sits in needs: a quote that closes the attribute or string it is inside, or both angle
+/// brackets in running text.
+fn reflection_breaks_out(body: &str, marker: &str) -> Option<&'static str> {
+    for (at, _) in body.match_indices(marker) {
+        let raw = surviving(&body[at + marker.len()..]);
+        let before = &body[..at];
+        let low = before.to_ascii_lowercase();
+        let quote_before = before.chars().next_back().filter(|c| matches!(c, '\'' | '"'));
+        let in_script = low
+            .rfind("<script")
+            .is_some_and(|o| low.rfind("</script").is_none_or(|c| c < o))
+            && low[low.rfind("<script").unwrap_or(0)..].contains('>');
+        if in_script {
+            match quote_before {
+                Some('\'') if raw[0] => {
+                    return Some("a single quote that is not escaped, inside a script string");
+                }
+                Some('"') if raw[1] => {
+                    return Some("a double quote that is not escaped, inside a script string");
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if low
+            .rfind("<!--")
+            .is_some_and(|o| low.rfind("-->").is_none_or(|c| c < o))
+        {
+            // A comment is not rendered.
+            continue;
+        }
+        let in_tag = before.rfind('<') > before.rfind('>');
+        if in_tag {
+            match quote_before {
+                Some('\'') if raw[0] => {
+                    return Some("a single quote that is not escaped, inside an attribute");
+                }
+                Some('"') if raw[1] => {
+                    return Some("a double quote that is not escaped, inside an attribute");
+                }
+                None if raw[3] => return Some("a closing angle bracket that is not escaped, inside a tag"),
+                _ => {}
+            }
+        } else if raw[2] && raw[3] {
+            return Some("its angle brackets unescaped");
+        }
+    }
+    None
 }
 
 pub(crate) fn is_html(a: &Answer) -> bool {
@@ -330,7 +472,7 @@ async fn sqli_boolean(sh: &Shared, req: &Req, point: &Point) {
             false,
         ),
     ];
-    if sh.opts.strength != Strength::Low {
+    if sh.strength() != Strength::Low {
         variants.push((
             [
                 "\" AND \"1\"=\"1",
@@ -453,7 +595,7 @@ async fn sqli_time(sh: &Shared, req: &Req, point: &Point) {
             format!("{orig} AND SLEEP(0)-- -"),
         ),
     ];
-    if sh.opts.strength != Strength::Low {
+    if sh.strength() != Strength::Low {
         variants.push((
             format!("{orig}';SELECT pg_sleep({n})--"),
             format!("{orig}';SELECT pg_sleep(0)--"),
@@ -543,7 +685,7 @@ async fn xss_stored(sh: &Shared, req: &Req, point: &Point) {
 async fn ssti(sh: &Shared, req: &Req, point: &Point) {
     let (a, b, p) = sum(sh);
     let mut payloads = vec![format!("{{{{{a}*{b}}}}}"), format!("${{{a}*{b}}}")];
-    if sh.opts.strength != Strength::Low {
+    if sh.strength() != Strength::Low {
         payloads.push(format!("<%= {a}*{b} %>"));
         payloads.push(format!("#{{{a}*{b}}}"));
     }
@@ -587,11 +729,11 @@ async fn cmd_injection(sh: &Shared, req: &Req, point: &Point) {
         format!("{orig};echo $(({a}*{b}))"),
         format!("{orig}|echo $(({a}*{b}))"),
     ];
-    if sh.opts.strength != Strength::Low {
+    if sh.strength() != Strength::Low {
         echoes.push(format!("{orig}$(echo $(({a}*{b})))"));
         echoes.push(format!("{orig}&& echo $(({a}*{b}))"));
     }
-    if sh.opts.strength == Strength::High {
+    if sh.strength() == Strength::High {
         echoes.push(format!("{orig}&set /a {a}*{b}"));
     }
     for payload in echoes {
@@ -627,7 +769,7 @@ async fn cmd_injection(sh: &Shared, req: &Req, point: &Point) {
     }
     let n = DELAY_SECS;
     let mut variants = vec![(format!("{orig};sleep {n}"), format!("{orig};sleep 0"))];
-    if sh.opts.strength != Strength::Low {
+    if sh.strength() != Strength::Low {
         variants.push((format!("{orig}|sleep {n}"), format!("{orig}|sleep 0")));
         variants.push((format!("{orig}$(sleep {n})"), format!("{orig}$(sleep 0)")));
     }
@@ -679,11 +821,13 @@ pub(crate) fn file_signature(body: &str) -> Option<&'static str> {
 
 async fn path_traversal(sh: &Shared, req: &Req, point: &Point) {
     let mut payloads = vec!["../../../../../../../../etc/passwd".to_string()];
-    if sh.opts.strength != Strength::Low {
+    if sh.strength() != Strength::Low {
         payloads.push("/etc/passwd".into());
         payloads.push("....//....//....//....//....//....//etc/passwd".into());
         payloads.push("..%2f..%2f..%2f..%2f..%2f..%2f..%2fetc%2fpasswd".into());
         payloads.push("..\\..\\..\\..\\..\\..\\windows\\win.ini".into());
+        // An include that insists on a name starting with `file` (a prefix filter) takes a file URL.
+        payloads.push("file:///etc/passwd".into());
     }
     for payload in payloads {
         let Some(r) = sh.send(req, req.bytes(Some((point, &payload)))).await else {
@@ -721,21 +865,23 @@ async fn path_traversal(sh: &Shared, req: &Req, point: &Point) {
         );
         return;
     }
-    if sh.opts.strength != Strength::Low {
+    if sh.strength() != Strength::Low {
         path_open_oracle(sh, req, point).await;
     }
 }
 
-/// What an answer says once the text the probe itself put there is taken out: the payload and its last path segment
-/// (pages print the path, or its file name, they were asked about), as status and decoded body. Two answers that are
-/// equal under this differ in something other than the probe.
-fn without_probe(r: &Answer, payload: &str) -> (u16, String) {
+/// The answer with every string in `echoes` (and their decoded and slash-flipped forms) blanked out, the same ones
+/// whichever probe it answered, so a page that repeats what it was sent reads alike for probes that differ only in
+/// what they say. Longer strings go first so a probe is blanked whole.
+fn without_echoes(r: &Answer, echoes: &[&str]) -> (u16, String) {
     let mut body = decode_entities(&r.body);
-    for p in [payload.to_string(), payload.replace('\\', "/")] {
-        body = body.replace(&p, "\u{1}");
-    }
-    if let Some(last) = payload.rsplit(['/', '\\']).next().filter(|l| l.len() > 2) {
-        body = body.replace(last, "\u{1}");
+    let mut all: Vec<String> = echoes
+        .iter()
+        .flat_map(|e| [(*e).to_string(), e.replace('\\', "/")])
+        .collect();
+    all.sort_by_key(|e| std::cmp::Reverse(e.len()));
+    for e in all.iter().filter(|e| !e.is_empty()) {
+        body = body.replace(e.as_str(), "\u{1}");
     }
     (r.status, body)
 }
@@ -750,11 +896,14 @@ async fn path_open_oracle(sh: &Shared, req: &Req, point: &Point) {
     let opens = "../../../../../../../../dev/null".to_string();
     let missing = format!("{opens}/{}", sh.marker());
     let mut seen = Vec::with_capacity(4);
+    let tail = missing.rsplit('/').next().unwrap_or_default().to_string();
     for payload in [&opens, &missing, &opens, &missing] {
         let Some(r) = sh.send(req, req.bytes(Some((point, payload)))).await else {
             return;
         };
-        seen.push((without_probe(&r, payload), r.flow_id));
+        // The same strings are blanked in every answer: blanking `null` only in the answers to the first probe
+        // would make a page that merely contains the word look different.
+        seen.push((without_echoes(&r, &[&opens, &missing, &tail]), r.flow_id));
     }
     let [(a, flow), (b, _), (a2, _), (b2, _)] = &seen[..] else {
         return;
@@ -810,21 +959,61 @@ pub(crate) fn redirect_host(location: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
+/// The URL in `0; url=...` (a `Refresh` header or a meta refresh `content`).
+fn refresh_target(v: &str) -> Option<String> {
+    let low = v.to_ascii_lowercase();
+    let i = low.find("url")? + 3;
+    let u = v[i..].trim_start().strip_prefix('=')?;
+    Some(u.trim().trim_matches(['\'', '"']).to_string())
+}
+
+/// The target of the first `<meta http-equiv="refresh" content="0;url=...">` in a page.
+fn meta_refresh_target(body: &str) -> Option<String> {
+    let low = body.to_ascii_lowercase();
+    let at = low.find("http-equiv")?;
+    let tag_end = low[at..].find('>')? + at;
+    let tag = decode_entities(&body[at..tag_end]);
+    if !tag.to_ascii_lowercase().contains("refresh") {
+        return None;
+    }
+    let c = tag.to_ascii_lowercase().find("content")?;
+    let content = tag[c..].split_once('=')?.1.trim_start();
+    let q = content.chars().next().filter(|c| matches!(c, '\'' | '"'));
+    let inner = match q {
+        Some(q) => content[1..].split(q).next()?,
+        None => content.split_whitespace().next()?,
+    };
+    refresh_target(inner)
+}
+
 async fn open_redirect(sh: &Shared, req: &Req, point: &Point) {
     let host = format!("{}.invalid", sh.marker());
     let mut payloads = vec![format!("https://{host}/")];
-    if sh.opts.strength != Strength::Low {
+    if sh.strength() != Strength::Low {
         payloads.push(format!("//{host}/"));
     }
-    if sh.opts.strength == Strength::High {
+    if sh.strength() == Strength::High {
         payloads.push(format!("/\\{host}"));
+    }
+    // A check that the target still contains something of the page's own (`info.php`, `/app/`) is met by keeping the
+    // original value after the host.
+    let orig = req.value(point);
+    if sh.strength() != Strength::Low && !orig.is_empty() && !orig.contains(['\r', '\n']) {
+        payloads.push(format!("//{host}/?{orig}"));
     }
     for payload in payloads {
         let Some(r) = sh.send(req, req.bytes(Some((point, &payload)))).await else {
             return;
         };
         let to = header(&r, "location").and_then(redirect_host);
-        if (300..400).contains(&r.status) && to.as_deref() == Some(host.as_str()) {
+        // A page can also send the browser on with a `Refresh` header or a `<meta http-equiv="refresh">`.
+        let refreshed = header(&r, "refresh")
+            .and_then(refresh_target)
+            .or_else(|| meta_refresh_target(&r.body))
+            .and_then(|u| redirect_host(&u));
+        if ((300..400).contains(&r.status) && to.as_deref() == Some(host.as_str()))
+            || refreshed.as_deref() == Some(host.as_str())
+        {
             report(
                 sh,
                 req,
@@ -859,7 +1048,7 @@ async fn crlf_injection(sh: &Shared, req: &Req, point: &Point) {
     let orig = req.value(point);
     let name = format!("x-bosun-{}", sh.marker());
     let mut payloads = vec![format!("{orig}\r\n{name}: injected")];
-    if sh.opts.strength != Strength::Low {
+    if sh.strength() != Strength::Low {
         payloads.push(format!("{orig}\n{name}: injected"));
     }
     for payload in payloads {
@@ -899,7 +1088,7 @@ pub(crate) fn header<'a>(a: &'a Answer, name: &str) -> Option<&'a str> {
 /// answer as the signed-in user.
 async fn cors(sh: &Shared, req: &Req, point: &Point) {
     let mut origins = vec![format!("https://{}.invalid", sh.marker())];
-    if sh.opts.strength != Strength::Low {
+    if sh.strength() != Strength::Low {
         origins.push("null".to_string());
     }
     for origin in origins {
@@ -945,7 +1134,7 @@ async fn host_header(sh: &Shared, req: &Req, point: &Point) {
         format!("X-Forwarded-Host: {host}"),
         req.bytes_with(None, &[("X-Forwarded-Host", &host)]),
     )];
-    if sh.opts.strength != Strength::Low {
+    if sh.strength() != Strength::Low {
         probes.push((format!("Host: {host}"), req.bytes_with(Some(&host), &[])));
     }
     let link = format!("//{host}");
@@ -997,6 +1186,93 @@ mod tests {
         assert_eq!(redirect_host("home?x=//a.invalid"), None);
         assert_eq!(redirect_host(""), None);
         assert_eq!(redirect_host("///"), None);
+    }
+
+    #[test]
+    fn a_reflection_is_a_way_out_only_for_the_character_its_place_needs() {
+        let m = "bsn1";
+        // Text: only whole angle brackets matter; a quote is harmless there.
+        assert!(reflection_breaks_out("<p>bsn1'\"<></p>", m).is_some());
+        assert!(reflection_breaks_out("<p>bsn1&#39;&quot;<></p>", m).is_some());
+        assert!(reflection_breaks_out("<p>bsn1'\"&lt;&gt;</p>", m).is_none());
+        // Attribute: the quote that closes it.
+        assert!(reflection_breaks_out("<input value=\"bsn1'\"&lt;&gt;\">", m).is_some());
+        assert!(reflection_breaks_out("<input value='bsn1'\"&lt;&gt;'>", m).is_some());
+        assert!(reflection_breaks_out("<input value=\"bsn1&#39;&quot;&lt;&gt;\">", m).is_none());
+        // A quote of the other kind does not close it.
+        assert!(reflection_breaks_out("<input value=\"bsn1'&quot;&lt;&gt;\">", m).is_none());
+        // Script string.
+        assert!(reflection_breaks_out("<script>var q = \"bsn1'\"&lt;&gt;\";</script>", m).is_some());
+        assert!(reflection_breaks_out("<script>var q = \"bsn1\\'\\\"\\x3c\\x3e\";</script>", m).is_none());
+        // Once the script is closed it is text again.
+        assert!(reflection_breaks_out("<script>1</script><p>bsn1'\"&lt;&gt;</p>", m).is_none());
+        // A comment is not rendered.
+        assert!(reflection_breaks_out("<!-- bsn1'\"<> -->", m).is_none());
+        // The marker is not on the page.
+        assert!(reflection_breaks_out("<p>nothing</p>", m).is_none());
+    }
+
+    #[test]
+    fn refresh_targets() {
+        assert_eq!(
+            refresh_target("0; url=https://a.invalid/").as_deref(),
+            Some("https://a.invalid/")
+        );
+        assert_eq!(
+            refresh_target("5;URL='//a.invalid'").as_deref(),
+            Some("//a.invalid")
+        );
+        assert_eq!(refresh_target("5"), None);
+        assert_eq!(
+            meta_refresh_target("<meta http-equiv=\"refresh\" content=\"0;url=//a.invalid/x\">").as_deref(),
+            Some("//a.invalid/x")
+        );
+        assert_eq!(
+            meta_refresh_target("<meta http-equiv=\"content-type\" content=\"text/html\">"),
+            None
+        );
+        assert_eq!(meta_refresh_target("<p>hi</p>"), None);
+    }
+
+    #[test]
+    fn database_errors_of_the_common_engines_are_recognised() {
+        let mut missed = vec![];
+        for e in [
+            "You have an error in your SQL syntax; check the manual",
+            "ERROR: syntax error at or near \"'\" LINE 1",
+            "org.postgresql.util.PSQLException: ERROR: unterminated quoted string at or near \"'\"",
+            "Unclosed quotation mark after the character string ''.",
+            "ORA-01756: quoted string not properly terminated",
+            "ORA-00933: SQL command not properly ended",
+            "SQLite3::SQLException: unrecognized token: \"'\"",
+            "[SQLITE_ERROR] SQL error or missing database (unrecognized token: \"'\")",
+            "SQLSTATE[42000]: Syntax error or access violation: 1064",
+            "java.sql.SQLSyntaxErrorException: Syntax error in SQL statement",
+            "System.Data.SqlClient.SqlException: Incorrect syntax near",
+            "psycopg2.errors.SyntaxError: syntax error at or near",
+            "django.db.utils.OperationalError: near \"'\": syntax error",
+            "DB2 SQL Error: SQLCODE=-104, SQLSTATE=42601",
+            "org.h2.jdbc.JdbcSQLSyntaxErrorException: Syntax error in SQL statement",
+            "com.microsoft.sqlserver.jdbc.SQLServerException: Unclosed quotation mark",
+            "Warning: pg_query(): Query failed: ERROR:",
+            "mysqli_sql_exception: You have an error",
+            "Npgsql.PostgresException: 42601: syntax error at or near",
+            "Incorrect syntax near ''.",
+            "Microsoft OLE DB Provider for SQL Server error '80040e14'",
+        ] {
+            if sql_error(e).is_none() {
+                missed.push(e);
+            }
+        }
+        assert!(missed.is_empty(), "not recognised: {missed:#?}");
+        for e in [
+            "Item 1",
+            "No such user",
+            "an error occurred",
+            "syntax highlighting",
+        ] {
+            assert!(sql_error(e).is_none(), "{e}");
+        }
     }
 
     #[test]

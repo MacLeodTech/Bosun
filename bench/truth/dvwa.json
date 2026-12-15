@@ -1,7 +1,7 @@
 {
   "target": "dvwa",
   "status": "populated",
-  "source": "DVWA's own module list (vulnerabilities/ directory, security level low). Cases with no class here (brute force, CSRF, file upload, CAPTCHA, weak session ids, JavaScript, CSP bypass, authorisation bypass) are left out.",
+  "source": "DVWA's own module list (vulnerabilities/ directory), read from the image's source at each security level. Cases with no class here (brute force, CSRF, file upload, CAPTCHA, weak session ids, JavaScript, CSP bypass, authorisation bypass) are left out. `reachable: false` marks a case a scanner that only sends requests cannot see (client-side, or a second-order flow).",
   "vulns": [
     {
       "class": "sqli",
@@ -26,7 +26,8 @@
     {
       "class": "xss",
       "path": "/vulnerabilities/xss_d/",
-      "note": "XSS (DOM): client-side, a server-side scanner cannot see it"
+      "note": "XSS (DOM): client-side, a server-side scanner cannot see it",
+      "reachable": false
     },
     {
       "class": "cmdi",

@@ -61,6 +61,7 @@ python3 bench/run.py run --targets juice-shop,vampi     # all targets by default
 python3 bench/run.py score                              # re-score saved output after editing truth or classes.json
 python3 bench/run.py down                               # stop every target
 python3 -m unittest bench/test_bench.py                 # the scoring code, no Docker needed
+python3 bench/run.py coverage                           # what the truth files measure, and what nothing measures
 ```
 
 Output goes to `bench/results/` (git-ignored): `results.json`, `results.md`, and each scanner's raw report per target.
@@ -135,5 +136,32 @@ discards the others' results; ZAP is given the API definition for API targets.
 **Update, 2026-12-11:** the first DVWA run scored Bosun 3/8 because the crawler skipped forms with `action="#"` (fixed;
 see `docs/releases.md`). The DVWA and VAmPI rows above were re-run through the harness after the fix. The Juice Shop and
 WebGoat rows are from the earlier run and are unchanged by it.
+
+## Security levels, a clean application, and what the truth files cover
+
+`dvwa-medium`, `dvwa-high` and `dvwa-impossible` run the same DVWA container with the `security` cookie set to that
+level. Their truth was read from the image's own source (`vulnerabilities/*/source/<level>.php`), not from memory:
+medium and high still have every module exploitable (a `<script>` strip, a `../` strip, an `info.php` substring check,
+a `file*` prefix check, a bare `|`), and impossible has none, so any finding there is a false positive. A truth entry
+can carry `reachable: false` (client-side DOM XSS, a flow set up through another page or a JavaScript popup): it counts
+against the detection rate, as it would for a user, and the harness also prints the rate over the reachable cases, so a
+gap in the scanner shows apart from a gap in the method.
+
+`gitea` is the first of the clean-application corpus: a maintained application with no planted flaw, one `safe` case per
+injection class, so every finding in those classes is a false positive. Findings outside them are read by hand. Grafana
+was tried and left out: it is a JavaScript shell with no server-rendered links, so a request-only scan covers nothing.
+
+`python3 bench/run.py coverage` lists the real and safe cases per class and target, the classes with no truth at all,
+and the checks no class maps to (so nothing measures them against a real application). The test-side counterpart is
+`crates/bosun-active/tests/coverage.rs`: every check names a test that finds it against a planted target and one that
+shows its safe twin quiet.
+
+**2026-12-15, Bosun only, run after the fixes below (Benchmark not re-run):** DVWA low 7/8 (all 7 reachable), high 5/8 (all
+5 reachable; the other three are DOM XSS, a second-order SQL injection and the cookie set through a popup), impossible 0
+false positives, Gitea 0 false positives in the scored classes. The first DVWA runs of this round showed two
+false-positive families that the scores could not (no truth for the classes): LDAP injection on every page (the
+`PHPSESSID` cookie answers `*` and any invalid character alike and a well-formed unknown id differently) and path
+traversal on a form field (the answer to the `/dev/null` probe was compared with one that had the word `null` blanked
+out). DVWA low went from 44 findings to 14. Both have regression tests.
 
 Repeat each release (roadmap, WP-72).

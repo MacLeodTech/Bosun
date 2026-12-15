@@ -463,7 +463,7 @@ async fn scan(
                 c.crawl_browser_start(&json!({
                     "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
                     "submit_get_forms": false,
-                    "submit_forms": a.post_forms,
+                    "submit_forms": a.post_forms, "headers": a.headers,
                 }))
                 .await?
             } else {

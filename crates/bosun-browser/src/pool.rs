@@ -96,6 +96,16 @@ impl<E: BrowserEngine> PooledPage<E> {
 }
 
 impl<E: BrowserEngine> PooledPage<E> {
+    /// See [`BrowserPage::set_headers`].
+    pub async fn set_headers(&mut self, url: &str, headers: &[(String, String)]) -> Result<(), BrowserError> {
+        match self.page.as_mut() {
+            Some(p) => p.set_headers(url, headers).await,
+            None => Err(BrowserError::Protocol("page already released".into())),
+        }
+    }
+}
+
+impl<E: BrowserEngine> PooledPage<E> {
     /// See [`BrowserPage::submit_forms`].
     pub async fn submit_forms(&mut self, url: &str) -> Result<Vec<crate::observe::Observed>, BrowserError> {
         match self.page.as_mut() {

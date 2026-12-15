@@ -54,6 +54,25 @@ pub struct BrowserCrawlStartBody {
     /// values, to learn the requests they make (default false). These are real `POST`s: the target sees them.
     #[serde(default)]
     pub submit_forms: bool,
+    /// Extra headers for every request, each `Name: value`. A `Cookie` header is set as cookies for the host of
+    /// each page, so the crawl can run signed in. Only requests the scope allows are made, so they go nowhere else.
+    #[serde(default)]
+    pub headers: Vec<String>,
+}
+
+fn parse_headers(raw: &[String]) -> Result<Vec<(String, String)>, Response> {
+    let mut out = Vec::new();
+    for h in raw {
+        let Some((k, v)) = h.split_once(':') else {
+            return Err(reject(StatusCode::BAD_REQUEST, "each header is `Name: value`"));
+        };
+        let (k, v) = (k.trim(), v.trim());
+        if k.is_empty() || k.contains(char::is_whitespace) || v.contains(['\r', '\n']) {
+            return Err(reject(StatusCode::BAD_REQUEST, "each header is `Name: value`"));
+        }
+        out.push((k.to_string(), v.to_string()));
+    }
+    Ok(out)
 }
 
 fn options(b: &BrowserCrawlStartBody) -> Result<Options, Response> {
@@ -65,6 +84,7 @@ fn options(b: &BrowserCrawlStartBody) -> Result<Options, Response> {
         concurrency: b.concurrency.unwrap_or(d.concurrency),
         submit_get_forms: b.submit_get_forms,
         submit_forms: b.submit_forms,
+        headers: parse_headers(&b.headers)?,
     };
     if o.max_pages > MAX_PAGES {
         return Err(reject(StatusCode::BAD_REQUEST, "max_pages is at most 5000"));
@@ -343,12 +363,21 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Bro
             &st,
             "crawl.browser.start",
             &format!(
-                "crawl {}: {} (browser, depth {}, up to {} pages{}{})",
+                "crawl {}: {} (browser, depth {}, up to {} pages{}{}{})",
                 job.id,
                 opts.start.join(", "),
                 opts.max_depth,
                 opts.max_pages,
-                if opts.submit_forms { ", forms submitted" } else { "" },
+                if opts.submit_forms {
+                    ", forms submitted"
+                } else {
+                    ""
+                },
+                if opts.headers.is_empty() {
+                    ""
+                } else {
+                    ", with request headers"
+                },
                 if no_sandbox { ", browser sandbox off" } else { "" }
             ),
         )

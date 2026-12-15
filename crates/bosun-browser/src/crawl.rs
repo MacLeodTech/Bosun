@@ -37,6 +37,9 @@ pub struct Options {
     /// Fill in and submit the forms that scripts handle (no `action` attribute) with made-up values, to learn the
     /// requests they make. These are real `POST`s: the target sees them. Off unless asked for.
     pub submit_forms: bool,
+    /// Headers every page sends (a `Cookie` header becomes cookies for the page's host). Requests to hosts the
+    /// scope refuses are still never made, so these go only where the crawl may go.
+    pub headers: Vec<(String, String)>,
 }
 
 impl Default for Options {
@@ -48,6 +51,7 @@ impl Default for Options {
             concurrency: 2,
             submit_get_forms: false,
             submit_forms: false,
+            headers: Vec::new(),
         }
     }
 }
@@ -236,13 +240,17 @@ pub async fn crawl_recorded<E: BrowserEngine>(
             let pool = pool.clone();
             let policy = policy.clone();
             let submit = opts.submit_forms;
+            let headers = opts.headers.clone();
             tasks.spawn(async move {
                 let r = async {
                     let mut page = pool.page(policy).await?;
+                    if !headers.is_empty() {
+                        page.set_headers(&task.url, &headers).await?;
+                    }
                     let snap = page.navigate(&task.url).await?;
                     // A failed submit costs the page nothing it already gave.
                     let sent = if submit {
-page.submit_forms(&task.url).await.unwrap_or_default()
+                        page.submit_forms(&task.url).await.unwrap_or_default()
                     } else {
                         Vec::new()
                     };
@@ -314,12 +322,17 @@ page.submit_forms(&task.url).await.unwrap_or_default()
                 // that the scan tries their parameters. They stay inside the scope, and nothing is requested here.
                 let page_at = parse_url(&snap.url).or_else(|| parse_url(&task.url));
                 for lit in snap.observed.iter().flat_map(|o| &o.urls) {
-                    let Some(u) = page_at.as_ref().and_then(|at| join(at, lit)) else { continue };
+                    let Some(u) = page_at.as_ref().and_then(|at| join(at, lit)) else {
+                        continue;
+                    };
                     if !in_scope(&u) {
                         continue;
                     }
                     let (path, query) = u.path.split_once('?').unwrap_or((&u.path, ""));
-                    let mut names: Vec<&str> = query.split('&').map(|p| p.split('=').next().unwrap_or("")).collect();
+                    let mut names: Vec<&str> = query
+                        .split('&')
+                        .map(|p| p.split('=').next().unwrap_or(""))
+                        .collect();
                     names.sort_unstable();
                     let id = format!("GET {}{path}?{}", u.authority(), names.join("&"));
                     if report.calls.len() < MAX_CALLS && call_keys.insert(id) {
@@ -778,7 +791,14 @@ mod tests {
             .unwrap();
         let mut urls: Vec<&str> = r.pages.iter().map(|p| p.url.as_str()).collect();
         urls.sort_unstable();
-        assert_eq!(urls, ["http://a.test/#/", "http://a.test/#/login", "http://a.test/#/wallet"]);
+        assert_eq!(
+            urls,
+            [
+                "http://a.test/#/",
+                "http://a.test/#/login",
+                "http://a.test/#/wallet"
+            ]
+        );
     }
 
     #[tokio::test]
@@ -788,12 +808,17 @@ mod tests {
             method: "GET".into(),
             url: "http://a.test/main.js".into(),
             resource: "Script".into(),
-            urls: vec!["./redirect?to=https://x.test/".into(), "http://other.test/r?to=1".into()],
+            urls: vec![
+                "./redirect?to=https://x.test/".into(),
+                "http://other.test/r?to=1".into(),
+            ],
             ..Observed::default()
         }];
         let engine = MockEngine::new([("http://a.test/".to_string(), home)]);
         let pool = Pool::new(engine.clone(), 1);
-        let r = crawl(&pool, &gate(&["a.test"]), &opts("http://a.test/"), &Stop::new()).await.unwrap();
+        let r = crawl(&pool, &gate(&["a.test"]), &opts("http://a.test/"), &Stop::new())
+            .await
+            .unwrap();
         assert_eq!(r.calls.len(), 1, "{:?}", r.calls);
         assert_eq!(r.calls[0].method, "GET");
         assert_eq!(r.calls[0].url, "http://a.test/redirect?to=https://x.test/");
@@ -816,7 +841,9 @@ mod tests {
         let g = gate(&["a.test"]);
         let pool = Pool::new(engine, 1);
 
-        let r = crawl(&pool, &g, &opts("http://a.test/"), &Stop::new()).await.unwrap();
+        let r = crawl(&pool, &g, &opts("http://a.test/"), &Stop::new())
+            .await
+            .unwrap();
         assert!(r.calls.is_empty(), "nothing is sent unless asked for");
 
         let mut o = opts("http://a.test/");
@@ -824,9 +851,32 @@ mod tests {
         let r = crawl(&pool, &g, &o, &Stop::new()).await.unwrap();
         assert_eq!(r.calls.len(), 1);
         let c = &r.calls[0];
-        assert_eq!((c.method.as_str(), c.url.as_str()), ("POST", "http://a.test/rest/user/login"));
+        assert_eq!(
+            (c.method.as_str(), c.url.as_str()),
+            ("POST", "http://a.test/rest/user/login")
+        );
         assert_eq!(c.content_type.as_deref(), Some("application/json"));
         assert!(c.body.as_deref().unwrap().contains("bosun@example.com"));
+    }
+
+    #[tokio::test]
+    async fn the_headers_given_are_handed_to_every_page_and_only_then() {
+        let engine = MockEngine::new([("http://a.test/".to_string(), page(&[]))]);
+        let g = gate(&["a.test"]);
+        let pool = Pool::new(engine.clone(), 1);
+
+        crawl(&pool, &g, &opts("http://a.test/"), &Stop::new())
+            .await
+            .unwrap();
+        assert!(engine.headers().is_empty(), "nothing is set unless given");
+
+        let mut o = opts("http://a.test/");
+        o.headers = vec![("Cookie".into(), "JSESSIONID=abc".into())];
+        crawl(&pool, &g, &o, &Stop::new()).await.unwrap();
+        assert_eq!(
+            engine.headers(),
+            vec![("Cookie".to_string(), "JSESSIONID=abc".to_string())]
+        );
     }
 
     #[tokio::test]

@@ -250,6 +250,33 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
         Ok(self.s.rec.take())
     }
 
+    async fn set_headers(&mut self, url: &str, headers: &[(String, String)]) -> Result<(), BrowserError> {
+        let mut extra = serde_json::Map::new();
+        for (k, v) in headers {
+            if k.eq_ignore_ascii_case("cookie") {
+                for c in v.split(';') {
+                    let Some((n, val)) = c.trim().split_once('=') else {
+                        continue;
+                    };
+                    if n.is_empty() {
+                        continue;
+                    }
+                    self.s
+                        .call("Network.setCookie", json!({"name": n, "value": val, "url": url}))
+                        .await?;
+                }
+            } else {
+                extra.insert(k.clone(), Value::String(v.clone()));
+            }
+        }
+        if !extra.is_empty() {
+            self.s
+                .call("Network.setExtraHTTPHeaders", json!({"headers": extra}))
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn submit_forms(&mut self, url: &str) -> Result<Vec<Observed>, BrowserError> {
         let mut seen = Vec::new();
         for index in 0..login::MAX_SUBMITS {
@@ -566,6 +593,52 @@ mod tests {
         ] {
             assert!(methods.contains(&m), "{m}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_cookie_header_becomes_cookies_for_the_host_and_other_headers_go_out_as_extras() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let conn = ScriptedConnector::new({
+            let log = log.clone();
+            move || ScriptedTransport::new(browser(log.clone()))
+        });
+        let mut cfg = CdpConfig::new("ws://127.0.0.1:1/devtools/browser/x");
+        cfg.settle = Duration::ZERO;
+        let engine = CdpEngine::new(conn, cfg);
+        let b = engine.launch().await.unwrap();
+        let mut p = b.new_page(Arc::new(Allow("http://ok.test"))).await.unwrap();
+        p.set_headers(
+            "http://ok.test/app",
+            &[
+                ("Cookie".into(), "JSESSIONID=abc; theme=dark".into()),
+                ("X-Test".into(), "1".into()),
+            ],
+        )
+        .await
+        .unwrap();
+        let sent = log.lock().unwrap().clone();
+        let cookies: Vec<_> = sent
+            .iter()
+            .filter(|x| x["method"] == "Network.setCookie")
+            .map(|x| {
+                (
+                    x["params"]["name"].as_str().unwrap().to_string(),
+                    x["params"]["url"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            cookies,
+            vec![
+                ("JSESSIONID".to_string(), "http://ok.test/app".to_string()),
+                ("theme".to_string(), "http://ok.test/app".to_string())
+            ]
+        );
+        let extra = sent
+            .iter()
+            .find(|x| x["method"] == "Network.setExtraHTTPHeaders")
+            .unwrap();
+        assert_eq!(extra["params"]["headers"], json!({"X-Test": "1"}));
     }
 
     #[tokio::test]

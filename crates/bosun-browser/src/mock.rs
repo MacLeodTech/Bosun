@@ -106,6 +106,7 @@ struct Stats {
     open_pages: AtomicUsize,
     max_open_pages: AtomicUsize,
     navigations: Mutex<Vec<String>>,
+    headers: Mutex<Vec<(String, String)>>,
 }
 
 /// Plays a page's scripts for [`BrowserPage::trace`]: given the URL, the canary and the `window.name`, what the
@@ -200,6 +201,15 @@ impl MockEngine {
         self.stats.max_open_pages.load(Ordering::SeqCst)
     }
     /// URLs asked of the browser, in order.
+    /// The headers pages were told to send, in the order given.
+    pub fn headers(&self) -> Vec<(String, String)> {
+        self.stats
+            .headers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     pub fn navigations(&self) -> Vec<String> {
         self.stats
             .navigations
@@ -269,11 +279,30 @@ impl BrowserPage for MockBrowserPage {
             .collect())
     }
 
+    async fn set_headers(&mut self, url: &str, headers: &[(String, String)]) -> Result<(), BrowserError> {
+        self.policy.check(url).map_err(BrowserError::Navigation)?;
+        self.engine
+            .stats
+            .headers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(headers.iter().cloned());
+        Ok(())
+    }
+
     async fn submit_forms(&mut self, url: &str) -> Result<Vec<Observed>, BrowserError> {
         self.policy.check(url).map_err(BrowserError::Navigation)?;
-        let seen = self.engine.site.get(url).map(|p| p.submitted.clone()).unwrap_or_default();
+        let seen = self
+            .engine
+            .site
+            .get(url)
+            .map(|p| p.submitted.clone())
+            .unwrap_or_default();
         // The browser would have been refused these requests, so they do not appear.
-        Ok(seen.into_iter().filter(|o| self.policy.check(&o.url).is_ok()).collect())
+        Ok(seen
+            .into_iter()
+            .filter(|o| self.policy.check(&o.url).is_ok())
+            .collect())
     }
 
     async fn fetches(&mut self, target: &str, script: &str) -> Result<Vec<Observed>, BrowserError> {

@@ -74,13 +74,22 @@ pub fn script_routes(js: &str) -> Vec<String> {
             continue;
         };
         let t = &t[1..];
-        let Some(end) = t.find(q).filter(|e| *e <= 60) else { continue };
+        let Some(end) = t.find(q).filter(|e| *e <= 60) else {
+            continue;
+        };
         let name = &t[..end];
         let after = t[end + 1..].trim_start();
         let next = after.strip_prefix(',').map(str::trim_start).unwrap_or("");
-        let route_like = ["component", "loadComponent", "loadChildren", "redirectTo", "children", "canActivate"]
-            .iter()
-            .any(|k| next.starts_with(k));
+        let route_like = [
+            "component",
+            "loadComponent",
+            "loadChildren",
+            "redirectTo",
+            "children",
+            "canActivate",
+        ]
+        .iter()
+        .any(|k| next.starts_with(k));
         let plain = !name.is_empty()
             && name
                 .bytes()
@@ -119,11 +128,12 @@ pub fn script_urls(js: &str) -> Vec<String> {
             continue;
         };
         let lit = &rest[..end];
-        let ok = lit.iter().all(|c| c.is_ascii_graphic() && !matches!(c, b'<' | b'>' | b'{' | b'}' | b'\\' | b'"' | b'\'' | b'`'))
-            && lit
-                .iter()
-                .position(|c| *c == b'?')
-                .is_some_and(|m| m > 1 && lit[m + 1..].contains(&b'='));
+        let ok = lit.iter().all(|c| {
+            c.is_ascii_graphic() && !matches!(c, b'<' | b'>' | b'{' | b'}' | b'\\' | b'"' | b'\'' | b'`')
+        }) && lit
+            .iter()
+            .position(|c| *c == b'?')
+            .is_some_and(|m| m > 1 && lit[m + 1..].contains(&b'='));
         if ok {
             let u = String::from_utf8_lossy(lit).into_owned();
             if !out.contains(&u) {
@@ -418,14 +428,19 @@ mod tests {
                   {path:'not a route'},{path:'plain',other:1}";
         assert_eq!(super::script_routes(js), ["wallet", "login", "a/b", "about-us"]);
         // A huge table is cut.
-        let big: String = (0..500).map(|i| format!("{{path:'p{i}',component:C}},")).collect();
+        let big: String = (0..500)
+            .map(|i| format!("{{path:'p{i}',component:C}},"))
+            .collect();
         assert_eq!(super::script_routes(&big).len(), super::MAX_ROUTES);
     }
     #[test]
     fn addresses_with_a_query_are_read_from_strings_and_nothing_else() {
         let js = "a=`./redirect?to=https://x.test/y`,b='/rest/products/search?q=',c=\"/plain\",d=`/a?b=${x}`,\
                   e='//cdn.test/x?a=1',f='/has space?a=1',g=`./redirect?to=https://x.test/y`,h='/a?b';";
-        assert_eq!(super::script_urls(js), ["./redirect?to=https://x.test/y", "/rest/products/search?q="]);
+        assert_eq!(
+            super::script_urls(js),
+            ["./redirect?to=https://x.test/y", "/rest/products/search?q="]
+        );
     }
     use proptest::prelude::*;
     use serde_json::json;

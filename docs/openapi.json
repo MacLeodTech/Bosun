@@ -14713,6 +14713,13 @@
             "description": "Pages open at once (1 to 8, default 2).",
             "minimum": 0
           },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra headers for every request, each `Name: value`. A `Cookie` header is set as cookies for the host of\neach page, so the crawl can run signed in. Only requests the scope allows are made, so they go nowhere else."
+          },
           "max_depth": {
             "type": [
               "integer",

@@ -835,6 +835,11 @@ This document says what is protected, from whom, and how. Code comments refer ba
   listens on `127.0.0.1` with a port the system picks, the WebSocket transport accepts only `ws://` to localhost and
   127.0.0.1/::1, and caps a message at 16 MiB. Everything read back from the browser (CDP messages, and the DOM
   snapshot a page's own script output goes into) is untrusted and has caps and a fuzz target (`cdp_messages`).
+  *Request headers on the browser crawl.* `headers` (`bosun scan --browser -H ...`) give the crawl a login: a `Cookie`
+  header is set as cookies for the page's host, any other header goes out as an extra header on every request the page
+  makes. They are applied before the first load. The browser's every request still goes through the gate, so the
+  headers reach only hosts the scope allows; the audit entry says "with request headers" and never records the values.
+
   *Form submission (opt-in).* By default a page's forms are only listed. With `submit_forms` (CLI `--submit-forms`;
   `bosun scan --browser --post-forms` sets it) the crawler fills each form that a script handles with made-up values
   (`bosun@example.com`, `Bosun-Test-1`, `bosun`) and clicks submit, up to five forms a page. That is a real `POST`

@@ -721,6 +721,70 @@ async fn path_traversal(sh: &Shared, req: &Req, point: &Point) {
         );
         return;
     }
+    if sh.opts.strength != Strength::Low {
+        path_open_oracle(sh, req, point).await;
+    }
+}
+
+/// What an answer says once the text the probe itself put there is taken out: the payload and its last path segment
+/// (pages print the path, or its file name, they were asked about), as status and decoded body. Two answers that are
+/// equal under this differ in something other than the probe.
+fn without_probe(r: &Answer, payload: &str) -> (u16, String) {
+    let mut body = decode_entities(&r.body);
+    for p in [payload.to_string(), payload.replace('\\', "/")] {
+        body = body.replace(&p, "\u{1}");
+    }
+    if let Some(last) = payload.rsplit(['/', '\\']).next().filter(|l| l.len() > 2) {
+        body = body.replace(last, "\u{1}");
+    }
+    (r.status, body)
+}
+
+/// A page that opens, or checks for, the file it is given and tells so (`Now ready to write`, `file exists`, a 404)
+/// but never prints the file shows the traversal only as a difference: a path that can be opened, reached through
+/// dot-dot sequences, answers differently from one that cannot. `/dev/null` is the file: it opens for reading and
+/// for writing on any Unix system and nothing sent to it, or truncated, is lost. The control is a path below that
+/// file (`/dev/null/<marker>`), which no system can open, so both probes differ only in whether the path exists.
+/// Each answer is taken twice, so a page that changes by itself (a clock, a token) is not read as an answer.
+async fn path_open_oracle(sh: &Shared, req: &Req, point: &Point) {
+    let opens = "../../../../../../../../dev/null".to_string();
+    let missing = format!("{opens}/{}", sh.marker());
+    let mut seen = Vec::with_capacity(4);
+    for payload in [&opens, &missing, &opens, &missing] {
+        let Some(r) = sh.send(req, req.bytes(Some((point, payload)))).await else {
+            return;
+        };
+        seen.push((without_probe(&r, payload), r.flow_id));
+    }
+    let [(a, flow), (b, _), (a2, _), (b2, _)] = &seen[..] else {
+        return;
+    };
+    if a != a2 || b != b2 || a == b {
+        return;
+    }
+    report(
+        sh,
+        req,
+        point,
+        *flow,
+        Hit {
+            check: PATH_TRAVERSAL,
+            title: "Path traversal (the answer shows whether a file opens)",
+            severity: Severity::High,
+            confidence: Confidence::Firm,
+            detail: format!(
+                "The application answered differently for `{opens}` in {} (a file every Unix system can open) than \
+                 for `{missing}` (a path below it, which no system can open), each time it was asked. The \
+                 dot-dot sequences reach the file system and the path is used to open or test a file, though the \
+                 page does not print the file. Whether it reads, writes or only tests the file is not known.",
+                req.label(point)
+            ),
+            payload: opens,
+            remediation: "Map names to files with an allow list, or resolve the path and check that it stays \
+                          inside the intended directory.",
+            cwe: 22,
+        },
+    );
 }
 
 /// The host a `Location` value sends the browser to, if it names one (`https://h/`, `//h/`, `/\h`, `https:h`).

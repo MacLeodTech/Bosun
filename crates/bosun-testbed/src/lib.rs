@@ -13,6 +13,7 @@
 //! - `GET /render?name=` evaluates `{{a*b}}` and `${a*b}` (template injection);
 //! - `GET /ping?host=` runs `;`, `|`, `&` and `$(..)` commands, `echo` and `sleep` (OS command injection); and `/ping-blind` runs them but prints nothing (only the delay shows);
 //! - `GET /download?file=` reads from a virtual file system without checking `..` (path traversal);
+//! - `GET /open?file=` opens the file it is given and says only whether that worked (path traversal found by the answer changing between a path that exists and one that does not); `/open-safe` opens its own file;
 //! - `GET /download-enc?file=` is `/download` printing the file with every punctuation mark as a character reference (`root&#x3a;x&#x3a;0`), like an ESAPI-encoded page; `/download-enc-safe` checks the name;
 //! - `POST /download-hdr` reads the file name from the `X-File` request header and `POST /download-cookie` from the `dlfile` cookie (printed as in `/download-enc`); `/download-cookie-form` is a form page that names that cookie in its text; each has a `-safe` twin that checks the name;
 //! - `GET /sqlecho?name=` runs `SELECT .. WHERE name='<name>'`, prints the query (HTML-encoded) with the rows or "No results", and answers a 500 with a Spring-style `BadSqlGrammarException` when the quotes are unbalanced; `/sqlecho-safe` doubles the quotes;
@@ -424,7 +425,8 @@ fn source_download(name: &str, safe: bool) -> Reply {
     }
 }
 
-fn read_file(base: &str, name: &str) -> Option<&'static str> {
+/// `name` joined to `base` the way a file system resolves it: `..` and `.` folded away, no leading slash.
+fn resolve(base: &str, name: &str) -> String {
     let full = if name.starts_with('/') {
         name.to_string()
     } else {
@@ -440,13 +442,34 @@ fn read_file(base: &str, name: &str) -> Option<&'static str> {
             p => parts.push(p),
         }
     }
-    match parts.join("/").as_str() {
+    parts.join("/")
+}
+
+fn read_file(base: &str, name: &str) -> Option<&'static str> {
+    match resolve(base, name).as_str() {
         "var/www/docs/report.txt" => Some("Quarterly report\n"),
         "var/www/docs/notes.txt" => Some("Meeting notes\n"),
         "etc/passwd" => {
             Some("root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n")
         }
         _ => None,
+    }
+}
+
+/// A page that opens the file it is given (as an upload would) and says only whether that worked: it prints no file
+/// content, so only the difference between a path that exists and one that does not shows the traversal. `/dev/null`
+/// opens, as on a real system; a path below a file (`/dev/null/x`) does not. The safe form opens its own file.
+fn open_file(name: &str, safe: bool) -> Reply {
+    let path = if safe {
+        "uploads/last.txt".to_string()
+    } else {
+        resolve("/var/www/uploads", name)
+    };
+    let shown = entity_encode(if safe { "uploads/last.txt" } else { name });
+    if ["dev/null", "var/www/uploads/last.txt", "etc/passwd"].contains(&path.as_str()) {
+        html(&format!("Now ready to write to file: {shown}"))
+    } else {
+        html(&format!("Could not open: {shown}"))
     }
 }
 
@@ -683,6 +706,8 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
                 None => html("Problem getting FileInputStream"),
             }
         }
+        ("GET", "/open") => open_file(&param(query, "file"), false),
+        ("GET", "/open-safe") => open_file(&param(query, "file"), true),
         ("POST", "/download-hdr") => source_download(rq.header("x-file"), false),
         ("POST", "/download-hdr-safe") => source_download(rq.header("x-file"), true),
         ("POST", "/download-cookie") => source_download(&cookie_value(cookie, "dlfile"), false),

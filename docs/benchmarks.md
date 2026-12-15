@@ -86,26 +86,28 @@ otherwise busy shared host (the times are indicative, not exact). The raw report
 | WebGoat (signed in) | ZAP | 0/8 (0%) | n/a | 22 | 128 | 1211 |
 | VAmPI (OpenAPI) | Bosun | 1/1 (100%) | n/a | 3 | 1.9 | 44 |
 | VAmPI (OpenAPI) | ZAP | 0/1 (0%) | n/a | 63 | 44 | 1355 |
-| OWASP Benchmark | Bosun | 482/1415 (34.1%) | 0/1325 (0%) | 532 | 741 | 3328 |
+| OWASP Benchmark | Bosun | 561/1415 (39.6%) | 0/1325 (0%) | 744 | 758 | 3958 (process 121) |
 | OWASP Benchmark | ZAP | not run | not run | not run | not run | not run |
 | crAPI | both | not run | not run | not run | not run | not run |
 
 What the numbers say, and do not say:
 
-- **OWASP Benchmark (Bosun only, 2026-12-15):** 482 of 1,415 real vulnerabilities found (34.1%) and none of the 1,325 safe
-  cases flagged. Up from 401 (28.3%) earlier the same day, 264 (18.7%) on 2026-12-14 and 86 (6.1%) on 2026-12-11 (cut short
-  by a 200,000-request limit per batch). By category (found/real): SQL injection 207/272, reflected XSS 137/246, command
-  injection 79/126, LDAP injection 24/27, XPath injection 13/15, path traversal 22/133. Gains in this run: form fields are
-  also tried as request headers (the Benchmark's header cases send a header named like a form field), and cookie names a
-  form's text quotes are sent as cookies so they become insertion points. Earlier gains came from decoding
-  HTML entities in the path traversal and SQL error checks, recognising Java database errors, and a boolean SQL check
-  that no longer fails when the page echoes the executed query. About 560 cases (weak crypto, hashing, randomness, trust
-  boundary, most cookie flags) are not detectable over HTTP, so the ceiling for any DAST scan is well under 100%. Most
-  of the remaining path traversal cases append a file name to the input and print only "created" or "doesn't exist", or
-  print nothing, so no response shows file contents; finding them would need a differential check. Cost: the scan took
-  741 s and the container peaked at 3.3 GiB, but that is page cache from the scan's own database (about 600,000
-  exchanges); the process itself held about 105 MB in a profiled run (sampled every 10 s). The time is the extra
-  requests of the header and cookie points. ZAP was not run on it.
+- **OWASP Benchmark (Bosun only, 2026-12-15):** 561 of 1,415 real vulnerabilities found (39.6%) and none of the 1,325 safe
+  cases flagged. Up from 482 (34.1%) and 401 (28.3%) earlier the same day, 264 (18.7%) on 2026-12-14 and 86 (6.1%) on
+  2026-12-11 (cut short by a 200,000-request limit per batch). By category (found/real): SQL injection 207/272, reflected
+  XSS 137/246, command injection 79/126, LDAP injection 24/27, XPath injection 13/15, path traversal 101/133. Gain in
+  this run: a path traversal check for pages that open or test a file and print nothing of it. It sends a traversal to
+  `/dev/null` (which any Unix system opens, for reading or writing, without effect) and one to a path below it (which
+  none can open), twice each, and reports a difference that holds each time. It rests on how such pages behave, not on
+  the Benchmark's text, and it found 79 more cases with no false positive in 135 safe ones. The 32 path misses are
+  25 that read a parameter or header *name* as the path (a different insertion point: Bosun does not put payloads in
+  names) and 7 that build `<input>/Test.txt` (no input can make that file exist, so no answer tells a traversal apart). Earlier gains: form
+  fields tried as request headers, cookie names a form's text quotes sent as cookies, HTML entities decoded in the path
+  traversal and SQL error checks, Java database errors recognised, and a boolean SQL check that no longer fails when the
+  page echoes the executed query. About 560 cases (weak crypto, hashing, randomness, trust boundary, most cookie flags)
+  are not detectable over HTTP, so the ceiling for any DAST scan is well under 100%. Cost: 758 s; the container peaked
+  at 3.9 GiB but that is page cache from the scan's own database (about 600,000 exchanges), and the process peaked at
+  121 MiB. The time is the extra requests of the header, cookie and path points. ZAP was not run on it.
 - **Not run:** crAPI (not wired in). Until it runs, the Benchmark is the only target with a false-positive rate.
 - **Juice Shop, WebGoat:** both tools score 0. Juice Shop is a single-page app: neither scanner runs JavaScript in this
   setup (Bosun's `scan` has no browser step; ZAP's full scan without the AJAX spider), so neither finds its API.

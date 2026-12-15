@@ -209,6 +209,26 @@ async fn path_traversal_is_found_in_a_page_that_encodes_what_it_prints() {
     assert_eq!(got, want("active-path-traversal", "/download-enc", "query:file"));
 }
 
+/// A page that opens the file it is given and prints only whether that worked shows the traversal only as a
+/// difference between a path that exists (`/dev/null`) and one below it. Pages that echo the input, or ignore it,
+/// are not read as that.
+#[tokio::test]
+async fn path_traversal_is_found_by_whether_a_file_opens_when_nothing_is_printed() {
+    let (got, ..) = found(
+        &["active-path-traversal"],
+        Strength::Medium,
+        &[
+            "/open?file=last.txt",
+            "/open-safe?file=last.txt",
+            "/search?q=last.txt",
+            "/download-safe?file=report.txt",
+            "/greet?name=last.txt",
+        ],
+    )
+    .await;
+    assert_eq!(got, want("active-path-traversal", "/open", "query:file"));
+}
+
 /// A form field the app reads as a request header, and a cookie it reads that the page only names in its text:
 /// both are insertion points, the safe twins give nothing.
 #[tokio::test]

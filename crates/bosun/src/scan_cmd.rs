@@ -735,10 +735,10 @@ mod batch_tests {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|h| h[0] == "Cookie")
-                .map(|h| h[1].clone())
+                .filter_map(|h| h.as_str()?.strip_prefix("Cookie: ").map(str::to_string))
+                .next()
         };
-        assert_eq!(cookie(0), Some(json!("a-1=test; b=test")));
+        assert_eq!(cookie(0), Some("a-1=test; b=test".to_string()));
         assert_eq!(cookie(1), None);
     }
 

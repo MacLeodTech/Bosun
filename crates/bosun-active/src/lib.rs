@@ -89,7 +89,7 @@ pub const CHECKS: &[(&str, &str)] = &[
     ),
     (
         checks::PATH_TRAVERSAL,
-        "Path traversal and local file inclusion: dot-dot sequences make the application return a well-known system file",
+        "Path traversal and local file inclusion: dot-dot sequences make the application return a well-known system file, or (above low strength) answer differently for `/dev/null`, which opens, than for a path below it, which cannot, when the page prints nothing of the file",
     ),
     (
         injection::XPATH_INJECTION,

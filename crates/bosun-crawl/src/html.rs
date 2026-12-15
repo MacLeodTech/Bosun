@@ -35,6 +35,46 @@ pub struct RawForm {
     pub method: String,
     pub enctype: String,
     pub fields: Vec<Field>,
+    /// Cookie names the form's own text says the page uses (`the cookie "name"`), at most three.
+    pub cookies: Vec<String>,
+}
+
+/// Most cookie names taken from one form's text.
+pub const MAX_COOKIE_HINTS: usize = 3;
+
+/// Cookie names a piece of page text points out: `cookie "name"` or `cookie 'name'` (any case, one space or none
+/// between). Only plain names (letters, digits, `-`, `_`, `.`; up to 64) count, so the text cannot smuggle a header.
+fn cookie_hints(text: &str) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    let mut at = 0;
+    while let Some(p) = lower[at..].find("cookie") {
+        let mut j = at + p + "cookie".len();
+        at = j;
+        let b = text.as_bytes();
+        while j < b.len() && b[j] == b' ' {
+            j += 1;
+        }
+        let Some(&q) = b.get(j).filter(|c| matches!(**c, b'"' | b'\'')) else {
+            continue;
+        };
+        let rest = &text[j + 1..];
+        let Some(end) = rest.find(q as char) else { continue };
+        let name = &rest[..end];
+        if !name.is_empty()
+            && name.len() <= 64
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+            && !out.iter().any(|n| n == name)
+        {
+            out.push(name.to_string());
+            if out.len() == MAX_COOKIE_HINTS {
+                break;
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Default)]
@@ -52,6 +92,14 @@ pub fn scan(html: &str) -> Doc {
     let lower = html.to_ascii_lowercase();
     let mut i = 0;
     let mut form: Option<RawForm> = None;
+    // Where the open form's markup starts, so its text can be read for cookie names when it ends.
+    let mut form_from = 0;
+    let finish = |doc: &mut Doc, form: &mut Option<RawForm>, from: usize, to: usize| {
+        if let Some(mut f) = form.take() {
+            f.cookies = cookie_hints(&html[from..to.min(html.len())]);
+            doc.forms.push(f);
+        }
+    };
     let mut select: Option<usize> = None;
     while let Some(off) = html[i..].find('<') {
         i += off;
@@ -86,7 +134,7 @@ pub fn scan(html: &str) -> Doc {
         i = end;
         if closing {
             match name.as_str() {
-                "form" => doc.forms.extend(form.take()),
+                "form" => finish(&mut doc, &mut form, form_from, i),
                 "select" => select = None,
                 _ => {}
             }
@@ -123,7 +171,8 @@ pub fn scan(html: &str) -> Doc {
                 }
             }
             "form" => {
-                doc.forms.extend(form.take());
+                finish(&mut doc, &mut form, form_from, name_start);
+                form_from = i;
                 form = Some(RawForm {
                     action: attr("action").unwrap_or("").to_string(),
                     method: attr("method").unwrap_or("get").to_ascii_uppercase(),
@@ -131,6 +180,7 @@ pub fn scan(html: &str) -> Doc {
                         .unwrap_or("application/x-www-form-urlencoded")
                         .to_string(),
                     fields: Vec::new(),
+                    cookies: Vec::new(),
                 });
             }
             "input" | "textarea" | "select" | "button" => {
@@ -183,7 +233,7 @@ pub fn scan(html: &str) -> Doc {
             i = lower[i..].find(&close).map_or(b.len(), |e| i + e);
         }
     }
-    doc.forms.extend(form.take());
+    finish(&mut doc, &mut form, form_from, b.len());
     doc
 }
 
@@ -345,6 +395,18 @@ mod tests {
             .collect();
         assert_eq!(sent, [("q", "x"), ("h", "1"), ("d", ""), ("t", ""), ("s", "a")]);
         assert_eq!(d.forms[1].method, "GET");
+    }
+
+    #[test]
+    fn reads_cookie_names_a_form_points_out() {
+        let d = scan(
+            "<form action=/a method=post><p>The server made the cookie \"T-1\" for this test.</p>\
+             <input type=submit></form><form><p>Set a cookie 'two' and the Cookie \"bad name\" or Cookie \"x\r\ny\"</p></form>\
+             <form>cookie \"outside\"</form> cookie \"after\"",
+        );
+        assert_eq!(d.forms[0].cookies, ["T-1"]);
+        assert_eq!(d.forms[1].cookies, ["two"]);
+        assert_eq!(d.forms[2].cookies, ["outside"]);
     }
 
     #[test]

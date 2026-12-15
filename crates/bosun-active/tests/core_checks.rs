@@ -209,6 +209,70 @@ async fn path_traversal_is_found_in_a_page_that_encodes_what_it_prints() {
     assert_eq!(got, want("active-path-traversal", "/download-enc", "query:file"));
 }
 
+/// A form field the app reads as a request header, and a cookie it reads that the page only names in its text:
+/// both are insertion points, the safe twins give nothing.
+#[tokio::test]
+async fn path_traversal_is_found_in_a_header_and_a_cookie_the_app_reads() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let post = |path: &str, body: Option<&str>, cookie: Option<&str>| Target {
+        method: Some("POST".into()),
+        body: body.map(Into::into),
+        headers: cookie
+            .map(|c| vec![("Cookie".to_string(), c.to_string())])
+            .unwrap_or_default(),
+        ..get(format!("{base}{path}"))
+    };
+    let targets = vec![
+        post("/download-hdr", Some("X-File=report.txt"), None),
+        post("/download-hdr-safe", Some("X-File=report.txt"), None),
+        post("/download-cookie", None, Some("dlfile=report.txt")),
+        post("/download-cookie-safe", None, Some("dlfile=report.txt")),
+    ];
+    let opts = Options {
+        checks: vec!["active-path-traversal".into()],
+        strength: Strength::Medium,
+        concurrency: 8,
+        ..Options::default()
+    };
+    let r = scan(
+        &engine(tb.addr.port()),
+        &opts,
+        &targets,
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap();
+    let mut got: Found = r
+        .findings
+        .iter()
+        .map(|f| {
+            (
+                f.check.clone(),
+                f.url.strip_prefix(&base).unwrap().to_string(),
+                f.point.clone(),
+            )
+        })
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        vec![
+            (
+                "active-path-traversal".to_string(),
+                "/download-cookie".to_string(),
+                "cookie:dlfile".to_string()
+            ),
+            (
+                "active-path-traversal".to_string(),
+                "/download-hdr".to_string(),
+                "header:X-File".to_string()
+            ),
+        ]
+    );
+}
+
 /// A page that prints the query it ran: the boolean check blanks out its own input, and Java error pages (a
 /// Spring `BadSqlGrammarException`, encoded) count as database errors. The safe twin doubles the quotes.
 #[tokio::test]

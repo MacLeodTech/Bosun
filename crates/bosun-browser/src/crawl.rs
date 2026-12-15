@@ -305,6 +305,7 @@ pub async fn crawl_recorded<E: BrowserEngine>(
                             method: f.method.clone(),
                             enctype: f.enctype.clone(),
                             fields: f.fields.clone(),
+                            cookies: Vec::new(),
                         });
                     }
                 }

@@ -14,6 +14,7 @@
 //! - `GET /ping?host=` runs `;`, `|`, `&` and `$(..)` commands, `echo` and `sleep` (OS command injection); and `/ping-blind` runs them but prints nothing (only the delay shows);
 //! - `GET /download?file=` reads from a virtual file system without checking `..` (path traversal);
 //! - `GET /download-enc?file=` is `/download` printing the file with every punctuation mark as a character reference (`root&#x3a;x&#x3a;0`), like an ESAPI-encoded page; `/download-enc-safe` checks the name;
+//! - `POST /download-hdr` reads the file name from the `X-File` request header and `POST /download-cookie` from the `dlfile` cookie (printed as in `/download-enc`); `/download-cookie-form` is a form page that names that cookie in its text; each has a `-safe` twin that checks the name;
 //! - `GET /sqlecho?name=` runs `SELECT .. WHERE name='<name>'`, prints the query (HTML-encoded) with the rows or "No results", and answers a 500 with a Spring-style `BadSqlGrammarException` when the quotes are unbalanced; `/sqlecho-safe` doubles the quotes;
 //! - `GET /fetch?url=` fetches the URL in the background and answers the same page either way (blind SSRF; `/fetch-safe`);
 //! - blind, out-of-band (see `oast.rs`): `GET /blind-cmd?addr=`, `GET /blind-sql?id=`, `POST /blind-xml` (entities), `POST /blind-xml-xinclude`, `POST /blind-xml-dtd` (external DTD), `POST /api/convert-blind` (XML chosen by the `Content-Type`) and `POST /blind-note` (form field `text`), each with a `-safe` twin;
@@ -405,6 +406,24 @@ fn run(cmd: &str, delay: &mut u64) -> String {
 }
 
 /// The virtual file system `/download` reads: the directory it serves, and a system file.
+/// The value of cookie `name` in a `Cookie` header.
+fn cookie_value(header: &str, name: &str) -> String {
+    header
+        .split(';')
+        .filter_map(|c| c.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map_or_else(String::new, |(_, v)| v.to_string())
+}
+
+/// A file named by a header or a cookie, printed with character references; the safe form allows two names.
+fn source_download(name: &str, safe: bool) -> Reply {
+    let listed = ["report.txt", "notes.txt"].contains(&name);
+    match read_file("/var/www/docs", name).filter(|_| listed || !safe) {
+        Some(c) => html(&format!("The beginning of file is:<br>{}", entity_encode(c))),
+        None => html("Problem getting FileInputStream"),
+    }
+}
+
 fn read_file(base: &str, name: &str) -> Option<&'static str> {
     let full = if name.starts_with('/') {
         name.to_string()
@@ -664,6 +683,15 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
                 None => html("Problem getting FileInputStream"),
             }
         }
+        ("POST", "/download-hdr") => source_download(rq.header("x-file"), false),
+        ("POST", "/download-hdr-safe") => source_download(rq.header("x-file"), true),
+        ("POST", "/download-cookie") => source_download(&cookie_value(cookie, "dlfile"), false),
+        ("POST", "/download-cookie-safe") => source_download(&cookie_value(cookie, "dlfile"), true),
+        ("GET", "/download-cookie-form") => html(
+            "<form action=\"/download-cookie\" method=\"POST\"><p>The server automatically generated the cookie \
+             \"dlfile\" for this test case. Press the button to send it back.</p>\
+             <input type=\"submit\" value=\"Test it!\"></form>",
+        ),
         ("GET", "/sqlecho") => sqlecho(&param(query, "name"), false),
         ("GET", "/sqlecho-safe") => sqlecho(&param(query, "name"), true),
         ("GET", "/go") => Reply::new(302, "text/html", "").header(format!(

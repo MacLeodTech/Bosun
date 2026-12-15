@@ -158,6 +158,9 @@ pub struct FormFound {
     pub method: String,
     pub enctype: String,
     pub fields: Vec<Field>,
+    /// Cookie names the form's text says the page uses (`the cookie "name"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cookies: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -696,6 +699,7 @@ impl Crawler<'_> {
                 method: f.method.clone(),
                 enctype: f.enctype.clone(),
                 fields: f.fields.clone(),
+                cookies: f.cookies.clone(),
             };
             if !self.report.forms.contains(&found) {
                 self.report.forms.push(found);

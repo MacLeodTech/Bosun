@@ -252,14 +252,19 @@ fn is_page(p: &Value) -> bool {
 fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let mut add = |method: &str, u: &str, body: Option<String>, ct: Option<&str>| {
+    let mut add = |method: &str, u: &str, body: Option<String>, ct: Option<&str>, cookies: &[&str]| {
         let Ok(parsed) = url::Url::parse(u) else { return };
         if !seen.insert(shape(method, &parsed)) {
             return;
         }
-        let headers: Vec<(String, String)> = ct
+        let mut headers: Vec<(String, String)> = ct
             .map(|c| vec![("Content-Type".to_string(), c.to_string())])
             .unwrap_or_default();
+        // Cookies the form's page says it uses: sent with a placeholder value, which makes each one an insertion point.
+        if !cookies.is_empty() {
+            let jar: Vec<String> = cookies.iter().map(|n| format!("{n}=test")).collect();
+            headers.push(("Cookie".to_string(), jar.join("; ")));
+        }
         out.push(target_json(method, u, &headers, body));
     };
     for p in done["results"]
@@ -269,7 +274,7 @@ fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
         .filter(|p| is_page(p))
     {
         if let Some(u) = p["url"].as_str() {
-            add("GET", u, None, None);
+            add("GET", u, None, None, &[]);
         }
     }
     for f in done["forms"].as_array().into_iter().flatten() {
@@ -285,13 +290,19 @@ fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
             .filter(|(n, _)| !n.is_empty())
             .collect();
         let enc = f["enctype"].as_str().unwrap_or("");
+        let cookies: Vec<&str> = f["cookies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c.as_str())
+            .collect();
         if method == "GET" {
             let Ok(mut u) = url::Url::parse(action) else {
                 continue;
             };
             u.set_query(None);
             u.query_pairs_mut().extend_pairs(pairs.iter().copied());
-            add("GET", u.as_str(), None, None);
+            add("GET", u.as_str(), None, None, &cookies);
         } else if method == "POST" && post_forms && !enc.contains("multipart") {
             let body = url::form_urlencoded::Serializer::new(String::new())
                 .extend_pairs(pairs.iter().copied())
@@ -301,6 +312,7 @@ fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
                 action,
                 Some(body),
                 Some("application/x-www-form-urlencoded"),
+                &cookies,
             );
         }
     }
@@ -710,6 +722,25 @@ mod batch_tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_form_that_names_a_cookie_is_scanned_with_it() {
+        let done = json!({"results": [], "forms": [
+            {"action": "http://x/dl", "method": "POST", "enctype": "", "fields": [], "cookies": ["a-1", "b"]},
+            {"action": "http://x/plain", "method": "POST", "enctype": "", "fields": []}]});
+        let t = crawl_targets(&done, true);
+        assert_eq!(t.len(), 2);
+        let cookie = |i: usize| {
+            t[i]["headers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|h| h[0] == "Cookie")
+                .map(|h| h[1].clone())
+        };
+        assert_eq!(cookie(0), Some(json!("a-1=test; b=test")));
+        assert_eq!(cookie(1), None);
+    }
 
     #[test]
     fn a_big_crawl_is_scanned_in_batches_and_loses_no_target() {

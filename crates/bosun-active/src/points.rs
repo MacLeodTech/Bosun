@@ -61,6 +61,34 @@ pub struct Req {
     body: Body,
 }
 
+/// Most form fields that are also tried as request headers.
+const MAX_FIELD_HEADERS: usize = 4;
+
+/// Whether a form field name can be sent as a request header in a second try: a plain token that does not touch how
+/// the request is framed or routed.
+fn field_as_header(name: &str) -> bool {
+    const SKIP: [&str; 12] = [
+        "host",
+        "cookie",
+        "content-length",
+        "content-type",
+        "transfer-encoding",
+        "connection",
+        "expect",
+        "upgrade",
+        "te",
+        "trailer",
+        "proxy-authorization",
+        "authorization",
+    ];
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        && !SKIP.iter().any(|k| name.eq_ignore_ascii_case(k))
+}
+
 pub(crate) fn clean_header(k: &str, v: &str) -> bool {
     let clean = |s: &str| !s.contains(['\r', '\n', '\0']);
     clean(k) && clean(v) && !k.is_empty() && !k.contains([':', ' '])
@@ -351,6 +379,24 @@ impl Req {
                 out.push(Point::Path);
             }
         }
+        if s != Strength::Low
+            && let Body::Form(f) = &self.body
+        {
+            // Some applications read a value from a header or another place than the form says (the page's script
+            // sets it, or the framework merges the sources). Each form field is also tried as a header of that name,
+            // with the field's value as the starting point.
+            let mut names: Vec<&str> = Vec::new();
+            for (k, _) in f {
+                if names.len() < MAX_FIELD_HEADERS
+                    && field_as_header(k)
+                    && !names.iter().any(|n| n.eq_ignore_ascii_case(k))
+                    && !self.headers.iter().any(|(h, _)| h.eq_ignore_ascii_case(k))
+                {
+                    names.push(k);
+                }
+            }
+            out.extend(names.into_iter().map(|n| Point::Header(n.to_string())));
+        }
         if s == Strength::High {
             out.push(Point::Header("User-Agent".into()));
             out.push(Point::Header("Referer".into()));
@@ -399,7 +445,15 @@ impl Req {
                 .headers
                 .iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case(h))
-                .map(|x| x.1.clone()),
+                .map(|x| x.1.clone())
+                .or_else(|| match &self.body {
+                    // A form field tried as a header starts from the field's own value.
+                    Body::Form(f) => f
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(h))
+                        .map(|x| x.1.clone()),
+                    _ => None,
+                }),
             Point::Path => self.path.rsplit('/').next().map(dec),
             Point::Whole => None,
         }
@@ -732,5 +786,46 @@ impl Req {
         let mut res = out.into_bytes();
         res.extend_from_slice(&b[text_end..]);
         res
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post(body: &str, headers: Vec<(String, String)>) -> Req {
+        let t = Target {
+            method: Some("POST".into()),
+            url: "http://h/p".into(),
+            headers,
+            body: Some(body.into()),
+            content_type: None,
+        };
+        Req::from_target(&t, &[]).unwrap()
+    }
+
+    #[test]
+    fn form_fields_are_also_header_points_with_the_field_value() {
+        let r = post("X-File=a.txt&q=1&host=evil&Content-Type=x", vec![]);
+        let pts = r.points(Strength::Medium);
+        assert!(pts.contains(&Point::Header("X-File".into())));
+        assert!(pts.contains(&Point::Header("q".into())));
+        // Names that frame or route the request are never sent as headers.
+        assert!(!pts.contains(&Point::Header("host".into())));
+        assert!(!pts.contains(&Point::Header("Content-Type".into())));
+        assert_eq!(r.value(&Point::Header("X-File".into())), "a.txt");
+        let sent = String::from_utf8(r.bytes(Some((&Point::Header("X-File".into()), "../x")))).unwrap();
+        assert!(sent.contains("X-File: ../x\r\n"), "{sent}");
+        // Low strength keeps to the form values; a header the target already sends is not repeated.
+        assert!(
+            !r.points(Strength::Low)
+                .iter()
+                .any(|p| matches!(p, Point::Header(_)))
+        );
+        let r = post("X-File=a", vec![("x-file".into(), "own".into())]);
+        assert!(
+            !r.points(Strength::Medium)
+                .contains(&Point::Header("X-File".into()))
+        );
     }
 }

@@ -813,3 +813,52 @@ async fn open_redirect_is_found_when_the_target_must_still_contain_the_apps_own_
     .await;
     assert_eq!(got, want("active-open-redirect", "/go-contains", "query:url"));
 }
+
+/// A cookie the application hands out only in answer to a form post, and reads on the page next to that form (DVWA's
+/// blind SQL injection reads an `id` cookie its popup sets): the scan posts the form once, keeps the cookie it
+/// gets, and tests it on the pages of the same folder. The safe twin keeps only the digits.
+#[tokio::test]
+async fn a_cookie_only_a_form_post_sets_is_tested_on_the_pages_beside_it() {
+    let (got, ..) = found(
+        &["active-sqli-boolean"],
+        Strength::Medium,
+        &[
+            "POST /lab/set id=",
+            "/lab/view",
+            "POST /lab-safe/set id=",
+            "/lab-safe/view",
+        ],
+    )
+    .await;
+    assert_eq!(got, want("active-sqli-boolean", "/lab/view", "cookie:id"));
+}
+
+/// An error page that prints the path it was sent, percent-encoded, differs between the two probes of the file-open
+/// check only in what they say: that is not a file opening.
+#[tokio::test]
+async fn an_error_page_that_prints_the_encoded_path_is_not_a_file_that_opens() {
+    let (got, ..) = found(&["active-path-traversal"], Strength::Medium, &["/echo404/thing"]).await;
+    assert!(got.is_empty(), "{got:?}");
+}
+
+/// An order tracker that answers with the id it was given cut down to its letters and digits repeats the probe in a
+/// form that is not the probe: the two answers differ only in what they say, which is not a file opening.
+#[tokio::test]
+async fn an_answer_that_repeats_only_the_letters_and_digits_of_the_path_is_not_a_file_that_opens() {
+    let (got, ..) = found(&["active-path-traversal"], Strength::Medium, &["/track/42"]).await;
+    assert!(got.is_empty(), "{got:?}");
+}
+
+/// A search whose query closes a quote and two brackets and needs a comment to end (Juice Shop's product search): the
+/// plain `AND 1=1` forms break its syntax and the page answers "no products" for them, so only a comment-terminated
+/// form shows the difference. The safe twin doubles the quotes.
+#[tokio::test]
+async fn boolean_sqli_is_found_in_a_query_that_needs_its_brackets_closed_and_a_comment() {
+    let (got, ..) = found(
+        &["active-sqli-boolean"],
+        Strength::Medium,
+        &["/products?q=", "/products-safe?q="],
+    )
+    .await;
+    assert_eq!(got, want("active-sqli-boolean", "/products", "query:q"));
+}

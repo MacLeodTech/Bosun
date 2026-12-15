@@ -207,6 +207,18 @@ pub struct CrawlForm {
     pub fields: Vec<CrawlField>,
 }
 
+/// A request a page's script made, seen by the browser crawl.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct CrawlCall {
+    pub page: String,
+    pub method: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+}
+
 /// The engine's types and these mirror each other field for field.
 fn conv<A: Serialize, B: serde::de::DeserializeOwned>(a: &A) -> Option<B> {
     serde_json::from_value(serde_json::to_value(a).ok()?).ok()
@@ -240,6 +252,8 @@ pub struct CrawlDetail {
     pub from: usize,
     /// The lists below are filled when the crawl has ended.
     pub forms: Vec<CrawlForm>,
+    /// Requests the pages' scripts made (a browser crawl): the API a single-page app talks to.
+    pub calls: Vec<CrawlCall>,
     /// Links outside the scope, or that the gate refused. Never requested.
     pub out_of_scope: Vec<String>,
     pub robots_blocked: Vec<String>,
@@ -292,6 +306,7 @@ fn detail(j: &Job, from: usize) -> CrawlDetail {
         results: g.pages.iter().skip(from).filter_map(conv).collect(),
         from,
         forms: r.forms.iter().filter_map(conv).collect(),
+        calls: r.calls.iter().filter_map(conv).collect(),
         out_of_scope: r.out_of_scope,
         robots_blocked: r.robots_blocked,
         robots_paths: r.robots_paths,

@@ -16,6 +16,7 @@
 //! - `GET /open?file=` opens the file it is given and says only whether that worked (path traversal found by the answer changing between a path that exists and one that does not); `/open-safe` opens its own file;
 //! - `GET /download-enc?file=` is `/download` printing the file with every punctuation mark as a character reference (`root&#x3a;x&#x3a;0`), like an ESAPI-encoded page; `/download-enc-safe` checks the name;
 //! - `POST /download-hdr` reads the file name from the `X-File` request header and `POST /download-cookie` from the `dlfile` cookie (printed as in `/download-enc`); `/download-cookie-form` is a form page that names that cookie in its text; each has a `-safe` twin that checks the name;
+//! - `POST /lab/set` (form field `id`) sets the cookie `id`, which `GET /lab/view` reads like `/user` reads its `id` (boolean blind SQL injection in a cookie the page never sets itself); `/lab-safe/*` keeps the digits;
 //! - `GET /sqlecho?name=` runs `SELECT .. WHERE name='<name>'`, prints the query (HTML-encoded) with the rows or "No results", and answers a 500 with a Spring-style `BadSqlGrammarException` when the quotes are unbalanced; `/sqlecho-safe` doubles the quotes;
 //! - `GET /fetch?url=` fetches the URL in the background and answers the same page either way (blind SSRF; `/fetch-safe`);
 //! - blind, out-of-band (see `oast.rs`): `GET /blind-cmd?addr=`, `GET /blind-sql?id=`, `POST /blind-xml` (entities), `POST /blind-xml-xinclude`, `POST /blind-xml-dtd` (external DTD), `POST /api/convert-blind` (XML chosen by the `Content-Type`) and `POST /blind-note` (form field `text`), each with a `-safe` twin;
@@ -337,6 +338,56 @@ fn sql_true(id: &str) -> Option<bool> {
         ok &= q(l) == q(r);
     }
     Some(ok)
+}
+
+/// A product search like `WHERE ((name LIKE '%<q>%') AND deleted IS NULL)`: a query that closes the quote and the
+/// brackets and ends in a comment runs its own condition (`')) OR 1=1-- -` lists everything); one that does not parse
+/// is swallowed, and the page says "no products", never an error. `safe` doubles the quotes.
+fn product_search(q: &str, safe: bool) -> Reply {
+    const ALL: [&str; 3] = ["Apple Juice", "Banana Juice", "Sticker"];
+    let names = |hit: &dyn Fn(&str) -> bool| {
+        let list: Vec<String> = ALL
+            .iter()
+            .filter(|n| hit(n))
+            .map(|n| format!("{{\"name\":\"{n}\"}}"))
+            .collect();
+        Reply::new(
+            200,
+            "application/json",
+            format!("{{\"status\":\"success\",\"data\":[{}]}}", list.join(",")),
+        )
+    };
+    let has = |t: &str, n: &str| n.to_lowercase().contains(&t.to_lowercase());
+    let Some((term, rest)) = q.split_once('\'').filter(|_| !safe) else {
+        let t = q.replace('\'', "''");
+        return names(&|n| has(&t, n));
+    };
+    if rest.starts_with('\'') {
+        return names(&|_| false);
+    }
+    let Some(rest) = rest.strip_prefix("))") else {
+        return names(&|_| false);
+    };
+    let Some((cond, _comment)) = rest.split_once("-- ") else {
+        return names(&|_| false);
+    };
+    let cond = cond.trim();
+    let (and, c) = match (cond.strip_prefix("AND "), cond.strip_prefix("OR ")) {
+        (Some(c), _) => (true, c),
+        (_, Some(c)) => (false, c),
+        _ => return names(&|_| false),
+    };
+    let Some((l, r)) = c.split_once('=') else {
+        return names(&|_| false);
+    };
+    let truth = l.trim() == r.trim();
+    names(&|n| {
+        if and {
+            has(term, n) && truth
+        } else {
+            has(term, n) || truth
+        }
+    })
 }
 
 /// `a*b` of two whole numbers (empty when it is anything else).
@@ -661,11 +712,42 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
                 .map_or("light", |(_, v)| v);
             html(&format!("Theme: {theme}"))
         }
+        // An unknown path under it answers an error page that prints the path as it was sent (percent-encoded), like
+        // an Express "Unexpected path" error: the page differs between two probes only in what they say.
+        ("GET", p) if p.starts_with("/echo404/") => Reply::new(
+            500,
+            "text/html",
+            format!("<html><title>Error: Unexpected path: {p}</title></html>"),
+        ),
+        // An order tracker that answers with the id it was given, cut down to its letters and digits (Juice Shop's
+        // `/rest/track-order/<id>` does): the answer repeats the probe, but not in a form that is the probe.
+        ("GET", p) if p.starts_with("/track/") => {
+            let id: String = decode(&p[7..]).chars().filter(char::is_ascii_alphanumeric).collect();
+            Reply::new(200, "application/json", format!(r#"{{"status":"success","data":[{{"orderId":"{id}"}}]}}"#))
+        }
         ("GET", p) if p.starts_with("/files/") => html(&format!("File {}", decode(&p[7..]))),
         ("POST", "/comment") => html(&format!("Thanks: {}", param(body, "text"))),
         ("POST", "/api/echo") => html(&format!("Hello {}", json_name(body))),
 
+        ("GET", "/products") => product_search(&param(query, "q"), false),
+        ("GET", "/products-safe") => product_search(&param(query, "q"), true),
         ("GET", "/user") => user(&param(query, "id"), sql_true),
+        // A cookie the app hands out only to a form post and reads on the page next to it (boolean blind SQL injection).
+        ("POST", "/lab/set" | "/lab-safe/set") => {
+            let id = param(body, "id");
+            html("Cookie ID set!").header(format!(
+                "Set-Cookie: id={}; Path=/",
+                if id.is_empty() { "1" } else { &id }
+            ))
+        }
+        ("GET", "/lab/view") => user(&cookie_value(cookie, "id"), sql_true),
+        ("GET", "/lab-safe/view") => {
+            let id: String = cookie_value(cookie, "id")
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            user(&id, |i| i.parse::<u32>().ok().map(|_| true))
+        }
         ("GET", "/user-safe") => {
             let id: String = param(query, "id")
                 .chars()

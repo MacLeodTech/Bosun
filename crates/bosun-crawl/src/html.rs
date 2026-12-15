@@ -77,6 +77,45 @@ fn cookie_hints(text: &str) -> Vec<String> {
     out
 }
 
+/// Most pages one click handler can point at.
+const MAX_SCRIPT_TARGETS: usize = 3;
+
+/// Pages a click handler opens: the quoted, URL-like strings of a handler that calls `window.open`, `popUp`
+/// (any case) or sets `location`. Nothing here runs the script; a string with a space, a `javascript:` URL or a
+/// bare `#` is not a page.
+fn script_targets(handler: &str) -> Vec<String> {
+    let lower = handler.to_ascii_lowercase();
+    if !["window.open", "popup", "location"]
+        .iter()
+        .any(|k| lower.contains(k))
+    {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = handler;
+    while let Some(p) = rest.find(['\'', '"']) {
+        let q = rest.as_bytes()[p] as char;
+        let after = &rest[p + 1..];
+        let Some(end) = after.find(q) else { break };
+        let s = after[..end].trim();
+        rest = &after[end + 1..];
+        let url_like = !s.is_empty()
+            && s.len() <= 512
+            && !s.contains(char::is_whitespace)
+            && !s.starts_with('#')
+            && !s.to_ascii_lowercase().starts_with("javascript:")
+            && (s.contains('/') || s.contains('.') || s.contains('?'))
+            && !s.contains(['(', ')', ';', '<', '>']);
+        if url_like && !out.iter().any(|o| o == s) {
+            out.push(s.to_string());
+            if out.len() == MAX_SCRIPT_TARGETS {
+                break;
+            }
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Doc {
     pub title: Option<String>,
@@ -149,6 +188,10 @@ pub fn scan(html: &str) -> Doc {
                 });
             }
         };
+        // A page a script opens when the element is clicked: `onclick="popUp('cookie-input.php')"`.
+        for target in attr("onclick").map(script_targets).unwrap_or_default() {
+            link(&mut doc, Some(&target), LinkKind::Link);
+        }
         match name.as_str() {
             "a" | "area" | "link" => link(&mut doc, attr("href"), LinkKind::Link),
             "iframe" | "frame" => link(&mut doc, attr("src"), LinkKind::Link),
@@ -407,6 +450,24 @@ mod tests {
         assert_eq!(d.forms[0].cookies, ["T-1"]);
         assert_eq!(d.forms[1].cookies, ["two"]);
         assert_eq!(d.forms[2].cookies, ["outside"]);
+    }
+
+    #[test]
+    fn finds_the_page_a_click_handler_opens() {
+        let d = scan(
+            r##"<a href="#" onclick="javascript:popUp('cookie-input.php');return false;">Set</a>
+            <button onclick="window.open('/help/page.html', 'help')">?</button>
+            <a href="/x" onclick="alert('not a page.')">no</a>
+            <a href="#" onclick="popUp('javascript:void(0)')">no</a>"##,
+        );
+        let t: Vec<&str> = d.links.iter().map(|l| l.target.as_str()).collect();
+        assert!(t.contains(&"cookie-input.php"), "{t:?}");
+        assert!(t.contains(&"/help/page.html"), "{t:?}");
+        assert!(
+            !t.iter()
+                .any(|x| x.contains("not a page") || x.contains("javascript")),
+            "{t:?}"
+        );
     }
 
     #[test]

@@ -65,6 +65,62 @@ pub fn fill_script(fill: &LoginFill) -> String {
     )
 }
 
+/// Forms submitted on one page, at most.
+pub const MAX_SUBMITS: usize = 5;
+
+/// What [`submit_script`] answers when the page has no form left at that position.
+pub const NO_FORM: &str = "no_form";
+
+/// The script that fills in and submits the `index`th form a script handles: a `<form>` with no `action` attribute
+/// (a form with one is a classic form, which the crawl lists as it is), or, last, the page's loose inputs when they
+/// sit outside any form. Values are made up from each field's type (nothing the page is keeping), set through the
+/// native setter so frameworks see the input, and the submit button is clicked. Answers [`NO_FORM`] past the last.
+pub fn submit_script(index: usize) -> String {
+    format!(
+        r#"(() => {{
+  const fillable = c => Array.from(c.querySelectorAll('input,textarea,select'))
+    .filter(e => !['hidden', 'button', 'submit', 'reset', 'file', 'image', 'checkbox', 'radio'].includes(e.type));
+  const groups = [];
+  for (const f of document.forms) if (!f.hasAttribute('action') && fillable(f).length) groups.push(f);
+  const loose = Array.from(document.querySelectorAll('input,textarea')).filter(e => !e.form
+    && !['hidden', 'button', 'submit', 'reset', 'file', 'image', 'checkbox', 'radio'].includes(e.type));
+  if (loose.length) groups.push(document.body);
+  const g = groups[{index}];
+  if (!g) return '{NO_FORM}';
+  const made = e => {{
+    const t = (e.type || '').toLowerCase(), n = ((e.name || '') + ' ' + (e.id || '') + ' ' + (e.placeholder || '')).toLowerCase();
+    if (t === 'password') return 'Bosun-Test-1';
+    if (t === 'email' || n.includes('mail')) return 'bosun@example.com';
+    if (t === 'number' || t === 'range') return '1';
+    if (t === 'tel') return '5550100';
+    if (t === 'url') return 'http://example.com/';
+    if (t === 'date') return '2020-01-01';
+    if (t === 'datetime-local') return '2020-01-01T00:00';
+    if (t === 'time') return '00:00';
+    return 'bosun';
+  }};
+  const setter = e => Object.getOwnPropertyDescriptor(
+    e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set;
+  for (const e of fillable(g)) {{
+    if (e.tagName === 'SELECT') {{
+      const o = Array.from(e.options).find(x => x.value);
+      if (o) {{ e.value = o.value; e.dispatchEvent(new Event('change', {{ bubbles: true }})); }}
+      continue;
+    }}
+    setter(e).call(e, made(e));
+    e.dispatchEvent(new Event('input', {{ bubbles: true }}));
+    e.dispatchEvent(new Event('change', {{ bubbles: true }}));
+    e.dispatchEvent(new Event('blur', {{ bubbles: true }}));
+  }}
+  const btn = g.querySelector('button[type=submit],input[type=submit],button:not([type])');
+  if (btn) btn.click();
+  else if (g.requestSubmit) g.requestSubmit();
+  else return '{NO_FORM}';
+  return '{SUBMITTED}';
+}})()"#
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

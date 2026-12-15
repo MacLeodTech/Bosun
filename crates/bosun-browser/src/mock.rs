@@ -95,6 +95,8 @@ pub struct MockPage {
     pub redirect_to: Option<String>,
     /// What the browser would report having exchanged (the page's own request is added by the engine).
     pub exchanges: Vec<Observed>,
+    /// What the browser would report having exchanged when the forms a script handles are filled in and submitted.
+    pub submitted: Vec<Observed>,
 }
 
 #[derive(Debug, Default)]
@@ -265,6 +267,13 @@ impl BrowserPage for MockBrowserPage {
             .into_iter()
             .filter(|o| self.policy.check(&o.url).is_ok())
             .collect())
+    }
+
+    async fn submit_forms(&mut self, url: &str) -> Result<Vec<Observed>, BrowserError> {
+        self.policy.check(url).map_err(BrowserError::Navigation)?;
+        let seen = self.engine.site.get(url).map(|p| p.submitted.clone()).unwrap_or_default();
+        // The browser would have been refused these requests, so they do not appear.
+        Ok(seen.into_iter().filter(|o| self.policy.check(&o.url).is_ok()).collect())
     }
 
     async fn fetches(&mut self, target: &str, script: &str) -> Result<Vec<Observed>, BrowserError> {

@@ -157,8 +157,9 @@ and the checks no class maps to (so nothing measures them against a real applica
 shows its safe twin quiet.
 
 **2026-12-15, Bosun only, run after the fixes below (Benchmark not re-run):** DVWA low 7/8 (all 7 reachable), high 5/8 (all
-5 reachable; the other three are DOM XSS, a second-order SQL injection and the cookie set through a popup), impossible 0
-false positives, Gitea 0 false positives in the scored classes. The first DVWA runs of this round showed two
+5 reachable at that point), impossible 0
+false positives, Gitea 0 false positives in the scored classes. A later DVWA high run found 6/8 after the scan learned to post the popup's form
+and test the cookie it sets (the two left are DOM XSS and a second-order SQL injection). The first DVWA runs of this round showed two
 false-positive families that the scores could not (no truth for the classes): LDAP injection on every page (the
 `PHPSESSID` cookie answers `*` and any invalid character alike and a well-formed unknown id differently) and path
 traversal on a form field (the answer to the `/dev/null` probe was compared with one that had the word `null` blanked

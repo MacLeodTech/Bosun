@@ -30,6 +30,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 COMPOSE = ["docker", "compose", "-f", str(HERE / "compose.yaml")]
 NETWORK = "bosun-bench_default"
 BOSUN_IMAGE = os.environ.get("BOSUN_IMAGE", "bosun:local")
+BROWSER_IMAGE = os.environ.get("BOSUN_BROWSER_IMAGE", "bosun-bench-browser:local")
 ZAP_IMAGE = os.environ.get("ZAP_IMAGE", "ghcr.io/zaproxy/zaproxy:stable")
 MAX_REQUESTS = os.environ.get("BENCH_MAX_REQUESTS", "0")
 SCAN_TIMEOUT = int(os.environ.get("BENCH_SCAN_TIMEOUT", "3600"))
@@ -58,13 +59,14 @@ def anon_bytes(stat):
     return float(m.group(1)) if m else 0.0
 
 
-def run_container(name, image, args, mounts, user=None):
+def run_container(name, image, args, mounts, user=None, opts=()):
     """Run one scanner container to the end.
     Returns (seconds, peak_cgroup_mib, peak_anon_mib, exit_code, log tail). The cgroup peak includes page cache
     (a scan's own database written to the container's disk counts); the anon peak is what the processes hold."""
     cmd = ["docker", "run", "-d", "--name", name, "--network", NETWORK]
     if user:
         cmd += ["--user", user]
+    cmd += list(opts)
     for host, ctr in mounts:
         cmd += ["-v", f"{host}:{ctr}"]
     sh(cmd + [image] + args)
@@ -205,6 +207,8 @@ def scan_bosun(name, t, out, cookie=None):
     args = ["scan", "--allow-private", "--fail-on", "none", "--quiet", "--max-requests", MAX_REQUESTS,
             "--max-pages", MAX_PAGES,
             "--timeout", str(SCAN_TIMEOUT), "--post-forms", "--ignore-robots", "--sarif", "/out/bosun.sarif", "--json", "/out/bosun.json"]
+    if t.get("browser"):  # crawl with headless Chromium: single-page apps show nothing to a link crawler
+        args.insert(1, "--browser")
     if cookie:
         args += ["-H", f"Cookie: {cookie}"]
     for x in t.get("exclude", []):  # URLs that would end the session or reset the target
@@ -216,7 +220,18 @@ def scan_bosun(name, t, out, cookie=None):
         args += ["--import", "/out/spec.json", "--import-format", t["import_format"], "--base-url", t["url"]]
     else:
         args += [t["url"]]
+    if t.get("browser"):
+        build_browser_image()
+        seccomp = HERE.parent / "deploy" / "seccomp" / "bosun-browser.json"
+        return run_container(f"bench-bosun-{name}", BROWSER_IMAGE, args, [(out, "/out")],
+                             user=f"{os.getuid()}:{os.getgid()}", opts=["--security-opt", f"seccomp={seccomp}"])
     return run_container(f"bench-bosun-{name}", BOSUN_IMAGE, args, [(out, "/out")], user="0:0")
+
+
+def build_browser_image():
+    """The scanner image plus Chromium, built from the current bosun image (cheap when nothing changed)."""
+    sh(["docker", "build", "-q", "-f", str(HERE / "browser.Dockerfile"), "--build-arg", f"BOSUN_IMAGE={BOSUN_IMAGE}",
+        "-t", BROWSER_IMAGE, str(HERE)])
 
 
 def scan_zap(name, t, out, cookie=None):

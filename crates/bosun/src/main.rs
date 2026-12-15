@@ -620,6 +620,10 @@ enum CrawlCmd {
         /// Also load GET forms with the values the page gives them.
         #[arg(long)]
         submit_get_forms: bool,
+        /// Fill in and submit forms that scripts handle, with made-up values, to learn the requests they make.
+        /// The target sees real POSTs.
+        #[arg(long)]
+        submit_forms: bool,
         #[arg(long, default_value = "csv", value_parser = ["csv", "json"])]
         format: String,
         /// Write the results here instead of stdout.
@@ -1543,13 +1547,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     max_pages,
                     concurrency,
                     submit_get_forms,
+                    submit_forms,
                     format,
                     out,
                 },
         } => {
             let body = serde_json::json!({
                 "start": start, "max_depth": max_depth, "max_pages": max_pages, "concurrency": concurrency,
-                "submit_get_forms": submit_get_forms,
+                "submit_get_forms": submit_get_forms, "submit_forms": submit_forms,
             });
             return tokio::runtime::Runtime::new()?.block_on(client_cmd::crawl_run(
                 conn.server.as_deref(),

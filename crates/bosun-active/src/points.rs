@@ -278,6 +278,31 @@ impl Req {
         format!("{}://{}{}", self.scheme.as_str(), self.authority, self.path)
     }
 
+    /// The folder this request's page is in: scheme, authority and path up to the last `/`.
+    pub(crate) fn dir_key(&self) -> String {
+        let dir = self.path.rfind('/').map_or("/", |i| &self.path[..=i]);
+        format!("{}://{}{}", self.scheme.as_str(), self.authority, dir)
+    }
+
+    /// A form post to send once to see which cookies it makes the server set: the same request with each empty
+    /// field filled in (a cookie with no value is not kept). `None` for anything but a form post.
+    pub(crate) fn as_posted_form(&self) -> Option<Self> {
+        let Body::Form(fields) = &self.body else {
+            return None;
+        };
+        if !self.method.eq_ignore_ascii_case("POST") {
+            return None;
+        }
+        let mut r = self.clone();
+        r.body = Body::Form(
+            fields
+                .iter()
+                .map(|(k, v)| (k.clone(), if v.is_empty() { "1".to_string() } else { v.clone() }))
+                .collect(),
+        );
+        Some(r)
+    }
+
     /// Cookies a server set (`Set-Cookie` header values), kept as cookies of this request unless it already sends
     /// one of that name. Each is then an insertion point and is sent with every request, as a browser would.
     pub(crate) fn learn_cookies<'a>(&mut self, set_cookie: impl IntoIterator<Item = &'a str>) -> usize {

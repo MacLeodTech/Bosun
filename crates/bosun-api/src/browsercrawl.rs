@@ -47,9 +47,13 @@ pub struct BrowserCrawlStartBody {
     /// Pages open at once (1 to 8, default 2).
     #[serde(default)]
     pub concurrency: Option<u32>,
-    /// Load `GET` forms with the values the page gives them (default false). `POST` forms are listed, never sent.
+    /// Load `GET` forms with the values the page gives them (default false). Classic `POST` forms are listed, never sent.
     #[serde(default)]
     pub submit_get_forms: bool,
+    /// Fill in and submit the forms that scripts handle (a `<form>` with no `action`, or loose inputs) with made-up
+    /// values, to learn the requests they make (default false). These are real `POST`s: the target sees them.
+    #[serde(default)]
+    pub submit_forms: bool,
 }
 
 fn options(b: &BrowserCrawlStartBody) -> Result<Options, Response> {
@@ -60,6 +64,7 @@ fn options(b: &BrowserCrawlStartBody) -> Result<Options, Response> {
         max_pages: b.max_pages.unwrap_or(d.max_pages),
         concurrency: b.concurrency.unwrap_or(d.concurrency),
         submit_get_forms: b.submit_get_forms,
+        submit_forms: b.submit_forms,
     };
     if o.max_pages > MAX_PAGES {
         return Err(reject(StatusCode::BAD_REQUEST, "max_pages is at most 5000"));
@@ -338,11 +343,12 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Bro
             &st,
             "crawl.browser.start",
             &format!(
-                "crawl {}: {} (browser, depth {}, up to {} pages{})",
+                "crawl {}: {} (browser, depth {}, up to {} pages{}{})",
                 job.id,
                 opts.start.join(", "),
                 opts.max_depth,
                 opts.max_pages,
+                if opts.submit_forms { ", forms submitted" } else { "" },
                 if no_sandbox { ", browser sandbox off" } else { "" }
             ),
         )

@@ -835,6 +835,12 @@ This document says what is protected, from whom, and how. Code comments refer ba
   listens on `127.0.0.1` with a port the system picks, the WebSocket transport accepts only `ws://` to localhost and
   127.0.0.1/::1, and caps a message at 16 MiB. Everything read back from the browser (CDP messages, and the DOM
   snapshot a page's own script output goes into) is untrusted and has caps and a fuzz target (`cdp_messages`).
+  *Form submission (opt-in).* By default a page's forms are only listed. With `submit_forms` (CLI `--submit-forms`;
+  `bosun scan --browser --post-forms` sets it) the crawler fills each form that a script handles with made-up values
+  (`bosun@example.com`, `Bosun-Test-1`, `bosun`) and clicks submit, up to five forms a page. That is a real `POST`
+  or `PUT` to the target, so it is tied to the same consent as `--post-forms`, goes through the same gate check and
+  is named in the audit entry (", forms submitted"). The request it makes is recorded as a call, never replayed by
+  the crawler itself. `bosun scan` also posts each form once, to learn the cookies it sets.
   *DNS rebinding.* The gate resolves a name and approves the addresses, but a browser resolves on its own, so a
   hostile DNS server could answer the gate with a public address and the browser with `127.0.0.1` or the metadata
   address. Bosun therefore resolves every start-URL host and every literal host of the scope's include rules through

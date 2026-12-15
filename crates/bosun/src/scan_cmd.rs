@@ -121,6 +121,11 @@ pub struct ScanArgs {
     /// Do not crawl: scan only the URL itself.
     #[arg(long)]
     pub no_crawl: bool,
+    /// Crawl with a real browser (headless Chromium, started and sandboxed by Bosun), so links, forms and API calls that
+    /// scripts build are found: single-page apps need it. Needs a browser (`bosun install-browser`, `browser.path`,
+    /// `BOSUN_BROWSER` or on PATH). `--exclude`, `--header` and `--ignore-robots` do not apply to this crawl.
+    #[arg(long)]
+    pub browser: bool,
     /// Also scan POST forms found by the crawl (and let the crawl submit them). They can change data on the target.
     #[arg(long)]
     pub post_forms: bool,
@@ -260,6 +265,16 @@ fn is_page(p: &Value) -> bool {
 
 /// What to scan after a crawl: its pages, its GET forms filled with their default values, and (on request) its
 /// POST forms.
+/// Why a crawl that loaded nothing did: the first page's error, when every page it tried failed. A scan that went on
+/// from there would report "0 findings" for a site it never saw.
+fn browser_crawl_error(done: &Value) -> Option<String> {
+    let pages = done["results"].as_array()?;
+    if pages.is_empty() || pages.iter().any(|p| p["error"].is_null()) {
+        return None;
+    }
+    pages[0]["error"].as_str().map(str::to_string)
+}
+
 fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -286,6 +301,24 @@ fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
     {
         if let Some(u) = p["url"].as_str() {
             add("GET", u, None, None, &[]);
+        }
+    }
+    // Requests the pages' scripts made (a browser crawl): the API of a single-page app. Bodies are sent only when
+    // posting is allowed, as for forms.
+    for c in done["calls"].as_array().into_iter().flatten() {
+        let (Some(method), Some(u)) = (c["method"].as_str(), c["url"].as_str()) else {
+            continue;
+        };
+        match method {
+            "GET" => add("GET", u, None, None, &[]),
+            "POST" | "PUT" | "PATCH" if post_forms => add(
+                method,
+                u,
+                c["body"].as_str().map(str::to_string),
+                c["content_type"].as_str(),
+                &[],
+            ),
+            _ => {}
         }
     }
     for f in done["forms"].as_array().into_iter().flatten() {
@@ -426,13 +459,21 @@ async fn scan(
         Some(t) => t,
         None if a.no_crawl => vec![target_json("GET", base.as_str(), &[], None)],
         None => {
-            let started = c
-                .crawl_start(&json!({
+            let started = if a.browser {
+                c.crawl_browser_start(&json!({
+                    "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
+                    "submit_get_forms": false,
+                    "submit_forms": a.post_forms,
+                }))
+                .await?
+            } else {
+                c.crawl_start(&json!({
                     "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
                     "submit_post_forms": a.post_forms, "respect_robots": !a.ignore_robots, "exclude": a.exclude, "headers": a.headers,
                     "verify_tls": a.verify_tls,
                 }))
-                .await?;
+                .await?
+            };
             let id = started["id"]
                 .as_u64()
                 .context("the engine did not return a crawl id")?;
@@ -446,6 +487,11 @@ async fn scan(
                     done["error"].as_str().unwrap_or("unknown error")
                 );
             }
+            if a.browser
+                && let Some(why) = browser_crawl_error(&done)
+            {
+                bail!("the browser crawl could not load any page: {why}");
+            }
             let mut found = crawl_targets(&done, a.post_forms);
             if !a.quiet {
                 eprintln!(
@@ -453,6 +499,13 @@ async fn scan(
                     done["results"].as_array().map_or(0, Vec::len),
                     found.len()
                 );
+                for t in found.iter().take(200) {
+                    eprintln!(
+                        "  {} {}",
+                        t["method"].as_str().unwrap_or("GET"),
+                        t["url"].as_str().unwrap_or("")
+                    );
+                }
             }
             // The start page is always tested, even when the crawl could not read it.
             if found.is_empty() {
@@ -782,5 +835,38 @@ mod batch_tests {
         assert_eq!(m["state"], "failed");
         assert_eq!(m["error"], "boom");
         assert_eq!(m["refused"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod call_tests {
+    use super::*;
+
+    #[test]
+    fn a_crawl_where_every_page_failed_is_an_error_not_an_empty_scan() {
+        let failed = json!({"results": [{"url": "http://x/", "error": "could not start the browser"}]});
+        assert_eq!(
+            browser_crawl_error(&failed).as_deref(),
+            Some("could not start the browser")
+        );
+        let ok = json!({"results": [{"url": "http://x/", "error": null}, {"url": "http://x/a", "error": "timeout"}]});
+        assert_eq!(browser_crawl_error(&ok), None);
+        assert_eq!(browser_crawl_error(&json!({"results": []})), None);
+    }
+
+    #[test]
+    fn requests_a_page_script_made_become_targets() {
+        let done = json!({"results": [], "forms": [], "calls": [
+            {"page": "http://x/", "method": "GET", "url": "http://x/rest/products/search?q="},
+            {"page": "http://x/", "method": "POST", "url": "http://x/rest/user/login",
+             "content_type": "application/json", "body": "{\"email\":\"a\",\"password\":\"b\"}"},
+            {"page": "http://x/", "method": "DELETE", "url": "http://x/api/x/1"}]});
+        let get_only = crawl_targets(&done, false);
+        assert_eq!(get_only.len(), 1);
+        assert_eq!(get_only[0]["url"], "http://x/rest/products/search?q=");
+        let all = crawl_targets(&done, true);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1]["method"], "POST");
+        assert_eq!(all[1]["content_type"], "application/json");
     }
 }

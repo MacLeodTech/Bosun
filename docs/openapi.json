@@ -2906,7 +2906,7 @@
         "tags": [
           "crawl"
         ],
-        "description": "Start a browser crawl (Deckhand): the pages are loaded in a real browser that Bosun starts for the crawl, so links and forms that scripts build are found. The browser runs from a clean environment with its own profile directory and its sandbox on (unless browser.no_sandbox is set), and can resolve only the host names the scope gate approved when the crawl started: a name that is not a start URL host or a literal host in the scope does not resolve. Every request the page makes goes through the scope gate (refused ones are listed in out_of_scope and never leave); WebSockets are blocked. POST forms are listed, never sent. Progress and results are read from the crawl list and detail endpoints like the spider's; the engine field says which crawler ran. Shares the limit of two running crawls. Needs the tester role or above; audited.",
+        "description": "Start a browser crawl (Deckhand): the pages are loaded in a real browser that Bosun starts for the crawl, so links and forms that scripts build are found. The browser runs from a clean environment with its own profile directory and its sandbox on (unless browser.no_sandbox is set), and can resolve only the host names the scope gate approved when the crawl started: a name that is not a start URL host or a literal host in the scope does not resolve. Every request the page makes goes through the scope gate (refused ones are listed in out_of_scope and never leave); WebSockets are blocked. POST forms are listed, never sent; forms that scripts handle are filled in and submitted with made-up values only when submit_forms is set. Progress and results are read from the crawl list and detail endpoints like the spider's; the engine field says which crawler ran. Shares the limit of two running crawls. Needs the tester role or above; audited.",
         "operationId": "crawl_browser_start",
         "requestBody": {
           "content": {
@@ -14738,9 +14738,13 @@
             },
             "description": "Where to begin: absolute `http` or `https` URLs (at least one), inside the scope."
           },
+          "submit_forms": {
+            "type": "boolean",
+            "description": "Fill in and submit the forms that scripts handle (a `<form>` with no `action`, or loose inputs) with made-up\nvalues, to learn the requests they make (default false). These are real `POST`s: the target sees them."
+          },
           "submit_get_forms": {
             "type": "boolean",
-            "description": "Load `GET` forms with the values the page gives them (default false). `POST` forms are listed, never sent."
+            "description": "Load `GET` forms with the values the page gives them (default false). Classic `POST` forms are listed, never sent."
           }
         }
       },
@@ -15505,6 +15509,38 @@
           "certain"
         ]
       },
+      "CrawlCall": {
+        "type": "object",
+        "description": "A request a page's script made, seen by the browser crawl.",
+        "required": [
+          "page",
+          "method",
+          "url"
+        ],
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "method": {
+            "type": "string"
+          },
+          "page": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "CrawlDetail": {
         "allOf": [
           {
@@ -15516,6 +15552,7 @@
               "results",
               "from",
               "forms",
+              "calls",
               "out_of_scope",
               "robots_blocked",
               "robots_paths",
@@ -15523,6 +15560,13 @@
               "truncated"
             ],
             "properties": {
+              "calls": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CrawlCall"
+                },
+                "description": "Requests the pages' scripts made (a browser crawl): the API a single-page app talks to."
+              },
               "forms": {
                 "type": "array",
                 "items": {

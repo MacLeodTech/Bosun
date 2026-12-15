@@ -492,21 +492,73 @@ async fn sqli_boolean(sh: &Shared, req: &Req, point: &Point) {
             false,
         ));
     }
+    if sh.strength() != Strength::Low {
+        // A query that carries the value inside a quote and brackets (`WHERE ((name LIKE '%<v>%') AND ..)`) breaks on
+        // the forms above and needs its quote and brackets closed and the rest commented out.
+        variants.extend([
+            (
+                [" AND 1=1-- -", " AND 1=2-- -", " AND 2=2-- -", " AND 2=3-- -"],
+                true,
+            ),
+            (
+                ["' AND 1=1-- -", "' AND 1=2-- -", "' AND 2=2-- -", "' AND 2=3-- -"],
+                true,
+            ),
+            (
+                [
+                    "') AND 1=1-- -",
+                    "') AND 1=2-- -",
+                    "') AND 2=2-- -",
+                    "') AND 2=3-- -",
+                ],
+                true,
+            ),
+            (
+                [
+                    "')) AND 1=1-- -",
+                    "')) AND 1=2-- -",
+                    "')) AND 2=2-- -",
+                    "')) AND 2=3-- -",
+                ],
+                true,
+            ),
+            (
+                ["' OR 1=1-- -", "' OR 1=2-- -", "' OR 2=2-- -", "' OR 2=3-- -"],
+                false,
+            ),
+            (
+                ["') OR 1=1-- -", "') OR 1=2-- -", "') OR 2=2-- -", "') OR 2=3-- -"],
+                false,
+            ),
+            (
+                [
+                    "')) OR 1=1-- -",
+                    "')) OR 1=2-- -",
+                    "')) OR 2=2-- -",
+                    "')) OR 2=3-- -",
+                ],
+                false,
+            ),
+        ]);
+    }
     for (v, and) in variants {
         let [t, f, t2, f2] = v.map(|c| format!("{orig}{c}"));
+        // A commented-out tail also drops whatever the query had after the value, so even the side the unchanged
+        // value answers like need not look like it: only the true and false forms must differ, twice.
+        let anchored = !v[0].contains("-- -");
         let Some(at) = sh.send(req, req.bytes(Some((point, &t)))).await else {
             return;
         };
         let st = shape(&at, &t);
         // The side the unchanged value answers like must look like it.
-        if and && st != base_shape {
+        if anchored && and && st != base_shape {
             continue;
         }
         let Some(af) = sh.send(req, req.bytes(Some((point, &f)))).await else {
             return;
         };
         let sf = shape(&af, &f);
-        if !and && sf != base_shape {
+        if anchored && !and && sf != base_shape {
             continue;
         }
         if sf == st {
@@ -870,14 +922,35 @@ async fn path_traversal(sh: &Shared, req: &Req, point: &Point) {
     }
 }
 
-/// The answer with every string in `echoes` (and their decoded and slash-flipped forms) blanked out, the same ones
+/// The answer with every string in `echoes` (and their decoded, slash-flipped, encoded and letters-and-digits forms) blanked out, the same ones
 /// whichever probe it answered, so a page that repeats what it was sent reads alike for probes that differ only in
 /// what they say. Longer strings go first so a probe is blanked whole.
 fn without_echoes(r: &Answer, echoes: &[&str]) -> (u16, String) {
     let mut body = decode_entities(&r.body);
+    // A path point sends the probe percent-encoded, and an error page prints the path as it arrived.
+    let encoded = |e: &str, hex: fn(u8) -> String| -> String {
+        e.bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    char::from(b).to_string()
+                } else {
+                    hex(b)
+                }
+            })
+            .collect()
+    };
     let mut all: Vec<String> = echoes
         .iter()
-        .flat_map(|e| [(*e).to_string(), e.replace('\\', "/")])
+        .flat_map(|e| {
+            [
+                (*e).to_string(),
+                e.replace('\\', "/"),
+                encoded(e, |b| format!("%{b:02X}")),
+                encoded(e, |b| format!("%{b:02x}")),
+                // An id cut down to its letters and digits, as order trackers and slug builders do.
+                e.chars().filter(char::is_ascii_alphanumeric).collect(),
+            ]
+        })
         .collect();
     all.sort_by_key(|e| std::cmp::Reverse(e.len()));
     for e in all.iter().filter(|e| !e.is_empty()) {

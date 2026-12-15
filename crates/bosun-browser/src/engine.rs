@@ -209,6 +209,13 @@ pub trait BrowserPage: Send + 'static {
         url: &str,
         fill: &crate::login::LoginFill,
     ) -> impl Future<Output = Result<Vec<crate::observe::Observed>, BrowserError>> + Send;
+    /// Load `url` and, one load per form, fill in and submit each form that a script handles (see
+    /// [`crate::login::submit_script`]) with made-up values. Reports every request the browser made on the way. The
+    /// policy is asked about each one. A page with no such form yields nothing.
+    fn submit_forms(
+        &mut self,
+        url: &str,
+    ) -> impl Future<Output = Result<Vec<crate::observe::Observed>, BrowserError>> + Send;
 }
 
 #[cfg(test)]

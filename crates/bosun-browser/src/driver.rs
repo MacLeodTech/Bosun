@@ -249,6 +249,30 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
         self.collect_bodies().await;
         Ok(self.s.rec.take())
     }
+
+    async fn submit_forms(&mut self, url: &str) -> Result<Vec<Observed>, BrowserError> {
+        let mut seen = Vec::new();
+        for index in 0..login::MAX_SUBMITS {
+            // Loading `#/login` over a page already on the app only changes the fragment: no `load` event comes.
+            self.load("about:blank").await?;
+            self.load(url).await?;
+            let answer = self.evaluate(&login::submit_script(index)).await?;
+            if answer != login::SUBMITTED {
+                break;
+            }
+            self.s.loaded = false;
+            let end = Instant::now() + self.settle * 2;
+            while Instant::now() < end {
+                match timeout_at(end, self.s.pump()).await {
+                    Err(_) => break,
+                    Ok(r) => r?,
+                }
+            }
+            self.collect_bodies().await;
+            seen.extend(self.s.rec.take());
+        }
+        Ok(seen)
+    }
 }
 
 impl<T: Transport + 'static> CdpPage<T> {

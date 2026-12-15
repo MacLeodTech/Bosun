@@ -163,10 +163,26 @@ pub struct FormFound {
     pub cookies: Vec<String>,
 }
 
+/// A request a page's script made (`XHR` or `fetch`) that the browser crawler saw: the API a single-page app talks to,
+/// which no link or form names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Call {
+    pub page: String,
+    pub method: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
     pub pages: Vec<Page>,
     pub forms: Vec<FormFound>,
+    /// Requests the pages' scripts made (browser crawl only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<Call>,
     /// Links that point outside the scope, or that the gate refused. Never requested.
     pub out_of_scope: Vec<String>,
     /// Links that `robots.txt` disallows. Not requested while `respect_robots` is on.

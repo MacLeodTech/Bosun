@@ -48,6 +48,49 @@ pub struct Observed {
     /// The order the browser started the requests in, from 1 within one page load.
     #[serde(default)]
     pub seq: u64,
+    /// For a script: the routes a single-page app's router lists in it (`path: 'login'`), read from the whole body,
+    /// which is longer than what is kept. At most [`MAX_ROUTES`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<String>,
+}
+
+/// Most routes taken from one script.
+pub const MAX_ROUTES: usize = 200;
+
+/// The routes a script's router lists: `path: 'name'` (any quote or backtick) followed by what a route has next (a
+/// component, a lazy load, a redirect or children). Routes with a parameter (`:id`) or a wildcard are left out, and
+/// so are names that are not plain path pieces. In order, without repeats.
+pub fn script_routes(js: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = js;
+    while let Some(i) = rest.find("path:") {
+        rest = &rest[i + 5..];
+        let t = rest.trim_start();
+        let Some(q) = t.chars().next().filter(|c| matches!(c, '"' | '\'' | '`')) else {
+            continue;
+        };
+        let t = &t[1..];
+        let Some(end) = t.find(q).filter(|e| *e <= 60) else { continue };
+        let name = &t[..end];
+        let after = t[end + 1..].trim_start();
+        let next = after.strip_prefix(',').map(str::trim_start).unwrap_or("");
+        let route_like = ["component", "loadComponent", "loadChildren", "redirectTo", "children", "canActivate"]
+            .iter()
+            .any(|k| next.starts_with(k));
+        let plain = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'))
+            && !name.starts_with('/')
+            && !name.contains("..");
+        if route_like && plain && !out.iter().any(|x| x == name) {
+            out.push(name.to_string());
+            if out.len() >= MAX_ROUTES {
+                break;
+            }
+        }
+    }
+    out
 }
 
 impl Observed {
@@ -245,6 +288,9 @@ impl Recorder {
     pub fn set_body(&mut self, index: usize, body: Vec<u8>) {
         if let Some(o) = self.done.get_mut(index) {
             o.body_truncated = body.len() > MAX_BODY;
+            if o.mime.to_ascii_lowercase().contains("javascript") {
+                o.routes = script_routes(&String::from_utf8_lossy(&body));
+            }
             o.body = body.into_iter().take(MAX_BODY).collect();
         }
     }
@@ -320,6 +366,17 @@ fn clean_token(s: &str, default: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn routes_are_read_from_a_router_table_and_nothing_else() {
+        let js = "{path:`wallet`,component:Ef},{path:`login`,component:ig},{path:\"a/b\",loadChildren:()=>x},\
+                  {path:'item/:id',component:Y},{path:'**',redirectTo:'x'},{path:`login`,component:ig},\
+                  {path:'',redirectTo:'home'},{path: 'about-us', component: A},var o={path:'/etc/passwd',component:1},\
+                  {path:'not a route'},{path:'plain',other:1}";
+        assert_eq!(super::script_routes(js), ["wallet", "login", "a/b", "about-us"]);
+        // A huge table is cut.
+        let big: String = (0..500).map(|i| format!("{{path:'p{i}',component:C}},")).collect();
+        assert_eq!(super::script_routes(&big).len(), super::MAX_ROUTES);
+    }
     use proptest::prelude::*;
     use serde_json::json;
 

@@ -1030,6 +1030,7 @@ pub async fn scan_with_session(
         opts.checks.is_empty() || opts.checks.iter().any(|c| POINT_CHECKS.contains(&c.as_str()));
     if opts.strength != Strength::Low && tests_points {
         learn_cookies(&shared, &mut reqs).await;
+        learn_posted_cookies(&shared, &mut reqs).await;
     }
     let mut units: Vec<(Arc<Req>, Point)> = Vec::new();
     for req in reqs {
@@ -1173,6 +1174,60 @@ async fn learn_cookies(sh: &Arc<Shared>, reqs: &mut [Req]) {
     for (idx, cookies) in found {
         for i in idx {
             reqs[i].learn_cookies(cookies.iter().map(String::as_str));
+        }
+    }
+}
+
+/// Most form posts sent once to see what cookies they set.
+const MAX_COOKIE_POSTS: usize = 20;
+
+/// Sends each distinct form post once (empty fields filled in) and gives the cookies it makes the server set to every
+/// target in the same folder. An application can hand out a cookie only to a form (a preferences or "set your id"
+/// page) and read it back on the page next to it; no plain read of that page shows the cookie.
+async fn learn_posted_cookies(sh: &Arc<Shared>, reqs: &mut [Req]) {
+    let mut seen = std::collections::HashSet::new();
+    let mut posts: Vec<(String, Req)> = Vec::new();
+    for r in reqs.iter() {
+        if let Some(p) = r.as_posted_form()
+            && seen.insert(p.page_key())
+            && posts.len() < MAX_COOKIE_POSTS
+        {
+            posts.push((p.dir_key(), p));
+        }
+    }
+    let mut set: JoinSet<(String, Vec<String>)> = JoinSet::new();
+    let mut found: Vec<(String, Vec<String>)> = Vec::new();
+    for (dir, post) in posts {
+        while set.len() >= sh.opts.concurrency as usize {
+            if let Some(Ok(x)) = set.join_next().await {
+                found.push(x);
+            }
+        }
+        if sh.ctl.is_stopped() {
+            break;
+        }
+        let sh = sh.clone();
+        set.spawn(async move {
+            let cookies = match sh.send(&post, post.bytes(None)).await {
+                Some(a) => a
+                    .headers
+                    .into_iter()
+                    .filter(|(k, _)| k == "set-cookie")
+                    .map(|(_, v)| v)
+                    .collect(),
+                None => Vec::new(),
+            };
+            (dir, cookies)
+        });
+    }
+    while let Some(x) = set.join_next().await {
+        if let Ok(x) = x {
+            found.push(x);
+        }
+    }
+    for (dir, cookies) in found {
+        for r in reqs.iter_mut().filter(|r| r.dir_key() == dir) {
+            r.learn_cookies(cookies.iter().map(String::as_str));
         }
     }
 }

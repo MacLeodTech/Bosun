@@ -9,7 +9,7 @@ use std::collections::{HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use bosun_crawl::{CrawlError, FormFound, Page, Report, Stop, join, parse_url};
+use bosun_crawl::{Call, CrawlError, FormFound, Page, Report, Stop, join, parse_url};
 use bosun_scope::Gate;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
@@ -17,6 +17,9 @@ use tokio::task::JoinSet;
 use crate::engine::{BrowserEngine, BrowserError, GatePolicy, PageSnapshot, RequestPolicy};
 use crate::observe::Observed;
 use crate::pool::Pool;
+
+/// Most script requests kept from one crawl.
+const MAX_CALLS: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -31,6 +34,9 @@ pub struct Options {
     pub concurrency: u32,
     /// Load `GET` forms with the values the page gives them. `POST` forms are listed, never sent.
     pub submit_get_forms: bool,
+    /// Fill in and submit the forms that scripts handle (no `action` attribute) with made-up values, to learn the
+    /// requests they make. These are real `POST`s: the target sees them. Off unless asked for.
+    pub submit_forms: bool,
 }
 
 impl Default for Options {
@@ -41,6 +47,7 @@ impl Default for Options {
             max_pages: 500,
             concurrency: 2,
             submit_get_forms: false,
+            submit_forms: false,
         }
     }
 }
@@ -65,6 +72,9 @@ impl Options {
         Ok(())
     }
 }
+
+/// A page as loaded, with the requests its forms made when they were submitted.
+type Loaded = Result<(PageSnapshot, Vec<Observed>), BrowserError>;
 
 struct Task {
     url: String,
@@ -189,9 +199,10 @@ pub async fn crawl_recorded<E: BrowserEngine>(
     let mut seen: HashSet<String> = HashSet::new();
     let mut states: HashSet<u64> = HashSet::new();
     let mut form_keys: HashSet<String> = HashSet::new();
+    let mut call_keys: HashSet<String> = HashSet::new();
     let mut out_of_scope: HashSet<String> = HashSet::new();
     let mut started: u32 = 0;
-    let mut tasks: JoinSet<(Task, Result<PageSnapshot, BrowserError>)> = JoinSet::new();
+    let mut tasks: JoinSet<(Task, Loaded)> = JoinSet::new();
 
     let in_scope = |u: &bosun_http::redirect::Url| {
         let path = u.path.split('?').next().unwrap_or("/");
@@ -224,10 +235,18 @@ pub async fn crawl_recorded<E: BrowserEngine>(
             started += 1;
             let pool = pool.clone();
             let policy = policy.clone();
+            let submit = opts.submit_forms;
             tasks.spawn(async move {
                 let r = async {
                     let mut page = pool.page(policy).await?;
-                    page.navigate(&task.url).await
+                    let snap = page.navigate(&task.url).await?;
+                    // A failed submit costs the page nothing it already gave.
+                    let sent = if submit {
+page.submit_forms(&task.url).await.unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    Ok((snap, sent))
                 }
                 .await;
                 (task, r)
@@ -256,10 +275,40 @@ pub async fn crawl_recorded<E: BrowserEngine>(
                     on_page(p);
                 }
             }
-            Ok(snap) => {
+            Ok((snap, sent)) => {
                 report.requests += snap.requests;
-                for o in &snap.observed {
+                for o in snap.observed.iter().chain(&sent) {
                     on_request(o);
+                }
+                for o in snap
+                    .observed
+                    .iter()
+                    .chain(&sent)
+                    .filter(|o| matches!(o.resource.as_str(), "XHR" | "Fetch"))
+                {
+                    let Some(u) = parse_url(&o.url) else { continue };
+                    let ctype = o
+                        .request_headers
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                        .map(|(_, v)| v.clone());
+                    // One call per method, path and set of query names: the values change from load to load.
+                    let (path, query) = u.path.split_once('?').unwrap_or((&u.path, ""));
+                    let mut names: Vec<&str> = query
+                        .split('&')
+                        .map(|p| p.split('=').next().unwrap_or(""))
+                        .collect();
+                    names.sort_unstable();
+                    let id = format!("{} {}{path}?{}", o.method, u.authority(), names.join("&"));
+                    if report.calls.len() < MAX_CALLS && call_keys.insert(id) {
+                        report.calls.push(Call {
+                            page: snap.url.clone(),
+                            method: o.method.to_ascii_uppercase(),
+                            url: o.url.clone(),
+                            content_type: ctype,
+                            body: o.post_data.clone(),
+                        });
+                    }
                 }
                 for b in &snap.blocked {
                     if out_of_scope.insert(b.clone()) {
@@ -313,9 +362,17 @@ pub async fn crawl_recorded<E: BrowserEngine>(
                 if !states.insert(fingerprint(&snap)) || task.depth >= opts.max_depth {
                     continue;
                 }
+                // An app that routes by fragment lists its routes in its scripts; links to some exist only in menus
+                // that are closed when the page is read, or in no page at all.
+                let mut links = snap.links.clone();
+                if snap.url.contains("#/") || snap.url.contains("#!/") {
+                    let base = key(&at);
+                    for r in snap.observed.iter().flat_map(|o| &o.routes) {
+                        links.push(format!("{base}#/{r}"));
+                    }
+                }
                 // Each target with the link it came from: the link carries the route that `join` drops.
-                let mut next: Vec<(bosun_http::redirect::Url, String)> = snap
-                    .links
+                let mut next: Vec<(bosun_http::redirect::Url, String)> = links
                     .iter()
                     .filter_map(|l| join(&at, l).map(|u| (u, l.clone())))
                     .collect();
@@ -676,6 +733,59 @@ mod tests {
         let nav = engine.navigations();
         assert!(nav.iter().any(|u| u.ends_with("/search?q=a+b")));
         assert!(!nav.iter().any(|u| u.contains("/save")));
+    }
+
+    #[tokio::test]
+    async fn the_routes_a_hash_routed_apps_script_lists_are_loaded_even_when_no_link_names_them() {
+        let mut home = page(&[]);
+        home.exchanges = vec![Observed {
+            method: "GET".into(),
+            url: "http://a.test/main.js".into(),
+            resource: "Script".into(),
+            routes: vec!["login".into(), "wallet".into()],
+            ..Observed::default()
+        }];
+        let engine = MockEngine::new([
+            ("http://a.test/#/".to_string(), home),
+            ("http://a.test/#/login".to_string(), page(&[])),
+            ("http://a.test/#/wallet".to_string(), page(&[])),
+        ]);
+        let pool = Pool::new(engine.clone(), 1);
+        let r = crawl(&pool, &gate(&["a.test"]), &opts("http://a.test/#/"), &Stop::new())
+            .await
+            .unwrap();
+        let mut urls: Vec<&str> = r.pages.iter().map(|p| p.url.as_str()).collect();
+        urls.sort_unstable();
+        assert_eq!(urls, ["http://a.test/#/", "http://a.test/#/login", "http://a.test/#/wallet"]);
+    }
+
+    #[tokio::test]
+    async fn a_script_handled_form_is_submitted_only_on_request_and_its_call_is_reported() {
+        let mut home = page(&[]);
+        home.submitted = vec![Observed {
+            method: "POST".into(),
+            url: "http://a.test/rest/user/login".into(),
+            resource: "XHR".into(),
+            request_headers: vec![("Content-Type".into(), "application/json".into())],
+            post_data: Some(r#"{"email":"bosun@example.com","password":"Bosun-Test-1"}"#.into()),
+            status: Some(401),
+            ..Observed::default()
+        }];
+        let engine = MockEngine::new([("http://a.test/".to_string(), home)]);
+        let g = gate(&["a.test"]);
+        let pool = Pool::new(engine, 1);
+
+        let r = crawl(&pool, &g, &opts("http://a.test/"), &Stop::new()).await.unwrap();
+        assert!(r.calls.is_empty(), "nothing is sent unless asked for");
+
+        let mut o = opts("http://a.test/");
+        o.submit_forms = true;
+        let r = crawl(&pool, &g, &o, &Stop::new()).await.unwrap();
+        assert_eq!(r.calls.len(), 1);
+        let c = &r.calls[0];
+        assert_eq!((c.method.as_str(), c.url.as_str()), ("POST", "http://a.test/rest/user/login"));
+        assert_eq!(c.content_type.as_deref(), Some("application/json"));
+        assert!(c.body.as_deref().unwrap().contains("bosun@example.com"));
     }
 
     #[tokio::test]

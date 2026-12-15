@@ -52,6 +52,10 @@ pub struct Observed {
     /// which is longer than what is kept. At most [`MAX_ROUTES`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<String>,
+    /// For a script: addresses with a query it names in a string (`./redirect?to=...`, `/rest/products/search?q=`),
+    /// read from the whole body. At most [`MAX_ROUTES`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub urls: Vec<String>,
 }
 
 /// Most routes taken from one script.
@@ -89,6 +93,44 @@ pub fn script_routes(js: &str) -> Vec<String> {
                 break;
             }
         }
+    }
+    out
+}
+
+/// The addresses with a query that a script holds as plain strings: `"./redirect?to=https://x.test"`,
+/// `` `/rest/products/search?q=` ``. Only strings that start with `/` or `./` and have a `name=` after the `?` count,
+/// and not template strings with a `${}` hole or text with spaces or markup. In order, without repeats.
+pub fn script_urls(js: &str) -> Vec<String> {
+    let b = js.as_bytes();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i + 2 < b.len() && out.len() < MAX_ROUTES {
+        let q = b[i];
+        let starts = matches!(q, b'"' | b'\'' | b'`')
+            && (b[i + 1] == b'/' && b[i + 2] != b'/' || b[i + 1] == b'.' && b[i + 2] == b'/');
+        if !starts {
+            i += 1;
+            continue;
+        }
+        let rest = &b[i + 1..];
+        let end = rest.iter().take(400).position(|c| *c == q);
+        let Some(end) = end else {
+            i += 1;
+            continue;
+        };
+        let lit = &rest[..end];
+        let ok = lit.iter().all(|c| c.is_ascii_graphic() && !matches!(c, b'<' | b'>' | b'{' | b'}' | b'\\' | b'"' | b'\'' | b'`'))
+            && lit
+                .iter()
+                .position(|c| *c == b'?')
+                .is_some_and(|m| m > 1 && lit[m + 1..].contains(&b'='));
+        if ok {
+            let u = String::from_utf8_lossy(lit).into_owned();
+            if !out.contains(&u) {
+                out.push(u);
+            }
+        }
+        i += 1 + end;
     }
     out
 }
@@ -289,7 +331,9 @@ impl Recorder {
         if let Some(o) = self.done.get_mut(index) {
             o.body_truncated = body.len() > MAX_BODY;
             if o.mime.to_ascii_lowercase().contains("javascript") {
-                o.routes = script_routes(&String::from_utf8_lossy(&body));
+                let text = String::from_utf8_lossy(&body);
+                o.routes = script_routes(&text);
+                o.urls = script_urls(&text);
             }
             o.body = body.into_iter().take(MAX_BODY).collect();
         }
@@ -376,6 +420,12 @@ mod tests {
         // A huge table is cut.
         let big: String = (0..500).map(|i| format!("{{path:'p{i}',component:C}},")).collect();
         assert_eq!(super::script_routes(&big).len(), super::MAX_ROUTES);
+    }
+    #[test]
+    fn addresses_with_a_query_are_read_from_strings_and_nothing_else() {
+        let js = "a=`./redirect?to=https://x.test/y`,b='/rest/products/search?q=',c=\"/plain\",d=`/a?b=${x}`,\
+                  e='//cdn.test/x?a=1',f='/has space?a=1',g=`./redirect?to=https://x.test/y`,h='/a?b';";
+        assert_eq!(super::script_urls(js), ["./redirect?to=https://x.test/y", "/rest/products/search?q="]);
     }
     use proptest::prelude::*;
     use serde_json::json;

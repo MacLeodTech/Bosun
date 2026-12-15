@@ -310,6 +310,28 @@ page.submit_forms(&task.url).await.unwrap_or_default()
                         });
                     }
                 }
+                // Addresses a script holds as strings (`./redirect?to=`) that no page links to: reported as GET calls so
+                // that the scan tries their parameters. They stay inside the scope, and nothing is requested here.
+                let page_at = parse_url(&snap.url).or_else(|| parse_url(&task.url));
+                for lit in snap.observed.iter().flat_map(|o| &o.urls) {
+                    let Some(u) = page_at.as_ref().and_then(|at| join(at, lit)) else { continue };
+                    if !in_scope(&u) {
+                        continue;
+                    }
+                    let (path, query) = u.path.split_once('?').unwrap_or((&u.path, ""));
+                    let mut names: Vec<&str> = query.split('&').map(|p| p.split('=').next().unwrap_or("")).collect();
+                    names.sort_unstable();
+                    let id = format!("GET {}{path}?{}", u.authority(), names.join("&"));
+                    if report.calls.len() < MAX_CALLS && call_keys.insert(id) {
+                        report.calls.push(Call {
+                            page: snap.url.clone(),
+                            method: "GET".into(),
+                            url: key(&u),
+                            content_type: None,
+                            body: None,
+                        });
+                    }
+                }
                 for b in &snap.blocked {
                     if out_of_scope.insert(b.clone()) {
                         report.out_of_scope.push(b.clone());
@@ -757,6 +779,25 @@ mod tests {
         let mut urls: Vec<&str> = r.pages.iter().map(|p| p.url.as_str()).collect();
         urls.sort_unstable();
         assert_eq!(urls, ["http://a.test/#/", "http://a.test/#/login", "http://a.test/#/wallet"]);
+    }
+
+    #[tokio::test]
+    async fn an_address_a_script_names_is_reported_as_a_call_when_in_scope_and_never_requested() {
+        let mut home = page(&[]);
+        home.exchanges = vec![Observed {
+            method: "GET".into(),
+            url: "http://a.test/main.js".into(),
+            resource: "Script".into(),
+            urls: vec!["./redirect?to=https://x.test/".into(), "http://other.test/r?to=1".into()],
+            ..Observed::default()
+        }];
+        let engine = MockEngine::new([("http://a.test/".to_string(), home)]);
+        let pool = Pool::new(engine.clone(), 1);
+        let r = crawl(&pool, &gate(&["a.test"]), &opts("http://a.test/"), &Stop::new()).await.unwrap();
+        assert_eq!(r.calls.len(), 1, "{:?}", r.calls);
+        assert_eq!(r.calls[0].method, "GET");
+        assert_eq!(r.calls[0].url, "http://a.test/redirect?to=https://x.test/");
+        assert_eq!(r.pages.len(), 1, "no page was loaded for it");
     }
 
     #[tokio::test]

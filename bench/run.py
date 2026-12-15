@@ -51,25 +51,40 @@ def parse_mem(s):
     return float(m.group(1)) * UNITS.get(m.group(2).lower(), 1) if m else 0.0
 
 
+def anon_bytes(stat):
+    """The `anon` line of a cgroup v2 `memory.stat`: the memory the processes themselves hold (heap, stacks), without
+    the page cache and other file-backed memory the kernel can drop. 0 when there is no such line."""
+    m = re.search(r"^anon (\d+)$", stat, re.M)
+    return float(m.group(1)) if m else 0.0
+
+
 def run_container(name, image, args, mounts, user=None):
-    """Run one scanner container to the end. Returns (seconds, peak_rss_mib, exit_code, log tail)."""
+    """Run one scanner container to the end.
+    Returns (seconds, peak_cgroup_mib, peak_anon_mib, exit_code, log tail). The cgroup peak includes page cache
+    (a scan's own database written to the container's disk counts); the anon peak is what the processes hold."""
     cmd = ["docker", "run", "-d", "--name", name, "--network", NETWORK]
     if user:
         cmd += ["--user", user]
     for host, ctr in mounts:
         cmd += ["-v", f"{host}:{ctr}"]
     sh(cmd + [image] + args)
-    start, peak = time.monotonic(), 0.0
+    start, peak, anon = time.monotonic(), 0.0, 0.0
     # cgroup v2 keeps the container's high-water mark in memory.peak, which catches short spikes and scans that
     # end within a second (a `docker stats` call takes about that long); `docker stats` is the fallback.
     cid = sh(["docker", "inspect", "-f", "{{.Id}}", name]).stdout.strip()
     peak_files = glob.glob(f"/sys/fs/cgroup/**/docker-{cid}.scope/memory.peak", recursive=True)
+    stat_files = glob.glob(f"/sys/fs/cgroup/**/docker-{cid}.scope/memory.stat", recursive=True)
     try:
         while True:
             if peak_files:
                 try:
                     peak = max(peak, float(pathlib.Path(peak_files[0]).read_text()))
                 except (OSError, ValueError):
+                    pass
+            if stat_files:  # anon has no high-water mark of its own: the highest of the polls
+                try:
+                    anon = max(anon, anon_bytes(pathlib.Path(stat_files[0]).read_text()))
+                except OSError:
                     pass
             if time.monotonic() - start > SCAN_TIMEOUT:
                 sh(["docker", "kill", name], check=False)
@@ -84,7 +99,7 @@ def run_container(name, image, args, mounts, user=None):
         secs = time.monotonic() - start
         code = int(sh(["docker", "inspect", "-f", "{{.State.ExitCode}}", name]).stdout.strip())
         tail = sh(["docker", "logs", "--tail", "20", name], check=False)
-        return secs, peak / 2**20, code, (tail.stdout + tail.stderr)[-2000:]
+        return secs, peak / 2**20, anon / 2**20, code, (tail.stdout + tail.stderr)[-2000:]
     finally:
         sh(["docker", "rm", "-f", name], check=False)
 
@@ -330,11 +345,12 @@ def cmd_run(a):
                 for stale in ("bosun.sarif", "bosun.json", "zap.json"):  # never score an earlier run's output
                     if stale.startswith(tool):
                         (out / stale).unlink(missing_ok=True)
-                secs, rss, code, log = (scan_bosun if tool == "bosun" else scan_zap)(name, t, out, cookie)
+                secs, rss, heap, code, log = (scan_bosun if tool == "bosun" else scan_zap)(name, t, out, cookie)
                 (out / f"{tool}.log").write_text(log)
                 f = (findings_bosun(out / "bosun.sarif", classes) if tool == "bosun"
                      else findings_zap(out / "zap.json", classes))
                 res["tools"][tool] = {"seconds": round(secs, 1), "peak_memory_mib": round(rss, 1),
+                                      "peak_anon_mib": round(heap, 1),
                                       "exit_code": code, "timed_out": secs >= SCAN_TIMEOUT, **score(f, truth)}
             results["targets"][name] = res
         except SystemExit as e:  # one target that will not start or sign in must not lose the others' results
@@ -380,11 +396,11 @@ def write_results(out_root, results):
     (out_root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     lines = [f"# Scanner benchmark results ({results['date']})", "",
              "Images: " + ", ".join(f"{k} `{v}`" for k, v in results["images"].items()), "",
-             "| Target | Tool | Detection rate | False positives | Findings | Time (s) | Peak memory (MiB) |",
-             "|---|---|---|---|---|---|---|"]
+             "| Target | Tool | Detection rate | False positives | Findings | Time (s) | Peak memory (MiB) | Peak process memory (MiB) |",
+             "|---|---|---|---|---|---|---|---|"]
     for name, res in results["targets"].items():
         if "error" in res:
-            lines.append(f"| {name} | both | not run: {res['error']} | | | | |")
+            lines.append(f"| {name} | both | not run: {res['error']} | | | | | |")
             continue
         for tool, m in res["tools"].items():
             fp = "n/a" if m["false_positives"] is None else f"{m['false_positives']} ({pct(m['false_positive_rate'])})"
@@ -392,7 +408,7 @@ def write_results(out_root, results):
             if m.get("timed_out"):
                 det += " (stopped at the time limit: findings so far may be lost)"
             lines.append(f"| {name} | {tool} | {det} | {fp} | {m['findings']} "
-                         f"| {m['seconds']} | {m['peak_memory_mib']} |")
+                         f"| {m['seconds']} | {m['peak_memory_mib']} | {m.get('peak_anon_mib', 'n/a')} |")
     lines += ["", "n/a: no figure: the truth has no real or no safe cases of this kind (see `bench/truth/`).", ""]
     (out_root / "results.md").write_text("\n".join(lines))
     print("\n".join(lines))

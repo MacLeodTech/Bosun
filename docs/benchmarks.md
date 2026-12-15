@@ -35,7 +35,10 @@ crAPI (named in the roadmap) is a multi-container stack with its own JWT sign-in
   and as a rate over all such cases. Targets with no `safe` entries give no false-positive figure. Findings outside the
   truth are neither hits nor false positives; they are only counted.
 - **Scan time** is wall-clock from container start to exit, including the crawl. **Peak memory** is the highest
-  the container's cgroup `memory.peak` (so it includes page cache), polled four times a second.
+  the container's cgroup `memory.peak` (so it includes page cache), polled four times a second. **Peak process
+  memory** is the highest `anon` in the cgroup's `memory.stat` over those polls: what the scanner's processes hold,
+  without page cache. The two differ a lot for Bosun, whose scan writes every exchange to a database on the
+  container's disk: the cache grows with the requests sent, the process stays near 100 MB.
 - **Ground truth** is in `bench/truth/<target>.json` (`vulns` and `safe`, each with `class` and `path`), written from each
   project's own documentation (challenge list, module list, README), not from either scanner's output. The Benchmark's
   truth is read from its own `expectedresults` CSV at run time. Only issues with a class in `classes.json` are listed
@@ -100,7 +103,9 @@ What the numbers say, and do not say:
   boundary, most cookie flags) are not detectable over HTTP, so the ceiling for any DAST scan is well under 100%. Most
   of the remaining path traversal cases append a file name to the input and print only "created" or "doesn't exist", or
   print nothing, so no response shows file contents; finding them would need a differential check. Cost: the scan took
-  741 s and peaked at 3.3 GiB, above the efficiency goal; it needs a look. ZAP was not run on it.
+  741 s and the container peaked at 3.3 GiB, but that is page cache from the scan's own database (about 600,000
+  exchanges); the process itself held about 105 MB in a profiled run (sampled every 10 s). The time is the extra
+  requests of the header and cookie points. ZAP was not run on it.
 - **Not run:** crAPI (not wired in). Until it runs, the Benchmark is the only target with a false-positive rate.
 - **Juice Shop, WebGoat:** both tools score 0. Juice Shop is a single-page app: neither scanner runs JavaScript in this
   setup (Bosun's `scan` has no browser step; ZAP's full scan without the AJAX spider), so neither finds its API.

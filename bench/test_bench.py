@@ -67,6 +67,11 @@ class Scoring(unittest.TestCase):
     def test_memory(self):
         self.assertEqual(run.parse_mem("123.5MiB "), 123.5 * 2**20)
 
+    def test_anon_memory_excludes_the_page_cache(self):
+        stat = "anon 105594880\nfile 552222720\nfile_mapped 65536\nanon_thp 0\n"
+        self.assertEqual(run.anon_bytes(stat), 105594880.0)  # not `anon_thp`, not `file`
+        self.assertEqual(run.anon_bytes("file 1\n"), 0.0)
+
     def test_probe_url_follows_tls(self):
         self.assertEqual(run.probe_url(18443, tls=True), "https://127.0.0.1:18443/")
         self.assertEqual(run.probe_url(13000), "http://127.0.0.1:13000/")

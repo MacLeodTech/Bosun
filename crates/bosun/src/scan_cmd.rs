@@ -112,6 +112,10 @@ pub struct ScanArgs {
     pub max_requests: u64,
     #[arg(long, default_value_t = 4)]
     pub concurrency: u32,
+    /// Pages the `--browser` crawl keeps open at once (1 to 8). Separate from `--concurrency`, which sets the
+    /// requests of the attack phase, so the two can be tuned apart.
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..=8))]
+    pub crawl_concurrency: u32,
     /// Crawl depth.
     #[arg(long, default_value_t = 3)]
     pub max_depth: u32,
@@ -123,7 +127,7 @@ pub struct ScanArgs {
     pub no_crawl: bool,
     /// Crawl with a real browser (headless Chromium, started and sandboxed by Bosun), so links, forms and API calls that
     /// scripts build are found: single-page apps need it. Needs a browser (`bosun install-browser`, `browser.path`,
-    /// `BOSUN_BROWSER` or on PATH). `--exclude`, `--header` and `--ignore-robots` do not apply to this crawl.
+    /// `BOSUN_BROWSER` or on PATH). `--ignore-robots` does not apply to this crawl.
     #[arg(long)]
     pub browser: bool,
     /// Also scan POST forms found by the crawl (and let the crawl submit them). They can change data on the target.
@@ -137,6 +141,18 @@ pub struct ScanArgs {
     /// scan's session.
     #[arg(long)]
     pub exclude: Vec<String>,
+    /// Stay under the site's rate limit: `5/s`, `100/min`, `30/10s` (requests per host). Every request waits for its
+    /// slot; a `429` or a rate-limit header slows the scan further. Applies to the crawl and the tests, but not to
+    /// the pages a `--browser` crawl loads (the browser makes those requests).
+    #[arg(long, value_name = "N/PERIOD")]
+    pub rate: Option<String>,
+    /// Pages of one shape (`/product/{id}`, the same parameters) tested per shape; the rest are left out and counted.
+    /// A catalog of a million products is tested through a few of them.
+    #[arg(long, default_value_t = 3)]
+    pub samples_per_shape: usize,
+    /// Test every page the crawl found, not a few of each shape.
+    #[arg(long)]
+    pub no_group: bool,
     /// Extra header for every request, `Name: value` (repeatable), such as an Authorization header.
     #[arg(short = 'H', long = "header")]
     pub headers: Vec<String>,
@@ -253,6 +269,22 @@ fn shape(method: &str, u: &url::Url) -> String {
     )
 }
 
+/// A script, style sheet, image, font or source map: the browser loads it, but there is nothing in it to attack
+/// (scripts are read for the addresses they name, which is done before this).
+fn is_static_file(path: &str) -> bool {
+    let ext = path
+        .rsplit('/')
+        .next()
+        .and_then(|f| f.rsplit_once('.'))
+        .map_or("", |(_, e)| e);
+    [
+        "js", "mjs", "css", "map", "png", "jpg", "jpeg", "gif", "svg", "ico", "webp", "woff", "woff2", "ttf",
+        "eot",
+    ]
+    .iter()
+    .any(|x| ext.eq_ignore_ascii_case(x))
+}
+
 fn is_page(p: &Value) -> bool {
     let ok = p["status"].as_u64().is_some_and(|s| (200..400).contains(&s));
     let ct = p["content_type"].as_str().unwrap_or("").to_ascii_lowercase();
@@ -280,7 +312,7 @@ fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     let mut add = |method: &str, u: &str, body: Option<String>, ct: Option<&str>, cookies: &[&str]| {
         let Ok(parsed) = url::Url::parse(u) else { return };
-        if !seen.insert(shape(method, &parsed)) {
+        if is_static_file(parsed.path()) || !seen.insert(shape(method, &parsed)) {
             return;
         }
         let mut headers: Vec<(String, String)> = ct
@@ -462,14 +494,14 @@ async fn scan(
             let started = if a.browser {
                 c.crawl_browser_start(&json!({
                     "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
-                    "submit_get_forms": false,
-                    "submit_forms": a.post_forms, "headers": a.headers,
+                    "concurrency": a.crawl_concurrency, "submit_get_forms": false,
+                    "submit_forms": a.post_forms, "headers": a.headers, "exclude": a.exclude,
                 }))
                 .await?
             } else {
                 c.crawl_start(&json!({
                     "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
-                    "submit_post_forms": a.post_forms, "respect_robots": !a.ignore_robots, "exclude": a.exclude, "headers": a.headers,
+                    "submit_post_forms": a.post_forms, "respect_robots": !a.ignore_robots, "exclude": a.exclude, "headers": a.headers, "rate": a.rate,
                     "verify_tls": a.verify_tls,
                 }))
                 .await?
@@ -493,12 +525,26 @@ async fn scan(
                 bail!("the browser crawl could not load any page: {why}");
             }
             let mut found = crawl_targets(&done, a.post_forms);
+            let summary = (!a.no_group).then(|| {
+                let (kept, s) = crate::shapes::group(std::mem::take(&mut found), a.samples_per_shape);
+                found = kept;
+                s
+            });
             if !a.quiet {
                 eprintln!(
                     "crawled {} pages, {} to scan",
                     done["results"].as_array().map_or(0, Vec::len),
                     found.len()
                 );
+                if let Some(s) = summary.filter(|s| s.kept < s.seen) {
+                    eprintln!(
+                        "{} targets in {} shapes; testing {} (up to {} each; --no-group tests all)",
+                        s.seen, s.shapes, s.kept, a.samples_per_shape
+                    );
+                    for (shape, n) in &s.largest {
+                        eprintln!("  {n:>6} x {shape}");
+                    }
+                }
                 for t in found.iter().take(200) {
                     eprintln!(
                         "  {} {}",
@@ -529,7 +575,7 @@ async fn scan(
     for batch in batches {
         let mut body = json!({
             "targets": batch, "checks": a.checks, "strength": a.strength,
-            "concurrency": a.concurrency, "max_requests": a.max_requests,
+            "concurrency": a.concurrency, "max_requests": a.max_requests, "rate": a.rate,
             "headers": a.headers, "verify_tls": a.verify_tls,
         });
         if let (Some(url), Some(key)) = (&a.oast_url, a.oast_key) {
@@ -868,5 +914,45 @@ mod call_tests {
         assert_eq!(all.len(), 2);
         assert_eq!(all[1]["method"], "POST");
         assert_eq!(all[1]["content_type"], "application/json");
+    }
+}
+
+#[cfg(test)]
+mod static_tests {
+    use super::*;
+
+    #[test]
+    fn static_files_are_not_targets_but_pages_and_endpoints_are() {
+        for p in [
+            "/js/app.js",
+            "/a/b.CSS",
+            "/x/logo.png",
+            "/m.js.map",
+            "/f/font.woff2",
+        ] {
+            assert!(is_static_file(p), "{p}");
+        }
+        for p in [
+            "/",
+            "/page.html",
+            "/rest/products/search",
+            "/v1.2/users",
+            "/a.b/c",
+            "/lesson/x.lesson",
+        ] {
+            assert!(!is_static_file(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn a_crawl_with_static_files_and_many_products_yields_few_targets() {
+        let mut results: Vec<Value> = (1..=50)
+            .map(|n| json!({"url": format!("http://s.test/product/{n}"), "status": 200, "content_type": "text/html"}))
+            .collect();
+        results.push(json!({"url": "http://s.test/app.js", "status": 200, "content_type": "text/html"}));
+        let all = crawl_targets(&json!({"results": results}), false);
+        assert_eq!(all.len(), 50, "the script is dropped");
+        let (kept, s) = crate::shapes::group(all, 3);
+        assert_eq!((kept.len(), s.shapes), (3, 1));
     }
 }

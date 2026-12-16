@@ -51,7 +51,10 @@ pub fn resolve(base: &bosun_model::Target, target: &str, location: &str) -> Opti
         path,
     };
     // A scheme comes first and has no `/` or `?`: `./go?to=https://x` is a relative address whose query holds one.
-    if let Some((scheme, rest)) = loc.split_once("://").filter(|(s, _)| !s.contains(['/', '?', '=', '&'])) {
+    if let Some((scheme, rest)) = loc
+        .split_once("://")
+        .filter(|(s, _)| !s.contains(['/', '?', '=', '&']))
+    {
         let scheme = Scheme::parse(&scheme.to_ascii_lowercase())?;
         return with_authority(scheme, rest);
     }
@@ -238,8 +241,14 @@ mod tests {
 
     #[test]
     fn a_relative_address_whose_query_holds_a_url_stays_relative() {
-        assert_eq!(url("./go?to=https://x.test/p").as_deref(), Some("https://a.test/x/y/go?to=https://x.test/p"));
-        assert_eq!(url("/go?to=http://x.test/").as_deref(), Some("https://a.test/go?to=http://x.test/"));
+        assert_eq!(
+            url("./go?to=https://x.test/p").as_deref(),
+            Some("https://a.test/x/y/go?to=https://x.test/p")
+        );
+        assert_eq!(
+            url("/go?to=http://x.test/").as_deref(),
+            Some("https://a.test/go?to=http://x.test/")
+        );
         assert_eq!(url("http://x.test/a").as_deref(), Some("http://x.test/a"));
     }
 

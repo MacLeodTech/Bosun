@@ -835,6 +835,13 @@ This document says what is protected, from whom, and how. Code comments refer ba
   listens on `127.0.0.1` with a port the system picks, the WebSocket transport accepts only `ws://` to localhost and
   127.0.0.1/::1, and caps a message at 16 MiB. Everything read back from the browser (CDP messages, and the DOM
   snapshot a page's own script output goes into) is untrusted and has caps and a fuzz target (`cdp_messages`).
+  *Pace and crawl limits.* `--rate N/period` (API `rate`) makes every request of a crawl or scan wait for its slot, per
+  host, and a `429` (or a `503` with `Retry-After`) halves the speed and holds the host off for the time it asks
+  (at most two minutes). It only delays sends: each one still goes through the gate. A `--browser` crawl is not paced
+  (the browser makes those requests); the scan after it is. The crawlers skip addresses that look like a loop (a
+  segment three times, more than 16 segments, a very long query) and stop after 30 pages of one shape
+  (`/product/{id}`); both counts are in the crawl report.
+
   *Request headers on the browser crawl.* `headers` (`bosun scan --browser -H ...`) give the crawl a login: a `Cookie`
   header is set as cookies for the page's host, any other header goes out as an extra header on every request the page
   makes. They are applied before the first load. The browser's every request still goes through the gate, so the

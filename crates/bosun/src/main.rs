@@ -15,6 +15,7 @@ mod banner;
 mod client_cmd;
 mod client_data;
 mod scan_cmd;
+mod shapes;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -332,7 +333,7 @@ enum Cmd {
     ///
     /// Runs an engine inside this process unless --server (or $BOSUN_SERVER) names one. Exit codes: 0 clean,
     /// 1 error, 2 findings at or above the threshold, 4 the scan did not finish.
-    Scan(scan_cmd::ScanArgs),
+    Scan(Box<scan_cmd::ScanArgs>),
     /// Spider: crawl a site from start URLs, inside the scope.
     Crawl {
         #[command(subcommand)]
@@ -1114,7 +1115,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Scan(a) => {
             let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-            let r = rt.block_on(scan_cmd::run(a, cfg, explicit_data_dir));
+            let r = rt.block_on(scan_cmd::run(*a, cfg, explicit_data_dir));
             rt.shutdown_timeout(std::time::Duration::from_secs(2));
             return r;
         }

@@ -204,6 +204,7 @@ async fn crawls_script_built_links_and_resolves_only_what_the_gate_approved() {
         submit_get_forms: false,
         submit_forms: false,
         headers: Vec::new(),
+        exclude: Vec::new(),
     };
     let told = std::sync::Mutex::new(Vec::new());
     let report = crawl_recorded(

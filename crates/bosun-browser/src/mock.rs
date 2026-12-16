@@ -97,6 +97,8 @@ pub struct MockPage {
     pub exchanges: Vec<Observed>,
     /// What the browser would report having exchanged when the forms a script handles are filled in and submitted.
     pub submitted: Vec<Observed>,
+    /// Milliseconds the page takes to load, so a test can make one page finish after another.
+    pub delay_ms: u64,
 }
 
 #[derive(Debug, Default)]
@@ -357,6 +359,9 @@ impl BrowserPage for MockBrowserPage {
             page = self.engine.site.get(&at);
         }
         let page = page.ok_or_else(|| BrowserError::Navigation(format!("404 {at}")))?;
+        if page.delay_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(page.delay_ms)).await;
+        }
         let (mut blocked, mut requests) = (Vec::new(), 0);
         for r in &page.subresources {
             match self.policy.check(r) {

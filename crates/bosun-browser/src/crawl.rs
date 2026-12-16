@@ -5,7 +5,7 @@
 //! navigation is checked by the policy; and every request the page makes on its own is checked by the same
 //! policy inside the browser ([`crate::engine::RequestPolicy`], the gate in production).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -40,6 +40,9 @@ pub struct Options {
     /// Headers every page sends (a `Cookie` header becomes cookies for the page's host). Requests to hosts the
     /// scope refuses are still never made, so these go only where the crawl may go.
     pub headers: Vec<(String, String)>,
+    /// Links whose path or query contain one of these strings are never followed (a `logout` link, say, which
+    /// would end the session being crawled).
+    pub exclude: Vec<String>,
 }
 
 impl Default for Options {
@@ -52,6 +55,7 @@ impl Default for Options {
             submit_get_forms: false,
             submit_forms: false,
             headers: Vec::new(),
+            exclude: Vec::new(),
         }
     }
 }
@@ -91,10 +95,11 @@ fn key(u: &bosun_http::redirect::Url) -> String {
 }
 
 /// The route in a link's fragment. `#/about` and `#!/about` name a page of a single-page app (the server sees
-/// only `/`), so they are crawled as pages of their own; `#top` is an anchor on the same page and is not.
+/// only `/`), so they are crawled as pages of their own, and so does a fragment with a path in it
+/// (`#lesson/Intro.lesson`); `#top` is an anchor on the same page and is not.
 fn route(link: &str) -> Option<String> {
     let (_, f) = link.split_once('#')?;
-    (f.starts_with('/') || f.starts_with("!/"))
+    (f.starts_with('/') || f.starts_with("!/") || f.trim_matches('/').contains('/'))
         .then(|| format!("#{}", f.chars().take(512).collect::<String>()))
 }
 
@@ -205,13 +210,20 @@ pub async fn crawl_recorded<E: BrowserEngine>(
     let mut form_keys: HashSet<String> = HashSet::new();
     let mut call_keys: HashSet<String> = HashSet::new();
     let mut out_of_scope: HashSet<String> = HashSet::new();
+    let mut shapes: HashMap<String, u32> = HashMap::new();
     let mut started: u32 = 0;
-    let mut tasks: JoinSet<(Task, Loaded)> = JoinSet::new();
+    let mut tasks: JoinSet<(u64, Task, Loaded)> = JoinSet::new();
+    // Pages are handled in the order they were started, not the order they finish, so the queue (and with it which
+    // pages a capped crawl reaches) does not depend on timing.
+    let mut next_seq: u64 = 0;
+    let mut handled_seq: u64 = 0;
+    let mut finished: std::collections::BTreeMap<u64, (Task, Loaded)> = std::collections::BTreeMap::new();
 
     let in_scope = |u: &bosun_http::redirect::Url| {
         let path = u.path.split('?').next().unwrap_or("/");
         gate.scope().contains(u.scheme, &u.host, u.port, path)
     };
+    let excluded = |u: &bosun_http::redirect::Url| opts.exclude.iter().any(|x| u.path.contains(x.as_str()));
     for s in &opts.start {
         let Some(u) = parse_url(s) else { continue };
         let start_key = page_key(&u, s);
@@ -237,6 +249,8 @@ pub async fn crawl_recorded<E: BrowserEngine>(
         {
             let Some(task) = queue.pop_front() else { break };
             started += 1;
+            let seq = next_seq;
+            next_seq += 1;
             let pool = pool.clone();
             let policy = policy.clone();
             let submit = opts.submit_forms;
@@ -257,13 +271,29 @@ pub async fn crawl_recorded<E: BrowserEngine>(
                     Ok((snap, sent))
                 }
                 .await;
-                (task, r)
+                (seq, task, r)
             });
         }
-        let Some(joined) = tasks.join_next().await else {
-            break;
+        let next = loop {
+            if let Some(done) = finished.remove(&handled_seq) {
+                handled_seq += 1;
+                break Some(done);
+            }
+            match tasks.join_next().await {
+                Some(Ok((seq, task, result))) => {
+                    finished.insert(seq, (task, result));
+                }
+                Some(Err(_)) => {}
+                None => {
+                    // A task that panicked never reports its number: skip ahead to the next one that did.
+                    let Some(&first) = finished.keys().next() else {
+                        break None;
+                    };
+                    handled_seq = first;
+                }
+            }
         };
-        let Ok((task, result)) = joined else { continue };
+        let Some((task, result)) = next else { break };
         report.requests += 1;
         match result {
             Err(e) => {
@@ -435,7 +465,11 @@ pub async fn crawl_recorded<E: BrowserEngine>(
                 }
                 for (u, link) in next {
                     let k = page_key(&u, &link);
-                    if !seen.insert(k.clone()) {
+                    if !seen.insert(k.clone()) || excluded(&u) {
+                        continue;
+                    }
+                    if bosun_crawl::shape::is_loop(&u.path) {
+                        report.skipped_loops += 1;
                         continue;
                     }
                     if !in_scope(&u) {
@@ -444,6 +478,12 @@ pub async fn crawl_recorded<E: BrowserEngine>(
                         }
                         continue;
                     }
+                    let n = shapes.entry(bosun_crawl::shape::shape_key(&u)).or_insert(0u32);
+                    if *n >= bosun_crawl::shape::MAX_PER_SHAPE {
+                        report.skipped_same_shape += 1;
+                        continue;
+                    }
+                    *n += 1;
                     queue.push_back(Task {
                         url: k,
                         depth: task.depth + 1,
@@ -655,6 +695,44 @@ mod tests {
         let p = &r.pages[0];
         assert_eq!((p.status, p.bytes), (Some(200), 1234));
         assert_eq!(p.content_type.as_deref(), Some("text/html; charset=utf-8"));
+    }
+
+    #[tokio::test]
+    async fn the_pages_a_capped_crawl_reaches_do_not_depend_on_which_load_finishes_first() {
+        // The start page links /slow then /fast. /slow answers last, so a queue filled in finishing order would
+        // take /fast's children first; started order must win. With one page left to start, that shows.
+        let mut slow = page(&["http://a.test/from-slow"]);
+        slow.delay_ms = 150;
+        let site = vec![
+            (
+                "http://a.test/".to_string(),
+                page(&["http://a.test/slow", "http://a.test/fast"]),
+            ),
+            ("http://a.test/slow".to_string(), slow),
+            (
+                "http://a.test/fast".to_string(),
+                page(&["http://a.test/from-fast"]),
+            ),
+            ("http://a.test/from-slow".to_string(), page(&[])),
+            ("http://a.test/from-fast".to_string(), page(&[])),
+        ];
+        let engine = MockEngine::new(site);
+        let pool = Pool::new(engine.clone(), 2);
+        let g = gate(&["a.test"]);
+        let mut o = opts("http://a.test/");
+        o.max_pages = 4;
+        o.concurrency = 2;
+        let r = crawl(&pool, &g, &o, &Stop::new()).await.unwrap();
+        let urls: Vec<_> = r.pages.iter().map(|p| p.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "http://a.test/",
+                "http://a.test/slow",
+                "http://a.test/fast",
+                "http://a.test/from-slow"
+            ]
+        );
     }
 
     #[tokio::test]
@@ -877,6 +955,69 @@ mod tests {
             engine.headers(),
             vec![("Cookie".to_string(), "JSESSIONID=abc".to_string())]
         );
+    }
+
+    #[test]
+    fn a_fragment_with_a_path_in_it_is_a_route_and_a_bare_anchor_is_not() {
+        assert_eq!(
+            route("http://a.test/s#lesson/Intro.lesson").as_deref(),
+            Some("#lesson/Intro.lesson")
+        );
+        assert_eq!(route("http://a.test/#/about").as_deref(), Some("#/about"));
+        assert_eq!(route("http://a.test/#top"), None);
+        assert_eq!(route("http://a.test/#top/"), None);
+    }
+
+    #[tokio::test]
+    async fn a_loop_and_a_flood_of_one_shape_are_left_alone_and_counted() {
+        let mut links: Vec<String> = (1..=45).map(|n| format!("http://a.test/p/{n}")).collect();
+        links.push("http://a.test/cal/next/cal/next/cal/next".into());
+        links.push("http://a.test/other".into());
+        let refs: Vec<&str> = links.iter().map(String::as_str).collect();
+        let mut site: Vec<(String, _)> = vec![("http://a.test/".to_string(), page(&refs))];
+        for l in &links {
+            site.push((l.clone(), page(&[])));
+        }
+        let engine = MockEngine::new(site);
+        let g = gate(&["a.test"]);
+        let pool = Pool::new(engine.clone(), 2);
+        let r = crawl(&pool, &g, &opts("http://a.test/"), &Stop::new())
+            .await
+            .unwrap();
+        let nav = engine.navigations();
+        let products = nav.iter().filter(|u| u.contains("/p/")).count();
+        assert_eq!(products, bosun_crawl::shape::MAX_PER_SHAPE as usize, "{nav:?}");
+        assert!(
+            nav.iter().any(|u| u.ends_with("/other")),
+            "another shape is still visited"
+        );
+        assert!(!nav.iter().any(|u| u.contains("/cal/next/cal")));
+        assert_eq!((r.skipped_loops, r.skipped_same_shape), (1, 15));
+    }
+
+    #[tokio::test]
+    async fn a_link_matching_an_exclusion_is_never_followed() {
+        let engine = MockEngine::new([
+            (
+                "http://a.test/".to_string(),
+                page(&[
+                    "http://a.test/logout",
+                    "http://a.test/x?next=/logout",
+                    "http://a.test/ok",
+                ]),
+            ),
+            ("http://a.test/ok".to_string(), page(&[])),
+            ("http://a.test/logout".to_string(), page(&[])),
+            ("http://a.test/x?next=/logout".to_string(), page(&[])),
+        ]);
+        let g = gate(&["a.test"]);
+        let pool = Pool::new(engine.clone(), 1);
+        let mut o = opts("http://a.test/");
+        o.exclude = vec!["logout".into()];
+        crawl(&pool, &g, &o, &Stop::new()).await.unwrap();
+        let nav = engine.navigations();
+        assert!(nav.iter().any(|u| u.ends_with("/ok")));
+        assert!(!nav.iter().any(|u| u.ends_with("/logout")), "{nav:?}");
     }
 
     #[tokio::test]

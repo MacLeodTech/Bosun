@@ -14713,6 +14713,13 @@
             "description": "Pages open at once (1 to 8, default 2).",
             "minimum": 0
           },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Never follow a link whose path contains one of these strings (a `logout` link, say)."
+          },
           "headers": {
             "type": "array",
             "items": {
@@ -15881,6 +15888,13 @@
             "format": "int32",
             "description": "Most page requests (1 to 20000, default 1000).",
             "minimum": 0
+          },
+          "rate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` slows\nthe crawl further."
           },
           "respect_robots": {
             "type": [
@@ -22201,6 +22215,13 @@
                 "type": "null"
               }
             ]
+          },
+          "rate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` (or\nrate-limit headers) slows the scan further. Omitted: no pace beyond the gate's own limit."
           },
           "session": {
             "oneOf": [

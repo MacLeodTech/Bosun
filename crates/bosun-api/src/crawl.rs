@@ -104,6 +104,10 @@ pub struct CrawlStartBody {
     /// The least time between two request starts, milliseconds (at most 60000).
     #[serde(default)]
     pub delay_ms: Option<u64>,
+    /// Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` slows
+    /// the crawl further.
+    #[serde(default)]
+    pub rate: Option<String>,
     /// Do not fetch what `robots.txt` disallows (default true).
     #[serde(default)]
     pub respect_robots: Option<bool>,
@@ -159,6 +163,12 @@ fn options(b: &CrawlStartBody) -> Result<Options, Response> {
         headers,
         exclude: b.exclude.clone(),
         verify_tls: b.verify_tls,
+        pace: b
+            .rate
+            .as_deref()
+            .map(bosun_http::Pace::parse)
+            .transpose()
+            .map_err(|e| bad(&e))?,
         ..d
     };
     if o.max_pages > MAX_PAGES {

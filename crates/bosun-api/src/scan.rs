@@ -165,6 +165,10 @@ pub struct ScanStartBody {
     /// The most requests the scan may send. Omitted or 0 means no limit.
     #[serde(default)]
     pub max_requests: Option<u64>,
+    /// Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` (or
+    /// rate-limit headers) slows the scan further. Omitted: no pace beyond the gate's own limit.
+    #[serde(default)]
+    pub rate: Option<String>,
     /// Extra headers for every request, each `Name: value`.
     #[serde(default)]
     pub headers: Vec<String>,
@@ -250,6 +254,12 @@ pub(crate) fn build(
         strength,
         concurrency: b.concurrency.unwrap_or(d.concurrency),
         delay_ms: b.delay_ms.unwrap_or(0).min(60_000),
+        pace: b
+            .rate
+            .as_deref()
+            .map(bosun_http::Pace::parse)
+            .transpose()
+            .map_err(|e| bad(&e))?,
         max_requests: b.max_requests.unwrap_or(d.max_requests),
         headers: b
             .headers

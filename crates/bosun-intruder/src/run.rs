@@ -385,6 +385,7 @@ pub async fn run(
         max_response: 4 << 20,
         reuse: false,
         legacy_tls: false,
+        pace: None,
     };
     let fatal: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let slots = Arc::new(Semaphore::new(if chain.is_some() {

@@ -58,6 +58,9 @@ pub struct BrowserCrawlStartBody {
     /// each page, so the crawl can run signed in. Only requests the scope allows are made, so they go nowhere else.
     #[serde(default)]
     pub headers: Vec<String>,
+    /// Never follow a link whose path contains one of these strings (a `logout` link, say).
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
 fn parse_headers(raw: &[String]) -> Result<Vec<(String, String)>, Response> {
@@ -85,6 +88,7 @@ fn options(b: &BrowserCrawlStartBody) -> Result<Options, Response> {
         submit_get_forms: b.submit_get_forms,
         submit_forms: b.submit_forms,
         headers: parse_headers(&b.headers)?,
+        exclude: b.exclude.clone(),
     };
     if o.max_pages > MAX_PAGES {
         return Err(reject(StatusCode::BAD_REQUEST, "max_pages is at most 5000"));

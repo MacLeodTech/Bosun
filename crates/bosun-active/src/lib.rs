@@ -308,6 +308,9 @@ pub struct Options {
     pub concurrency: u32,
     /// The least time between two request starts in one unit, milliseconds.
     pub delay_ms: u64,
+    /// Wait for a slot before each request and slow down when the site pushes back. The wait comes before a
+    /// request's clock starts, so response-time checks are not skewed by it.
+    pub pace: Option<bosun_http::Pace>,
     /// The most requests the scan may send; 0 (the default) sets no limit. A limit is a safety choice of the caller:
     /// the scan reports `truncated` when it ends with work left because of it.
     pub max_requests: u64,
@@ -341,6 +344,7 @@ impl Default for Options {
             strength: Strength::Medium,
             concurrency: 4,
             delay_ms: 0,
+            pace: None,
             max_requests: 0,
             headers: Vec::new(),
             verify_tls: false,
@@ -880,8 +884,13 @@ impl Shared {
             max_response: self.opts.max_body,
             reuse: false,
             legacy_tls: false,
+            pace: None,
         };
         let target = Origin::new(req.scheme, &req.host, req.port);
+        // A burst is the point of these checks (a race), so it takes one slot, not one per request.
+        if let Some(p) = &self.opts.pace {
+            p.wait(&req.host).await;
+        }
         let sent_at = Instant::now();
         match self.engine.send_h2_batch(&target, &reqs, &send).await {
             Ok(exs) => exs.iter().map(|ex| self.answer_of(ex, sent_at)).collect(),
@@ -921,6 +930,7 @@ impl Shared {
             max_response: self.opts.max_body,
             reuse: false,
             legacy_tls: false,
+            pace: None,
         };
         let target = Origin::new(req.scheme, &req.host, req.port);
         let started = Instant::now();
@@ -940,9 +950,15 @@ impl Shared {
             if self.opts.delay_ms > 0 {
                 tokio::time::sleep(Duration::from_millis(self.opts.delay_ms)).await;
             }
+            if let Some(p) = &self.opts.pace {
+                p.wait(&req.host).await;
+            }
             let sent_at = Instant::now();
             match self.engine.send(&target, &raw, &send).await {
                 Ok(ex) => {
+                    if let (Some(p), Some(status)) = (&self.opts.pace, ex.status) {
+                        p.observe(&req.host, status, &bosun_http::limit_headers(&ex.response));
+                    }
                     let a = self.answer_of(&ex, sent_at)?;
                     // A request that had to wait for the rate limit is not a clean measurement.
                     if !limited && framed.is_none() {

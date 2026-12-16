@@ -63,10 +63,12 @@ The scan reads every answer's status, and the summary on stderr (and `--json`) s
 - **Logged-in text and a poll page.** `--logged-in-body 'Sign out'` names text every signed-in page has; a successful
   HTML page without it counts as logged out. That is a weaker sign than a login redirect, so a scan that signs in
   again for it takes the second answer as it comes, and remembers the page: an error page that never has the text
-  does not cost a sign-in every time. `--session-poll-url /account` (with `--session-poll-secs`, default 15) asks one
+  does not cost a sign-in every time. When an answer lacks the text, the scan first asks the unmodified request: if
+  that still has it, the probe only changed the page (a file include, an error) and the answer is ordinary, with
+  no sign-in and nothing counted as lost. `--session-poll-url /account` (with `--session-poll-secs`, default 15) asks one
   page now and then with the scan's credentials; its answer is judged by the `--logged-out-*` or `--logged-in-body`
   rules, and a dead session found that way stops the probes at once, even when the probed pages look normal.
-- **Anti-CSRF tokens.** A state-changing request with a token in a urlencoded form field, a top-level string of a JSON
+- **Anti-CSRF tokens.** A request with a token in a urlencoded form field, a query parameter (DVWA's `user_token` at higher levels), a top-level string of a JSON
   body, a multipart text part, or a header named like `X-CSRF-Token` / `X-XSRF-Token` (field names: `csrf`, `_token`,
   `user_token`, `authenticity_token`, `__RequestVerificationToken`, and similar) is sent with a token read from the
   page the request belongs to: an `<input>` of that name, else `<meta name="csrf-token">` (the request's

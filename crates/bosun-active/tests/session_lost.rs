@@ -279,6 +279,11 @@ async fn a_poll_needs_something_to_judge_its_page_by() {
 /// while the cookie is the latest one issued (or always, with `no_text` it never has the text). After `die_after`
 /// searches the issued id is withdrawn, which ends the session.
 async fn login_server(die_after: u64, no_text: bool) -> u16 {
+    login_server_with(die_after, no_text, false).await
+}
+
+/// With `angle_drops_text`, an answer to input with a `<` in it lacks the logged-in text (the probe changed the page).
+async fn login_server_with(die_after: u64, no_text: bool, angle_drops_text: bool) -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     let state = Arc::new(std::sync::Mutex::new((0u64, String::new(), 0u64)));
@@ -344,7 +349,11 @@ async fn login_server(die_after: u64, no_text: bool) -> u16 {
                     let body = if no_text || cookie_ok {
                         format!(
                             "<html><body>you said {q}{}</body></html>",
-                            if no_text { "" } else { " <a>Sign out</a>" }
+                            if no_text || (angle_drops_text && q.contains('<')) {
+                                ""
+                            } else {
+                                " <a>Sign out</a>"
+                            }
                         )
                     } else {
                         "<html><body>Welcome, guest. Log in.</body></html>".to_string()
@@ -487,4 +496,35 @@ async fn after_a_new_sign_in_the_page_a_post_came_from_is_visited_again() {
     .await
     .unwrap();
     assert!(r.sign_ins >= 2 && r.answers.state_restores > 0, "{r:?}");
+}
+
+#[tokio::test]
+async fn a_probe_that_changes_the_page_is_not_a_lost_session() {
+    // The session never ends. Input with a `<` gets a page without the logged-in text, but the unmodified request
+    // still has it, so the answer is an ordinary one: no sign-in, nothing counted, and the checks see it.
+    let port = login_server_with(0, false, true).await;
+    let e = engine(port);
+    let session = Arc::new(bosun_auth::Session::new(
+        e.clone(),
+        macro_login(port),
+        text_rule(),
+    ));
+    let r = bosun_active::scan_with_session(
+        &e,
+        &opts(false),
+        &[target(port, "q=boat")],
+        Arc::new(()),
+        &Control::new(),
+        Some(session),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.answers.session_lost, 0, "{:?}", r.answers);
+    assert_eq!(r.sign_ins, 1, "{}", r.sign_ins);
+    assert_eq!(r.unverified_units, 0);
+    assert!(
+        r.findings.iter().any(|f| f.check == "active-xss-reflected"),
+        "{:?}",
+        r.findings
+    );
 }

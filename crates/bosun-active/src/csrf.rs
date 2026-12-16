@@ -44,12 +44,14 @@ pub(crate) enum Slot {
     Multipart(String),
     /// A request header, such as `X-CSRF-Token`.
     Header(String),
+    /// A parameter of the query string (a GET form that carries its token).
+    Query(String),
 }
 
 impl Slot {
     pub(crate) fn name(&self) -> &str {
         match self {
-            Self::Form(n) | Self::Json(n) | Self::Multipart(n) | Self::Header(n) => n,
+            Self::Form(n) | Self::Json(n) | Self::Multipart(n) | Self::Header(n) | Self::Query(n) => n,
         }
     }
 
@@ -59,6 +61,7 @@ impl Slot {
             Self::Json(_) => "json",
             Self::Multipart(_) => "multipart",
             Self::Header(_) => "header",
+            Self::Query(_) => "query",
         }
     }
 
@@ -83,6 +86,7 @@ impl Slot {
             Self::Header(n) => {
                 header_range(raw, n).map(|(s, e)| String::from_utf8_lossy(&raw[s..e]).into_owned())
             }
+            Self::Query(n) => query_range(raw, n).map(|(s, e)| dec(&String::from_utf8_lossy(&raw[s..e]))),
         }
     }
 
@@ -119,6 +123,10 @@ impl Slot {
                 Some((s, e)) => splice(s, e, token),
                 None => raw.to_vec(),
             },
+            Self::Query(n) => match query_range(raw, n) {
+                Some((s, e)) => splice(s, e, &enc(token)),
+                None => raw.to_vec(),
+            },
         }
     }
 }
@@ -138,7 +146,7 @@ pub(crate) fn find_slot(raw: &[u8]) -> Option<Slot> {
     let head = String::from_utf8_lossy(&raw[..at]).into_owned();
     let mut lines = head.split("\r\n");
     let method = lines.next()?.split(' ').next()?;
-    if ["GET", "HEAD", "OPTIONS", "TRACE"]
+    if ["HEAD", "OPTIONS", "TRACE"]
         .iter()
         .any(|m| method.eq_ignore_ascii_case(m))
     {
@@ -179,12 +187,48 @@ pub(crate) fn find_slot(raw: &[u8]) -> Option<Slot> {
     } else {
         None
     };
-    from_body.or_else(|| {
+    from_body.or_else(|| query_token(&head)).or_else(|| {
         headers
             .iter()
             .find(|(k, v)| is_token_header(k) && !v.is_empty())
             .map(|(k, _)| Slot::Header(k.clone()))
     })
+}
+
+/// The first query parameter of the request line that is named like a token.
+fn query_token(head: &str) -> Option<Slot> {
+    let query = head.lines().next()?.split(' ').nth(1)?.split_once('?')?.1;
+    query
+        .split('&')
+        .map(|p| dec(p.split_once('=').map_or(p, |(k, _)| k)))
+        .find(|k| is_token_name(k))
+        .map(Slot::Query)
+}
+
+/// The byte range of the value of query parameter `name` in the request line of a raw request.
+fn query_range(raw: &[u8], name: &str) -> Option<(usize, usize)> {
+    let line_end = raw.windows(2).position(|w| w == b"\r\n")?;
+    let line = &raw[..line_end];
+    let q = line.iter().position(|&b| b == b'?')? + 1;
+    let q_end = line[q..]
+        .iter()
+        .position(|&b| b == b' ')
+        .map_or(line_end, |i| q + i);
+    let mut at = q;
+    while at <= q_end {
+        let p_end = raw[at..q_end]
+            .iter()
+            .position(|&b| b == b'&')
+            .map_or(q_end, |i| at + i);
+        let param = String::from_utf8_lossy(&raw[at..p_end]).into_owned();
+        let (k, _) = param.split_once('=').unwrap_or((&param, ""));
+        if dec(k) == name {
+            let v = param.find('=').map_or(p_end, |i| at + i + 1);
+            return Some((v, p_end));
+        }
+        at = p_end + 1;
+    }
+    None
 }
 
 fn body_start(raw: &[u8]) -> Option<usize> {
@@ -427,8 +471,8 @@ mod tests {
             "{\"a\":1}",
         );
         assert_eq!(find_slot(&h), Some(Slot::Header("X-CSRF-Token".into())));
-        // Reads, other credentials and plain posts have none.
-        assert_eq!(find_slot(&req("GET /p HTTP/1.1\r\nX-CSRF-Token: abc", "")), None);
+        // HEAD, other credentials and plain posts have none.
+        assert_eq!(find_slot(&req("HEAD /p HTTP/1.1\r\nX-CSRF-Token: abc", "")), None);
         let k = req(
             "POST /p HTTP/1.1\r\nX-Api-Token: abc\r\nContent-Type: application/json",
             "{\"access_token\":\"a\"}",
@@ -469,5 +513,26 @@ mod tests {
             String::from_utf8_lossy(&s.with(&h, "new")),
             "POST /p HTTP/1.1\r\nHost: a\r\nx-xsrf-token:  new\r\nAccept: */*\r\n\r\nbody"
         );
+    }
+
+    #[test]
+    fn a_token_in_the_query_of_a_get_is_found_read_and_swapped() {
+        let g = req(
+            "GET /b/?user=a&user_token=old%2B1&Login=Login HTTP/1.1\r\nHost: a",
+            "",
+        );
+        let s = find_slot(&g).unwrap();
+        assert_eq!(s, Slot::Query("user_token".into()));
+        assert_eq!(s.value(&g).as_deref(), Some("old+1"));
+        assert_eq!(
+            String::from_utf8_lossy(&s.with(&g, "n+w")),
+            "GET /b/?user=a&user_token=n%2Bw&Login=Login HTTP/1.1\r\nHost: a\r\n\r\n"
+        );
+        let last = req("GET /b/?user_token=x HTTP/1.1\r\nHost: a", "");
+        assert_eq!(
+            Slot::Query("user_token".into()).value(&last).as_deref(),
+            Some("x")
+        );
+        assert_eq!(find_slot(&req("GET /b/?q=1 HTTP/1.1\r\nHost: a", "")), None);
     }
 }

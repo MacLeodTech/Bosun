@@ -992,6 +992,9 @@ impl Shared {
                 return self.lost_answer(true);
             }
             let a = self.send_once(req, raw, verify_tls, true).await?;
+            if a.session_lost && !self.is_definite(&a) && self.page_is_as_it_is(req, None, verify_tls).await {
+                return Some(Self::unlost(a));
+            }
             return self.unless_lost(a);
         };
         let (mut headers, mut generation) = match session.headers().await {
@@ -1012,17 +1015,37 @@ impl Shared {
         if !a.session_lost {
             return Some(a);
         }
-        if !self.is_definite(&a)
-            && self
-                .soft_pages
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .contains(&req.page_key())
-        {
-            return Some(Answer {
-                session_lost: false,
-                ..a
-            });
+        if !self.is_definite(&a) {
+            // Only the logged-in text is missing. Ask the unmodified request: a probe that changed the page is an
+            // ordinary answer, and a page that never has the text is remembered.
+            if self.page_is_as_it_is(req, Some(&headers), verify_tls).await {
+                return Some(Self::unlost(a));
+            }
+            // The unmodified request lacks it too. Sign in again and ask it once more: with the text now, the
+            // session had ended; without it, this page never has it.
+            if let Err(e) = session.refresh(generation).await {
+                return self.session_failed(e);
+            }
+            let (fresh, _) = session.headers().await.ok()?;
+            self.poll_reset().await;
+            checks::boxed(|| self.restore_state(req, &fresh, verify_tls)).await;
+            let again = self
+                .send_once(
+                    req,
+                    bosun_auth::with_identity(&req.bytes(None), &fresh),
+                    verify_tls,
+                    true,
+                )
+                .await?;
+            if again.session_lost && !self.is_definite(&again) {
+                self.remember_soft(req);
+                return Some(Self::unlost(a));
+            }
+            self.count(|t| t.session_lost += 1);
+            let a2 = self
+                .send_once(req, bosun_auth::with_identity(&raw, &fresh), verify_tls, true)
+                .await?;
+            return self.unless_lost(a2);
         }
         // The session ended: sign in again (once, however many units noticed) and send this request once more.
         if let Err(e) = session.refresh(generation).await {
@@ -1037,12 +1060,46 @@ impl Shared {
         // A page that only lacks the logged-in text, twice, with a fresh session in between, is an ordinary page.
         if a.session_lost && !self.is_definite(&a) {
             a.session_lost = false;
-            self.soft_pages
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(req.page_key());
+            self.remember_soft(req);
         }
         self.unless_lost(a)
+    }
+
+    fn unlost(a: Answer) -> Answer {
+        Answer {
+            session_lost: false,
+            ..a
+        }
+    }
+
+    fn remember_soft(&self, req: &Req) {
+        self.soft_pages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(req.page_key());
+    }
+
+    /// Whether an answer that lacks the logged-in text is just what this request gets: the page is one that never has
+    /// the text, or the unmodified request still has it (so the probe changed the page).
+    async fn page_is_as_it_is(
+        &self,
+        req: &Req,
+        headers: Option<&[(String, String)]>,
+        verify_tls: bool,
+    ) -> bool {
+        if self
+            .soft_pages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&req.page_key())
+        {
+            return true;
+        }
+        let raw = req.bytes(None);
+        let raw = headers.map_or(raw.clone(), |h| bosun_auth::with_identity(&raw, h));
+        self.send_once(req, raw, verify_tls, true)
+            .await
+            .is_some_and(|p| !p.session_lost)
     }
 
     fn is_definite(&self, a: &Answer) -> bool {
@@ -1058,7 +1115,9 @@ impl Shared {
         if !a.session_lost {
             return Some(a);
         }
-        self.lost_answer(false)
+        // A definite sign was counted where it was judged; the weaker one is counted now.
+        let counted = self.is_definite(&a);
+        self.lost_answer(!counted)
     }
 
     /// Give no answer for a request the session could not carry. `count` adds it to the run of lost answers (an
@@ -1481,19 +1540,21 @@ impl Shared {
                     let a = self.answer_of(&ex, sent_at);
                     // A signed-in answer that says the session has ended is judged by nobody: not the checks, and
                     // not the pruning, which would read a wall of login pages as a target that rejects everything.
-                    let lost = signed
-                        && a.as_ref()
-                            .zip(self.expiry.as_ref())
-                            .is_some_and(|(a, e)| e.expired(a.status, &a.headers, &a.body));
+                    let judged = a.as_ref().zip(self.expiry.as_ref()).filter(|_| signed);
+                    let lost = judged.is_some_and(|(a, e)| e.expired(a.status, &a.headers, &a.body));
+                    // Only a definite sign (a redirect, a status) is counted here. A page that merely lacks the
+                    // logged-in text may be a probe that changed the page: `send_session` asks the unmodified
+                    // request before it calls that a lost session, and counts it then.
+                    let definite = judged.is_some_and(|(a, e)| e.definite(a.status, &a.headers, &a.body));
                     if signed && self.expiry.is_some() {
-                        if lost {
+                        if definite {
                             self.lost_run.fetch_add(1, Ordering::SeqCst);
                             self.count(|t| t.session_lost += 1);
-                        } else {
+                        } else if !lost {
                             self.lost_run.store(0, Ordering::SeqCst);
                         }
                     }
-                    if !lost && let Some(status) = ex.status {
+                    if !definite && let Some(status) = ex.status {
                         self.prune.record(&req.prune_key(), status);
                     }
                     let mut a = a?;

@@ -181,6 +181,7 @@ async fn the_scan_routes_need_a_session_and_the_tester_role() {
         json!({ "targets": [{ "url": "not a url" }] }),
         json!({ "targets": [{ "url": "http://127.0.0.1:9/?a=1" }], "strength": "extreme" }),
         json!({ "targets": [{ "url": "http://127.0.0.1:9/?a=1" }], "checks": ["nope"] }),
+        json!({ "targets": [{ "url": "http://127.0.0.1:9/?a=1" }], "min_confidence": "sure" }),
     ] {
         let (code, _) = post(&s, &c, &csrf, "/scan/scans", body).await;
         assert_eq!(code, StatusCode::BAD_REQUEST);

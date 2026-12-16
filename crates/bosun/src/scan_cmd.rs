@@ -183,6 +183,15 @@ pub struct ScanArgs {
     /// Do not put a fresh anti-CSRF token into form posts that carry one.
     #[arg(long)]
     pub no_csrf_refresh: bool,
+    /// Report only findings at least this sure: tentative (all, the default), firm or certain. The rest are counted.
+    #[arg(long, value_name = "LEVEL", value_parser = ["tentative", "firm", "certain"])]
+    pub min_confidence: Option<String>,
+    /// The most findings one check may report (0, the default, is no limit). The rest are counted by check.
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    pub max_per_check: usize,
+    /// Report findings as the first run found them, without running their check a second time to confirm.
+    #[arg(long)]
+    pub no_reverify: bool,
     /// Extra header for every request, `Name: value` (repeatable), such as an Authorization header.
     #[arg(short = 'H', long = "header")]
     pub headers: Vec<String>,
@@ -624,6 +633,9 @@ async fn scan(
             body["session_poll"] = json!({ "url": url, "every_secs": a.session_poll_secs });
         }
         body["csrf"] = json!(!a.no_csrf_refresh);
+        body["min_confidence"] = json!(a.min_confidence);
+        body["max_per_check"] = json!(a.max_per_check);
+        body["reverify"] = json!(!a.no_reverify);
         if let (Some(url), Some(key)) = (&a.oast_url, a.oast_key) {
             body["oast"] = json!({ "api_url": url, "vault_key": key, "wait_secs": a.oast_wait });
         }
@@ -708,6 +720,27 @@ fn summary_lines(d: &Value) -> Vec<String> {
         out.push(format!(
             "{} form post(s) were sent with a fresh anti-CSRF token (--no-csrf-refresh turns this off)",
             n("csrf_refreshes")
+        ));
+    }
+    for u in d["not_reproduced"].as_array().into_iter().flatten().take(5) {
+        out.push(format!(
+            "  dropped, not found again on a second run: {}",
+            u.as_str().unwrap_or("?")
+        ));
+    }
+    if let Some(k) = d["not_reproduced"].as_array().map(Vec::len).filter(|k| *k > 5) {
+        out.push(format!("  ... and {} more dropped", k - 5));
+    }
+    for (check, k) in d["capped"].as_object().into_iter().flatten() {
+        out.push(format!(
+            "{} more finding(s) of {check} were left out: the check had reached --max-per-check",
+            k.as_u64().unwrap_or(0)
+        ));
+    }
+    if n("below_threshold") > 0 {
+        out.push(format!(
+            "{} finding(s) were less sure than --min-confidence and left out",
+            n("below_threshold")
         ));
     }
     if n("state_restores") > 0 {
@@ -803,6 +836,7 @@ fn merge_details(mut details: Vec<Value>) -> Value {
         "csrf_refreshes",
         "session_polls",
         "state_restores",
+        "below_threshold",
     ] {
         out[k] = json!(sum(k));
     }
@@ -813,7 +847,7 @@ fn merge_details(mut details: Vec<Value>) -> Value {
             .min()
             .unwrap_or(0)
     );
-    for key in ["statuses", "by_check"] {
+    for key in ["statuses", "by_check", "capped"] {
         let mut counts = serde_json::Map::new();
         for d in &details {
             for (name, n) in d[key].as_object().into_iter().flatten() {
@@ -824,6 +858,7 @@ fn merge_details(mut details: Vec<Value>) -> Value {
         out[key] = Value::Object(counts);
     }
     out["unverified"] = Value::Array(join("unverified"));
+    out["not_reproduced"] = Value::Array(join("not_reproduced"));
     out["skipped"] = Value::Array(join("skipped"));
     out["truncated"] = json!(details.iter().any(|d| d["truncated"] == true));
     if let Some(bad) = details.iter().find(|d| d["state"].as_str() != Some("done")) {

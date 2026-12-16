@@ -22030,6 +22030,9 @@
               "csrf_refreshes",
               "session_polls",
               "state_restores",
+              "not_reproduced",
+              "capped",
+              "below_threshold",
               "by_check"
             ],
             "properties": {
@@ -22039,9 +22042,27 @@
                 "description": "Times the scan cut the requests it keeps in flight to a host, and the lowest it went (0: never).",
                 "minimum": 0
               },
+              "below_threshold": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Findings left out because they were less sure than `min_confidence`.",
+                "minimum": 0
+              },
               "by_check": {
                 "type": "object",
                 "description": "Requests sent, by check.",
+                "additionalProperties": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "capped": {
+                "type": "object",
+                "description": "Findings left out because their check had reported the most it may (`max_per_check`), by check.",
                 "additionalProperties": {
                   "type": "integer",
                   "format": "int64",
@@ -22078,6 +22099,13 @@
                 "format": "int64",
                 "description": "Requests that got no response (connect failure, reset or timeout).",
                 "minimum": 0
+              },
+              "not_reproduced": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Findings dropped because a second run of their check did not find them again, as `check url [point]`."
               },
               "oast_error": {
                 "type": [
@@ -22372,6 +22400,14 @@
               }
             ]
           },
+          "max_per_check": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The most findings one check may report (0, the default, sets no limit). The rest are counted by check.",
+            "minimum": 0
+          },
           "max_requests": {
             "type": [
               "integer",
@@ -22380,6 +22416,13 @@
             "format": "int64",
             "description": "The most requests the scan may send. Omitted or 0 means no limit.",
             "minimum": 0
+          },
+          "min_confidence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Report only findings at least this sure: `tentative` (everything), `firm` or `certain`. The rest are counted."
           },
           "oast": {
             "oneOf": [
@@ -22405,6 +22448,13 @@
               "null"
             ],
             "description": "Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` (or\nrate-limit headers) slows the scan further. Omitted: no pace beyond the gate's own limit."
+          },
+          "reverify": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Run a check that found something once more before reporting it, and drop the finding if the second run does\nnot find it again (findings a callback or fingerprint proved are not run again). Default true."
           },
           "session": {
             "oneOf": [

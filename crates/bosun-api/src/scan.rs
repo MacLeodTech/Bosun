@@ -195,6 +195,16 @@ pub struct ScanStartBody {
     /// Put a fresh anti-CSRF token into form posts that carry one (read from the page the form is on). Default true.
     #[serde(default)]
     pub csrf: Option<bool>,
+    /// Report only findings at least this sure: `tentative` (everything), `firm` or `certain`. The rest are counted.
+    #[serde(default)]
+    pub min_confidence: Option<String>,
+    /// The most findings one check may report (0, the default, sets no limit). The rest are counted by check.
+    #[serde(default)]
+    pub max_per_check: Option<usize>,
+    /// Run a check that found something once more before reporting it, and drop the finding if the second run does
+    /// not find it again (findings a callback or fingerprint proved are not run again). Default true.
+    #[serde(default)]
+    pub reverify: Option<bool>,
     /// Extra headers for every request, each `Name: value`.
     #[serde(default)]
     pub headers: Vec<String>,
@@ -293,6 +303,14 @@ pub(crate) fn build(
             every_secs: p.every_secs.unwrap_or(15),
         }),
         csrf: b.csrf.unwrap_or(d.csrf),
+        min_confidence: match b.min_confidence.as_deref() {
+            None | Some("tentative") => None,
+            Some("firm") => Some(bosun_active::Confidence::Firm),
+            Some("certain") => Some(bosun_active::Confidence::Certain),
+            Some(_) => return Err(bad("min_confidence is tentative, firm or certain")),
+        },
+        max_per_check: b.max_per_check.unwrap_or(d.max_per_check),
+        reverify: b.reverify.unwrap_or(d.reverify),
         logged_out: b.logged_out.as_ref().map(|e| bosun_auth::Expiry {
             statuses: e.statuses.clone(),
             redirect_contains: e.redirect_contains.clone(),
@@ -426,6 +444,12 @@ pub struct ScanDetail {
     pub session_polls: u64,
     /// Pages visited again after a sign-in, for the posts that came from them.
     pub state_restores: u64,
+    /// Findings dropped because a second run of their check did not find them again, as `check url [point]`.
+    pub not_reproduced: Vec<String>,
+    /// Findings left out because their check had reported the most it may (`max_per_check`), by check.
+    pub capped: std::collections::BTreeMap<String, u64>,
+    /// Findings left out because they were less sure than `min_confidence`.
+    pub below_threshold: u64,
     /// Requests sent, by check.
     pub by_check: std::collections::BTreeMap<String, u64>,
 }
@@ -511,6 +535,9 @@ fn detail(j: &Job) -> ScanDetail {
         csrf_refreshes: r.answers.csrf_refreshes,
         session_polls: r.answers.session_polls,
         state_restores: r.answers.state_restores,
+        not_reproduced: r.not_reproduced,
+        capped: r.capped,
+        below_threshold: r.below_threshold,
         by_check: r.answers.by_check,
     }
 }

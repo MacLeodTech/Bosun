@@ -50,6 +50,11 @@ pub(crate) fn mark_unit() {
     let _ = UNIT.try_with(|u| u.store(true, Ordering::SeqCst));
 }
 
+/// Whether the running unit has been marked as not verified.
+pub(crate) fn unit_marked() -> bool {
+    UNIT.try_with(|u| u.load(Ordering::SeqCst)).unwrap_or(false)
+}
+
 /// Whether the running unit is one being run again.
 pub(crate) fn retrying() -> bool {
     RETRYING.try_with(|()| ()).is_ok()

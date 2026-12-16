@@ -81,15 +81,31 @@ async fn server(stable: bool) -> (u16, Arc<AtomicU64>) {
                         st.1 = Some(format!("tok{}", st.0));
                     }
                     let page = format!(
-                        "<form method=post action=/post><input type=hidden name=user_token value=\"{}\"><input name=q></form>",
+                        "<meta name=\"csrf-token\" content=\"{0}\"><form method=post action=/post><input type=hidden name=user_token value=\"{0}\"><input name=q></form>",
                         st.1.clone().unwrap()
                     );
                     ok(&page)
-                } else if head.starts_with("POST /post") {
+                } else if head.starts_with("POST /post")
+                    || head.starts_with("POST /json")
+                    || head.starts_with("POST /header")
+                {
                     let field = |name: &str| {
-                        body.split('&')
-                            .find_map(|p| p.strip_prefix(&format!("{name}=")))
-                            .map(decode)
+                        if head.starts_with("POST /json") {
+                            let key = if name == "user_token" { "csrfToken" } else { name };
+                            serde_json::from_str::<serde_json::Value>(&body)
+                                .ok()
+                                .and_then(|v| v.get(key).and_then(|x| x.as_str().map(str::to_string)))
+                        } else if name == "user_token" && head.starts_with("POST /header") {
+                            head.lines().find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                k.eq_ignore_ascii_case("x-csrf-token")
+                                    .then(|| v.trim().to_string())
+                            })
+                        } else {
+                            body.split('&')
+                                .find_map(|p| p.strip_prefix(&format!("{name}=")))
+                                .map(decode)
+                        }
                     };
                     let mut st = state.lock().unwrap();
                     if field("user_token").is_some() && field("user_token") == st.1 {
@@ -195,4 +211,77 @@ async fn without_a_fresh_token_every_probe_is_refused() {
     .unwrap();
     assert!(r.findings.is_empty(), "{:?}", r.findings);
     assert_eq!(r.answers.csrf_refreshes, 0);
+}
+
+/// A debug build reserves each `.await` site's full future size in the caller's stack frame, so a scan whose futures
+/// nest (check, send, session, token fetch) once overflowed the 2 MB default. Run one on a stack well under that: the
+/// boxing in `checks::step`, `checks::boxed` and `send_once` keeps it small, and a change that undoes it fails here.
+#[test]
+fn a_scan_fits_in_a_small_stack() {
+    let t = std::thread::Builder::new()
+        .stack_size(384 * 1024)
+        .spawn(|| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let (port, _) = server(false).await;
+                scan(
+                    &engine(port),
+                    &opts(true),
+                    &[target(port)],
+                    Arc::new(()),
+                    &Control::new(),
+                )
+                .await
+                .unwrap()
+                .answers
+                .csrf_refreshes
+            })
+        })
+        .unwrap();
+    assert!(t.join().unwrap() > 0);
+}
+
+async fn finds_xss(t: Target, port: u16) -> Vec<String> {
+    let r = scan(&engine(port), &opts(true), &[t], Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    assert!(r.answers.csrf_refreshes > 0, "{:?}", r.answers);
+    r.findings
+        .iter()
+        .map(|f| format!("{} {}", f.check, f.point))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_token_in_a_json_body_is_refreshed_too() {
+    let (port, _) = server(false).await;
+    let t = Target {
+        method: Some("POST".into()),
+        url: format!("http://127.0.0.1:{port}/json"),
+        headers: vec![("Referer".into(), format!("http://127.0.0.1:{port}/form"))],
+        body: Some(r#"{"q":"boat","csrfToken":"stale"}"#.into()),
+        content_type: Some("application/json".into()),
+    };
+    let found = finds_xss(t, port).await;
+    assert!(
+        found.iter().any(|f| f.starts_with("active-xss-reflected")),
+        "{found:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_token_in_a_header_is_refreshed_too() {
+    let (port, _) = server(false).await;
+    let mut t = target(port);
+    t.url = format!("http://127.0.0.1:{port}/header");
+    t.body = Some("q=boat".into());
+    t.headers.push(("X-CSRF-Token".into(), "stale".into()));
+    let found = finds_xss(t, port).await;
+    assert!(
+        found.iter().any(|f| f.starts_with("active-xss-reflected")),
+        "{found:?}"
+    );
 }

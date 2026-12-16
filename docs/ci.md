@@ -66,14 +66,25 @@ The scan reads every answer's status, and the summary on stderr (and `--json`) s
   does not cost a sign-in every time. `--session-poll-url /account` (with `--session-poll-secs`, default 15) asks one
   page now and then with the scan's credentials; its answer is judged by the `--logged-out-*` or `--logged-in-body`
   rules, and a dead session found that way stops the probes at once, even when the probed pages look normal.
-- **Anti-CSRF tokens.** A form post with a token field (`csrf`, `_token`, `user_token`, `authenticity_token`,
-  `__RequestVerificationToken`, and similar) is sent with a token read from the page the form is on (the request's
+- **Anti-CSRF tokens.** A state-changing request with a token in a urlencoded form field, a top-level string of a JSON
+  body, a multipart text part, or a header named like `X-CSRF-Token` / `X-XSRF-Token` (field names: `csrf`, `_token`,
+  `user_token`, `authenticity_token`, `__RequestVerificationToken`, and similar) is sent with a token read from the
+  page the request belongs to: an `<input>` of that name, else `<meta name="csrf-token">` (the request's
   `Referer`, else its own address). The page is read twice the first time: a token that stays the same is reused
   (and read again after a new sign-in); one that changes on every read is read before every post, and posts to that
   form go one at a time, because the server remembers only the latest token. A probe in the token field itself keeps
   its payload. `--no-csrf-refresh` turns this off. The reads show up as `csrf token refresh` in `requests by check`.
 - **After a new sign-in** the page a post came from (its `Referer`) is visited once, so an app that keeps "you have
   seen the form" in the session finds it there.
+- **A finding is run again before it counts.** A finding a check made only from what a page said (a bare `500` on a
+  quote, a boolean difference, a delay, a redirect) is held until the point's checks are done; then its check runs
+  once more with new payloads and markers, and the finding stands only if the second run finds it too. Findings
+  that are certain (an error message read back, a reflected script, a callback) are not run again. A second run the
+  host throttled, or that sent nothing, says nothing and the finding stands. Dropped ones are listed in the summary
+  (`dropped, not found again on a second run`); `--no-reverify` reports the first run as it was.
+- **Report limits.** `--min-confidence firm|certain` leaves out findings the checks are less sure of (counted in
+  the summary, never silently); `--max-per-check N` stops a check at N findings and counts the rest by check, so a
+  false-positive storm cannot bury a report. Both are off by default.
 - `requests by check` in the summary shows which checks cost the most requests.
 
 ## Exit codes

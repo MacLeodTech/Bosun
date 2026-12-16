@@ -134,27 +134,27 @@ pub(crate) fn family(kind: &str) -> &'static [&'static str] {
 /// Run one check of [`family`] on one point.
 pub(crate) async fn run_check(sh: &Shared, req: &Req, point: &Point, id: &str) {
     match id {
-        SQLI_ERROR => step(SQLI_ERROR, sqli_error(sh, req, point)).await,
-        SQLI_BOOLEAN => step(SQLI_BOOLEAN, sqli_boolean(sh, req, point)).await,
-        SQLI_TIME => step(SQLI_TIME, sqli_time(sh, req, point)).await,
-        PATH_TRAVERSAL => step(PATH_TRAVERSAL, path_traversal(sh, req, point)).await,
-        XSS_REFLECTED => step(XSS_REFLECTED, xss_reflected(sh, req, point)).await,
-        SSTI => step(SSTI, ssti(sh, req, point)).await,
-        CMD_INJECTION => step(CMD_INJECTION, cmd_injection(sh, req, point)).await,
+        SQLI_ERROR => step(SQLI_ERROR, || sqli_error(sh, req, point)).await,
+        SQLI_BOOLEAN => step(SQLI_BOOLEAN, || sqli_boolean(sh, req, point)).await,
+        SQLI_TIME => step(SQLI_TIME, || sqli_time(sh, req, point)).await,
+        PATH_TRAVERSAL => step(PATH_TRAVERSAL, || path_traversal(sh, req, point)).await,
+        XSS_REFLECTED => step(XSS_REFLECTED, || xss_reflected(sh, req, point)).await,
+        SSTI => step(SSTI, || ssti(sh, req, point)).await,
+        CMD_INJECTION => step(CMD_INJECTION, || cmd_injection(sh, req, point)).await,
         crate::injection::XPATH_INJECTION => {
-            step(
-                crate::injection::XPATH_INJECTION,
-                crate::injection::xpath(sh, req, point),
-            )
+            step(crate::injection::XPATH_INJECTION, || {
+                crate::injection::xpath(sh, req, point)
+            })
             .await;
         }
         crate::injection::LDAP_INJECTION => {
-            step(
-                crate::injection::LDAP_INJECTION,
-                crate::injection::ldap(sh, req, point),
-            )
+            step(crate::injection::LDAP_INJECTION, || {
+                crate::injection::ldap(sh, req, point)
+            })
             .await;
         }
+        OPEN_REDIRECT => step(OPEN_REDIRECT, || open_redirect(sh, req, point)).await,
+        CRLF_INJECTION => step(CRLF_INJECTION, || crlf_injection(sh, req, point)).await,
         _ => {}
     }
 }
@@ -163,81 +163,78 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     let o: &Options = &sh.opts;
     if *point == Point::Whole {
         if o.enabled(CORS) {
-            step(CORS, cors(sh, req, point)).await;
+            step(CORS, || cors(sh, req, point)).await;
         }
         if o.enabled(HOST_HEADER) {
-            step(HOST_HEADER, host_header(sh, req, point)).await;
+            step(HOST_HEADER, || host_header(sh, req, point)).await;
         }
-        step("whole-page checks", crate::extra::whole(sh, req)).await;
-        step("custom checks", crate::yaml::run(sh, req)).await;
+        step("whole-page checks", || crate::extra::whole(sh, req)).await;
+        step("custom checks", || crate::yaml::run(sh, req)).await;
         return;
     }
-    step("custom checks", crate::yaml::run_point(sh, req, point)).await;
+    step("custom checks", || crate::yaml::run_point(sh, req, point)).await;
     if o.enabled(SQLI_ERROR) {
-        step(SQLI_ERROR, sqli_error(sh, req, point)).await;
+        step(SQLI_ERROR, || sqli_error(sh, req, point)).await;
     }
     if o.enabled(XSS_REFLECTED) {
-        step(XSS_REFLECTED, xss_reflected(sh, req, point)).await;
+        step(XSS_REFLECTED, || xss_reflected(sh, req, point)).await;
     }
     if !skip_differential(sh) && o.enabled(SQLI_BOOLEAN) {
-        step(SQLI_BOOLEAN, sqli_boolean(sh, req, point)).await;
+        step(SQLI_BOOLEAN, || sqli_boolean(sh, req, point)).await;
     }
     if o.enabled(SQLI_TIME) {
-        step(SQLI_TIME, sqli_time(sh, req, point)).await;
+        step(SQLI_TIME, || sqli_time(sh, req, point)).await;
     }
     if o.enabled(crate::fingerprint::SQLI_FINGERPRINT) {
-        step(
-            crate::fingerprint::SQLI_FINGERPRINT,
-            crate::fingerprint::run(sh, req, point),
-        )
+        step(crate::fingerprint::SQLI_FINGERPRINT, || {
+            crate::fingerprint::run(sh, req, point)
+        })
         .await;
     }
     if o.enabled(XSS_STORED) {
-        step(XSS_STORED, xss_stored(sh, req, point)).await;
+        step(XSS_STORED, || xss_stored(sh, req, point)).await;
     }
     if o.enabled(SSTI) {
-        step(SSTI, ssti(sh, req, point)).await;
+        step(SSTI, || ssti(sh, req, point)).await;
     }
     if o.enabled(CMD_INJECTION) {
-        step(CMD_INJECTION, cmd_injection(sh, req, point)).await;
+        step(CMD_INJECTION, || cmd_injection(sh, req, point)).await;
     }
     if o.enabled(PATH_TRAVERSAL) {
-        step(PATH_TRAVERSAL, path_traversal(sh, req, point)).await;
+        step(PATH_TRAVERSAL, || path_traversal(sh, req, point)).await;
     }
     if !skip_differential(sh) && o.enabled(crate::injection::XPATH_INJECTION) {
-        step(
-            crate::injection::XPATH_INJECTION,
-            crate::injection::xpath(sh, req, point),
-        )
+        step(crate::injection::XPATH_INJECTION, || {
+            crate::injection::xpath(sh, req, point)
+        })
         .await;
     }
     if !skip_differential(sh) && o.enabled(crate::injection::LDAP_INJECTION) {
-        step(
-            crate::injection::LDAP_INJECTION,
-            crate::injection::ldap(sh, req, point),
-        )
+        step(crate::injection::LDAP_INJECTION, || {
+            crate::injection::ldap(sh, req, point)
+        })
         .await;
     }
     if o.enabled(OPEN_REDIRECT) {
-        step(OPEN_REDIRECT, open_redirect(sh, req, point)).await;
+        step(OPEN_REDIRECT, || open_redirect(sh, req, point)).await;
     }
     if o.enabled(CRLF_INJECTION) {
-        step(CRLF_INJECTION, crlf_injection(sh, req, point)).await;
+        step(CRLF_INJECTION, || crlf_injection(sh, req, point)).await;
     }
     if o.enabled(crate::oast::SSRF_OAST) {
-        step(crate::oast::SSRF_OAST, crate::oast::ssrf(sh, req, point)).await;
+        step(crate::oast::SSRF_OAST, || crate::oast::ssrf(sh, req, point)).await;
     }
     if o.enabled(crate::oast::CMDI_OAST) {
-        step(crate::oast::CMDI_OAST, crate::oast::cmdi(sh, req, point)).await;
+        step(crate::oast::CMDI_OAST, || crate::oast::cmdi(sh, req, point)).await;
     }
     if o.enabled(crate::oast::SQLI_OAST) {
-        step(crate::oast::SQLI_OAST, crate::oast::sqli(sh, req, point)).await;
+        step(crate::oast::SQLI_OAST, || crate::oast::sqli(sh, req, point)).await;
     }
     if o.enabled(crate::oast::XSS_BLIND) {
-        step(crate::oast::XSS_BLIND, crate::oast::blind_xss(sh, req, point)).await;
+        step(crate::oast::XSS_BLIND, || crate::oast::blind_xss(sh, req, point)).await;
     }
     if o.enabled(DESERIALIZATION) {
-        step(DESERIALIZATION, crate::extra::deserialization(sh, req, point)).await;
+        step(DESERIALIZATION, || crate::extra::deserialization(sh, req, point)).await;
     }
 }
 
@@ -256,11 +253,88 @@ fn skip_differential(sh: &Shared) -> bool {
 tokio::task_local! {
     /// The check whose requests are being sent, for the count of requests by check.
     pub(crate) static CHECK: &'static str;
+    /// Where a unit's findings wait until its checks have been run again; see [`settle`].
+    pub(crate) static HELD: std::sync::Arc<std::sync::Mutex<Vec<Finding>>>;
+}
+
+/// Whether [`run_check`] can run the check again on one point.
+fn reproducible(id: &str) -> bool {
+    use crate::injection::{LDAP_INJECTION, XPATH_INJECTION};
+    [
+        SQLI_ERROR,
+        SQLI_BOOLEAN,
+        SQLI_TIME,
+        PATH_TRAVERSAL,
+        XSS_REFLECTED,
+        SSTI,
+        CMD_INJECTION,
+        XPATH_INJECTION,
+        LDAP_INJECTION,
+        OPEN_REDIRECT,
+        CRLF_INJECTION,
+    ]
+    .contains(&id)
+}
+
+/// Publish the findings a unit's checks made. One that a check proved only by what a page said (not by a callback
+/// or a fingerprint) is first checked again: the check runs once more on the point, with new payloads and markers,
+/// and the finding stands only if the second run finds it too. A page that changes on its own, a reflection that
+/// was a coincidence, or a timing that was luck does not do that twice. A second run that could not finish (the
+/// host throttled it, the scan stopped, nothing was sent) says nothing, and the finding stands.
+pub(crate) async fn settle(sh: &Shared, req: &Req, point: &Point, held: Vec<Finding>) {
+    for f in held {
+        if f.confidence == Confidence::Certain || !reproducible(&f.check) || sh.ctl.is_stopped() {
+            sh.publish(f);
+            continue;
+        }
+        let before = sh.requests.load(std::sync::atomic::Ordering::SeqCst);
+        let again: std::sync::Arc<std::sync::Mutex<Vec<Finding>>> = std::sync::Arc::default();
+        HELD.scope(again.clone(), Box::pin(run_check(sh, req, point, &f.check)))
+            .await;
+        let sent = sh.requests.load(std::sync::atomic::Ordering::SeqCst) - before;
+        let found = again
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|g| g.check == f.check && g.title == f.title);
+        if found || sent == 0 || crate::health::unit_marked() || sh.ctl.is_stopped() {
+            sh.publish(f);
+        } else {
+            sh.not_reproduced
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(format!("{} {} [{}]", f.check, f.url, f.point));
+        }
+    }
 }
 
 /// Run one step of a point's work under its name, so the requests it sends are counted for it.
-pub(crate) async fn step<T>(id: &'static str, work: impl std::future::Future<Output = T>) -> T {
-    CHECK.scope(id, work).await
+///
+/// Takes a closure that makes the work and hands back a boxed future. The caller then holds a pointer, not the work's
+/// whole state: in a debug build every `.await` site reserves its future's full size in the caller's stack frame, so
+/// a function with thirty of them (`run`) overflowed a 2 MB stack when nested a few deep.
+pub(crate) fn step<'a, T, F, W>(
+    id: &'static str,
+    work: F,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>
+where
+    T: 'a,
+    F: FnOnce() -> W + Send + 'a,
+    W: std::future::Future<Output = T> + Send + 'a,
+{
+    boxed(move || CHECK.scope(id, work()))
+}
+
+/// Make a future inside a box, so the caller holds a pointer (see [`step`]).
+pub(crate) fn boxed<'a, T, F, W>(
+    work: F,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>
+where
+    T: 'a,
+    F: FnOnce() -> W + Send + 'a,
+    W: std::future::Future<Output = T> + Send + 'a,
+{
+    Box::pin(async move { work().await })
 }
 
 /// The check the running request belongs to.

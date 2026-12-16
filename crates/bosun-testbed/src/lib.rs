@@ -722,8 +722,15 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
         // An order tracker that answers with the id it was given, cut down to its letters and digits (Juice Shop's
         // `/rest/track-order/<id>` does): the answer repeats the probe, but not in a form that is the probe.
         ("GET", p) if p.starts_with("/track/") => {
-            let id: String = decode(&p[7..]).chars().filter(char::is_ascii_alphanumeric).collect();
-            Reply::new(200, "application/json", format!(r#"{{"status":"success","data":[{{"orderId":"{id}"}}]}}"#))
+            let id: String = decode(&p[7..])
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .collect();
+            Reply::new(
+                200,
+                "application/json",
+                format!(r#"{{"status":"success","data":[{{"orderId":"{id}"}}]}}"#),
+            )
         }
         ("GET", p) if p.starts_with("/files/") => html(&format!("File {}", decode(&p[7..]))),
         ("POST", "/comment") => html(&format!("Thanks: {}", param(body, "text"))),

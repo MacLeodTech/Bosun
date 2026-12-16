@@ -263,16 +263,6 @@ impl Req {
         })
     }
 
-    /// This request as a plain GET of the same URL: no body, no content type. What a browser sends to read a page
-    /// before it submits a form on it.
-    /// The fields of a form body, decoded.
-    pub(crate) fn form_fields(&self) -> Option<&[(String, String)]> {
-        match &self.body {
-            Body::Form(f) => Some(f),
-            _ => None,
-        }
-    }
-
     /// The `Referer` the request carries, if any.
     pub(crate) fn referer(&self) -> Option<&str> {
         self.headers
@@ -281,6 +271,8 @@ impl Req {
             .map(|(_, v)| v.as_str())
     }
 
+    /// This request as a plain GET of the same URL: no body, no content type. What a browser sends to read a page
+    /// before it submits a form on it.
     pub(crate) fn as_page_get(&self) -> Self {
         let mut r = self.clone();
         r.method = "GET".into();

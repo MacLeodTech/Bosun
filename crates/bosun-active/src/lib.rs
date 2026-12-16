@@ -357,6 +357,16 @@ pub struct Options {
     pub session_poll: Option<SessionPoll>,
     /// Put a fresh anti-CSRF token into form posts that carry one. On by default.
     pub csrf: bool,
+    /// Report only findings at least this sure (ZAP's alert threshold). `None` reports all; the ones left out are
+    /// counted in [`Report::below_threshold`].
+    pub min_confidence: Option<Confidence>,
+    /// The most findings one check may report; 0 (the default) sets no limit. A check that fires this often is more
+    /// likely wrong than right, and a long list hides the rest. What is left out is counted in [`Report::capped`].
+    pub max_per_check: usize,
+    /// Run a check that found something once more before the finding is reported, and drop the finding if the
+    /// second run does not find it again. Findings a check already proved by a callback or a fingerprint are not
+    /// run again. On by default.
+    pub reverify: bool,
 }
 
 /// A page to ask for as a signed-in user to see whether the session is still alive.
@@ -389,6 +399,9 @@ impl Default for Options {
             logged_out: None,
             session_poll: None,
             csrf: true,
+            min_confidence: None,
+            max_per_check: 0,
+            reverify: true,
         }
     }
 }
@@ -493,7 +506,8 @@ pub enum Severity {
     High,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// How sure a check is. Ordered: `Tentative` < `Firm` < `Certain`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Confidence {
     Tentative,
@@ -601,6 +615,15 @@ pub struct Report {
     /// Targets whose points were left out because they could not answer, with the reason.
     #[serde(default)]
     pub skipped: Vec<Skipped>,
+    /// Findings dropped because the check did not find them again on a second run: `check url [point]`.
+    #[serde(default)]
+    pub not_reproduced: Vec<String>,
+    /// Findings left out because their check had already reported [`Options::max_per_check`], by check.
+    #[serde(default)]
+    pub capped: std::collections::BTreeMap<String, u64>,
+    /// Findings left out because they were less sure than [`Options::min_confidence`].
+    #[serde(default)]
+    pub below_threshold: u64,
 }
 
 /// A tally of the responses of one scan.
@@ -623,7 +646,7 @@ pub struct Answers {
     pub backoffs: u64,
     #[serde(default)]
     pub lowest_concurrency: usize,
-    /// Requests sent by check (the check's id), so the checks that cost the most are known.
+    /// Insertion points the differential checks left alone because no answer had ever depended on their value.
     #[serde(default)]
     pub inert_points: u64,
     /// Answers that meant the session had ended (a login page, a `401`); none of them reached a check.
@@ -638,6 +661,7 @@ pub struct Answers {
     /// Pages visited again after a sign-in to put the app back in the state a request expects.
     #[serde(default)]
     pub state_restores: u64,
+    /// Requests sent by check (the check's id), so the checks that cost the most are known.
     #[serde(default)]
     pub by_check: std::collections::BTreeMap<String, u64>,
 }
@@ -665,6 +689,9 @@ pub(crate) struct Shared {
     capped: AtomicBool,
     refused: Mutex<HashSet<String>>,
     findings: Mutex<Vec<Finding>>,
+    not_reproduced: Mutex<Vec<String>>,
+    check_capped: Mutex<std::collections::BTreeMap<String, u64>>,
+    below_threshold: AtomicU64,
     /// `host:port` of the https targets the TLS check has been run for.
     tls_done: Mutex<HashSet<String>>,
     /// `host:port` of the targets the fingerprint check refused for want of a confirmation.
@@ -782,7 +809,26 @@ impl Shared {
         )
     }
 
+    /// A finding of a check. While a unit is running with re-verification on, it is held until the unit has run the
+    /// check again (see [`checks::settle`]); otherwise it is published at once.
     pub(crate) fn report(&self, f: Finding) {
+        let f = match checks::HELD.try_with(|h| {
+            h.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(f.clone());
+        }) {
+            Ok(()) => return,
+            Err(_) => f,
+        };
+        self.publish(f);
+    }
+
+    /// Record and announce a finding, unless it is below the threshold or its check has reported enough.
+    pub(crate) fn publish(&self, f: Finding) {
+        if self.opts.min_confidence.is_some_and(|m| f.confidence < m) {
+            self.below_threshold.fetch_add(1, Ordering::SeqCst);
+            return;
+        }
         let mut g = self
             .findings
             .lock()
@@ -792,6 +838,17 @@ impl Shared {
             && g.iter()
                 .any(|o| o.check == f.check && o.url == f.url && o.point == f.point && o.title == f.title)
         {
+            return;
+        }
+        if self.opts.max_per_check > 0
+            && g.iter().filter(|o| o.check == f.check).count() >= self.opts.max_per_check
+        {
+            *self
+                .check_capped
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(f.check.clone())
+                .or_default() += 1;
             return;
         }
         self.sink.finding(&f);
@@ -914,22 +971,24 @@ impl Shared {
     /// with a bad certificate to read it).
     pub(crate) async fn send_with(&self, req: &Req, raw: Vec<u8>, verify_tls: bool) -> Option<Answer> {
         let sent = raw.clone();
-        let a = self.send_signed_in(req, raw, verify_tls).await?;
+        // Boxed here, the one place every check's request passes through, so a check's future holds a pointer and
+        // not the whole send path. Unboxed, the futures nest and a debug build needs most of a 2 MB stack.
+        let a = Box::pin(self.send_signed_in(req, raw, verify_tls)).await?;
         inert::observe(&sent, &a);
         Some(a)
     }
 
     async fn send_signed_in(&self, req: &Req, raw: Vec<u8>, verify_tls: bool) -> Option<Answer> {
         // While a rotating token is in use no other post of the same form may fetch one.
-        let (raw, _token_turn) = Box::pin(self.with_fresh_token(req, raw, verify_tls)).await;
-        Box::pin(self.send_session(req, raw, verify_tls)).await
+        let (raw, _token_turn) = self.with_fresh_token(req, raw, verify_tls).await;
+        self.send_session(req, raw, verify_tls).await
     }
 
     /// Send as the signed-in user: ask the poll page when it is due, sign in again when the answer (or the poll) says
     /// the session has ended, and repeat the request once.
     async fn send_session(&self, req: &Req, raw: Vec<u8>, verify_tls: bool) -> Option<Answer> {
         let Some(session) = &self.session else {
-            if self.poll_lost(None).await {
+            if checks::boxed(|| self.poll_lost(None)).await {
                 return self.lost_answer(true);
             }
             let a = self.send_once(req, raw, verify_tls, true).await?;
@@ -939,13 +998,13 @@ impl Shared {
             Ok(h) => h,
             Err(e) => return self.session_failed(e),
         };
-        if self.poll_lost(Some(&headers)).await {
+        if checks::boxed(|| self.poll_lost(Some(&headers))).await {
             if let Err(e) = session.refresh(generation).await {
                 return self.session_failed(e);
             }
             (headers, generation) = session.headers().await.ok()?;
             self.poll_reset().await;
-            self.restore_state(req, &headers, verify_tls).await;
+            checks::boxed(|| self.restore_state(req, &headers, verify_tls)).await;
         }
         let a = self
             .send_once(req, bosun_auth::with_identity(&raw, &headers), verify_tls, true)
@@ -971,7 +1030,7 @@ impl Shared {
         }
         let (headers, _) = session.headers().await.ok()?;
         self.poll_reset().await;
-        self.restore_state(req, &headers, verify_tls).await;
+        checks::boxed(|| self.restore_state(req, &headers, verify_tls)).await;
         let mut a = self
             .send_once(req, bosun_auth::with_identity(&raw, &headers), verify_tls, true)
             .await?;
@@ -1037,10 +1096,9 @@ impl Shared {
         let raw = p.req.bytes(None);
         let raw = headers.map_or_else(|| raw.clone(), |h| bosun_auth::with_identity(&raw, h));
         self.count(|a| a.session_polls += 1);
-        let lost = checks::step(
-            "session poll",
-            self.send_once(&p.req, raw, self.opts.verify_tls, true),
-        )
+        let lost = checks::step("session poll", || {
+            self.send_once(&p.req, raw, self.opts.verify_tls, true)
+        })
         .await
         .is_some_and(|a| a.session_lost);
         st.at = Some(Instant::now());
@@ -1079,17 +1137,19 @@ impl Shared {
         };
         self.count(|a| a.state_restores += 1);
         let raw = bosun_auth::with_identity(&page.bytes(None), headers);
-        let _ = checks::step("session restore", self.send_once(&page, raw, verify_tls, false)).await;
+        let _ = checks::step("session restore", || {
+            self.send_once(&page, raw, verify_tls, false)
+        })
+        .await;
     }
 
     /// Read the anti-CSRF token field `name` of the form `req` posts: from the page it came from, else the page at
     /// its own address.
     async fn fetch_token(&self, req: &Req, name: &str, verify_tls: bool) -> Fetched {
         let get = self.referer_page(req).unwrap_or_else(|| req.as_page_get());
-        let Some(a) = checks::step(
-            "csrf token refresh",
-            Box::pin(self.send_session(&get, get.bytes(None), verify_tls)),
-        )
+        let Some(a) = checks::step("csrf token refresh", || {
+            Box::pin(self.send_session(&get, get.bytes(None), verify_tls))
+        })
         .await
         else {
             return Fetched::Failed;
@@ -1109,13 +1169,15 @@ impl Shared {
         if !self.opts.csrf {
             return (raw, None);
         }
-        let Some(name) = csrf::token_field(req) else {
+        let recorded = req.bytes(None);
+        let Some(slot) = csrf::find_slot(&recorded) else {
             return (raw, None);
         };
-        if csrf::body_value(&raw, &name) != csrf::body_value(&req.bytes(None), &name) {
+        if slot.value(&raw) != slot.value(&recorded) {
             return (raw, None);
         }
-        let key = format!("{} {name}", req.page_key());
+        let name = slot.name().to_string();
+        let key = format!("{} {}", req.page_key(), slot.key());
         let cell = self
             .csrf
             .lock()
@@ -1156,7 +1218,7 @@ impl Shared {
             return (raw, None);
         };
         self.count(|a| a.csrf_refreshes += 1);
-        let out = csrf::with_value(&raw, &name, &token);
+        let out = slot.with(&raw, &token);
         let rotating = st.rotating;
         (out, rotating.then_some(st))
     }
@@ -1180,8 +1242,15 @@ impl Shared {
         None
     }
 
-    async fn send_once(&self, req: &Req, raw: Vec<u8>, verify_tls: bool, signed: bool) -> Option<Answer> {
-        self.send_core(req, raw, verify_tls, None, signed).await
+    /// Boxed for the same reason as [`checks::step`]: callers hold a pointer, not the whole send path.
+    fn send_once<'a>(
+        &'a self,
+        req: &'a Req,
+        raw: Vec<u8>,
+        verify_tls: bool,
+        signed: bool,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Answer>> + Send + 'a>> {
+        Box::pin(async move { self.send_core(req, raw, verify_tls, None, signed).await })
     }
 
     /// Send `raw` exactly as written (its lengths are not corrected) and give up after `wait`: the request
@@ -1534,6 +1603,9 @@ pub async fn scan_with_session(
         capped: AtomicBool::new(false),
         refused: Mutex::default(),
         findings: Mutex::default(),
+        not_reproduced: Mutex::default(),
+        check_capped: Mutex::default(),
+        below_threshold: AtomicU64::new(0),
         tls_done: Mutex::default(),
         rebind_done: Mutex::default(),
         smuggle_done: Mutex::default(),
@@ -1675,6 +1747,17 @@ pub async fn scan_with_session(
         unverified_units,
         unverified,
         skipped: shared.prune.report(),
+        not_reproduced: shared
+            .not_reproduced
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone(),
+        capped: shared
+            .check_capped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone(),
+        below_threshold: shared.below_threshold.load(Ordering::SeqCst),
         session_error: shared
             .session_error
             .lock()
@@ -1690,10 +1773,21 @@ async fn run_unit(sh: &Shared, req: Arc<Req>, point: Point, second: bool) -> Opt
         return None;
     }
     let flag = Arc::new(AtomicBool::new(false));
-    let work = health::UNIT.scope(
-        flag.clone(),
-        inert::scope(req.bytes(None), timing::run(sh, &req, &point)),
-    );
+    let hold = sh.opts.reverify && point != Point::Whole;
+    let held: Arc<Mutex<Vec<Finding>>> = Arc::default();
+    // Findings of the unit's checks wait in `held` until the unit has run them again (see `checks::settle`).
+    let checks = async {
+        if hold {
+            checks::HELD
+                .scope(held.clone(), Box::pin(timing::run(sh, &req, &point)))
+                .await;
+        } else {
+            timing::run(sh, &req, &point).await;
+        }
+        let held = std::mem::take(&mut *held.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        checks::settle(sh, &req, &point, held).await;
+    };
+    let work = health::UNIT.scope(flag.clone(), inert::scope(req.bytes(None), Box::pin(checks)));
     if second {
         health::RETRYING.scope((), work).await;
     } else {

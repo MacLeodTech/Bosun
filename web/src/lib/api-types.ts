@@ -5490,8 +5490,17 @@ export interface components {
              * @description Times the scan cut the requests it keeps in flight to a host, and the lowest it went (0: never).
              */
             backoffs: number;
+            /**
+             * Format: int64
+             * @description Findings left out because they were less sure than `min_confidence`.
+             */
+            below_threshold: number;
             /** @description Requests sent, by check. */
             by_check: {
+                [key: string]: number;
+            };
+            /** @description Findings left out because their check had reported the most it may (`max_per_check`), by check. */
+            capped: {
                 [key: string]: number;
             };
             /**
@@ -5515,6 +5524,8 @@ export interface components {
              * @description Requests that got no response (connect failure, reset or timeout).
              */
             no_answer: number;
+            /** @description Findings dropped because a second run of their check did not find them again, as `check url [point]`. */
+            not_reproduced: string[];
             /** @description Polling the OAST server failed, so callbacks may have been missed (the findings so far stand). */
             oast_error?: string | null;
             /** @description Targets the gate refused (outside the scope). Never contacted. Filled when the scan has ended. */
@@ -5622,11 +5633,15 @@ export interface components {
             /** @description Extra headers for every request, each `Name: value`. */
             headers?: string[];
             logged_out?: components["schemas"]["ExpirySpec"] | null;
+            /** @description The most findings one check may report (0, the default, sets no limit). The rest are counted by check. */
+            max_per_check?: number | null;
             /**
              * Format: int64
              * @description The most requests the scan may send. Omitted or 0 means no limit.
              */
             max_requests?: number | null;
+            /** @description Report only findings at least this sure: `tentative` (everything), `firm` or `certain`. The rest are counted. */
+            min_confidence?: string | null;
             oast?: components["schemas"]["OastSpec"] | null;
             /**
              * @description Leave out the points of a target that has answered everything alike (all 404, all 403) or that rejects the
@@ -5639,6 +5654,11 @@ export interface components {
              *     rate-limit headers) slows the scan further. Omitted: no pace beyond the gate's own limit.
              */
             rate?: string | null;
+            /**
+             * @description Run a check that found something once more before reporting it, and drop the finding if the second run does
+             *     not find it again (findings a callback or fingerprint proved are not run again). Default true.
+             */
+            reverify?: boolean | null;
             session?: components["schemas"]["SessionSpec"] | null;
             /** @description The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`. */
             session_macro?: string | null;

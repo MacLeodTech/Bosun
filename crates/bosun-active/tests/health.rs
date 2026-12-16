@@ -87,6 +87,7 @@ fn target(port: u16) -> Target {
         headers: vec![],
         body: None,
         content_type: None,
+        fields: Default::default(),
     }
 }
 

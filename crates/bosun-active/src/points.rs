@@ -59,6 +59,22 @@ pub struct Req {
     headers: Vec<(String, String)>,
     cookies: Vec<(String, String)>,
     body: Body,
+    /// What the form this request came from says each field is, by name (see [`Target::fields`]).
+    kinds: std::collections::BTreeMap<String, String>,
+}
+
+/// What a field is worth to the injection checks, from what its form says it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldClass {
+    /// Free text, a number, or a field nothing is known about: every check applies.
+    Free,
+    /// One of a fixed set (a checkbox, a radio button, a `select`): the server usually compares the value to the
+    /// set, so the checks that need many requests per point are left out and the cheap ones still run (a sort
+    /// order or a category id from a `select` does end up in queries).
+    Choice,
+    /// A button's label or an anti-forgery token: the server reads it to decide what was pressed or whether the
+    /// request is genuine, and does not use it as data.
+    Fixed,
 }
 
 /// Most form fields that are also tried as request headers.
@@ -260,7 +276,48 @@ impl Req {
             headers,
             cookies,
             body,
+            kinds: t.fields.clone(),
         })
+    }
+
+    /// The name of the field a point carries: the query or form name, the last JSON key, a header or cookie name.
+    fn field_name(&self, p: &Point) -> Option<String> {
+        let label = self.label(p);
+        let (kind, name) = label.split_once(':')?;
+        match kind {
+            "query" | "form" | "multipart" | "header" | "cookie" => Some(name.to_string()),
+            "json" => name.rsplit('/').next().map(str::to_string),
+            _ => None,
+        }
+    }
+
+    /// What the form says the point's field is worth (see [`FieldClass`]). A request that did not come from a form
+    /// says nothing, and every point is free.
+    pub(crate) fn field_class(&self, p: &Point) -> FieldClass {
+        let Some(kind) = self.field_name(p).and_then(|n| self.kinds.get(&n)) else {
+            return FieldClass::Free;
+        };
+        let name = self.field_name(p).unwrap_or_default().to_ascii_lowercase();
+        match kind.to_ascii_lowercase().as_str() {
+            "submit" | "button" | "image" | "reset" => FieldClass::Fixed,
+            // A hidden anti-forgery token is checked before anything is read; any other hidden field is data.
+            "hidden"
+                if [
+                    "csrf",
+                    "xsrf",
+                    "authenticity",
+                    "antiforgery",
+                    "anti-forgery",
+                    "verificationtoken",
+                ]
+                .iter()
+                .any(|k| name.contains(k)) =>
+            {
+                FieldClass::Fixed
+            }
+            "checkbox" | "radio" | "select" => FieldClass::Choice,
+            _ => FieldClass::Free,
+        }
     }
 
     /// The `Referer` the request carries, if any.
@@ -838,6 +895,7 @@ mod tests {
             headers,
             body: Some(body.into()),
             content_type: None,
+            fields: Default::default(),
         };
         Req::from_target(&t, &[]).unwrap()
     }

@@ -5505,9 +5505,19 @@ export interface components {
             };
             /**
              * Format: int64
+             * @description Fields that were one of a fixed set (checkbox, radio, select): the boolean, time, XPath and LDAP checks left them out.
+             */
+            choice_points: number;
+            /**
+             * Format: int64
              * @description Fresh anti-CSRF tokens put into form posts.
              */
             csrf_refreshes: number;
+            /**
+             * Format: int64
+             * @description Fields that were a button's label or an anti-forgery token, per their form: no injection check was sent.
+             */
+            fixed_points: number;
             /**
              * Format: int64
              * @description Requests still throttled after every try; they gave no answer.
@@ -5678,6 +5688,14 @@ export interface components {
              *     insertion points.
              */
             content_type?: string | null;
+            /**
+             * @description What the form this request came from says each field is (`text`, `hidden`, `submit`, `checkbox`, `radio`,
+             *     `select`...), by field name. Buttons and anti-forgery tokens get no injection check, and a field that is one
+             *     of a fixed set gets only the cheap ones. Leave it out for a request that did not come from a form.
+             */
+            fields?: {
+                [key: string]: string;
+            };
             /** @description Each `Name: value`. A `Cookie` header makes its cookies insertion points. */
             headers?: string[];
             /** @description Default `GET`. */

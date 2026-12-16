@@ -31,6 +31,7 @@ async fn run(checks: &[&str], paths: &[&str]) -> Report {
             headers: vec![],
             body: None,
             content_type: None,
+            fields: Default::default(),
         })
         .collect();
     let opts = Options {

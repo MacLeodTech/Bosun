@@ -173,16 +173,21 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
         return;
     }
     step("custom checks", || crate::yaml::run_point(sh, req, point)).await;
+    let class = req.field_class(point);
+    if class == crate::points::FieldClass::Fixed {
+        sh.count(|a| a.fixed_points += 1);
+        return;
+    }
     if o.enabled(SQLI_ERROR) {
         step(SQLI_ERROR, || sqli_error(sh, req, point)).await;
     }
     if o.enabled(XSS_REFLECTED) {
         step(XSS_REFLECTED, || xss_reflected(sh, req, point)).await;
     }
-    if !skip_differential(sh) && o.enabled(SQLI_BOOLEAN) {
+    if !skip_differential(sh, class) && o.enabled(SQLI_BOOLEAN) {
         step(SQLI_BOOLEAN, || sqli_boolean(sh, req, point)).await;
     }
-    if o.enabled(SQLI_TIME) {
+    if !(o.prune && class == crate::points::FieldClass::Choice) && o.enabled(SQLI_TIME) {
         step(SQLI_TIME, || sqli_time(sh, req, point)).await;
     }
     if o.enabled(crate::fingerprint::SQLI_FINGERPRINT) {
@@ -203,13 +208,13 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     if o.enabled(PATH_TRAVERSAL) {
         step(PATH_TRAVERSAL, || path_traversal(sh, req, point)).await;
     }
-    if !skip_differential(sh) && o.enabled(crate::injection::XPATH_INJECTION) {
+    if !skip_differential(sh, class) && o.enabled(crate::injection::XPATH_INJECTION) {
         step(crate::injection::XPATH_INJECTION, || {
             crate::injection::xpath(sh, req, point)
         })
         .await;
     }
-    if !skip_differential(sh) && o.enabled(crate::injection::LDAP_INJECTION) {
+    if !skip_differential(sh, class) && o.enabled(crate::injection::LDAP_INJECTION) {
         step(crate::injection::LDAP_INJECTION, || {
             crate::injection::ldap(sh, req, point)
         })
@@ -240,7 +245,14 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
 
 /// Whether the differential checks (boolean SQL injection, XPath, LDAP) leave this point alone: its value has not
 /// changed the page in any answer so far. Counted once per point.
-fn skip_differential(sh: &Shared) -> bool {
+fn skip_differential(sh: &Shared, class: crate::points::FieldClass) -> bool {
+    if sh.opts.prune && class == crate::points::FieldClass::Choice {
+        // One of a fixed set: the cheap checks cover it. Counted once per point, like an inert one.
+        if crate::inert::first_skip() {
+            sh.count(|a| a.choice_points += 1);
+        }
+        return true;
+    }
     if !sh.opts.prune || !crate::inert::is_inert() {
         return false;
     }
@@ -368,6 +380,17 @@ async fn sqli_error(sh: &Shared, req: &Req, point: &Point) {
         if sql_error(&c.body).is_some() || (bare && c.status >= 500) {
             // The page says so either way.
             continue;
+        }
+        if bare {
+            // A failure with no message could be the handler of every odd input (a parser, a validator). Characters
+            // that mean nothing to SQL tell: if they fail the same way, the quote was not the cause.
+            let junk = format!("{orig}^~");
+            let Some(j) = sh.send(req, req.bytes(Some((point, &junk)))).await else {
+                return;
+            };
+            if j.status >= 500 {
+                continue;
+            }
         }
         sh.report(Finding {
             check: SQLI_ERROR.into(),

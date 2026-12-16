@@ -173,6 +173,7 @@ fn target(port: u16) -> Target {
         headers: vec![("Referer".into(), format!("http://127.0.0.1:{port}/form"))],
         body: Some("q=boat&user_token=stale".into()),
         content_type: Some("application/x-www-form-urlencoded".into()),
+        fields: Default::default(),
     }
 }
 
@@ -296,6 +297,7 @@ async fn a_token_in_a_json_body_is_refreshed_too() {
         headers: vec![("Referer".into(), format!("http://127.0.0.1:{port}/form"))],
         body: Some(r#"{"q":"boat","csrfToken":"stale"}"#.into()),
         content_type: Some("application/json".into()),
+        fields: Default::default(),
     };
     let found = finds_xss(t, port).await;
     assert!(
@@ -331,6 +333,7 @@ async fn a_token_that_is_also_a_cookie_is_refreshed_in_both_places() {
         ],
         body: Some("q=boat".into()),
         content_type: Some("application/x-www-form-urlencoded".into()),
+        fields: Default::default(),
     };
     let found = finds_xss(t, port).await;
     assert!(

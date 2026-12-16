@@ -279,7 +279,13 @@ fn rule_for(u: &url::Url, allow_private: bool) -> Result<RuleSpec> {
     })
 }
 
-fn target_json(method: &str, url: &str, headers: &[(String, String)], body: Option<String>) -> Value {
+fn target_json(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<String>,
+    fields: &[(String, String)],
+) -> Value {
     let ct = headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
@@ -291,7 +297,8 @@ fn target_json(method: &str, url: &str, headers: &[(String, String)], body: Opti
         .filter(|(k, _)| !k.eq_ignore_ascii_case("content-type") && !k.eq_ignore_ascii_case("content-length"))
         .map(|(k, v)| format!("{k}: {v}"))
         .collect();
-    json!({ "method": method, "url": url, "headers": hs, "body": body, "content_type": ct })
+    let fields: serde_json::Map<String, Value> = fields.iter().map(|(n, k)| (n.clone(), json!(k))).collect();
+    json!({ "method": method, "url": url, "headers": hs, "body": body, "content_type": ct, "fields": fields })
 }
 
 /// A key for targets that would test the same thing: method, path and parameter names.
@@ -349,7 +356,12 @@ fn browser_crawl_error(done: &Value) -> Option<String> {
 fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let mut add = |method: &str, u: &str, body: Option<String>, ct: Option<&str>, cookies: &[&str]| {
+    let mut add = |method: &str,
+                   u: &str,
+                   body: Option<String>,
+                   ct: Option<&str>,
+                   cookies: &[&str],
+                   kinds: &[(String, String)]| {
         let Ok(parsed) = url::Url::parse(u) else { return };
         if is_static_file(parsed.path()) || !seen.insert(shape(method, &parsed)) {
             return;
@@ -362,7 +374,7 @@ fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
             let jar: Vec<String> = cookies.iter().map(|n| format!("{n}=test")).collect();
             headers.push(("Cookie".to_string(), jar.join("; ")));
         }
-        out.push(target_json(method, u, &headers, body));
+        out.push(target_json(method, u, &headers, body, kinds));
     };
     for p in done["results"]
         .as_array()
@@ -371,7 +383,7 @@ fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
         .filter(|p| is_page(p))
     {
         if let Some(u) = p["url"].as_str() {
-            add("GET", u, None, None, &[]);
+            add("GET", u, None, None, &[], &[]);
         }
     }
     // Requests the pages' scripts made (a browser crawl): the API of a single-page app. Bodies are sent only when
@@ -381,12 +393,13 @@ fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
             continue;
         };
         match method {
-            "GET" => add("GET", u, None, None, &[]),
+            "GET" => add("GET", u, None, None, &[], &[]),
             "POST" | "PUT" | "PATCH" if post_forms => add(
                 method,
                 u,
                 c["body"].as_str().map(str::to_string),
                 c["content_type"].as_str(),
+                &[],
                 &[],
             ),
             _ => {}
@@ -404,6 +417,13 @@ fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
             .filter_map(|x| Some((x["name"].as_str()?, x["value"].as_str().unwrap_or(""))))
             .filter(|(n, _)| !n.is_empty())
             .collect();
+        let kinds: Vec<(String, String)> = f["fields"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| Some((x["name"].as_str()?.to_string(), x["kind"].as_str()?.to_string())))
+            .filter(|(n, _)| !n.is_empty())
+            .collect();
         let enc = f["enctype"].as_str().unwrap_or("");
         let cookies: Vec<&str> = f["cookies"]
             .as_array()
@@ -417,7 +437,7 @@ fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
             };
             u.set_query(None);
             u.query_pairs_mut().extend_pairs(pairs.iter().copied());
-            add("GET", u.as_str(), None, None, &cookies);
+            add("GET", u.as_str(), None, None, &cookies, &kinds);
         } else if method == "POST" && post_forms && !enc.contains("multipart") {
             let body = url::form_urlencoded::Serializer::new(String::new())
                 .extend_pairs(pairs.iter().copied())
@@ -428,6 +448,7 @@ fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
                 Some(body),
                 Some("application/x-www-form-urlencoded"),
                 &cookies,
+                &kinds,
             );
         }
     }
@@ -452,7 +473,7 @@ fn import_targets(a: &ScanArgs, path: &PathBuf) -> Result<(Vec<Value>, Vec<Strin
         .iter()
         .map(|i| {
             let body = (!i.body.is_empty()).then(|| String::from_utf8_lossy(&i.body).into_owned());
-            target_json(&i.method, &i.url, &i.headers, body)
+            target_json(&i.method, &i.url, &i.headers, body, &[])
         })
         .collect();
     Ok((targets, got.notes))
@@ -528,7 +549,7 @@ async fn scan(
 
     let targets = match imported {
         Some(t) => t,
-        None if a.no_crawl => vec![target_json("GET", base.as_str(), &[], None)],
+        None if a.no_crawl => vec![target_json("GET", base.as_str(), &[], None, &[])],
         None => {
             let started = if a.browser {
                 c.crawl_browser_start(&json!({
@@ -594,7 +615,7 @@ async fn scan(
             }
             // The start page is always tested, even when the crawl could not read it.
             if found.is_empty() {
-                found.push(target_json("GET", base.as_str(), &[], None));
+                found.push(target_json("GET", base.as_str(), &[], None, &[]));
             }
             found
         }
@@ -762,6 +783,19 @@ fn summary_lines(d: &Value) -> Vec<String> {
             n("inert_points")
         ));
     }
+    if n("fixed_points") > 0 {
+        out.push(format!(
+            "{} point(s) were a button's label or an anti-forgery token, per their form, and got no injection check",
+            n("fixed_points")
+        ));
+    }
+    if n("choice_points") > 0 {
+        out.push(format!(
+            "{} point(s) were one of a fixed set (checkbox, radio, select), so the boolean, time, XPath and LDAP checks \
+             left them out (--no-prune tests them anyway)",
+            n("choice_points")
+        ));
+    }
     let skipped = d["skipped"].as_array().cloned().unwrap_or_default();
     if !skipped.is_empty() {
         let units: u64 = skipped.iter().map(|k| k["units"].as_u64().unwrap_or(0)).sum();
@@ -832,6 +866,8 @@ fn merge_details(mut details: Vec<Value>) -> Value {
         "retried_units",
         "unverified_units",
         "inert_points",
+        "fixed_points",
+        "choice_points",
         "session_lost",
         "csrf_refreshes",
         "session_polls",
@@ -1083,6 +1119,17 @@ mod batch_tests {
         };
         assert_eq!(cookie(0), Some("a-1=test; b=test".to_string()));
         assert_eq!(cookie(1), None);
+    }
+
+    #[test]
+    fn a_forms_field_types_go_with_its_target() {
+        let done = json!({"results": [], "forms": [
+            {"action": "http://x/q", "method": "GET", "enctype": "", "fields": [
+                {"name": "q", "value": "boat", "kind": "text", "submitted": true},
+                {"name": "go", "value": "Go", "kind": "submit", "submitted": true}]}]});
+        let t = crawl_targets(&done, false);
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0]["fields"], json!({"q": "text", "go": "submit"}));
     }
 
     #[test]

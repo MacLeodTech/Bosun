@@ -144,6 +144,11 @@ pub struct ScanTarget {
     /// insertion points.
     #[serde(default)]
     pub content_type: Option<String>,
+    /// What the form this request came from says each field is (`text`, `hidden`, `submit`, `checkbox`, `radio`,
+    /// `select`...), by field name. Buttons and anti-forgery tokens get no injection check, and a field that is one
+    /// of a fixed set gets only the cheap ones. Leave it out for a request that did not come from a form.
+    #[serde(default)]
+    pub fields: std::collections::BTreeMap<String, String>,
 }
 
 /// A page that shows whether the session is alive.
@@ -360,6 +365,7 @@ pub(crate) fn build(
                 .collect::<Result<_, _>>()?,
             body: t.body.clone(),
             content_type: t.content_type.clone(),
+            fields: Default::default(),
         });
     }
     // Every target must parse now, so a typo is a 400 and not a failed scan.
@@ -436,6 +442,10 @@ pub struct ScanDetail {
     pub skipped: Vec<ScanSkipped>,
     /// Points whose value never changed the answer, so the boolean SQL injection, XPath and LDAP checks left them out.
     pub inert_points: u64,
+    /// Fields that were a button's label or an anti-forgery token, per their form: no injection check was sent.
+    pub fixed_points: u64,
+    /// Fields that were one of a fixed set (checkbox, radio, select): the boolean, time, XPath and LDAP checks left them out.
+    pub choice_points: u64,
     /// Answers that meant the session had ended; they reached no check and their units were run again.
     pub session_lost: u64,
     /// Fresh anti-CSRF tokens put into form posts.
@@ -531,6 +541,8 @@ fn detail(j: &Job) -> ScanDetail {
             })
             .collect(),
         inert_points: r.answers.inert_points,
+        fixed_points: r.answers.fixed_points,
+        choice_points: r.answers.choice_points,
         session_lost: r.answers.session_lost,
         csrf_refreshes: r.answers.csrf_refreshes,
         session_polls: r.answers.session_polls,

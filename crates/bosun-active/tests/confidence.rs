@@ -54,6 +54,11 @@ fn decode(s: &str) -> String {
 /// requests only, or all of them when `None`), and `200` to anything else. The page says nothing about SQL, so a
 /// check can only call the flaw tentative.
 async fn server(fail_for: Option<u64>) -> u16 {
+    server_with(fail_for, false).await
+}
+
+/// [`server`]; with `junk` it also answers `500` to a value with `^~` in it, as a handler of every odd input does.
+async fn server_with(fail_for: Option<u64>, junk: bool) -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     let odd = Arc::new(AtomicU64::new(0));
@@ -81,10 +86,11 @@ async fn server(fail_for: Option<u64>) -> u16 {
                     .and_then(|u| u.split_once('?'))
                     .map_or("", |(_, q)| q);
                 let quotes = decode(query).matches('\'').count();
-                let fail = quotes % 2 == 1 && {
-                    let nth = odd.fetch_add(1, Ordering::SeqCst);
-                    fail_for.is_none_or(|n| nth < n)
-                };
+                let fail = (junk && decode(query).contains("^~"))
+                    || quotes % 2 == 1 && {
+                        let nth = odd.fetch_add(1, Ordering::SeqCst);
+                        fail_for.is_none_or(|n| nth < n)
+                    };
                 let reply = if fail {
                     "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 } else {
@@ -105,6 +111,7 @@ fn target(port: u16, params: usize) -> Target {
         headers: vec![],
         body: None,
         content_type: None,
+        fields: Default::default(),
     }
 }
 
@@ -200,4 +207,16 @@ async fn findings_below_the_threshold_are_left_out_and_counted() {
         all.findings.len() as u64,
         "{r:?}"
     );
+}
+
+#[tokio::test]
+async fn a_failure_that_odd_characters_without_quotes_cause_too_is_not_sql_injection() {
+    // The server fails on an odd number of quotes and on `^~`, which mean nothing to SQL: a handler of odd input.
+    let port = server_with(None, true).await;
+    let r = run(port, 1, &opts(|_| {})).await;
+    assert!(r.findings.is_empty(), "{:?}", r.findings);
+    // The same server without that handler is read as before.
+    let port = server_with(None, false).await;
+    let r = run(port, 1, &opts(|_| {})).await;
+    assert!(!r.findings.is_empty(), "{r:?}");
 }

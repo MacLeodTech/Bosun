@@ -86,6 +86,7 @@ fn target(port: u16, query: &str) -> Target {
         headers: vec![],
         body: None,
         content_type: None,
+        fields: Default::default(),
     }
 }
 

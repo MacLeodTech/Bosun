@@ -79,6 +79,7 @@ fn target(port: u16, path: &str) -> Target {
         headers: vec![],
         body: None,
         content_type: None,
+        fields: Default::default(),
     }
 }
 

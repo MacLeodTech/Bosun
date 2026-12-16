@@ -482,7 +482,7 @@ impl Options {
 }
 
 /// A request to test, as the API takes it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Target {
     #[serde(default)]
     pub method: Option<String>,
@@ -495,6 +495,11 @@ pub struct Target {
     /// but their values are not insertion points yet.
     #[serde(default)]
     pub content_type: Option<String>,
+    /// What a form says each field is: its input type (`text`, `hidden`, `submit`, `checkbox`, `radio`), or `select`
+    /// or `textarea`, by field name. Empty when the target did not come from a form. Decides which checks a field is
+    /// worth (see [`points::FieldClass`]).
+    #[serde(default)]
+    pub fields: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -649,6 +654,13 @@ pub struct Answers {
     /// Insertion points the differential checks left alone because no answer had ever depended on their value.
     #[serde(default)]
     pub inert_points: u64,
+    /// Fields that are a button's label or an anti-forgery token, per their form: no injection check was sent.
+    #[serde(default)]
+    pub fixed_points: u64,
+    /// Fields that are one of a fixed set (checkbox, radio, select): the boolean, time, XPath and LDAP checks were
+    /// left out.
+    #[serde(default)]
+    pub choice_points: u64,
     /// Answers that meant the session had ended (a login page, a `401`); none of them reached a check.
     #[serde(default)]
     pub session_lost: u64,
@@ -1182,6 +1194,7 @@ impl Shared {
             headers: Vec::new(),
             body: None,
             content_type: None,
+            fields: Default::default(),
         };
         let page = Req::from_target(&t, &self.opts.headers).ok()?;
         (page.host.eq_ignore_ascii_case(&req.host) && page.port == req.port).then_some(page)
@@ -1683,6 +1696,7 @@ pub async fn scan_with_session(
                 headers: Vec::new(),
                 body: None,
                 content_type: None,
+                fields: Default::default(),
             };
             Some(Poll {
                 req: Req::from_target(&t, &opts.headers)?,

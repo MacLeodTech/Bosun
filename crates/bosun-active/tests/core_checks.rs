@@ -33,6 +33,7 @@ fn get(url: String) -> Target {
         headers: vec![],
         body: None,
         content_type: None,
+        fields: Default::default(),
     }
 }
 

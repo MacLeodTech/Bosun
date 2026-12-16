@@ -251,6 +251,16 @@ what is left.
 | [ ] | WP-98 | Soft-404 calibration shared by discovery, pruning and the checks | 6 | S | WP-81, WP-72 |
 | [ ] | WP-99 | Recall baseline: expected findings per benchmark target, diffed on every scanner change | 6 | S | WP-72 |
 | [ ] | WP-100 | Scan budgets and ordering: max rule and scan duration, cheap probes first, one representative per page shape | 6 | M | WP-72 |
+| [~] | WP-101 | Field kind from the form: buttons and anti-forgery tokens get no injection check, fixed-set fields only the cheap ones | 6 | S | WP-72 |
+| [~] | WP-102 | Control probe: a bare failure on an odd quote counts only if characters that mean nothing to SQL do not fail too | 6 | S | WP-92 |
+| [ ] | WP-103 | Learn within a scan: parameter names and page templates that never react get less | 6 | M | WP-99, WP-100 |
+| [ ] | WP-104 | Remember across scans which points never reacted | 6 | M | WP-99 |
+| [ ] | WP-105 | Blind injection by callback first, boolean and time checks only where it did not fire | 6 | S | WP-58 |
+| [ ] | WP-106 | Reach measure for modern apps: what the browser crawl reaches, sees only as a call, or misses (WebGoat, Juice Shop, crAPI), and ZAP with its AJAX spider for a fair comparison | 6 | S | WP-72, WP-99 |
+| [ ] | WP-107 | Crawl by interaction: clicks, menus, tabs, forms by field type, load-more lists, multi-step flows, router tables read from scripts | 6 | L | WP-53, WP-101 |
+| [ ] | WP-108 | API calls as scan targets in full: every method and body kept, the page's token carried, OpenAPI and GraphQL schemas imported, WebSocket messages | 6 | M | WP-53, WP-91 |
+| [ ] | WP-109 | DOM-based issues: DOM XSS by taint from sources to sinks, client prototype pollution, `postMessage` handlers | 6 | L | WP-53 |
+| [ ] | WP-110 | Authenticated single-page apps: sessions held in `localStorage` or by script, recorded login re-run, path restored by a real browser | 6 | M | WP-56, WP-91, WP-107 |
 | [~] | WP-22 | Desktop packaging and updates. Bundles built unsigned. Left: the updater, signing, notarisation, MSIX, Flatpak, winget submission, a macOS and Windows smoke run | 3 | L | WP-19, WP-21 |
 | [~] | WP-21 | Browser provisioning. Left: a real download and unpack run on macOS and Windows | 3 | S | WP-01 |
 | [~] | WP-24 | Docker and Podman. Left: run the Podman job and Quadlet unit on a real runner and VM; compose under `podman compose` | 3 | S | WP-23 |
@@ -361,6 +371,73 @@ after WP-93.
 - **WP-100 Budgets and ordering.** Max duration per check and per scan (ZAP's max rule and scan duration), cheap
   high-signal probes first and the expensive checks only on points that reacted, one representative per page shape in the
   active scan (the crawler already groups them).
+
+#### Scanner priority order (set 2026-12-16)
+
+1. WP-99 recall baseline with the reach trace, and the WebGoat re-measure of WP-101 and WP-102 (they check everything after).
+2. WP-106 reach measure for modern apps, then WP-107 and WP-108 (the biggest gap: 2/8 on WebGoat, 0/4 on Juice Shop).
+3. WP-100 budgets and ordering, WP-95 stack-driven payloads, WP-98 soft-404 (the request cost: boolean SQLi was 27,418 of 85,012).
+4. WP-93 host-level checks, WP-109 DOM issues, WP-110 authenticated single-page apps.
+5. WP-94, WP-96, WP-97 (more classes), then WP-103, WP-104, WP-105.
+6. WP-72 leftovers (OWASP Benchmark with ZAP, crAPI, `docs/benchmarks.md`), then WP-91, WP-92, WP-53, WP-56, WP-63 leftovers.
+7. Platform and release work (WP-22, 21, 24, 73, 70, 88 to 90, 58) and the Phase 9 packages run beside this, as other machines and the owner allow.
+
+#### Scan context packages (WP-101 to WP-105, from the 2026-12-16 WebGoat run)
+
+WebGoat with the browser crawl (2026-12-16, commit `6d3c50e`): 85,012 requests, 2,318 s, 167 findings (121 timing hints,
+43 bare-500 SQLi, 3 firm), 2 of 8 known flaws, the second run dropped 84 bare-500 findings, no lost sessions. The
+requests went mostly to boolean SQLi (27,418), path traversal (8,986), LDAP (7,367) and command injection (7,177). What
+the scan already knows but does not use is below; WP-100 (ladder: cheap probes first) and WP-95 (stack-driven payloads)
+cover two more of the seven ideas.
+
+- **WP-101 Field kind from the form** (started 2026-12-16). A crawled target carries each field's input type
+  (`Target.fields`, API `fields`, `crawl_targets`). Buttons and hidden anti-forgery tokens get no injection check;
+  checkbox, radio and `select` get only the cheap ones. Done for the link and browser crawl of the CLI. Left: the UI's
+  crawl-to-scan path, the OpenAPI types and enums (`required`, `enum`, `format`, `maxLength`) as the same hint for API
+  targets, `pattern` and `maxlength` from the HTML, and `number`/`range`/`date` inputs (a numeric field is where
+  numeric-context SQLi lives, so they stay free for now).
+- **WP-102 Control probe for bare failures** (started 2026-12-16). A bare `500` on an odd quote counts only if `^~`
+  does not fail too. Left: the same control for the other bare-status checks (timing hint, boolean on a status), and
+  measuring how many of WebGoat's 43 tentative SQLi findings it removes.
+- **WP-103 Learn within the scan.** A parameter name with no signal across many endpoints is tried less; pages whose
+  answers share a template share a budget. Needs the measure from WP-99 so the saving can be checked against recall.
+- **WP-104 Remember across scans.** Store per target which points never reacted; a rescan tests new and changed points
+  first and the rest on every nth scan.
+- **WP-105 Blind injection by callback first.** With OAST configured, try the callback payloads before the boolean and
+  time checks on a point and skip those when the callback fires or the point is inert.
+
+#### Modern apps (WP-106 to WP-110, added 2026-12-16)
+
+Single-page apps and AJAX-loaded pages are where the scan is weakest. Measured: Juice Shop 0/4 and WebGoat 0/8 with
+the link crawl (the same for ZAP without its AJAX spider); WebGoat 2/8 with the browser crawl, whose 85,012 requests
+mostly went to points that cannot be injected. The crawl reaches pages; what is behind clicks, scripts and tokens is
+what is missing. Order inside this group: WP-106 first (it measures), then WP-107 and WP-108.
+
+- **WP-106 Reach measure for modern apps.** Before building, find out what is missed: for WebGoat, Juice Shop and
+  crAPI trace which truth endpoints the browser crawl reached, which it saw only as a script call, and which it never
+  saw (extends WP-99's reach trace). Run ZAP with its AJAX spider on the same targets, so the comparison is fair.
+  Output: a table of reached, called, tested and missed per target, kept in `docs/benchmarks.md`.
+- **WP-107 Crawl by interaction.** Click buttons and links that are not anchors, open menus and tabs, expand
+  accordions, fill and submit forms with the field types known (WP-101), scroll lists that load more, step through
+  multi-step flows, and accept or dismiss dialogs; stop on a state seen before (a DOM and URL fingerprint) so it
+  terminates. Routes of client-side routers: read them from the app's route table in its script bundles as well as
+  from the links the page shows. Today the crawler follows links and hash routes and records the calls a page makes.
+- **WP-108 API calls as scan targets, in full.** Every `fetch` and `XHR` the crawl sees becomes a target with its
+  method, headers and body (JSON, form, multipart, GraphQL) kept as sent, not only GET and, with `--post-forms`, POST.
+  The bearer token or cookie the page used goes with it, and a token the page reads from `localStorage` or a meta tag
+  is refreshed like a CSRF token (WP-91). Where the app serves an OpenAPI or GraphQL schema, import it as well.
+  Bodies get insertion points for nested JSON and arrays, and WebSocket messages are targets (the proxy already
+  records them).
+- **WP-109 DOM-based issues.** DOM XSS by taint: run the page in the browser with a marker in each source (the
+  URL's query and hash, `postMessage`, `localStorage`, `document.referrer`) and watch the sinks (`innerHTML`,
+  `document.write`, `eval`, `setTimeout` with a string, `location`, jQuery's `html`); report only when the marker
+  reaches a sink. The two DOM XSS cases both scanners miss on DVWA (`xss_d`) are the first test. Also prototype
+  pollution on the client, open redirect through `location`, and insecure `postMessage` handlers.
+- **WP-110 Authenticated single-page apps.** A login the scan keeps alive when the app holds its session in
+  `localStorage`, a refresh-token cookie or a token it renews by script: re-login through the recorded browser
+  login (WP-56), put the new token into the requests, and restore the page the crawl was on (WP-91's path replay,
+  with a real browser to click back to it). Includes OAuth and OIDC redirect logins and an app that logs out on
+  its own after a quiet period.
 
 ### Scanning
 

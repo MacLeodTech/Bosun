@@ -116,6 +116,7 @@ async fn run(port: u16, path: &str, prune: bool) -> Report {
             headers: vec![],
             body: None,
             content_type: None,
+            fields: Default::default(),
         }],
         Arc::new(()),
         &Control::new(),

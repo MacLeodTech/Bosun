@@ -87,6 +87,13 @@ The scan reads every answer's status, and the summary on stderr (and `--json`) s
   that are certain (an error message read back, a reflected script, a callback) are not run again. A second run the
   host throttled, or that sent nothing, says nothing and the finding stands. Dropped ones are listed in the summary
   (`dropped, not found again on a second run`); `--no-reverify` reports the first run as it was.
+- **What a form field is.** A target from a crawled form carries each field's input type. A button's label (`submit`,
+  `button`, `image`, `reset`) and a hidden anti-forgery token get no injection check (`fixed_points` in the summary);
+  a checkbox, radio or `select` gets only the cheap checks, without boolean, time, XPath and LDAP (`choice_points`;
+  `--no-prune` turns this off). Any other hidden field, and anything the scan was given without a form, is tested in
+  full. The API takes the same as `fields` on a scan target.
+- **A failure with no message needs a control.** A bare `500` on an odd quote only counts when a value with characters
+  that mean nothing to SQL (`^~`) does not fail too; a handler that rejects every odd input is not an injection.
 - **Report limits.** `--min-confidence firm|certain` leaves out findings the checks are less sure of (counted in
   the summary, never silently); `--max-per-check N` stops a check at N findings and counts the rest by check, so a
   false-positive storm cannot bury a report. Both are off by default.

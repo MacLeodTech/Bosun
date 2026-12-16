@@ -73,7 +73,39 @@ async fn server(stable: bool) -> (u16, Arc<AtomicU64>) {
                 };
                 let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
                 let body = String::from_utf8_lossy(&buf[head_end..head_end + len]).into_owned();
-                let reply = if head.starts_with("GET /form") {
+                let hdr = |name: &str| {
+                    head.lines().find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+                    })
+                };
+                let reply = if head.starts_with("GET /dsub") {
+                    // Double submit: the token is a cookie only, new on every read; the latest one is the good one.
+                    let mut st = state.lock().unwrap();
+                    st.0 += 1;
+                    st.1 = Some(format!("ds{:010}", st.0));
+                    let page = "<form method=post action=/dsub><input name=q></form>";
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: XSRF={}; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                        st.1.clone().unwrap(),
+                        page.len()
+                    )
+                } else if head.starts_with("POST /dsub") {
+                    let st = state.lock().unwrap();
+                    let cookie = hdr("cookie").and_then(|c| {
+                        c.split(';')
+                            .find_map(|p| p.trim().strip_prefix("XSRF=").map(str::to_string))
+                    });
+                    if cookie.is_some() && cookie == hdr("x-xsrf-token") && cookie == st.1 {
+                        ok(&format!(
+                            "<p>you said {}</p>",
+                            body.strip_prefix("q=").map(decode).unwrap_or_default()
+                        ))
+                    } else {
+                        "HTTP/1.1 403 Forbidden\r\nContent-Length: 20\r\nConnection: close\r\n\r\nCSRF token incorrect"
+                            .to_string()
+                    }
+                } else if head.starts_with("GET /form") {
                     reads.fetch_add(1, Ordering::SeqCst);
                     let mut st = state.lock().unwrap();
                     if !stable || st.1.is_none() {
@@ -279,6 +311,27 @@ async fn a_token_in_a_header_is_refreshed_too() {
     t.url = format!("http://127.0.0.1:{port}/header");
     t.body = Some("q=boat".into());
     t.headers.push(("X-CSRF-Token".into(), "stale".into()));
+    let found = finds_xss(t, port).await;
+    assert!(
+        found.iter().any(|f| f.starts_with("active-xss-reflected")),
+        "{found:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_token_that_is_also_a_cookie_is_refreshed_in_both_places() {
+    let (port, _) = server(false).await;
+    let t = Target {
+        method: Some("POST".into()),
+        url: format!("http://127.0.0.1:{port}/dsub"),
+        headers: vec![
+            ("Referer".into(), format!("http://127.0.0.1:{port}/dsub")),
+            ("Cookie".into(), "XSRF=stale000000001".into()),
+            ("X-XSRF-Token".into(), "stale000000001".into()),
+        ],
+        body: Some("q=boat".into()),
+        content_type: Some("application/x-www-form-urlencoded".into()),
+    };
     let found = finds_xss(t, port).await;
     assert!(
         found.iter().any(|f| f.starts_with("active-xss-reflected")),

@@ -709,6 +709,8 @@ pub(crate) struct Shared {
     lost_run: AtomicU64,
     /// Anti-CSRF token state by form and field.
     csrf: Mutex<HashMap<String, Arc<tokio::sync::Mutex<CsrfState>>>>,
+    /// For each scanned page, the page it was reached from (its `Referer`), to walk the way back after a new sign-in.
+    came_from: HashMap<String, String>,
     poll: Option<Poll>,
     /// Pages that lack the logged-in text although the session is fresh: an answer from one is only judged by the
     /// definite signs.
@@ -1172,11 +1174,11 @@ impl Shared {
         }
     }
 
-    /// The page a request came from, when it is on the same server.
-    fn referer_page(&self, req: &Req) -> Option<Req> {
+    /// The page at `url`, when it is on the same server as `req`.
+    fn page_on_server(&self, req: &Req, url: &str) -> Option<Req> {
         let t = Target {
             method: None,
-            url: req.referer()?.to_string(),
+            url: url.to_string(),
             headers: Vec::new(),
             body: None,
             content_type: None,
@@ -1185,26 +1187,52 @@ impl Shared {
         (page.host.eq_ignore_ascii_case(&req.host) && page.port == req.port).then_some(page)
     }
 
-    /// After signing in again, visit the page a post came from, so an app that keeps "you have seen the form" in
-    /// the session finds it there. Reads only; the answer is dropped.
+    /// The page a request came from, when it is on the same server.
+    fn referer_page(&self, req: &Req) -> Option<Req> {
+        self.page_on_server(req, req.referer()?)
+    }
+
+    /// The pages that lead to a request, oldest first, as far back as the scan's own targets say: the page it came
+    /// from, the page that one came from (when it was scanned too), and so on, at most `STEPS` of them.
+    fn path_to(&self, req: &Req) -> Vec<Req> {
+        const STEPS: usize = 4;
+        let mut path: Vec<Req> = Vec::new();
+        let mut at = self.referer_page(req);
+        while let Some(page) = at {
+            if path.len() >= STEPS || path.iter().any(|p| p.base_url() == page.base_url()) {
+                break;
+            }
+            at = self
+                .came_from
+                .get(&page.base_url())
+                .and_then(|u| self.page_on_server(req, u));
+            path.push(page);
+        }
+        path.reverse();
+        path
+    }
+
+    /// After signing in again, visit the pages that lead to a post (the way the crawl came to it, as far as the
+    /// scan's targets show it), so an app that keeps "you have seen the form" or a wizard step in the session finds
+    /// it there. Reads only; the answers are dropped.
     async fn restore_state(&self, req: &Req, headers: &[(String, String)], verify_tls: bool) {
         if req.method().eq_ignore_ascii_case("GET") {
             return;
         }
-        let Some(page) = self.referer_page(req) else {
-            return;
-        };
-        self.count(|a| a.state_restores += 1);
-        let raw = bosun_auth::with_identity(&page.bytes(None), headers);
-        let _ = checks::step("session restore", || {
-            self.send_once(&page, raw, verify_tls, false)
-        })
-        .await;
+        for page in self.path_to(req) {
+            self.count(|a| a.state_restores += 1);
+            let raw = bosun_auth::with_identity(&page.bytes(None), headers);
+            let _ = checks::step("session restore", || {
+                self.send_once(&page, raw, verify_tls, false)
+            })
+            .await;
+        }
     }
 
     /// Read the anti-CSRF token field `name` of the form `req` posts: from the page it came from, else the page at
     /// its own address.
-    async fn fetch_token(&self, req: &Req, name: &str, verify_tls: bool) -> Fetched {
+    /// With `twin`, the token is also a cookie: the page gives it in a `Set-Cookie` header, not in a field.
+    async fn fetch_token(&self, req: &Req, name: &str, twin: Option<&str>, verify_tls: bool) -> Fetched {
         let get = self.referer_page(req).unwrap_or_else(|| req.as_page_get());
         let Some(a) = checks::step("csrf token refresh", || {
             Box::pin(self.send_session(&get, get.bytes(None), verify_tls))
@@ -1213,6 +1241,9 @@ impl Shared {
         else {
             return Fetched::Failed;
         };
+        if let Some(t) = twin.and_then(|c| csrf::set_cookie_value(&a.headers, c)) {
+            return Fetched::Token(t);
+        }
         csrf::find_token(&a.body, name).map_or(Fetched::NoToken, Fetched::Token)
     }
 
@@ -1236,6 +1267,9 @@ impl Shared {
             return (raw, None);
         }
         let name = slot.name().to_string();
+        let twin = slot
+            .value(&recorded)
+            .and_then(|v| csrf::cookie_twin(&recorded, &v));
         let key = format!("{} {}", req.page_key(), slot.key());
         let cell = self
             .csrf
@@ -1252,12 +1286,12 @@ impl Shared {
         if !st.checked {
             // Two reads tell a token that is the session's from one that is made for every page view.
             let (Fetched::Token(a), Fetched::Token(b)) = (
-                Box::pin(self.fetch_token(req, &name, verify_tls)).await,
-                Box::pin(self.fetch_token(req, &name, verify_tls)).await,
+                Box::pin(self.fetch_token(req, &name, twin.as_deref(), verify_tls)).await,
+                Box::pin(self.fetch_token(req, &name, twin.as_deref(), verify_tls)).await,
             ) else {
                 // No answer now says nothing about the page; try again next time. A page with no token is final.
                 if matches!(
-                    Box::pin(self.fetch_token(req, &name, verify_tls)).await,
+                    Box::pin(self.fetch_token(req, &name, twin.as_deref(), verify_tls)).await,
                     Fetched::NoToken
                 ) {
                     st.absent = true;
@@ -1268,7 +1302,7 @@ impl Shared {
             st.rotating = a != b;
             st.token = Some((b, generation));
         } else if st.rotating || st.token.as_ref().is_none_or(|(_, g)| *g != generation) {
-            match Box::pin(self.fetch_token(req, &name, verify_tls)).await {
+            match Box::pin(self.fetch_token(req, &name, twin.as_deref(), verify_tls)).await {
                 Fetched::Token(t) => st.token = Some((t, generation)),
                 _ => return (raw, None),
             }
@@ -1277,7 +1311,10 @@ impl Shared {
             return (raw, None);
         };
         self.count(|a| a.csrf_refreshes += 1);
-        let out = slot.with(&raw, &token);
+        let mut out = slot.with(&raw, &token);
+        if let Some(c) = &twin {
+            out = csrf::with_cookie(&out, c, &token);
+        }
         let rotating = st.rotating;
         (out, rotating.then_some(st))
     }
@@ -1677,6 +1714,10 @@ pub async fn scan_with_session(
             .or_else(|| opts.logged_out.clone()),
         lost_run: AtomicU64::new(0),
         csrf: Mutex::default(),
+        came_from: reqs
+            .iter()
+            .filter_map(|r| Some((r.base_url(), r.referer()?.to_string())))
+            .collect(),
         poll,
         soft_pages: Mutex::default(),
         session,

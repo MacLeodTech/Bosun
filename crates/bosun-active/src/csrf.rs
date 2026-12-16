@@ -239,6 +239,52 @@ fn body_text(raw: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(&raw[body_start(raw)?..]).into_owned())
 }
 
+/// The cookie whose value is `token`, when the request carries it twice (the double-submit pattern: the same random
+/// value in a cookie and in a field or header, and the server checks that they match). Short values are left alone,
+/// so a small number that happens to be equal does not count.
+pub(crate) fn cookie_twin(raw: &[u8], token: &str) -> Option<String> {
+    if token.len() < 8 {
+        return None;
+    }
+    let (s, e) = header_range(raw, "cookie")?;
+    String::from_utf8_lossy(&raw[s..e])
+        .split(';')
+        .filter_map(|c| c.trim().split_once('='))
+        .find(|(_, v)| *v == token)
+        .map(|(n, _)| n.to_string())
+}
+
+/// The request with the value of cookie `name` in its `Cookie` header replaced.
+pub(crate) fn with_cookie(raw: &[u8], name: &str, value: &str) -> Vec<u8> {
+    let Some((s, e)) = header_range(raw, "cookie") else {
+        return raw.to_vec();
+    };
+    let line = String::from_utf8_lossy(&raw[s..e]).into_owned();
+    let line = line
+        .split(';')
+        .map(|c| match c.trim().split_once('=') {
+            Some((n, _)) if n == name => format!(" {name}={value}"),
+            _ => c.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(";");
+    let line = line.trim_start().to_string();
+    let mut out = raw[..s].to_vec();
+    out.extend_from_slice(line.as_bytes());
+    out.extend_from_slice(&raw[e..]);
+    out
+}
+
+/// The value cookie `name` was given by a `Set-Cookie` header among `headers` (names lowercased).
+pub(crate) fn set_cookie_value(headers: &[(String, String)], name: &str) -> Option<String> {
+    headers
+        .iter()
+        .filter(|(k, _)| k == "set-cookie")
+        .filter_map(|(_, v)| v.split(';').next()?.trim().split_once('='))
+        .find(|(n, _)| *n == name)
+        .map(|(_, v)| v.to_string())
+}
+
 /// The byte range of the value of header `name` in a raw request.
 fn header_range(raw: &[u8], name: &str) -> Option<(usize, usize)> {
     let end = body_start(raw)? - 4;
@@ -513,6 +559,25 @@ mod tests {
             String::from_utf8_lossy(&s.with(&h, "new")),
             "POST /p HTTP/1.1\r\nHost: a\r\nx-xsrf-token:  new\r\nAccept: */*\r\n\r\nbody"
         );
+    }
+
+    #[test]
+    fn a_token_sent_in_a_cookie_and_a_field_is_swapped_in_both() {
+        let raw = b"POST /p HTTP/1.1\r\nHost: a\r\nCookie: sid=abc; XSRF=0123456789ab\r\nX-XSRF: 0123456789ab\r\n\r\n";
+        assert_eq!(cookie_twin(raw, "0123456789ab").as_deref(), Some("XSRF"));
+        assert_eq!(cookie_twin(raw, "abc"), None, "a short value is not a token");
+        assert_eq!(cookie_twin(raw, "other-value-1"), None);
+        let out = String::from_utf8(with_cookie(raw, "XSRF", "newvalue1234")).unwrap();
+        assert!(out.contains("Cookie: sid=abc; XSRF=newvalue1234\r\n"), "{out}");
+        let h = vec![
+            ("set-cookie".to_string(), "other=1; Path=/".to_string()),
+            (
+                "set-cookie".to_string(),
+                "XSRF=fresh0000000; Path=/; Secure".to_string(),
+            ),
+        ];
+        assert_eq!(set_cookie_value(&h, "XSRF").as_deref(), Some("fresh0000000"));
+        assert_eq!(set_cookie_value(&h, "nope"), None);
     }
 
     #[test]

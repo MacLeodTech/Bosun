@@ -283,6 +283,9 @@ async fn login_server(die_after: u64, no_text: bool) -> u16 {
 }
 
 /// With `angle_drops_text`, an answer to input with a `<` in it lacks the logged-in text (the probe changed the page).
+/// Visits of `/start`, the first page of the path the path test walks (no other test asks for it).
+static START_VISITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 async fn login_server_with(die_after: u64, no_text: bool, angle_drops_text: bool) -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
@@ -317,6 +320,9 @@ async fn login_server_with(die_after: u64, no_text: bool, angle_drops_text: bool
                     }
                 }
                 let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                if head.starts_with("GET /start") {
+                    START_VISITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
                 let reply = if head.starts_with("POST /login") {
                     let mut g = st.lock().unwrap();
                     g.0 += 1;
@@ -496,6 +502,48 @@ async fn after_a_new_sign_in_the_page_a_post_came_from_is_visited_again() {
     .await
     .unwrap();
     assert!(r.sign_ins >= 2 && r.answers.state_restores > 0, "{r:?}");
+}
+
+#[tokio::test]
+async fn after_a_new_sign_in_the_whole_path_to_a_post_is_visited() {
+    let port = login_server(3, false).await;
+    let e = engine(port);
+    let session = Arc::new(bosun_auth::Session::new(
+        e.clone(),
+        macro_login(port),
+        text_rule(),
+    ));
+    let params = (0..12)
+        .map(|i| format!("p{i}=v{i}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let mut post = target(port, &format!("q=boat&{params}"));
+    post.method = Some("POST".into());
+    post.headers = vec![("Referer".into(), format!("http://127.0.0.1:{port}/form"))];
+    // The form page is a target too, reached from a start page: the way to the post is start, form, post.
+    let mut form = target(port, "");
+    form.url = format!("http://127.0.0.1:{port}/form");
+    form.headers = vec![("Referer".into(), format!("http://127.0.0.1:{port}/start"))];
+    let r = bosun_active::scan_with_session(
+        &e,
+        &opts(false),
+        &[form, post],
+        Arc::new(()),
+        &Control::new(),
+        Some(session),
+    )
+    .await
+    .unwrap();
+    assert!(r.sign_ins >= 2, "{r:?}");
+    assert!(
+        r.answers.state_restores >= 2 && r.answers.state_restores % 2 == 0,
+        "two pages a time: {r:?}"
+    );
+    // The first page of the path was visited, not only the page the post came from.
+    assert!(
+        START_VISITS.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "{r:?}"
+    );
 }
 
 #[tokio::test]

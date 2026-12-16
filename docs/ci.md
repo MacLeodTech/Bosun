@@ -75,9 +75,12 @@ The scan reads every answer's status, and the summary on stderr (and `--json`) s
   `Referer`, else its own address). The page is read twice the first time: a token that stays the same is reused
   (and read again after a new sign-in); one that changes on every read is read before every post, and posts to that
   form go one at a time, because the server remembers only the latest token. A probe in the token field itself keeps
-  its payload. `--no-csrf-refresh` turns this off. The reads show up as `csrf token refresh` in `requests by check`.
-- **After a new sign-in** the page a post came from (its `Referer`) is visited once, so an app that keeps "you have
-  seen the form" in the session finds it there.
+  its payload. A token the request also carries as a cookie (double submit: the same value in a `Cookie` and in the
+  field or header) is read from the page's `Set-Cookie` and put into both. `--no-csrf-refresh` turns this off. The reads show up as `csrf token refresh` in `requests by check`.
+- **After a new sign-in** the pages that lead to a post are visited, oldest first: the page it came from (its
+  `Referer`), the page that one came from when it is also a scan target, and so on up to four pages. So an app that
+  keeps "you have seen the form" or a wizard step in the session finds it there. It follows the targets' own
+  `Referer`s; it does not click through the crawl.
 - **A finding is run again before it counts.** A finding a check made only from what a page said (a bare `500` on a
   quote, a boolean difference, a delay, a redirect) is held until the point's checks are done; then its check runs
   once more with new payloads and markers, and the finding stands only if the second run finds it too. Findings

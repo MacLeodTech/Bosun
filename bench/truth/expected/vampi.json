@@ -1,0 +1,10 @@
+{
+ "target": "vampi",
+ "source": "wp72-apps-h, 2026-12-16",
+ "expected": [
+  {
+   "class": "sqli",
+   "path": "/users/v1/"
+  }
+ ]
+}

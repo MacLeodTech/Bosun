@@ -1,0 +1,18 @@
+{
+ "target": "juice-shop-browser",
+ "source": "wp72-apps-l, 2026-12-16",
+ "expected": [
+  {
+   "class": "sqli",
+   "path": "/rest/products/search"
+  },
+  {
+   "class": "sqli",
+   "path": "/rest/user/login"
+  },
+  {
+   "class": "redirect",
+   "path": "/redirect"
+  }
+ ]
+}

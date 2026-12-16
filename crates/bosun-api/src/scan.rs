@@ -365,7 +365,7 @@ pub(crate) fn build(
                 .collect::<Result<_, _>>()?,
             body: t.body.clone(),
             content_type: t.content_type.clone(),
-            fields: Default::default(),
+            fields: t.fields.clone(),
         });
     }
     // Every target must parse now, so a typo is a 400 and not a failed scan.

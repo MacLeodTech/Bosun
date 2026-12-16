@@ -92,6 +92,10 @@ pub struct ScanArgs {
     /// Write the scan result (findings and counts) as JSON here.
     #[arg(long)]
     pub json: Option<PathBuf>,
+    /// Write what the crawl saw (pages, script calls, forms) and which targets were handed to the scan as JSON
+    /// here, so a benchmark can say whether an endpoint was reached, only called by a script, or tested.
+    #[arg(long)]
+    pub trace: Option<PathBuf>,
     /// low, medium or high: more insertion points and probes.
     #[arg(long, value_parser = ["low", "medium", "high"], default_value = "medium")]
     pub strength: String,
@@ -351,6 +355,27 @@ fn browser_crawl_error(done: &Value) -> Option<String> {
         return None;
     }
     pages[0]["error"].as_str().map(str::to_string)
+}
+
+/// What a crawl saw and what the scan was given, for `--trace`: the pages that loaded, the requests the pages'
+/// scripts made, the forms' actions, and the targets after grouping. Addresses only (no bodies or headers).
+fn crawl_trace(done: &Value, targets: &[Value]) -> Value {
+    let list = |key: &str, mk: &dyn Fn(&Value) -> Option<Value>| -> Vec<Value> {
+        done[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(mk)
+            .collect()
+    };
+    json!({
+        "pages": list("results", &|p| Some(json!({"url": p["url"].as_str()?, "status": p["status"]}))),
+        "calls": list("calls", &|c| Some(json!({"method": c["method"].as_str()?, "url": c["url"].as_str()?}))),
+        "forms": list("forms", &|f| Some(json!({
+            "method": f["method"].as_str().unwrap_or("GET").to_ascii_uppercase(), "url": f["action"].as_str()?,
+        }))),
+        "targets": targets.iter().filter_map(|t| Some(json!({"method": t["method"].as_str()?, "url": t["url"].as_str()?}))).collect::<Vec<_>>(),
+    })
 }
 
 fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
@@ -616,6 +641,13 @@ async fn scan(
             // The start page is always tested, even when the crawl could not read it.
             if found.is_empty() {
                 found.push(target_json("GET", base.as_str(), &[], None, &[]));
+            }
+            if let Some(p) = &a.trace {
+                std::fs::write(
+                    p,
+                    serde_json::to_string_pretty(&crawl_trace(&done, &found))? + "\n",
+                )
+                .with_context(|| format!("could not write {}", p.display()))?;
             }
             found
         }
@@ -1119,6 +1151,27 @@ mod batch_tests {
         };
         assert_eq!(cookie(0), Some("a-1=test; b=test".to_string()));
         assert_eq!(cookie(1), None);
+    }
+
+    #[test]
+    fn the_trace_separates_pages_script_calls_forms_and_scanned_targets() {
+        let done = json!({
+            "results": [{"url": "http://x/page", "status": 200}],
+            "calls": [{"method": "GET", "url": "http://x/api/a", "status": 200}, {"method": "POST", "url": "http://x/api/b"}],
+            "forms": [{"action": "http://x/f", "method": "post", "enctype": "", "fields": []}]});
+        let targets = crawl_targets(&done, false);
+        let t = crawl_trace(&done, &targets);
+        assert_eq!(t["pages"], json!([{"url": "http://x/page", "status": 200}]));
+        assert_eq!(t["calls"].as_array().unwrap().len(), 2);
+        assert_eq!(t["forms"], json!([{"method": "POST", "url": "http://x/f"}]));
+        // The POST call and the POST form are not scan targets without --post-forms: seen, not tested.
+        let urls: Vec<_> = t["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["url"].as_str().unwrap())
+            .collect();
+        assert_eq!(urls, ["http://x/page", "http://x/api/a"]);
     }
 
     #[test]

@@ -74,6 +74,47 @@ class Scoring(unittest.TestCase):
             if "login" in t:
                 self.assertIn(t["login"], run.LOGINS)
 
+    def test_recall_splits_found_missed_and_new(self):
+        truth = {"vulns": [{"class": "sqli", "path": "/a"}, {"class": "sqli", "path": "/b"}, {"class": "xss", "path": "/c"}],
+                 "safe": [{"class": "xss", "path": "/ok"}]}
+        expected = {"expected": [{"class": "sqli", "path": "/a"}, {"class": "xss", "path": "/c"}]}
+        findings = [("sqli", "r", "/a"), ("sqli", "r", "/b"), ("xss", "r", "/elsewhere")]
+        r = run.recall(findings, truth, expected)
+        self.assertEqual((r["expected"], r["found"]), (2, 1))
+        self.assertEqual(r["missed"], [["xss", "/c"]])  # expected and gone: lost recall
+        self.assertEqual(r["new"], [["sqli", "/b"]])  # a truth case found now that the file does not list
+        self.assertEqual(r["unlisted"], 1)  # the xss finding lands on no case
+
+    def test_a_flaky_expected_case_that_is_not_found_is_unstable_not_missed(self):
+        truth = {"vulns": [{"class": "sqli", "path": "/a"}, {"class": "sqli", "path": "/b"}]}
+        expected = {"expected": [{"class": "sqli", "path": "/a", "flaky": True}, {"class": "sqli", "path": "/b"}]}
+        r = run.recall([], truth, expected)
+        self.assertEqual((r["missed"], r["unstable"]), ([["sqli", "/b"]], [["sqli", "/a"]]))
+
+    def test_reach_says_how_far_each_case_got(self):
+        truth = {"vulns": [{"class": "sqli", "path": "/t"}, {"class": "sqli", "path": "/p"}, {"class": "sqli", "path": "/c"},
+                           {"class": "sqli", "path": "/m"}]}
+        trace = {"targets": [{"method": "GET", "url": "http://h/t?id=1"}],
+                 "pages": [{"url": "http://h/t", "status": 200}, {"url": "http://h/p", "status": 200}],
+                 "calls": [{"method": "POST", "url": "http://h/c"}], "forms": []}
+        r = run.reach(truth, trace, [("sqli", "x", "/t")])
+        self.assertEqual([c["reach"] for c in r["cases"]], ["tested", "reached", "called", "missed"])
+        self.assertEqual([c["found"] for c in r["cases"]], [True, False, False, False])
+        self.assertEqual(r["counts"], {"tested": 1, "reached": 1, "called": 1, "missed": 1})
+        self.assertIsNone(run.reach(truth, None, []))
+
+    def test_expected_files_name_real_truth_cases(self):
+        targets = json.loads((run.HERE / "targets.json").read_text())
+        for f in sorted((run.HERE / "truth" / "expected").glob("*.json")):
+            self.assertIn(f.stem, targets, f.name)
+            t = targets[f.stem]
+            if "truth_from_container" in t:
+                continue  # the Benchmark's cases are read from its image
+            truth = json.loads((run.HERE / t["truth"]).read_text())
+            cases = {(e["class"], e["path"]) for e in truth["vulns"]}
+            for e in json.loads(f.read_text())["expected"]:
+                self.assertIn((e["class"], e["path"]), cases, f"{f.name}: {e}")
+
     def test_retry_gives_up_and_returns_the_first_success(self):
         calls = []
         self.assertEqual(run._retry("x", lambda: calls.append(1) or (len(calls) > 1 and "ok"), tries=3), "ok")

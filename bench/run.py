@@ -4,6 +4,7 @@
     bench/run.py run   [--targets a,b] [--tools bosun,zap] [--out DIR]   start targets, scan, score, report
     bench/run.py score [--out DIR]                                        re-score saved scanner output
     bench/run.py report [--out DIR]                                       rewrite results.md from results.json
+    bench/run.py baseline [--targets a,b] [--out DIR]                     write truth/expected/ from a run's findings
     bench/run.py down                                                     stop and remove every target
 
 Everything runs in local containers on the `bosun-bench` compose network; targets are published on 127.0.0.1 only.
@@ -206,7 +207,8 @@ LOGINS = {"dvwa": login_dvwa, "webgoat": login_webgoat}
 def scan_bosun(name, t, out, cookie=None):
     args = ["scan", "--allow-private", "--fail-on", "none", "--quiet", "--max-requests", MAX_REQUESTS,
             "--max-pages", MAX_PAGES,
-            "--timeout", str(SCAN_TIMEOUT), "--post-forms", "--ignore-robots", "--sarif", "/out/bosun.sarif", "--json", "/out/bosun.json"]
+            "--timeout", str(SCAN_TIMEOUT), "--post-forms", "--ignore-robots", "--sarif", "/out/bosun.sarif", "--json", "/out/bosun.json",
+            "--trace", "/out/trace.json"]
     if t.get("browser"):  # crawl with headless Chromium: single-page apps show nothing to a link crawler
         args.insert(1, "--browser")
     if cookie:
@@ -295,6 +297,56 @@ def findings_zap(path, classes):
     return res
 
 
+def load_expected(name):
+    """The findings a target's scan is expected to keep making (`truth/expected/<name>.json`), or None. Each is a real
+    case of the truth that an earlier measured run found: a scan that stops finding one has lost recall."""
+    f = HERE / "truth" / "expected" / f"{name}.json"
+    return json.loads(f.read_text()) if f.exists() else None
+
+
+def recall(findings, truth, expected):
+    """Found, missed and new against the expected file. `found` and `missed` split the expected cases by whether a
+    finding of the same class lands on the case's path; `new` is a real case of the truth found now that the file
+    does not list (a gain to add to it with `baseline`); `unlisted` counts classified findings that land on no case of
+    the truth at all (a false positive or something the truth does not measure). An expected case marked `flaky` that is
+    not found goes to `unstable` and not to `missed`."""
+    hit = lambda c, path: any(fc == c and path in p for fc, _r, p in findings)
+    key = lambda e: (e["class"], e["path"])
+    want = {key(e) for e in expected["expected"]}
+    flaky = {key(e) for e in expected["expected"] if e.get("flaky")}
+    found = sorted(k for k in want if hit(*k))
+    missed = sorted(want - set(found) - flaky)
+    unstable = sorted(flaky - set(found))  # a case that three runs of one build disagreed on: not a lost recall
+    new = sorted(key(e) for e in truth.get("vulns", []) if key(e) not in want and hit(*key(e)))
+    cases = truth.get("vulns", []) + truth.get("safe", [])
+    unlisted = {(c, p) for c, _r, p in findings if c and not any(c == e["class"] and e["path"] in p for e in cases)}
+    return {"expected": len(want), "found": len(found), "missed": [list(k) for k in missed],
+            "unstable": [list(k) for k in unstable], "new": [list(k) for k in new], "unlisted": len(unlisted)}
+
+
+def reach(truth, trace, findings):
+    """Per truth case, how far the scan got, from the crawl's trace (`bosun scan --trace`). One of:
+    `tested` (a target on the case's path went to the scan), `reached` (a page or a form's action was seen there but
+    no target was made of it), `called` (only a script's request was seen there, and it was not made a target: a
+    POST without --post-forms, say), `missed` (nothing). `found` says whether a finding of the case's class came.
+    Matching is by path, as `score` does. Returns None without a trace."""
+    if not trace:
+        return None
+    path = lambda u: urlparse(u).path
+    seen = {
+        "tested": [path(t["url"]) for t in trace.get("targets", [])],
+        "reached": [path(x["url"]) for x in trace.get("pages", []) + trace.get("forms", [])],
+        "called": [path(x["url"]) for x in trace.get("calls", [])],
+    }
+    rows = []
+    for e in truth.get("vulns", []):
+        level = next((lv for lv in ("tested", "reached", "called") if any(e["path"] in p for p in seen[lv])), "missed")
+        rows.append({"class": e["class"], "path": e["path"], "reach": level,
+                     "found": any(c == e["class"] and e["path"] in p for c, _r, p in findings)})
+    counts = {lv: sum(1 for r in rows if r["reach"] == lv) for lv in ("tested", "reached", "called", "missed")}
+    return {"counts": counts, "cases": rows}
+
+
 def truth_from_csv(text):
     """OWASP Benchmark expectedresults: `# header` then `test name, category, real vulnerability, cwe`."""
     t = {"vulns": [], "safe": []}
@@ -353,6 +405,48 @@ def coverage(truths, classes, checks):
 # ---- commands ----------------------------------------------------------------------------------------------------
 
 
+def extras(name, tool, out, findings, truth):
+    """What a Bosun run adds to its score: request counters, recall against the expected file, and the reach trace.
+    The reach cases go to `reach.json` beside the scan's output; the results keep the counts."""
+    if tool != "bosun":
+        return {}
+    x = {}
+    if (out / "bosun.json").exists():
+        d = json.loads((out / "bosun.json").read_text())
+        x.update({k: d[k] for k in ("requests", "fixed_points", "choice_points", "inert_points") if k in d})
+    expected = load_expected(name)
+    if expected:
+        x["recall"] = recall(findings, truth, expected)
+    trace = out / "trace.json"
+    r = reach(truth, json.loads(trace.read_text()) if trace.exists() else None, findings)
+    if r:
+        (out / "reach.json").write_text(json.dumps(r, indent=2) + "\n")
+        x["reach"] = r["counts"]
+    return x
+
+
+def cmd_baseline(a):
+    """Write the expected file of each target in a run from what that run found: `bench/run.py baseline --out DIR`.
+    Review the diff before keeping it: it says what the scan is expected to keep finding."""
+    out_root = pathlib.Path(a.out).resolve()
+    classes = load_classes()
+    targets = json.loads((HERE / "targets.json").read_text())
+    names = a.targets.split(",") if a.targets else [n for n in targets if (out_root / n / "bosun.sarif").exists()]
+    for name in names:
+        t = targets[name]
+        out = out_root / name
+        truth = (truth_from_csv((out / "expected.csv").read_text()) if "truth_from_container" in t
+                 else json.loads((HERE / t["truth"]).read_text()))
+        f = findings_bosun(out / "bosun.sarif", classes)
+        exp = [{"class": e["class"], "path": e["path"]} for e in truth.get("vulns", [])
+               if any(c == e["class"] and e["path"] in p for c, _r, p in f)]
+        dest = HERE / "truth" / "expected" / f"{name}.json"
+        dest.parent.mkdir(exist_ok=True)
+        dest.write_text(json.dumps({"target": name, "source": f"{out_root.name}, {time.strftime('%Y-%m-%d')}",
+                                    "expected": exp}, indent=1) + "\n")
+        print(f"{name}: {len(exp)} of {len(truth.get('vulns', []))} cases expected -> {dest}")
+
+
 def cmd_run(a):
     targets = json.loads((HERE / "targets.json").read_text())
     names = a.targets.split(",") if a.targets else list(targets)
@@ -395,7 +489,8 @@ def cmd_run(a):
                      else findings_zap(out / "zap.json", classes))
                 res["tools"][tool] = {"seconds": round(secs, 1), "peak_memory_mib": round(rss, 1),
                                       "peak_anon_mib": round(heap, 1),
-                                      "exit_code": code, "timed_out": secs >= SCAN_TIMEOUT, **score(f, truth)}
+                                      "exit_code": code, "timed_out": secs >= SCAN_TIMEOUT, **score(f, truth),
+                                      **extras(name, tool, out, f, truth)}
             results["targets"][name] = res
         except SystemExit as e:  # one target that will not start or sign in must not lose the others' results
             results["targets"][name] = {"error": str(e)}
@@ -420,6 +515,7 @@ def cmd_score(a):
             f = (findings_bosun(out / "bosun.sarif", classes) if tool == "bosun"
                  else findings_zap(out / "zap.json", classes))
             m.update(score(f, truth))
+            m.update(extras(name, tool, out, f, truth))
     write_results(out_root, results)
 
 
@@ -474,6 +570,23 @@ def write_results(out_root, results):
                 det += " (stopped at the time limit: findings so far may be lost)"
             lines.append(f"| {name} | {tool} | {det} | {fp} | {m['findings']} "
                          f"| {m['seconds']} | {m['peak_memory_mib']} | {m.get('peak_anon_mib', 'n/a')} |")
+    for name, res in results["targets"].items():
+        m = res.get("tools", {}).get("bosun") if "error" not in res else None
+        if not m or not any(k in m for k in ("recall", "reach", "requests")):
+            continue
+        lines += ["", f"### {name}: Bosun"]
+        if "requests" in m:
+            lines.append(f"- requests {m['requests']}, fixed points {m.get('fixed_points', 0)}, "
+                         f"choice points {m.get('choice_points', 0)}, inert points {m.get('inert_points', 0)}")
+        if "recall" in m:
+            r = m["recall"]
+            lines.append(f"- recall: {r['found']}/{r['expected']} expected found, {len(r['missed'])} missed, "
+                         f"{len(r.get('unstable', []))} unstable, {len(r['new'])} new, {r['unlisted']} findings on no truth case")
+            lines += [f"  - missed: {c} {p}" for c, p in r["missed"][:20]]
+            lines += [f"  - new: {c} {p}" for c, p in r["new"][:20]]
+        if "reach" in m:
+            lines.append("- reach of the truth cases: " + ", ".join(f"{k} {v}" for k, v in m["reach"].items())
+                         + " (cases in `reach.json`)")
     lines += ["", "n/a: no figure: the truth has no real or no safe cases of this kind (see `bench/truth/`).", ""]
     (out_root / "results.md").write_text("\n".join(lines))
     print("\n".join(lines))
@@ -482,14 +595,15 @@ def write_results(out_root, results):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for n, fn in (("run", cmd_run), ("score", cmd_score), ("report", cmd_report), ("down", cmd_down),
+    for n, fn in (("run", cmd_run), ("score", cmd_score), ("report", cmd_report), ("baseline", cmd_baseline), ("down", cmd_down),
                     ("coverage", cmd_coverage)):
         s = sub.add_parser(n)
         s.set_defaults(fn=fn)
         if n not in ("down", "coverage"):
             s.add_argument("--out", default=str(HERE / "results"))
-        if n == "run":
+        if n in ("run", "baseline"):
             s.add_argument("--targets")
+        if n == "run":
             s.add_argument("--tools", default=",".join(TOOLS))
     a = p.parse_args()
     a.fn(a)

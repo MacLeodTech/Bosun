@@ -1,0 +1,16 @@
+{
+ "target": "webgoat-browser",
+ "source": "three runs on 2026-12-16 (build with the field-kind fix): each found one or both of these, never the same one every time",
+ "expected": [
+  {
+   "class": "sqli",
+   "path": "/WebGoat/SqlInjection/attack8",
+   "flaky": true
+  },
+  {
+   "class": "sqli",
+   "path": "/WebGoat/SqlInjectionAdvanced/attack6a",
+   "flaky": true
+  }
+ ]
+}

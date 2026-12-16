@@ -502,3 +502,31 @@ async fn a_stored_yaml_check_with_requests_runs_in_a_scan() {
     assert!(tb.hits().iter().any(|h| h == "GET /about"), "{:?}", tb.hits());
     assert!(get(&s, &c, "/issues").await.to_string().contains("about-team"));
 }
+
+/// Regression: the API built each target without the `fields` the request carried, so the field kinds a crawl found
+/// (WP-101) never reached the scanner and a button's label was tested like any value.
+#[tokio::test]
+async fn the_field_kinds_a_target_carries_reach_the_scanner() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let body = json!({
+        "targets": [{ "url": format!("{base}/search?q=boat&go=Go"), "fields": { "q": "text", "go": "submit" } }],
+        "concurrency": 1,
+    });
+    let (st, v) = post(&s, &c, &csrf, "/scan/scans", body).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let id = v["id"].as_u64().unwrap();
+    let mut d = Value::Null;
+    for _ in 0..400 {
+        d = get(&s, &c, &format!("/scan/scans/{id}")).await;
+        if d["state"] == "done" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(d["state"], "done", "{d}");
+    assert_eq!(d["fixed_points"], 1, "{d}");
+}

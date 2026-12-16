@@ -249,7 +249,7 @@ what is left.
 | [ ] | WP-96 | CSRF, session fixation and username enumeration checks | 6 | S | WP-91 |
 | [ ] | WP-97 | Authorisation checks in the scanner: IDOR/BOLA, mass assignment, missing rate limit | 6 | M | WP-56 |
 | [ ] | WP-98 | Soft-404 calibration shared by discovery, pruning and the checks | 6 | S | WP-81, WP-72 |
-| [ ] | WP-99 | Recall baseline: expected findings per benchmark target, diffed on every scanner change | 6 | S | WP-72 |
+| [~] | WP-99 | Recall baseline: expected findings per benchmark target, diffed on every scanner change | 6 | S | WP-72 |
 | [ ] | WP-100 | Scan budgets and ordering: max rule and scan duration, cheap probes first, one representative per page shape | 6 | M | WP-72 |
 | [~] | WP-101 | Field kind from the form: buttons and anti-forgery tokens get no injection check, fixed-set fields only the cheap ones | 6 | S | WP-72 |
 | [~] | WP-102 | Control probe: a bare failure on an odd quote counts only if characters that mean nothing to SQL do not fail too | 6 | S | WP-92 |
@@ -368,6 +368,15 @@ after WP-93.
 - **WP-99 Recall baseline.** A file of expected findings per benchmark target (Juice Shop, DVWA, WebGoat, VAmPI,
   OWASP Benchmark); a bench step that reports found, missed and new against it, so pruning or gating cannot lose
   findings unseen. Measure the savings from WP-72's status-aware scanning on WebGoat first.
+  **Done (2026-12-16):** `bench/truth/expected/<target>.json` for DVWA (7), VAmPI (1), Juice Shop with the browser
+  crawl (3), the OWASP Benchmark (561) and WebGoat with the browser crawl (2, both `flaky`), each seeded from a
+  measured run (`bench/run.py baseline` rewrites them from a run; review the diff). Every Bosun run now reports
+  found, missed, unstable (a `flaky` case not found) and new against the file, the request counters, and a reach
+  trace per truth case: `tested`, `reached` (a page or form action, no target made of it), `called` (only a script's
+  request, not made a target) or `missed`, from `bosun scan --trace` (`reach.json` beside the output). Left: ZAP's
+  side of the trace, an expected file for the DVWA levels, Gitea and the Benchmark's TLS/ZAP runs, and a CI or
+  preflight gate on `missed`. WebGoat's two findable flaws alternate from run to run (see WP-101), so recall there
+  needs several runs to read.
 - **WP-100 Budgets and ordering.** Max duration per check and per scan (ZAP's max rule and scan duration), cheap
   high-signal probes first and the expensive checks only on points that reacted, one representative per page shape in the
   active scan (the crawler already groups them).
@@ -392,13 +401,23 @@ cover two more of the seven ideas.
 
 - **WP-101 Field kind from the form** (started 2026-12-16). A crawled target carries each field's input type
   (`Target.fields`, API `fields`, `crawl_targets`). Buttons and hidden anti-forgery tokens get no injection check;
-  checkbox, radio and `select` get only the cheap ones. Done for the link and browser crawl of the CLI. Left: the UI's
+  checkbox, radio and `select` get only the cheap ones. Done for the link and browser crawl of the CLI. **Bug found
+  2026-12-16:** the API dropped each target's `fields` (`bosun-api/src/scan.rs`), so none of this reached the scanner
+  until the fix the same day (regression test `the_field_kinds_a_target_carries_reach_the_scanner`). WebGoat with the
+  browser crawl, before and after: requests 85,039 to 69,759 and 73,135 (-14 to -18%), boolean SQLi 27,210 to 20,616
+  and 22,205, 69 fixed points and about 150 choice points. Left: the UI's
   crawl-to-scan path, the OpenAPI types and enums (`required`, `enum`, `format`, `maxLength`) as the same hint for API
   targets, `pattern` and `maxlength` from the HTML, and `number`/`range`/`date` inputs (a numeric field is where
   numeric-context SQLi lives, so they stay free for now).
 - **WP-102 Control probe for bare failures** (started 2026-12-16). A bare `500` on an odd quote counts only if `^~`
   does not fail too. Left: the same control for the other bare-status checks (timing hint, boolean on a status), and
-  measuring how many of WebGoat's 43 tentative SQLi findings it removes.
+  measuring how many of WebGoat's 43 tentative SQLi findings it removes. **Measured 2026-12-16:** 43 became 22, 21 and
+  16 in three runs (about half gone); requests did not change from it (85,012 to 85,039 before the WP-101 fix),
+  since the probe is one request per bare failure. The timing hints stayed the largest group and are noisy:
+  119, 119 and 258 in the three runs. Recall on WebGoat: 2 of 8 before; 2, 1 and 1 of 8 after, but the lost case is
+  a different one each time (`attack8`, `attack6a`), so it is run-to-run noise in two flaky cases, not the gating:
+  the one scan of `attack6a` alone found it, and the third full run found it with the gating on. Not settled:
+  why those two flap (WebGoat state, or the pacing after a back-off).
 - **WP-103 Learn within the scan.** A parameter name with no signal across many endpoints is tried less; pages whose
   answers share a template share a budget. Needs the measure from WP-99 so the saving can be checked against recall.
 - **WP-104 Remember across scans.** Store per target which points never reacted; a rescan tests new and changed points

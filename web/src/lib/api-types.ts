@@ -682,7 +682,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Start a browser crawl (Deckhand): the pages are loaded in a real browser that Bosun starts for the crawl, so links and forms that scripts build are found. The browser runs from a clean environment with its own profile directory and its sandbox on (unless browser.no_sandbox is set), and can resolve only the host names the scope gate approved when the crawl started: a name that is not a start URL host or a literal host in the scope does not resolve. Every request the page makes goes through the scope gate (refused ones are listed in out_of_scope and never leave); WebSockets are blocked. POST forms are listed, never sent. Progress and results are read from the crawl list and detail endpoints like the spider's; the engine field says which crawler ran. Shares the limit of two running crawls. Needs the tester role or above; audited. */
+        /** @description Start a browser crawl (Deckhand): the pages are loaded in a real browser that Bosun starts for the crawl, so links and forms that scripts build are found. The browser runs from a clean environment with its own profile directory and its sandbox on (unless browser.no_sandbox is set), and can resolve only the host names the scope gate approved when the crawl started: a name that is not a start URL host or a literal host in the scope does not resolve. Every request the page makes goes through the scope gate (refused ones are listed in out_of_scope and never leave); WebSockets are blocked. POST forms are listed, never sent; forms that scripts handle are filled in and submitted with made-up values only when submit_forms is set. Progress and results are read from the crawl list and detail endpoints like the spider's; the engine field says which crawler ran. Shares the limit of two running crawls. Needs the tester role or above; audited. */
         post: operations["crawl_browser_start"];
         delete?: never;
         options?: never;
@@ -3107,6 +3107,13 @@ export interface components {
              * @description Pages open at once (1 to 8, default 2).
              */
             concurrency?: number | null;
+            /** @description Never follow a link whose path contains one of these strings (a `logout` link, say). */
+            exclude?: string[];
+            /**
+             * @description Extra headers for every request, each `Name: value`. A `Cookie` header is set as cookies for the host of
+             *     each page, so the crawl can run signed in. Only requests the scope allows are made, so they go nowhere else.
+             */
+            headers?: string[];
             /**
              * Format: int32
              * @description Links followed from a start URL (0 to 50, default 5).
@@ -3119,7 +3126,12 @@ export interface components {
             max_pages?: number | null;
             /** @description Where to begin: absolute `http` or `https` URLs (at least one), inside the scope. */
             start: string[];
-            /** @description Load `GET` forms with the values the page gives them (default false). `POST` forms are listed, never sent. */
+            /**
+             * @description Fill in and submit the forms that scripts handle (a `<form>` with no `action`, or loose inputs) with made-up
+             *     values, to learn the requests they make (default false). These are real `POST`s: the target sees them.
+             */
+            submit_forms?: boolean;
+            /** @description Load `GET` forms with the values the page gives them (default false). Classic `POST` forms are listed, never sent. */
             submit_get_forms?: boolean;
         };
         /** @description What `GET /browser` returns: which browser would be used, and whether a newer one can be downloaded. */
@@ -3374,7 +3386,17 @@ export interface components {
         };
         /** @enum {string} */
         Confidence: "tentative" | "firm" | "certain";
+        /** @description A request a page's script made, seen by the browser crawl. */
+        CrawlCall: {
+            body?: string | null;
+            content_type?: string | null;
+            method: string;
+            page: string;
+            url: string;
+        };
         CrawlDetail: components["schemas"]["CrawlInfo"] & {
+            /** @description Requests the pages' scripts made (a browser crawl): the API a single-page app talks to. */
+            calls: components["schemas"]["CrawlCall"][];
             /** @description The lists below are filled when the crawl has ended. */
             forms: components["schemas"]["CrawlForm"][];
             from: number;
@@ -3470,6 +3492,11 @@ export interface components {
              * @description Most page requests (1 to 20000, default 1000).
              */
             max_pages?: number | null;
+            /**
+             * @description Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` slows
+             *     the crawl further.
+             */
+            rate?: string | null;
             /** @description Do not fetch what `robots.txt` disallows (default true). */
             respect_robots?: boolean | null;
             session?: components["schemas"]["SessionSpec"] | null;
@@ -3854,6 +3881,8 @@ export interface components {
         /** @description When an answer means the session has ended (default: status 401, or a redirect to a `login` page). */
         ExpirySpec: {
             body_contains?: string | null;
+            /** @description Text every page has while signed in; a successful HTML page without it counts as logged out. */
+            logged_in_contains?: string | null;
             redirect_contains?: string | null;
             statuses?: number[];
         };
@@ -5456,13 +5485,79 @@ export interface components {
             changed: boolean;
         };
         ScanDetail: components["schemas"]["ScanInfo"] & {
+            /**
+             * Format: int64
+             * @description Times the scan cut the requests it keeps in flight to a host, and the lowest it went (0: never).
+             */
+            backoffs: number;
+            /** @description Requests sent, by check. */
+            by_check: {
+                [key: string]: number;
+            };
+            /**
+             * Format: int64
+             * @description Fresh anti-CSRF tokens put into form posts.
+             */
+            csrf_refreshes: number;
+            /**
+             * Format: int64
+             * @description Requests still throttled after every try; they gave no answer.
+             */
+            gave_up: number;
+            /**
+             * Format: int64
+             * @description Points whose value never changed the answer, so the boolean SQL injection, XPath and LDAP checks left them out.
+             */
+            inert_points: number;
+            lowest_concurrency: number;
+            /**
+             * Format: int64
+             * @description Requests that got no response (connect failure, reset or timeout).
+             */
+            no_answer: number;
             /** @description Polling the OAST server failed, so callbacks may have been missed (the findings so far stand). */
             oast_error?: string | null;
             /** @description Targets the gate refused (outside the scope). Never contacted. Filled when the scan has ended. */
             refused: string[];
             results: components["schemas"]["ScanFinding"][];
+            /** @description Units that were throttled and run again at the end. */
+            retried_units: number;
+            /**
+             * Format: int64
+             * @description Requests sent again because the host throttled the first try (a throttled answer never reaches a check).
+             */
+            retries: number;
+            /**
+             * Format: int64
+             * @description Responses that carried a `Retry-After` header.
+             */
+            retry_after: number;
+            /**
+             * Format: int64
+             * @description Answers that meant the session had ended; they reached no check and their units were run again.
+             */
+            session_lost: number;
+            /**
+             * Format: int64
+             * @description Requests to the session poll page.
+             */
+            session_polls: number;
+            /** @description Targets whose points were left out because they could not answer, and why. */
+            skipped: components["schemas"]["ScanSkipped"][];
+            /**
+             * Format: int64
+             * @description Pages visited again after a sign-in, for the posts that came from them.
+             */
+            state_restores: number;
+            /** @description Responses by status code (`"200": 1234`), so a run can show rate limiting or overload. */
+            statuses: {
+                [key: string]: number;
+            };
             /** @description The request cap ended the scan with work left. */
             truncated: boolean;
+            unverified: string[];
+            /** @description Units still not verified after that: what they found rests on throttled answers. The first 100 as `url [point]`. */
+            unverified_units: number;
         };
         ScanFinding: {
             check: string;
@@ -5497,6 +5592,12 @@ export interface components {
         ScanList: {
             scans: components["schemas"]["ScanInfo"][];
         };
+        ScanSkipped: {
+            reason: string;
+            /** @description Points not tested. */
+            units: number;
+            url: string;
+        };
         ScanStartBody: {
             /** @description Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target), the opt-in prototype pollution and the intrusive SQL injection fingerprint run only when named. */
             checks?: string[];
@@ -5511,6 +5612,8 @@ export interface components {
              *     that is not listed. It only proves the injection and reads the DBMS, version, database name and user.
              */
             confirm_fingerprint?: string[];
+            /** @description Put a fresh anti-CSRF token into form posts that carry one (read from the page the form is on). Default true. */
+            csrf?: boolean | null;
             /**
              * Format: int64
              * @description The least time between two request starts in one unit, milliseconds (at most 60000).
@@ -5518,15 +5621,28 @@ export interface components {
             delay_ms?: number | null;
             /** @description Extra headers for every request, each `Name: value`. */
             headers?: string[];
+            logged_out?: components["schemas"]["ExpirySpec"] | null;
             /**
              * Format: int64
              * @description The most requests the scan may send. Omitted or 0 means no limit.
              */
             max_requests?: number | null;
             oast?: components["schemas"]["OastSpec"] | null;
+            /**
+             * @description Leave out the points of a target that has answered everything alike (all 404, all 403) or that rejects the
+             *     probes while serving the plain request (a WAF), keeping a spot check; each skip is listed in the result.
+             *     Default true.
+             */
+            prune?: boolean | null;
+            /**
+             * @description Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` (or
+             *     rate-limit headers) slows the scan further. Omitted: no pace beyond the gate's own limit.
+             */
+            rate?: string | null;
             session?: components["schemas"]["SessionSpec"] | null;
             /** @description The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`. */
             session_macro?: string | null;
+            session_poll?: components["schemas"]["SessionPollSpec"] | null;
             /** @description `low`, `medium` (default) or `high`: more insertion points and probes. */
             strength?: string | null;
             /** @description The requests to test (1 to 2000). */
@@ -5734,6 +5850,15 @@ export interface components {
             id: string;
             /** Format: int64 */
             user_id: number;
+        };
+        /** @description A page that shows whether the session is alive. */
+        SessionPollSpec: {
+            /**
+             * Format: int64
+             * @description The least seconds between two polls. Default 15.
+             */
+            every_secs?: number | null;
+            url: string;
         };
         SessionSpec: {
             capture: components["schemas"]["CaptureSpec"];

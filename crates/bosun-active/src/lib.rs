@@ -19,12 +19,16 @@
 mod bodies;
 mod cache;
 mod checks;
+mod csrf;
 mod extra;
 mod fingerprint;
+mod health;
+mod inert;
 mod injection;
 mod oast;
 mod oauth;
 mod points;
+mod prune;
 mod race;
 mod smuggle;
 mod timing;
@@ -49,6 +53,7 @@ pub use oast::{
     is_oast_check,
 };
 pub use points::{Point, Req};
+pub use prune::Skipped;
 
 /// The checks this engine has: `(id, what it looks for)`.
 pub const CHECKS: &[(&str, &str)] = &[
@@ -278,6 +283,9 @@ pub fn is_opt_in(id: &str) -> bool {
 
 const RATE_WAIT: Duration = Duration::from_secs(60);
 
+/// Lost-session answers in a row after which a scan with no login to renew the session stops.
+const LOST_RUN_STOP: u64 = 25;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ScanError {
     #[error("{0}")]
@@ -335,6 +343,28 @@ pub struct Options {
     /// when `checks` is empty or names their id; one that uses `{{interactsh-url}}` or an interactsh matcher part
     /// needs [`Options::oast`] and does not run without it.
     pub custom: Vec<Arc<bosun_checks::Compiled>>,
+    /// Leave out the points of a target that has answered everything alike (all `404`, all `403`) or that rejects
+    /// the probes while serving the plain request (an input filter), keeping a spot check. Each skip is reported.
+    /// On by default.
+    pub prune: bool,
+    /// What an answer looks like when the session has ended, for a scan that carries its own credentials and has no
+    /// login to renew them (a session login brings its own [`bosun_auth::Expiry`]). Such an answer is never judged:
+    /// the unit is marked unverified and run again at the end, and the scan stops, saying why, when the session
+    /// stays gone. `None` (the default) judges nothing, since a plain `401` is a normal answer to a probe.
+    pub logged_out: Option<bosun_auth::Expiry>,
+    /// Check that the session is alive by asking this page now and then (ZAP's "poll the specified URL"). Needs a
+    /// session login or [`Options::logged_out`] to judge the page's answer.
+    pub session_poll: Option<SessionPoll>,
+    /// Put a fresh anti-CSRF token into form posts that carry one. On by default.
+    pub csrf: bool,
+}
+
+/// A page to ask for as a signed-in user to see whether the session is still alive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionPoll {
+    pub url: String,
+    /// The least time between two polls, seconds.
+    pub every_secs: u64,
 }
 
 impl Default for Options {
@@ -355,6 +385,10 @@ impl Default for Options {
             fingerprint_budget: fingerprint::POINT_BUDGET,
             dbms_hints: Vec::new(),
             custom: Vec::new(),
+            prune: true,
+            logged_out: None,
+            session_poll: None,
+            csrf: true,
         }
     }
 }
@@ -552,6 +586,72 @@ pub struct Report {
     /// `host:port` of targets an intrusive check skipped because the user had not confirmed them.
     #[serde(default)]
     pub unconfirmed: Vec<String>,
+    /// How the target answered: responses by status code, so a run can show rate limiting or overload.
+    #[serde(default)]
+    pub answers: Answers,
+    /// Units that ran into throttling or overload and were run again at the end, slowly.
+    #[serde(default)]
+    pub retried_units: usize,
+    /// Units that still could not be verified after the second run: what they found (nothing, or something) rests
+    /// on answers the host throttled. The first of them, `url [point]`.
+    #[serde(default)]
+    pub unverified_units: usize,
+    #[serde(default)]
+    pub unverified: Vec<String>,
+    /// Targets whose points were left out because they could not answer, with the reason.
+    #[serde(default)]
+    pub skipped: Vec<Skipped>,
+}
+
+/// A tally of the responses of one scan.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answers {
+    /// Responses by status code.
+    pub by_status: std::collections::BTreeMap<u16, u64>,
+    /// Requests that got no response (connect failure, reset or timeout).
+    pub no_answer: u64,
+    /// Responses that carried a `Retry-After` header.
+    pub retry_after: u64,
+    /// Requests sent again because the host throttled the first try (the throttled answer never reached a check).
+    #[serde(default)]
+    pub retries: u64,
+    /// Requests that were still throttled after every try and gave no answer.
+    #[serde(default)]
+    pub gave_up: u64,
+    /// Times the scan cut the number of requests it keeps in flight to a host, and the lowest it went.
+    #[serde(default)]
+    pub backoffs: u64,
+    #[serde(default)]
+    pub lowest_concurrency: usize,
+    /// Requests sent by check (the check's id), so the checks that cost the most are known.
+    #[serde(default)]
+    pub inert_points: u64,
+    /// Answers that meant the session had ended (a login page, a `401`); none of them reached a check.
+    #[serde(default)]
+    pub session_lost: u64,
+    /// Fresh anti-CSRF tokens put into form posts.
+    #[serde(default)]
+    pub csrf_refreshes: u64,
+    /// Requests to the session poll page.
+    #[serde(default)]
+    pub session_polls: u64,
+    /// Pages visited again after a sign-in to put the app back in the state a request expects.
+    #[serde(default)]
+    pub state_restores: u64,
+    #[serde(default)]
+    pub by_check: std::collections::BTreeMap<String, u64>,
+}
+
+impl Answers {
+    /// Responses of any status.
+    pub fn total(&self) -> u64 {
+        self.by_status.values().sum()
+    }
+
+    /// 429 (too many requests) and 503 (unavailable) responses: the signs of rate limiting or overload.
+    pub fn throttled(&self) -> u64 {
+        [429, 503].iter().filter_map(|c| self.by_status.get(c)).sum()
+    }
 }
 
 /// State shared by the units of one scan.
@@ -576,8 +676,56 @@ pub(crate) struct Shared {
     /// Signs in and keeps the scan logged in, when the scan has a login macro.
     session: Option<Arc<bosun_auth::Session>>,
     session_error: Mutex<Option<String>>,
+    /// What a lost session looks like: the login's, or the caller's.
+    expiry: Option<bosun_auth::Expiry>,
+    /// Lost-session answers in a row, for a scan with no login to renew it.
+    lost_run: AtomicU64,
+    /// Anti-CSRF token state by form and field.
+    csrf: Mutex<HashMap<String, Arc<tokio::sync::Mutex<CsrfState>>>>,
+    poll: Option<Poll>,
+    /// Pages that lack the logged-in text although the session is fresh: an answer from one is only judged by the
+    /// definite signs.
+    soft_pages: Mutex<HashSet<String>>,
     /// Out-of-band probes sent, by tag, waiting for a callback.
     pending: Mutex<HashMap<String, oast::Pending>>,
+    /// The responses so far, by status.
+    answers: Mutex<Answers>,
+    health: health::Health,
+    prune: prune::Prune,
+}
+
+/// What is known about the anti-CSRF token of one form field.
+#[derive(Default)]
+struct CsrfState {
+    checked: bool,
+    /// Every read of the page gives a different token, so each post needs its own and posts must go one at a time.
+    rotating: bool,
+    /// The page has no token for this field.
+    absent: bool,
+    /// The latest token and the sign-in count it was read under.
+    token: Option<(String, u32)>,
+}
+
+/// What reading a form page for its anti-CSRF token gave.
+enum Fetched {
+    Token(String),
+    /// The page answered and has no such field.
+    NoToken,
+    /// No usable answer.
+    Failed,
+}
+
+/// The session poll page and when it was last asked.
+struct Poll {
+    req: Req,
+    every: Duration,
+    state: tokio::sync::Mutex<PollState>,
+}
+
+#[derive(Default)]
+struct PollState {
+    at: Option<Instant>,
+    lost: bool,
 }
 
 /// A response, parsed far enough for checks.
@@ -592,6 +740,8 @@ pub(crate) struct Answer {
     pub tls: Option<bosun_http::TlsInfo>,
     /// The response exactly as received (for the YAML checks, which match on the raw message).
     pub raw: Vec<u8>,
+    /// The answer meant the session had ended (see [`Options::logged_out`]); only set on signed-in sends.
+    pub session_lost: bool,
 }
 
 impl Shared {
@@ -633,11 +783,18 @@ impl Shared {
     }
 
     pub(crate) fn report(&self, f: Finding) {
-        self.sink.finding(&f);
         let mut g = self
             .findings
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A unit run a second time (the host had throttled it) must not report again what the first run found.
+        if health::retrying()
+            && g.iter()
+                .any(|o| o.check == f.check && o.url == f.url && o.point == f.point && o.title == f.title)
+        {
+            return;
+        }
+        self.sink.finding(&f);
         g.push(f);
     }
 
@@ -756,26 +913,252 @@ impl Shared {
     /// [`Shared::send`] with the certificate check chosen by the caller (the TLS check must complete a handshake
     /// with a bad certificate to read it).
     pub(crate) async fn send_with(&self, req: &Req, raw: Vec<u8>, verify_tls: bool) -> Option<Answer> {
+        let sent = raw.clone();
+        let a = self.send_signed_in(req, raw, verify_tls).await?;
+        inert::observe(&sent, &a);
+        Some(a)
+    }
+
+    async fn send_signed_in(&self, req: &Req, raw: Vec<u8>, verify_tls: bool) -> Option<Answer> {
+        // While a rotating token is in use no other post of the same form may fetch one.
+        let (raw, _token_turn) = Box::pin(self.with_fresh_token(req, raw, verify_tls)).await;
+        Box::pin(self.send_session(req, raw, verify_tls)).await
+    }
+
+    /// Send as the signed-in user: ask the poll page when it is due, sign in again when the answer (or the poll) says
+    /// the session has ended, and repeat the request once.
+    async fn send_session(&self, req: &Req, raw: Vec<u8>, verify_tls: bool) -> Option<Answer> {
         let Some(session) = &self.session else {
-            return self.send_once(req, raw, verify_tls).await;
+            if self.poll_lost(None).await {
+                return self.lost_answer(true);
+            }
+            let a = self.send_once(req, raw, verify_tls, true).await?;
+            return self.unless_lost(a);
         };
-        let (headers, generation) = match session.headers().await {
+        let (mut headers, mut generation) = match session.headers().await {
             Ok(h) => h,
             Err(e) => return self.session_failed(e),
         };
+        if self.poll_lost(Some(&headers)).await {
+            if let Err(e) = session.refresh(generation).await {
+                return self.session_failed(e);
+            }
+            (headers, generation) = session.headers().await.ok()?;
+            self.poll_reset().await;
+            self.restore_state(req, &headers, verify_tls).await;
+        }
         let a = self
-            .send_once(req, bosun_auth::with_identity(&raw, &headers), verify_tls)
+            .send_once(req, bosun_auth::with_identity(&raw, &headers), verify_tls, true)
             .await?;
-        if !session.expiry.expired(a.status, &a.headers, &a.body) {
+        if !a.session_lost {
             return Some(a);
+        }
+        if !self.is_definite(&a)
+            && self
+                .soft_pages
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(&req.page_key())
+        {
+            return Some(Answer {
+                session_lost: false,
+                ..a
+            });
         }
         // The session ended: sign in again (once, however many units noticed) and send this request once more.
         if let Err(e) = session.refresh(generation).await {
             return self.session_failed(e);
         }
         let (headers, _) = session.headers().await.ok()?;
-        self.send_once(req, bosun_auth::with_identity(&raw, &headers), verify_tls)
-            .await
+        self.poll_reset().await;
+        self.restore_state(req, &headers, verify_tls).await;
+        let mut a = self
+            .send_once(req, bosun_auth::with_identity(&raw, &headers), verify_tls, true)
+            .await?;
+        // A page that only lacks the logged-in text, twice, with a fresh session in between, is an ordinary page.
+        if a.session_lost && !self.is_definite(&a) {
+            a.session_lost = false;
+            self.soft_pages
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(req.page_key());
+        }
+        self.unless_lost(a)
+    }
+
+    fn is_definite(&self, a: &Answer) -> bool {
+        self.expiry
+            .as_ref()
+            .is_some_and(|e| e.definite(a.status, &a.headers, &a.body))
+    }
+
+    /// An answer that meant the session had ended is not evidence about the input: it gives no answer, and its unit
+    /// is marked to be run again at the end. With no login to renew the session, a long run of them stops the scan,
+    /// since every later request would say nothing.
+    fn unless_lost(&self, a: Answer) -> Option<Answer> {
+        if !a.session_lost {
+            return Some(a);
+        }
+        self.lost_answer(false)
+    }
+
+    /// Give no answer for a request the session could not carry. `count` adds it to the run of lost answers (an
+    /// answer judged in `send_core` is already in it).
+    fn lost_answer(&self, count: bool) -> Option<Answer> {
+        health::mark_unit();
+        if count {
+            self.lost_run.fetch_add(1, Ordering::SeqCst);
+            self.count(|t| t.session_lost += 1);
+        }
+        if self.session.is_none() && self.lost_run.load(Ordering::SeqCst) >= LOST_RUN_STOP {
+            let mut e = self
+                .session_error
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if e.is_none() {
+                *e = Some(format!(
+                    "the session ended ({LOST_RUN_STOP} answers in a row looked logged out) and the scan has no login to renew it"
+                ));
+            }
+            drop(e);
+            self.ctl.stop();
+        }
+        None
+    }
+
+    /// Whether the poll page says the session has ended. Asks it when the last answer is older than the poll's
+    /// interval; one task asks at a time and the others take its answer.
+    async fn poll_lost(&self, headers: Option<&[(String, String)]>) -> bool {
+        let Some(p) = &self.poll else { return false };
+        let mut st = p.state.lock().await;
+        if st.at.is_some_and(|t| t.elapsed() < p.every) {
+            return st.lost;
+        }
+        let raw = p.req.bytes(None);
+        let raw = headers.map_or_else(|| raw.clone(), |h| bosun_auth::with_identity(&raw, h));
+        self.count(|a| a.session_polls += 1);
+        let lost = checks::step(
+            "session poll",
+            self.send_once(&p.req, raw, self.opts.verify_tls, true),
+        )
+        .await
+        .is_some_and(|a| a.session_lost);
+        st.at = Some(Instant::now());
+        st.lost = lost;
+        lost
+    }
+
+    /// Ask the poll page again on the next request (the session was just renewed).
+    async fn poll_reset(&self) {
+        if let Some(p) = &self.poll {
+            *p.state.lock().await = PollState::default();
+        }
+    }
+
+    /// The page a request came from, when it is on the same server.
+    fn referer_page(&self, req: &Req) -> Option<Req> {
+        let t = Target {
+            method: None,
+            url: req.referer()?.to_string(),
+            headers: Vec::new(),
+            body: None,
+            content_type: None,
+        };
+        let page = Req::from_target(&t, &self.opts.headers).ok()?;
+        (page.host.eq_ignore_ascii_case(&req.host) && page.port == req.port).then_some(page)
+    }
+
+    /// After signing in again, visit the page a post came from, so an app that keeps "you have seen the form" in
+    /// the session finds it there. Reads only; the answer is dropped.
+    async fn restore_state(&self, req: &Req, headers: &[(String, String)], verify_tls: bool) {
+        if req.method().eq_ignore_ascii_case("GET") {
+            return;
+        }
+        let Some(page) = self.referer_page(req) else {
+            return;
+        };
+        self.count(|a| a.state_restores += 1);
+        let raw = bosun_auth::with_identity(&page.bytes(None), headers);
+        let _ = checks::step("session restore", self.send_once(&page, raw, verify_tls, false)).await;
+    }
+
+    /// Read the anti-CSRF token field `name` of the form `req` posts: from the page it came from, else the page at
+    /// its own address.
+    async fn fetch_token(&self, req: &Req, name: &str, verify_tls: bool) -> Fetched {
+        let get = self.referer_page(req).unwrap_or_else(|| req.as_page_get());
+        let Some(a) = checks::step(
+            "csrf token refresh",
+            Box::pin(self.send_session(&get, get.bytes(None), verify_tls)),
+        )
+        .await
+        else {
+            return Fetched::Failed;
+        };
+        csrf::find_token(&a.body, name).map_or(Fetched::NoToken, Fetched::Token)
+    }
+
+    /// For a form post with an anti-CSRF token field, the request with a token the server will accept. A probe in
+    /// the token field itself is left alone. A token that changes on every read is fetched for every post, and the
+    /// returned guard keeps other posts of that form out until this one is sent.
+    async fn with_fresh_token(
+        &self,
+        req: &Req,
+        raw: Vec<u8>,
+        verify_tls: bool,
+    ) -> (Vec<u8>, Option<tokio::sync::OwnedMutexGuard<CsrfState>>) {
+        if !self.opts.csrf {
+            return (raw, None);
+        }
+        let Some(name) = csrf::token_field(req) else {
+            return (raw, None);
+        };
+        if csrf::body_value(&raw, &name) != csrf::body_value(&req.bytes(None), &name) {
+            return (raw, None);
+        }
+        let key = format!("{} {name}", req.page_key());
+        let cell = self
+            .csrf
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(key)
+            .or_default()
+            .clone();
+        let mut st = cell.lock_owned().await;
+        if st.absent {
+            return (raw, None);
+        }
+        let generation = self.session.as_ref().map_or(0, |s| s.sign_ins());
+        if !st.checked {
+            // Two reads tell a token that is the session's from one that is made for every page view.
+            let (Fetched::Token(a), Fetched::Token(b)) = (
+                Box::pin(self.fetch_token(req, &name, verify_tls)).await,
+                Box::pin(self.fetch_token(req, &name, verify_tls)).await,
+            ) else {
+                // No answer now says nothing about the page; try again next time. A page with no token is final.
+                if matches!(
+                    Box::pin(self.fetch_token(req, &name, verify_tls)).await,
+                    Fetched::NoToken
+                ) {
+                    st.absent = true;
+                }
+                return (raw, None);
+            };
+            st.checked = true;
+            st.rotating = a != b;
+            st.token = Some((b, generation));
+        } else if st.rotating || st.token.as_ref().is_none_or(|(_, g)| *g != generation) {
+            match Box::pin(self.fetch_token(req, &name, verify_tls)).await {
+                Fetched::Token(t) => st.token = Some((t, generation)),
+                _ => return (raw, None),
+            }
+        }
+        let Some((token, _)) = st.token.clone() else {
+            return (raw, None);
+        };
+        self.count(|a| a.csrf_refreshes += 1);
+        let out = csrf::with_value(&raw, &name, &token);
+        let rotating = st.rotating;
+        (out, rotating.then_some(st))
     }
 
     pub(crate) fn has_session(&self) -> bool {
@@ -785,7 +1168,7 @@ impl Shared {
     /// [`Shared::send`] without the scan's login: the request goes out exactly as written (for the checks that
     /// compare what a signed-in user and a stranger are given).
     pub(crate) async fn send_anonymous(&self, req: &Req, raw: Vec<u8>) -> Option<Answer> {
-        self.send_once(req, raw, self.opts.verify_tls).await
+        self.send_once(req, raw, self.opts.verify_tls, false).await
     }
 
     fn session_failed(&self, e: bosun_auth::SessionError) -> Option<Answer> {
@@ -797,19 +1180,40 @@ impl Shared {
         None
     }
 
-    async fn send_once(&self, req: &Req, raw: Vec<u8>, verify_tls: bool) -> Option<Answer> {
-        self.send_core(req, raw, verify_tls, None).await
+    async fn send_once(&self, req: &Req, raw: Vec<u8>, verify_tls: bool, signed: bool) -> Option<Answer> {
+        self.send_core(req, raw, verify_tls, None, signed).await
     }
 
     /// Send `raw` exactly as written (its lengths are not corrected) and give up after `wait`: the request
     /// smuggling check reads a server that waits for bytes that never come as the answer. No answer in time is
     /// `None`, like any other failure; the caller measures the time to tell them apart.
     pub(crate) async fn send_framed(&self, req: &Req, raw: Vec<u8>, wait: Duration) -> Option<Answer> {
-        self.send_core(req, raw, self.opts.verify_tls, Some(wait)).await
+        self.send_core(req, raw, self.opts.verify_tls, Some(wait), false)
+            .await
     }
 
     /// What a check reads from an exchange: the response parsed, chunking undone, and the flow recorded.
+    /// Count a response in the tally by status.
+    fn tally(&self, ex: &bosun_http::Exchange) {
+        let mut t = self
+            .answers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *t.by_status.entry(ex.status.unwrap_or(0)).or_default() += 1;
+        if bosun_http::response_header(&ex.response, "retry-after").is_some() {
+            t.retry_after += 1;
+        }
+    }
+
+    fn count(&self, f: impl FnOnce(&mut Answers)) {
+        f(&mut self
+            .answers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner));
+    }
+
     fn answer_of(&self, ex: &bosun_http::Exchange, sent_at: Instant) -> Option<Answer> {
+        self.tally(ex);
         let flow_id = self.sink.exchange(ex);
         let r = RawResponse::parse(&ex.response).ok()?;
         let chunked = r
@@ -835,6 +1239,7 @@ impl Shared {
             flow_id,
             tls: ex.tls.clone(),
             raw: ex.response.clone(),
+            session_lost: false,
         })
     }
 
@@ -891,9 +1296,24 @@ impl Shared {
         if let Some(p) = &self.opts.pace {
             p.wait(&req.host).await;
         }
+        let Some(_permit) = self.health.enter(&req.host, &self.ctl).await else {
+            self.requests.fetch_sub(n64, Ordering::SeqCst);
+            return None;
+        };
         let sent_at = Instant::now();
         match self.engine.send_h2_batch(&target, &reqs, &send).await {
-            Ok(exs) => exs.iter().map(|ex| self.answer_of(ex, sent_at)).collect(),
+            Ok(exs) => {
+                for ex in &exs {
+                    let ra = bosun_http::response_header(&ex.response, "retry-after");
+                    let hold = ra.as_deref().and_then(health::parse_retry_after);
+                    self.health.record(
+                        &req.host,
+                        health::classify(ex.status.unwrap_or(0), ra.is_some()),
+                        hold,
+                    );
+                }
+                exs.iter().map(|ex| self.answer_of(ex, sent_at)).collect()
+            }
             Err(e) => {
                 // Nothing (or not all) was sent: give the requests back.
                 self.requests.fetch_sub(n64, Ordering::SeqCst);
@@ -918,6 +1338,7 @@ impl Shared {
         raw: Vec<u8>,
         verify_tls: bool,
         framed: Option<Duration>,
+        signed: bool,
     ) -> Option<Answer> {
         let wait = framed.unwrap_or(Duration::from_secs(self.opts.timeout_secs));
         let send = SendOptions {
@@ -935,6 +1356,7 @@ impl Shared {
         let target = Origin::new(req.scheme, &req.host, req.port);
         let started = Instant::now();
         let mut limited = false;
+        let mut attempt = 0u32;
         loop {
             while self.ctl.is_paused() && !self.ctl.is_stopped() {
                 tokio::time::sleep(Duration::from_millis(25)).await;
@@ -953,13 +1375,60 @@ impl Shared {
             if let Some(p) = &self.opts.pace {
                 p.wait(&req.host).await;
             }
+            self.count(|a| *a.by_check.entry(checks::current_check().to_string()).or_default() += 1);
+            let Some(permit) = self.health.enter(&req.host, &self.ctl).await else {
+                self.requests.fetch_sub(1, Ordering::SeqCst);
+                return None;
+            };
             let sent_at = Instant::now();
             match self.engine.send(&target, &raw, &send).await {
                 Ok(ex) => {
+                    drop(permit);
                     if let (Some(p), Some(status)) = (&self.opts.pace, ex.status) {
                         p.observe(&req.host, status, &bosun_http::limit_headers(&ex.response));
                     }
-                    let a = self.answer_of(&ex, sent_at)?;
+                    let retry_after = bosun_http::response_header(&ex.response, "retry-after");
+                    let hold = retry_after.as_deref().and_then(health::parse_retry_after);
+                    let outcome = health::classify(ex.status.unwrap_or(0), retry_after.is_some());
+                    self.health.record(&req.host, outcome, hold);
+                    let throttled = outcome == health::Outcome::Throttled
+                        || (outcome == health::Outcome::Gateway && self.health.overloaded(&req.host));
+                    // A throttled answer says nothing about the input: it never reaches a check. The request is
+                    // sent again after a wait, and when the host keeps refusing it gives no answer and its unit
+                    // is marked, to be run again at the end.
+                    if throttled && framed.is_none() {
+                        self.tally(&ex);
+                        attempt += 1;
+                        limited = true;
+                        if attempt > health::MAX_RETRIES {
+                            self.count(|a| a.gave_up += 1);
+                            health::mark_unit();
+                            return None;
+                        }
+                        self.count(|a| a.retries += 1);
+                        health::nap(&self.ctl, health::backoff(attempt, hold)).await;
+                        continue;
+                    }
+                    let a = self.answer_of(&ex, sent_at);
+                    // A signed-in answer that says the session has ended is judged by nobody: not the checks, and
+                    // not the pruning, which would read a wall of login pages as a target that rejects everything.
+                    let lost = signed
+                        && a.as_ref()
+                            .zip(self.expiry.as_ref())
+                            .is_some_and(|(a, e)| e.expired(a.status, &a.headers, &a.body));
+                    if signed && self.expiry.is_some() {
+                        if lost {
+                            self.lost_run.fetch_add(1, Ordering::SeqCst);
+                            self.count(|t| t.session_lost += 1);
+                        } else {
+                            self.lost_run.store(0, Ordering::SeqCst);
+                        }
+                    }
+                    if !lost && let Some(status) = ex.status {
+                        self.prune.record(&req.prune_key(), status);
+                    }
+                    let mut a = a?;
+                    a.session_lost = lost;
                     // A request that had to wait for the rate limit is not a clean measurement.
                     if !limited && framed.is_none() {
                         timing::record(&raw, a.elapsed);
@@ -988,7 +1457,16 @@ impl Shared {
                     return None;
                 }
                 // A connect or timeout failure counts as a request and gives no answer.
-                Err(_) => return None,
+                Err(_) => {
+                    drop(permit);
+                    self.count(|a| a.no_answer += 1);
+                    self.health.record(&req.host, health::Outcome::NoAnswer, None);
+                    // Failing to answer while the host is struggling proves nothing about the input.
+                    if self.health.overloaded(&req.host) {
+                        health::mark_unit();
+                    }
+                    return None;
+                }
             }
         }
     }
@@ -1024,6 +1502,28 @@ pub async fn scan_with_session(
     for t in targets {
         reqs.push(Req::from_target(t, &opts.headers)?);
     }
+    let poll = match &opts.session_poll {
+        None => None,
+        Some(p) => {
+            if session.is_none() && opts.logged_out.is_none() {
+                return Err(ScanError::BadOption(
+                    "a session poll needs a session login or a logged-out rule to judge the page by".into(),
+                ));
+            }
+            let t = Target {
+                method: None,
+                url: p.url.clone(),
+                headers: Vec::new(),
+                body: None,
+                content_type: None,
+            };
+            Some(Poll {
+                req: Req::from_target(&t, &opts.headers)?,
+                every: Duration::from_secs(p.every_secs.max(1)),
+                state: tokio::sync::Mutex::default(),
+            })
+        }
+    };
     let shared = Arc::new(Shared {
         engine: engine.clone(),
         opts: opts.clone(),
@@ -1038,9 +1538,20 @@ pub async fn scan_with_session(
         rebind_done: Mutex::default(),
         smuggle_done: Mutex::default(),
         unconfirmed: Mutex::default(),
+        expiry: session
+            .as_ref()
+            .map(|s| s.expiry.clone())
+            .or_else(|| opts.logged_out.clone()),
+        lost_run: AtomicU64::new(0),
+        csrf: Mutex::default(),
+        poll,
+        soft_pages: Mutex::default(),
         session,
         session_error: Mutex::default(),
         pending: Mutex::default(),
+        answers: Mutex::default(),
+        health: health::Health::new(opts.concurrency as usize),
+        prune: prune::Prune::default(),
     });
     let tests_points =
         opts.checks.is_empty() || opts.checks.iter().any(|c| POINT_CHECKS.contains(&c.as_str()));
@@ -1058,7 +1569,8 @@ pub async fn scan_with_session(
     }
     let total = units.len();
     let mut queue = units.into_iter();
-    let mut running: JoinSet<()> = JoinSet::new();
+    let mut running: JoinSet<Option<(Arc<Req>, Point)>> = JoinSet::new();
+    let mut again: Vec<(Arc<Req>, Point)> = Vec::new();
     let mut done = 0usize;
     loop {
         while running.len() < opts.concurrency as usize
@@ -1071,7 +1583,7 @@ pub async fn scan_with_session(
             }
             let Some((req, point)) = queue.next() else { break };
             let sh = shared.clone();
-            running.spawn(async move { timing::run(&sh, &req, &point).await });
+            running.spawn(async move { run_unit(&sh, req, point, false).await });
         }
         if running.is_empty() {
             if ctl.is_paused() && !ctl.is_stopped() {
@@ -1080,9 +1592,39 @@ pub async fn scan_with_session(
             }
             break;
         }
-        if running.join_next().await.is_some() {
+        if let Some(r) = running.join_next().await {
             done += 1;
+            if let Ok(Some(unit)) = r {
+                again.push(unit);
+            }
             sink.progress(done, total, shared.requests.load(Ordering::SeqCst));
+        }
+    }
+    // Units whose requests the host throttled are run again, slowly, once it has had a rest.
+    let retried_units = again.len();
+    let mut unverified: Vec<String> = Vec::new();
+    let mut unverified_units = 0usize;
+    if !again.is_empty() && !ctl.is_stopped() && !shared.capped.load(Ordering::SeqCst) {
+        health::nap(ctl, health::COOL_DOWN).await;
+        let mut queue = again.into_iter();
+        let width = (opts.concurrency as usize).min(2);
+        let mut running: JoinSet<Option<(Arc<Req>, Point)>> = JoinSet::new();
+        loop {
+            while running.len() < width && !ctl.is_stopped() && !shared.capped.load(Ordering::SeqCst) {
+                let Some((req, point)) = queue.next() else { break };
+                let sh = shared.clone();
+                running.spawn(async move { run_unit(&sh, req, point, true).await });
+            }
+            match running.join_next().await {
+                Some(Ok(Some((req, point)))) => {
+                    unverified_units += 1;
+                    if unverified.len() < 100 {
+                        unverified.push(format!("{} [{}]", req.base_url(), req.label(&point)));
+                    }
+                }
+                Some(_) => {}
+                None => break,
+            }
         }
     }
     let oast_error = oast::collect(&shared).await;
@@ -1118,12 +1660,46 @@ pub async fn scan_with_session(
         stopped: ctl.is_stopped(),
         oast_error,
         sign_ins: shared.session.as_ref().map_or(0, |s| s.sign_ins()),
+        answers: {
+            let mut a = shared
+                .answers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let h = shared.health.stats();
+            a.backoffs = h.backoffs;
+            a.lowest_concurrency = h.lowest_limit;
+            a
+        },
+        retried_units,
+        unverified_units,
+        unverified,
+        skipped: shared.prune.report(),
         session_error: shared
             .session_error
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone(),
     })
+}
+
+/// One unit: the checks of one point. Hands the unit back when a request of it was throttled and gave up, so the
+/// scan can run it again (`second` is set for that run, which does not report what the first run found again).
+async fn run_unit(sh: &Shared, req: Arc<Req>, point: Point, second: bool) -> Option<(Arc<Req>, Point)> {
+    if sh.opts.prune && point != Point::Whole && sh.prune.skip(&req.prune_key()).is_some() {
+        return None;
+    }
+    let flag = Arc::new(AtomicBool::new(false));
+    let work = health::UNIT.scope(
+        flag.clone(),
+        inert::scope(req.bytes(None), timing::run(sh, &req, &point)),
+    );
+    if second {
+        health::RETRYING.scope((), work).await;
+    } else {
+        work.await;
+    }
+    flag.load(Ordering::SeqCst).then_some((req, point))
 }
 
 /// The checks that send their probes in insertion points (a cookie among them), not once per request.

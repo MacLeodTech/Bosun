@@ -146,6 +146,15 @@ pub struct ScanTarget {
     pub content_type: Option<String>,
 }
 
+/// A page that shows whether the session is alive.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+pub struct SessionPollSpec {
+    pub url: String,
+    /// The least seconds between two polls. Default 15.
+    #[serde(default)]
+    pub every_secs: Option<u64>,
+}
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ScanStartBody {
     /// The requests to test (1 to 2000).
@@ -169,6 +178,23 @@ pub struct ScanStartBody {
     /// rate-limit headers) slows the scan further. Omitted: no pace beyond the gate's own limit.
     #[serde(default)]
     pub rate: Option<String>,
+    /// Leave out the points of a target that has answered everything alike (all 404, all 403) or that rejects the
+    /// probes while serving the plain request (a WAF), keeping a spot check; each skip is listed in the result.
+    /// Default true.
+    #[serde(default)]
+    pub prune: Option<bool>,
+    /// What an answer looks like when the session your `headers` carry has ended (a status, a redirect to the login
+    /// page, a phrase in the body). Such answers are never judged: their units are run again at the end and listed
+    /// as unverified, and the scan stops when they keep coming. Not needed with `session`, which brings its own.
+    #[serde(default)]
+    pub logged_out: Option<crate::sessionspec::ExpirySpec>,
+    /// A page to ask now and then, with the scan's credentials, to see whether the session is still alive; its answer
+    /// is judged by `logged_out` or the session's own expiry rule. Needs one of them.
+    #[serde(default)]
+    pub session_poll: Option<SessionPollSpec>,
+    /// Put a fresh anti-CSRF token into form posts that carry one (read from the page the form is on). Default true.
+    #[serde(default)]
+    pub csrf: Option<bool>,
     /// Extra headers for every request, each `Name: value`.
     #[serde(default)]
     pub headers: Vec<String>,
@@ -261,6 +287,18 @@ pub(crate) fn build(
             .transpose()
             .map_err(|e| bad(&e))?,
         max_requests: b.max_requests.unwrap_or(d.max_requests),
+        prune: b.prune.unwrap_or(d.prune),
+        session_poll: b.session_poll.as_ref().map(|p| bosun_active::SessionPoll {
+            url: p.url.clone(),
+            every_secs: p.every_secs.unwrap_or(15),
+        }),
+        csrf: b.csrf.unwrap_or(d.csrf),
+        logged_out: b.logged_out.as_ref().map(|e| bosun_auth::Expiry {
+            statuses: e.statuses.clone(),
+            redirect_contains: e.redirect_contains.clone(),
+            body_contains: e.body_contains.clone(),
+            logged_in_contains: e.logged_in_contains.clone(),
+        }),
         headers: b
             .headers
             .iter()
@@ -358,6 +396,46 @@ pub struct ScanDetail {
     /// Polling the OAST server failed, so callbacks may have been missed (the findings so far stand).
     #[serde(default)]
     pub oast_error: Option<String>,
+    /// Responses by status code (`"200": 1234`), so a run can show rate limiting or overload.
+    pub statuses: std::collections::BTreeMap<u16, u64>,
+    /// Requests that got no response (connect failure, reset or timeout).
+    pub no_answer: u64,
+    /// Responses that carried a `Retry-After` header.
+    pub retry_after: u64,
+    /// Requests sent again because the host throttled the first try (a throttled answer never reaches a check).
+    pub retries: u64,
+    /// Requests still throttled after every try; they gave no answer.
+    pub gave_up: u64,
+    /// Times the scan cut the requests it keeps in flight to a host, and the lowest it went (0: never).
+    pub backoffs: u64,
+    pub lowest_concurrency: usize,
+    /// Units that were throttled and run again at the end.
+    pub retried_units: usize,
+    /// Units still not verified after that: what they found rests on throttled answers. The first 100 as `url [point]`.
+    pub unverified_units: usize,
+    pub unverified: Vec<String>,
+    /// Targets whose points were left out because they could not answer, and why.
+    pub skipped: Vec<ScanSkipped>,
+    /// Points whose value never changed the answer, so the boolean SQL injection, XPath and LDAP checks left them out.
+    pub inert_points: u64,
+    /// Answers that meant the session had ended; they reached no check and their units were run again.
+    pub session_lost: u64,
+    /// Fresh anti-CSRF tokens put into form posts.
+    pub csrf_refreshes: u64,
+    /// Requests to the session poll page.
+    pub session_polls: u64,
+    /// Pages visited again after a sign-in, for the posts that came from them.
+    pub state_restores: u64,
+    /// Requests sent, by check.
+    pub by_check: std::collections::BTreeMap<String, u64>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScanSkipped {
+    pub url: String,
+    pub reason: String,
+    /// Points not tested.
+    pub units: usize,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -409,6 +487,31 @@ fn detail(j: &Job) -> ScanDetail {
         refused: r.refused,
         truncated: r.truncated,
         oast_error: r.oast_error,
+        statuses: r.answers.by_status,
+        no_answer: r.answers.no_answer,
+        retry_after: r.answers.retry_after,
+        retries: r.answers.retries,
+        gave_up: r.answers.gave_up,
+        backoffs: r.answers.backoffs,
+        lowest_concurrency: r.answers.lowest_concurrency,
+        retried_units: r.retried_units,
+        unverified_units: r.unverified_units,
+        unverified: r.unverified,
+        skipped: r
+            .skipped
+            .into_iter()
+            .map(|k| ScanSkipped {
+                url: k.url,
+                reason: k.reason,
+                units: k.units,
+            })
+            .collect(),
+        inert_points: r.answers.inert_points,
+        session_lost: r.answers.session_lost,
+        csrf_refreshes: r.answers.csrf_refreshes,
+        session_polls: r.answers.session_polls,
+        state_restores: r.answers.state_restores,
+        by_check: r.answers.by_check,
     }
 }
 

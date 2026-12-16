@@ -153,6 +153,36 @@ pub struct ScanArgs {
     /// Test every page the crawl found, not a few of each shape.
     #[arg(long)]
     pub no_group: bool,
+    /// Test every point of every target, even one that has answered everything alike (all 404, all 403) or that
+    /// rejects the probes while serving the plain request (a WAF). Without this the scan skips such points, keeps a
+    /// spot check, and lists what it skipped and why.
+    #[arg(long)]
+    pub no_prune: bool,
+    /// For a scan that carries its own session (`--header 'Cookie: ...'`): an answer with this status means the
+    /// session has ended (repeatable, for example `--logged-out-status 401`). Such answers are never judged, their
+    /// units run again at the end, and the scan stops if they keep coming.
+    #[arg(long = "logged-out-status", value_name = "STATUS")]
+    pub logged_out_status: Vec<u16>,
+    /// An answer that redirects to a `Location` containing this text means the session has ended (for example `/login`).
+    #[arg(long = "logged-out-redirect", value_name = "TEXT")]
+    pub logged_out_redirect: Option<String>,
+    /// An answer whose body contains this text means the session has ended (for example `Please sign in`).
+    #[arg(long = "logged-out-body", value_name = "TEXT")]
+    pub logged_out_body: Option<String>,
+    /// Text every page has while signed in (a logout link). A successful HTML page without it counts as logged out.
+    /// Choose text that error pages have too, or they will be read as a lost session.
+    #[arg(long = "logged-in-body", value_name = "TEXT")]
+    pub logged_in_body: Option<String>,
+    /// A page to ask now and then, with the scan's credentials, to see whether the session is alive. Its answer is
+    /// judged by the `--logged-out-*` and `--logged-in-body` rules, so give at least one.
+    #[arg(long = "session-poll-url", value_name = "URL")]
+    pub session_poll_url: Option<String>,
+    /// The least seconds between two session polls.
+    #[arg(long = "session-poll-secs", value_name = "SECS", default_value_t = 15)]
+    pub session_poll_secs: u64,
+    /// Do not put a fresh anti-CSRF token into form posts that carry one.
+    #[arg(long)]
+    pub no_csrf_refresh: bool,
     /// Extra header for every request, `Name: value` (repeatable), such as an Authorization header.
     #[arg(short = 'H', long = "header")]
     pub headers: Vec<String>,
@@ -576,8 +606,24 @@ async fn scan(
         let mut body = json!({
             "targets": batch, "checks": a.checks, "strength": a.strength,
             "concurrency": a.concurrency, "max_requests": a.max_requests, "rate": a.rate,
-            "headers": a.headers, "verify_tls": a.verify_tls,
+            "headers": a.headers, "verify_tls": a.verify_tls, "prune": !a.no_prune,
         });
+        if !a.logged_out_status.is_empty()
+            || a.logged_out_redirect.is_some()
+            || a.logged_out_body.is_some()
+            || a.logged_in_body.is_some()
+        {
+            body["logged_out"] = json!({
+                "statuses": a.logged_out_status,
+                "redirect_contains": a.logged_out_redirect,
+                "body_contains": a.logged_out_body,
+                "logged_in_contains": a.logged_in_body,
+            });
+        }
+        if let Some(url) = &a.session_poll_url {
+            body["session_poll"] = json!({ "url": url, "every_secs": a.session_poll_secs });
+        }
+        body["csrf"] = json!(!a.no_csrf_refresh);
         if let (Some(url), Some(key)) = (&a.oast_url, a.oast_key) {
             body["oast"] = json!({ "api_url": url, "vault_key": key, "wait_secs": a.oast_wait });
         }
@@ -597,6 +643,124 @@ async fn scan(
 const MAX_TARGETS_PER_SCAN: usize = 2000;
 
 /// The targets in scans of at most [`MAX_TARGETS_PER_SCAN`], in order. At least one batch.
+/// The responses by status class and the signs of throttling, as one line; `None` when nothing was answered.
+fn status_line(d: &Value) -> Option<String> {
+    let by = d["statuses"].as_object()?;
+    let count = |f: &dyn Fn(u16) -> bool| -> u64 {
+        by.iter()
+            .filter(|(k, _)| k.parse::<u16>().is_ok_and(f))
+            .map(|(_, n)| n.as_u64().unwrap_or(0))
+            .sum()
+    };
+    let total = count(&|_| true);
+    if total == 0 {
+        return None;
+    }
+    let of = |c: u16| by.get(&c.to_string()).and_then(Value::as_u64).unwrap_or(0);
+    let mut line = format!(
+        "responses: {total} (2xx {}, 3xx {}, 4xx {}, 5xx {}); 429 {}, 503 {}, Retry-After {}, no answer {}",
+        count(&|c| (200..300).contains(&c)),
+        count(&|c| (300..400).contains(&c)),
+        count(&|c| (400..500).contains(&c)),
+        count(&|c| (500..600).contains(&c)),
+        of(429),
+        of(503),
+        d["retry_after"].as_u64().unwrap_or(0),
+        d["no_answer"].as_u64().unwrap_or(0),
+    );
+    if of(429) + of(503) > 0 {
+        line.push_str(" (the target may be rate limiting or overloaded)");
+    }
+    Some(line)
+}
+
+/// What the scan learned about the host and about its own work, beyond the findings: the responses, throttling, the
+/// units it could not verify, the targets it skipped and the checks that cost the most requests.
+fn summary_lines(d: &Value) -> Vec<String> {
+    let mut out: Vec<String> = status_line(d).into_iter().collect();
+    let n = |k: &str| d[k].as_u64().unwrap_or(0);
+    if n("retries") + n("backoffs") + n("gave_up") > 0 {
+        out.push(format!(
+            "the host pushed back: {} request(s) sent again after a refusal, {} gave up, in-flight requests cut {}              time(s) (lowest {})",
+            n("retries"),
+            n("gave_up"),
+            n("backoffs"),
+            n("lowest_concurrency")
+        ));
+    }
+    if n("retried_units") > 0 {
+        out.push(format!(
+            "{} unit(s) were throttled and run again at the end; {} could not be verified (what they found, or did              not find, rests on refused requests)",
+            n("retried_units"),
+            n("unverified_units")
+        ));
+        for u in d["unverified"].as_array().into_iter().flatten().take(5) {
+            out.push(format!("  not verified: {}", u.as_str().unwrap_or("?")));
+        }
+    }
+    if n("session_lost") > 0 {
+        out.push(format!(
+            "{} answer(s) looked like a logged-out session; none reached a check, and their units were run again at the end",
+            n("session_lost")
+        ));
+    }
+    if n("csrf_refreshes") > 0 {
+        out.push(format!(
+            "{} form post(s) were sent with a fresh anti-CSRF token (--no-csrf-refresh turns this off)",
+            n("csrf_refreshes")
+        ));
+    }
+    if n("state_restores") > 0 {
+        out.push(format!(
+            "after signing in again, {} page(s) were visited once more so posts found the app in the state they expect",
+            n("state_restores")
+        ));
+    }
+    if n("session_polls") > 0 {
+        out.push(format!(
+            "the session poll page was asked {} time(s)",
+            n("session_polls")
+        ));
+    }
+    if n("inert_points") > 0 {
+        out.push(format!(
+            "{} point(s) never changed the page, so the boolean SQL injection, XPath and LDAP checks left them out \
+             (--no-prune tests them anyway)",
+            n("inert_points")
+        ));
+    }
+    let skipped = d["skipped"].as_array().cloned().unwrap_or_default();
+    if !skipped.is_empty() {
+        let units: u64 = skipped.iter().map(|k| k["units"].as_u64().unwrap_or(0)).sum();
+        out.push(format!(
+            "{units} point(s) of {} target(s) were skipped because the target could not answer them (--no-prune tests              them anyway):",
+            skipped.len()
+        ));
+        for k in skipped.iter().take(10) {
+            out.push(format!(
+                "  {} ({} points): {}",
+                k["url"].as_str().unwrap_or("?"),
+                k["units"],
+                k["reason"].as_str().unwrap_or("?")
+            ));
+        }
+    }
+    if let Some(by) = d["by_check"].as_object() {
+        let mut v: Vec<(&String, u64)> = by.iter().map(|(k, n)| (k, n.as_u64().unwrap_or(0))).collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let total: u64 = v.iter().map(|(_, n)| n).sum();
+        if total > 0 {
+            let top: Vec<String> = v
+                .iter()
+                .take(5)
+                .map(|(k, n)| format!("{k} {}%", n * 100 / total))
+                .collect();
+            out.push(format!("requests by check: {}", top.join(", ")));
+        }
+    }
+    out
+}
+
 fn batches(targets: Vec<Value>) -> Vec<Vec<Value>> {
     if targets.is_empty() {
         return vec![targets];
@@ -626,6 +790,41 @@ fn merge_details(mut details: Vec<Value>) -> Value {
     for k in ["requests", "targets", "units_done", "units_total"] {
         out[k] = json!(sum(k));
     }
+    for k in [
+        "no_answer",
+        "retry_after",
+        "retries",
+        "gave_up",
+        "backoffs",
+        "retried_units",
+        "unverified_units",
+        "inert_points",
+        "session_lost",
+        "csrf_refreshes",
+        "session_polls",
+        "state_restores",
+    ] {
+        out[k] = json!(sum(k));
+    }
+    out["lowest_concurrency"] = json!(
+        details
+            .iter()
+            .filter_map(|d| d["lowest_concurrency"].as_u64().filter(|n| *n > 0))
+            .min()
+            .unwrap_or(0)
+    );
+    for key in ["statuses", "by_check"] {
+        let mut counts = serde_json::Map::new();
+        for d in &details {
+            for (name, n) in d[key].as_object().into_iter().flatten() {
+                let total = counts.get(name).and_then(Value::as_u64).unwrap_or(0) + n.as_u64().unwrap_or(0);
+                counts.insert(name.clone(), json!(total));
+            }
+        }
+        out[key] = Value::Object(counts);
+    }
+    out["unverified"] = Value::Array(join("unverified"));
+    out["skipped"] = Value::Array(join("skipped"));
     out["truncated"] = json!(details.iter().any(|d| d["truncated"] == true));
     if let Some(bad) = details.iter().find(|d| d["state"].as_str() != Some("done")) {
         out["state"] = bad["state"].clone();
@@ -764,6 +963,9 @@ async fn finish(a: &ScanArgs, c: &Client, scan_ids: &[u64], d: &Value, timed_out
     if refused > 0 {
         eprintln!("{refused} target(s) outside the scope were not contacted");
     }
+    for line in summary_lines(d) {
+        eprintln!("{line}");
+    }
     if d["truncated"] == true {
         eprintln!(
             "the request limit ended the scan with work left; raise --max-requests or use 0 for no limit"
@@ -846,6 +1048,32 @@ mod batch_tests {
         };
         assert_eq!(cookie(0), Some("a-1=test; b=test".to_string()));
         assert_eq!(cookie(1), None);
+    }
+
+    #[test]
+    fn batches_add_their_status_counts_and_the_summary_names_throttling() {
+        let a = json!({"state": "done", "requests": 10, "statuses": {"200": 6, "429": 3}, "no_answer": 1, "retry_after": 2});
+        let b = json!({"state": "done", "requests": 5, "statuses": {"200": 4, "500": 1}, "no_answer": 0, "retry_after": 0});
+        let m = merge_details(vec![a, b]);
+        assert_eq!(m["statuses"]["200"], 10);
+        assert_eq!(m["statuses"]["429"], 3);
+        assert_eq!(m["statuses"]["500"], 1);
+        assert_eq!(
+            (m["no_answer"].as_u64(), m["retry_after"].as_u64()),
+            (Some(1), Some(2))
+        );
+        let line = status_line(&m).unwrap();
+        assert!(
+            line.contains("responses: 14 (2xx 10, 3xx 0, 4xx 3, 5xx 1)"),
+            "{line}"
+        );
+        assert!(
+            line.contains("429 3") && line.contains("Retry-After 2") && line.contains("rate limiting"),
+            "{line}"
+        );
+        assert_eq!(status_line(&json!({"statuses": {}})), None);
+        let calm = status_line(&json!({"statuses": {"200": 1}})).unwrap();
+        assert!(!calm.contains("rate limiting"), "{calm}");
     }
 
     #[test]

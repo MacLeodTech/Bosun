@@ -17064,6 +17064,13 @@
               "null"
             ]
           },
+          "logged_in_contains": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Text every page has while signed in; a successful HTML page without it counts as logged out."
+          },
           "redirect_contains": {
             "type": [
               "string",
@@ -22006,9 +22013,72 @@
             "required": [
               "results",
               "refused",
-              "truncated"
+              "truncated",
+              "statuses",
+              "no_answer",
+              "retry_after",
+              "retries",
+              "gave_up",
+              "backoffs",
+              "lowest_concurrency",
+              "retried_units",
+              "unverified_units",
+              "unverified",
+              "skipped",
+              "inert_points",
+              "session_lost",
+              "csrf_refreshes",
+              "session_polls",
+              "state_restores",
+              "by_check"
             ],
             "properties": {
+              "backoffs": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Times the scan cut the requests it keeps in flight to a host, and the lowest it went (0: never).",
+                "minimum": 0
+              },
+              "by_check": {
+                "type": "object",
+                "description": "Requests sent, by check.",
+                "additionalProperties": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "csrf_refreshes": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Fresh anti-CSRF tokens put into form posts.",
+                "minimum": 0
+              },
+              "gave_up": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Requests still throttled after every try; they gave no answer.",
+                "minimum": 0
+              },
+              "inert_points": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Points whose value never changed the answer, so the boolean SQL injection, XPath and LDAP checks left them out.",
+                "minimum": 0
+              },
+              "lowest_concurrency": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "no_answer": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Requests that got no response (connect failure, reset or timeout).",
+                "minimum": 0
+              },
               "oast_error": {
                 "type": [
                   "string",
@@ -22029,9 +22099,76 @@
                   "$ref": "#/components/schemas/ScanFinding"
                 }
               },
+              "retried_units": {
+                "type": "integer",
+                "description": "Units that were throttled and run again at the end.",
+                "minimum": 0
+              },
+              "retries": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Requests sent again because the host throttled the first try (a throttled answer never reaches a check).",
+                "minimum": 0
+              },
+              "retry_after": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Responses that carried a `Retry-After` header.",
+                "minimum": 0
+              },
+              "session_lost": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Answers that meant the session had ended; they reached no check and their units were run again.",
+                "minimum": 0
+              },
+              "session_polls": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Requests to the session poll page.",
+                "minimum": 0
+              },
+              "skipped": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ScanSkipped"
+                },
+                "description": "Targets whose points were left out because they could not answer, and why."
+              },
+              "state_restores": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Pages visited again after a sign-in, for the posts that came from them.",
+                "minimum": 0
+              },
+              "statuses": {
+                "type": "object",
+                "description": "Responses by status code (`\"200\": 1234`), so a run can show rate limiting or overload.",
+                "additionalProperties": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "propertyNames": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              },
               "truncated": {
                 "type": "boolean",
                 "description": "The request cap ended the scan with work left."
+              },
+              "unverified": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "unverified_units": {
+                "type": "integer",
+                "description": "Units still not verified after that: what they found rests on throttled answers. The first 100 as `url [point]`.",
+                "minimum": 0
               }
             }
           }
@@ -22151,6 +22288,27 @@
           }
         }
       },
+      "ScanSkipped": {
+        "type": "object",
+        "required": [
+          "url",
+          "reason",
+          "units"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "units": {
+            "type": "integer",
+            "description": "Points not tested.",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "ScanStartBody": {
         "type": "object",
         "required": [
@@ -22180,6 +22338,13 @@
             },
             "description": "The targets (`host:port`) the user confirms for `active-sqli-fingerprint`, the intrusive SQL injection\nfingerprint (WP-83). The check is off unless named in `checks`, needs at least one, and never probes a target\nthat is not listed. It only proves the injection and reads the DBMS, version, database name and user."
           },
+          "csrf": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Put a fresh anti-CSRF token into form posts that carry one (read from the page the form is on). Default true."
+          },
           "delay_ms": {
             "type": [
               "integer",
@@ -22195,6 +22360,17 @@
               "type": "string"
             },
             "description": "Extra headers for every request, each `Name: value`."
+          },
+          "logged_out": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExpirySpec",
+                "description": "What an answer looks like when the session your `headers` carry has ended (a status, a redirect to the login\npage, a phrase in the body). Such answers are never judged: their units are run again at the end and listed\nas unverified, and the scan stops when they keep coming. Not needed with `session`, which brings its own."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "max_requests": {
             "type": [
@@ -22215,6 +22391,13 @@
                 "type": "null"
               }
             ]
+          },
+          "prune": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Leave out the points of a target that has answered everything alike (all 404, all 403) or that rejects the\nprobes while serving the plain request (a WAF), keeping a spot check; each skip is listed in the result.\nDefault true."
           },
           "rate": {
             "type": [
@@ -22240,6 +22423,17 @@
               "null"
             ],
             "description": "The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`."
+          },
+          "session_poll": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionPollSpec",
+                "description": "A page to ask now and then, with the scan's credentials, to see whether the session is still alive; its answer\nis judged by `logged_out` or the session's own expiry rule. Needs one of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "strength": {
             "type": [
@@ -22782,6 +22976,27 @@
           "user_id": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "SessionPollSpec": {
+        "type": "object",
+        "description": "A page that shows whether the session is alive.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "every_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The least seconds between two polls. Default 15.",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string"
           }
         }
       },

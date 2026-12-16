@@ -2,7 +2,7 @@
 
 The plan for Bosun: a free, Rust-based replacement for Burp Suite Professional and OWASP ZAP, for
 homelabbers, hobbyists and individual security testers. This file holds the work still to do. The "Next" list sets the order; the index and details cover the
-work packages (WP-01 to WP-90).
+work packages (WP-01 to WP-100).
 Each phase ends with something usable and tested. Tick items off as they land, and add new work here as a work
 package rather than in issues alone.
 
@@ -101,7 +101,8 @@ Unblocked engineering first, in this order. Items name the work package or doc t
    `docs/benchmarks.md`). DVWA re-run 2026-12-11 after a crawler fix (Bosun 7/8). OWASP Benchmark re-run 2026-12-14 with XPath and LDAP checks, cookie insertion points and no request cap: Bosun 264/1415 (18.7%, was 86), 0 of 1,325 false positives; ZAP not run. Left: ZAP on the Benchmark, crAPI, path traversal tuning and single-page-app crawling. A 1.0 gate item.
    - **Status (2026-12-15), on branch `wp-72-dvwa-gaps`:** the Benchmark re-run (`bench/results/wp72-rerun5`) gives Bosun 482/1415 (34.1%), 0 of 1,325 false positives, 741 s, peak 3.3 GiB. Re-run 6 (`wp72-rerun6`, with the open/exists path traversal check) gives 561/1415 (39.6%), 0 false positives, path traversal 101/133, 758 s, process memory 121 MiB (numbers in `docs/benchmarks.md`). Per category (found/real): sqli 207/272, xss 137/246, cmdi 79/126, ldapi 24/27, xpath 13/15, pathtraver 22/133. About 560 cases are not detectable over HTTP. Header and cookie insertion points are in (form fields tried as headers; cookie names a form's text quotes are sent as cookies).
    - **Status (2026-12-16), commit `a9fdfcb`, not pushed:** big-app scanning. Landed: shape grouping (`--samples-per-shape`, `--no-group`), loop and per-shape caps, `--rate N/PERIOD` pacing (`Pace` in `bosun-http`), `--exclude` and hash routes in the browser crawl, a settle that waits for in-flight requests, pages handled in start order (the crawl is now repeatable: three 60-page WebGoat crawls gave identical 200-target lists, where the same crawl gave 71 to 249 before), and `--crawl-concurrency` (the crawl's pages, apart from `--concurrency`). Juice Shop is still 3/4 (131 s, was 149 s); the miss is probably the XXE upload. WebGoat scan sweep on one fixed crawl (`/tmp` scratch, not kept): concurrency 4 = 710 s, 74,036 requests, 1,107 units, 183 findings (including the firm boolean-blind SQLi and path traversal and 68 timing hints); concurrency 12 = 789 s, 78,239 requests, 1,000 units, 123 findings (the two firm findings and all timing hints gone); concurrency 24 was running. Throughput is flat at about 100 requests a second at any concurrency and the WebGoat container sat near 260% CPU, so the server looks like the limit, not a rate limit; not proven.
-   - **Pick up here:** (a) **Record the status code of every request in a scan** (owner's call): a tally by status in the scan summary and in the JSON, plus 429/503 and `Retry-After` counts, so a run can show rate limiting or overload. (b) Then a burst test at concurrency 1, 4, 12 and 24 against one WebGoat URL (requests per second and the status codes at each level) to settle server limit against rate limit. (c) Find out why the firm boolean-blind SQLi and path traversal findings vanish at concurrency 12, and whether the timing hint backs off under load by design. (d) Pick a default scan concurrency and a per-host cap from (b). (e) Tighten the bare-500 SQLi case (122 of the 123 findings at 12; ask for a repeat with a second payload). (f) Trace which of the 8 WebGoat truth endpoints were reached and tested (WebGoat is 1/8). (g) Print crawl skip counts (loops, same-shape) and rate-limit counts in the scan summary; add `rate` to the browser crawl API. (h) Update `docs/benchmarks.md` (Juice Shop, `webgoat-browser`, the broad table), decide about committing `bench/results`, regenerate `web/src/lib/api-types.ts`. (i) The `fmt` check fails in `crates/bosun-testbed/src/lib.rs` (not from this branch); `scripts/preflight.sh` before any push. (j) Windows-machine checklist: browser provisioning (WP-21), real-browser crawl (WP-53), recorded browser login (WP-56) on Windows and macOS, with what each run should show. Still not done: Juice Shop XXE upload, DOM XSS checks, second-order SQLi (DVWA high), a page-source and comments check, crAPI, WordPress, DVGA and WAVSEP targets, ZAP.
+   - **Pick up here:** (a) **Done (2026-12-16, not committed):** every scan now tallies responses by status, with `no_answer` and `Retry-After` counts (`Report.answers` in `bosun-active`; `statuses`, `no_answer`, `retry_after` on `ScanDetail`, in the `--json` output, merged across batches, and a `responses:` line in the CLI summary that flags 429/503). Still open under (g): crawl skip counts.
+     **Also done (2026-12-16, not committed): status-aware scanning, in three parts.** (1) *Host health* (`bosun-active/src/health.rs`): a per-host window of outcomes; a 429 (or a 503 with `Retry-After`, or a 502/503/504 while a quarter of recent answers are bad) never reaches a check; the request is sent again after a wait (up to four times), the in-flight requests to that host are halved and creep back up, and a request still refused gives no answer and marks its unit, which is run again at the end after a cool-down and listed as `not verified` if it still cannot be answered. This is the likely cause of the (c) findings that vanished at concurrency 12; confirm on WebGoat. (2) *Pruning* (`prune.rs`): a target that answered everything with one dead status (404, 403, 405...) or whose probes are rejected while the plain request works is skipped except every eighth unit, with each skip listed; `--no-prune` / `prune: false` turns it off. (3) *Inert points* (`inert.rs`): a point whose answer never changed for the plain request, a quote, a double quote and a marker is not given the boolean SQL injection, XPath and LDAP checks (no extra requests; `inert_points` counts them). Also `by_check`: requests sent by check, in the summary. Tests: `tests/health.rs`, `prune.rs`, `inert.rs`, and unit tests in each module. Not measured on a big app yet: the testbed has no inert points and no dead ones. (b) Then a burst test at concurrency 1, 4, 12 and 24 against one WebGoat URL (requests per second and the status codes at each level) to settle server limit against rate limit. (c) Find out why the firm boolean-blind SQLi and path traversal findings vanish at concurrency 12, and whether the timing hint backs off under load by design. (d) Pick a default scan concurrency and a per-host cap from (b); the health gate now finds the cap by itself (it starts at `--concurrency` and halves on pushback), so (b) mainly needs to show the starting point. (e) Tighten the bare-500 SQLi case (122 of the 123 findings at 12; ask for a repeat with a second payload). (f) Trace which of the 8 WebGoat truth endpoints were reached and tested (WebGoat is 1/8). (g) Print crawl skip counts (loops, same-shape) and rate-limit counts in the scan summary; add `rate` to the browser crawl API. (h) Update `docs/benchmarks.md` (Juice Shop, `webgoat-browser`, the broad table), decide about committing `bench/results`, regenerate `web/src/lib/api-types.ts`. (i) The `fmt` check fails in `crates/bosun-testbed/src/lib.rs` (not from this branch); `scripts/preflight.sh` before any push. (j) Windows-machine checklist: browser provisioning (WP-21), real-browser crawl (WP-53), recorded browser login (WP-56) on Windows and macOS, with what each run should show. Still not done: Juice Shop XXE upload, DOM XSS checks, second-order SQLi (DVWA high), a page-source and comments check, crAPI, WordPress, DVGA and WAVSEP targets, ZAP.
    - Next steps: (1) path traversal: done (101/133); the 32 left are 25 cases that use a parameter or header name as the path (no insertion point for names yet) and 7 `<input>/Test.txt` cases with no honest signal. Next: response-timing hint (a low-confidence signal marking points for a closer look, never a finding by itself) and the missing benchmark targets. (2) Memory and time: the 3.3 GiB peak is page cache from the scan's own exchange database (process memory about 105 MB; the harness now reports both). The time is the extra header and cookie requests. Not yet decided: storing less per exchange in CLI scans, or dropping header/cookie points that match the baseline early (needs a measurement). (3) ZAP on the Benchmark, crAPI, single-page-app crawling. (4) Ask the owner before pushing.
 6. **Scanner leftovers:** WP-56 (what is left is small: a real-browser run of the login recorder, multi-step logins), WP-63 (the polish list under
    its entry), WP-53 (a real-browser run on the testbed once it has script-built pages).
@@ -132,7 +133,7 @@ Unblocked engineering first, in this order. Items name the work package or doc t
 
 ## Implementation strategy
 
-All work, from the 2026-11-23 codebase review and from the milestones, is in **work packages WP-01 to WP-90**.
+All work, from the 2026-11-23 codebase review and from the milestones, is in **work packages WP-01 to WP-100**.
 Work package numbers are stable identifiers, not the order. The "Next" list above sets the order now; the phase plan
 below is the original grouping, kept for the gates and for the packages that are not started.
 
@@ -240,6 +241,16 @@ what is left.
 | [~] | WP-63 | Advanced checks: all seven kinds done. Left: the polish lists under its entry | 8 | M | WP-40, WP-53, WP-54 |
 | [~] | WP-53 | Browser crawler and the `BrowserEngine` trait. Left: a real-browser run on the testbed (needs script-built pages), the seccomp profile under rootless Docker, the first CI run of the Podman step | 6 | S | WP-01, WP-21, WP-24 |
 | [~] | WP-72 | Scanner benchmarks against ZAP: four of six targets run and published; OWASP Benchmark and crAPI left | 6 | M | WP-55 |
+| [~] | WP-91 | Session validity during scans: logged-out detection, re-login, anti-CSRF token refresh (first of the DAST gap packages, 2026-12-16) | 6 | M | WP-56, WP-72 |
+| [ ] | WP-92 | Finding confidence (confirmed, firm, tentative), re-verification before reporting, per-check alert cap | 6 | M | WP-55 |
+| [ ] | WP-93 | Host-level checks: exposed files and config, known-CVE probes, insecure methods, direct cloud-metadata SSRF | 6 | M | WP-55 |
+| [ ] | WP-94 | Missing injection classes: NoSQL, SSI, expression language, XSLT, code injection, remote file include, parameter pollution | 6 | M | WP-55 |
+| [ ] | WP-95 | Technology-driven payload selection (use the fingerprint to pick payload families per target) | 6 | M | WP-82, WP-72 |
+| [ ] | WP-96 | CSRF, session fixation and username enumeration checks | 6 | S | WP-91 |
+| [ ] | WP-97 | Authorisation checks in the scanner: IDOR/BOLA, mass assignment, missing rate limit | 6 | M | WP-56 |
+| [ ] | WP-98 | Soft-404 calibration shared by discovery, pruning and the checks | 6 | S | WP-81, WP-72 |
+| [ ] | WP-99 | Recall baseline: expected findings per benchmark target, diffed on every scanner change | 6 | S | WP-72 |
+| [ ] | WP-100 | Scan budgets and ordering: max rule and scan duration, cheap probes first, one representative per page shape | 6 | M | WP-72 |
 | [~] | WP-22 | Desktop packaging and updates. Bundles built unsigned. Left: the updater, signing, notarisation, MSIX, Flatpak, winget submission, a macOS and Windows smoke run | 3 | L | WP-19, WP-21 |
 | [~] | WP-21 | Browser provisioning. Left: a real download and unpack run on macOS and Windows | 3 | S | WP-01 |
 | [~] | WP-24 | Docker and Podman. Left: run the Podman job and Quadlet unit on a real runner and VM; compose under `podman compose` | 3 | S | WP-23 |
@@ -304,6 +315,52 @@ described here.
 - Deferred candidate (option B, product side): make `bosun run` work for schannel programs, for example by naming the
   CA in the docs per tool, or an opt-in store-based mode. Only worth it if users hit it; the limit is documented in
   `docs/site/proxy-and-ca.md`.
+
+### DAST gap packages (WP-91 to WP-100)
+
+From the 2026-12-16 review of the scanner against ZAP (rule list and scan policy options from zaproxy.org), Burp (session
+handling, recorded logins) and Invicti (proof-based scanning, vendor claims only). Rules for all of them: checks rest on
+real-app behaviour, never on one benchmark; every new probe goes through `Gate::check`; every change keeps the testbed
+and mock-server tests green and adds a test for the new behaviour. The order is the order below, except that WP-95 comes
+after WP-93.
+
+- **WP-91 Session validity** (started 2026-12-16, not committed). Done: a logged-out answer on a signed-in send never reaches a check or the pruning (`Answer.session_lost`, `Options.logged_out`; with a login macro its `Expiry` is used and the request is sent again after the re-login, as before); the unit is marked and rerun at the end, then listed as unverified; a scan with no login stops after 25 in a row and says why; `--logged-out-status/-redirect/-body`, `logged_out` in the scan API, `session_lost` in the report. Also done (same day, not committed): a logged-in indicator (`Expiry.logged_in_contains`; a weak sign, so after a re-login the second answer is taken as it comes and the page remembered), a poll page (`Options.session_poll`, `--session-poll-url`), anti-CSRF token refresh (`csrf.rs`: token field found by name, token read from the form's page, rotating tokens read per post with posts to that form serialised, stable ones read once; `Options.csrf`, `--no-csrf-refresh`) and a light state restore after re-login (visit the post's `Referer` page; not a full replay of the crawl path, which needs a navigation graph the scan does not have). Left: a real-app run (DVWA's `user_token` is the first to try), CSRF tokens that live in headers, JSON bodies or multipart, and a full path replay. Original brief: A scan whose session dies keeps sending probes that all answer with the login page. Pruning
+  then reads that as a reject mix, and every check reads it as a clean page. Build: (1) a logged-in and a logged-out
+  indicator (regex on body, a redirect target, or a status) per scan, derived from the login flow when one exists and
+  settable by hand; (2) a new health outcome `SessionLost` beside the throttle outcomes: such an answer is never judged,
+  the unit is marked, and the host's workers pause while one re-login runs (single-flight); (3) the marked units rerun
+  after re-login, like throttled units, and appear as unverified if the re-login fails; (4) anti-CSRF token refresh for
+  POST probes (find the token field, fetch a fresh one from the form page before each probe; ZAP does this by default);
+  (5) pruning never counts a session-lost answer. Report: re-logins, units rerun, units unverified for this reason.
+  Tests: a mock app that drops the session after N requests; a CSRF-protected form.
+- **WP-92 Confidence and re-verification.** A `confidence` on every finding (confirmed: a read-back, a callback or a
+  fingerprint; firm; tentative); a reporting threshold option (ZAP's alert threshold); a repeat of the finding's request
+  two to three times before it is reported, dropping it if it does not hold (blind and timing findings first); a cap on
+  findings per check so a false-positive storm cannot flood a report (ZAP's max alerts per rule).
+- **WP-93 Host-level checks.** One request per host or path, no payload matrix: exposed files and config (`.env`,
+  `.htaccess`, `.git`/SVN, backup files, ELMAH, `trace.axd`, Spring Actuators, `/WEB-INF`, directory listing; check what
+  `bosun-discover` already finds first), known-CVE probes (Log4Shell, Spring4Shell, Text4shell, ShellShock,
+  Heartbleed; those that need a callback use OAST), insecure HTTP methods, GET answered for POST, direct cloud-metadata
+  SSRF without OAST. Soft-404 aware (WP-98).
+- **WP-94 Injection classes.** NoSQL (error and time based), server-side include, expression language, XSLT, code
+  injection, remote file include, HTTP parameter pollution. Each behind the inert-point gate. Billion-laughs stays
+  opt-in (it can hurt the target).
+- **WP-95 Technology-driven payloads.** Fingerprint a target (WP-82), then send only the payload families that fit
+  (boolean SQLi dialects, path separators, shell flavours). Boolean SQLi is the largest share of requests (24% on the
+  testbed). A target with no known technology keeps every family.
+- **WP-96 CSRF, session fixation, username enumeration.** Missing or weak anti-CSRF tokens and `SameSite` on state-changing
+  forms; the session id unchanged across login; different answers for a known and an unknown user on login and reset
+  forms. Builds on WP-91's token and indicator work.
+- **WP-97 Authorisation in the scanner.** IDOR/BOLA by swapping identifiers between two accounts (reuse the matrix from
+  WP-56), mass assignment (extra privileged fields in JSON), missing rate limit on login and OTP.
+- **WP-98 Soft-404 calibration.** Fingerprint a target's error page once (hash, length, a random-path probe) and share it:
+  discovery already has it; pruning and the checks should treat a match as dead even when the status is 200.
+- **WP-99 Recall baseline.** A file of expected findings per benchmark target (Juice Shop, DVWA, WebGoat, VAmPI,
+  OWASP Benchmark); a bench step that reports found, missed and new against it, so pruning or gating cannot lose
+  findings unseen. Measure the savings from WP-72's status-aware scanning on WebGoat first.
+- **WP-100 Budgets and ordering.** Max duration per check and per scan (ZAP's max rule and scan duration), cheap
+  high-signal probes first and the expensive checks only on points that reacted, one representative per page shape in the
+  active scan (the crawler already groups them).
 
 ### Scanning
 

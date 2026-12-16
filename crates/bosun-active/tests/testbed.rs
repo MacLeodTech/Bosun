@@ -164,6 +164,9 @@ async fn finds_the_planted_issues_and_nothing_in_the_safe_twins() {
     assert_eq!(r.units_done, r.units_total);
     // Nothing was sent to the safe twins' points beyond probes, and every request is the scanner's.
     assert!(r.requests > 0 && tb.hits().len() as u64 == r.requests);
+    // Every request that was answered is in the tally, by status.
+    assert_eq!(r.answers.total() + r.answers.no_answer, r.requests);
+    assert!(r.answers.by_status.values().all(|n| *n > 0));
 }
 
 #[tokio::test]

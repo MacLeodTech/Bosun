@@ -115,7 +115,7 @@ pub(crate) fn enc(s: &str) -> String {
     out
 }
 
-fn dec(s: &str) -> String {
+pub(crate) fn dec(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -265,6 +265,22 @@ impl Req {
 
     /// This request as a plain GET of the same URL: no body, no content type. What a browser sends to read a page
     /// before it submits a form on it.
+    /// The fields of a form body, decoded.
+    pub(crate) fn form_fields(&self) -> Option<&[(String, String)]> {
+        match &self.body {
+            Body::Form(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    /// The `Referer` the request carries, if any.
+    pub(crate) fn referer(&self) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("referer"))
+            .map(|(_, v)| v.as_str())
+    }
+
     pub(crate) fn as_page_get(&self) -> Self {
         let mut r = self.clone();
         r.method = "GET".into();
@@ -337,6 +353,11 @@ impl Req {
     }
 
     /// The URL without a query, for reports and the refused list.
+    /// What the scan judges as one endpoint: the method and the URL without its query.
+    pub(crate) fn prune_key(&self) -> String {
+        format!("{} {}", self.method, self.base_url())
+    }
+
     pub fn base_url(&self) -> String {
         format!("{}://{}{}", self.scheme.as_str(), self.authority, self.path)
     }

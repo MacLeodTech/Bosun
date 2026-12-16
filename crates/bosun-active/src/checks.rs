@@ -134,15 +134,27 @@ pub(crate) fn family(kind: &str) -> &'static [&'static str] {
 /// Run one check of [`family`] on one point.
 pub(crate) async fn run_check(sh: &Shared, req: &Req, point: &Point, id: &str) {
     match id {
-        SQLI_ERROR => sqli_error(sh, req, point).await,
-        SQLI_BOOLEAN => sqli_boolean(sh, req, point).await,
-        SQLI_TIME => sqli_time(sh, req, point).await,
-        PATH_TRAVERSAL => path_traversal(sh, req, point).await,
-        XSS_REFLECTED => xss_reflected(sh, req, point).await,
-        SSTI => ssti(sh, req, point).await,
-        CMD_INJECTION => cmd_injection(sh, req, point).await,
-        crate::injection::XPATH_INJECTION => crate::injection::xpath(sh, req, point).await,
-        crate::injection::LDAP_INJECTION => crate::injection::ldap(sh, req, point).await,
+        SQLI_ERROR => step(SQLI_ERROR, sqli_error(sh, req, point)).await,
+        SQLI_BOOLEAN => step(SQLI_BOOLEAN, sqli_boolean(sh, req, point)).await,
+        SQLI_TIME => step(SQLI_TIME, sqli_time(sh, req, point)).await,
+        PATH_TRAVERSAL => step(PATH_TRAVERSAL, path_traversal(sh, req, point)).await,
+        XSS_REFLECTED => step(XSS_REFLECTED, xss_reflected(sh, req, point)).await,
+        SSTI => step(SSTI, ssti(sh, req, point)).await,
+        CMD_INJECTION => step(CMD_INJECTION, cmd_injection(sh, req, point)).await,
+        crate::injection::XPATH_INJECTION => {
+            step(
+                crate::injection::XPATH_INJECTION,
+                crate::injection::xpath(sh, req, point),
+            )
+            .await;
+        }
+        crate::injection::LDAP_INJECTION => {
+            step(
+                crate::injection::LDAP_INJECTION,
+                crate::injection::ldap(sh, req, point),
+            )
+            .await;
+        }
         _ => {}
     }
 }
@@ -151,70 +163,109 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     let o: &Options = &sh.opts;
     if *point == Point::Whole {
         if o.enabled(CORS) {
-            cors(sh, req, point).await;
+            step(CORS, cors(sh, req, point)).await;
         }
         if o.enabled(HOST_HEADER) {
-            host_header(sh, req, point).await;
+            step(HOST_HEADER, host_header(sh, req, point)).await;
         }
-        crate::extra::whole(sh, req).await;
-        crate::yaml::run(sh, req).await;
+        step("whole-page checks", crate::extra::whole(sh, req)).await;
+        step("custom checks", crate::yaml::run(sh, req)).await;
         return;
     }
-    crate::yaml::run_point(sh, req, point).await;
+    step("custom checks", crate::yaml::run_point(sh, req, point)).await;
     if o.enabled(SQLI_ERROR) {
-        sqli_error(sh, req, point).await;
+        step(SQLI_ERROR, sqli_error(sh, req, point)).await;
     }
     if o.enabled(XSS_REFLECTED) {
-        xss_reflected(sh, req, point).await;
+        step(XSS_REFLECTED, xss_reflected(sh, req, point)).await;
     }
-    if o.enabled(SQLI_BOOLEAN) {
-        sqli_boolean(sh, req, point).await;
+    if !skip_differential(sh) && o.enabled(SQLI_BOOLEAN) {
+        step(SQLI_BOOLEAN, sqli_boolean(sh, req, point)).await;
     }
     if o.enabled(SQLI_TIME) {
-        sqli_time(sh, req, point).await;
+        step(SQLI_TIME, sqli_time(sh, req, point)).await;
     }
     if o.enabled(crate::fingerprint::SQLI_FINGERPRINT) {
-        crate::fingerprint::run(sh, req, point).await;
+        step(
+            crate::fingerprint::SQLI_FINGERPRINT,
+            crate::fingerprint::run(sh, req, point),
+        )
+        .await;
     }
     if o.enabled(XSS_STORED) {
-        xss_stored(sh, req, point).await;
+        step(XSS_STORED, xss_stored(sh, req, point)).await;
     }
     if o.enabled(SSTI) {
-        ssti(sh, req, point).await;
+        step(SSTI, ssti(sh, req, point)).await;
     }
     if o.enabled(CMD_INJECTION) {
-        cmd_injection(sh, req, point).await;
+        step(CMD_INJECTION, cmd_injection(sh, req, point)).await;
     }
     if o.enabled(PATH_TRAVERSAL) {
-        path_traversal(sh, req, point).await;
+        step(PATH_TRAVERSAL, path_traversal(sh, req, point)).await;
     }
-    if o.enabled(crate::injection::XPATH_INJECTION) {
-        crate::injection::xpath(sh, req, point).await;
+    if !skip_differential(sh) && o.enabled(crate::injection::XPATH_INJECTION) {
+        step(
+            crate::injection::XPATH_INJECTION,
+            crate::injection::xpath(sh, req, point),
+        )
+        .await;
     }
-    if o.enabled(crate::injection::LDAP_INJECTION) {
-        crate::injection::ldap(sh, req, point).await;
+    if !skip_differential(sh) && o.enabled(crate::injection::LDAP_INJECTION) {
+        step(
+            crate::injection::LDAP_INJECTION,
+            crate::injection::ldap(sh, req, point),
+        )
+        .await;
     }
     if o.enabled(OPEN_REDIRECT) {
-        open_redirect(sh, req, point).await;
+        step(OPEN_REDIRECT, open_redirect(sh, req, point)).await;
     }
     if o.enabled(CRLF_INJECTION) {
-        crlf_injection(sh, req, point).await;
+        step(CRLF_INJECTION, crlf_injection(sh, req, point)).await;
     }
     if o.enabled(crate::oast::SSRF_OAST) {
-        crate::oast::ssrf(sh, req, point).await;
+        step(crate::oast::SSRF_OAST, crate::oast::ssrf(sh, req, point)).await;
     }
     if o.enabled(crate::oast::CMDI_OAST) {
-        crate::oast::cmdi(sh, req, point).await;
+        step(crate::oast::CMDI_OAST, crate::oast::cmdi(sh, req, point)).await;
     }
     if o.enabled(crate::oast::SQLI_OAST) {
-        crate::oast::sqli(sh, req, point).await;
+        step(crate::oast::SQLI_OAST, crate::oast::sqli(sh, req, point)).await;
     }
     if o.enabled(crate::oast::XSS_BLIND) {
-        crate::oast::blind_xss(sh, req, point).await;
+        step(crate::oast::XSS_BLIND, crate::oast::blind_xss(sh, req, point)).await;
     }
     if o.enabled(DESERIALIZATION) {
-        crate::extra::deserialization(sh, req, point).await;
+        step(DESERIALIZATION, crate::extra::deserialization(sh, req, point)).await;
     }
+}
+
+/// Whether the differential checks (boolean SQL injection, XPath, LDAP) leave this point alone: its value has not
+/// changed the page in any answer so far. Counted once per point.
+fn skip_differential(sh: &Shared) -> bool {
+    if !sh.opts.prune || !crate::inert::is_inert() {
+        return false;
+    }
+    if crate::inert::first_skip() {
+        sh.count(|a| a.inert_points += 1);
+    }
+    true
+}
+
+tokio::task_local! {
+    /// The check whose requests are being sent, for the count of requests by check.
+    pub(crate) static CHECK: &'static str;
+}
+
+/// Run one step of a point's work under its name, so the requests it sends are counted for it.
+pub(crate) async fn step<T>(id: &'static str, work: impl std::future::Future<Output = T>) -> T {
+    CHECK.scope(id, work).await
+}
+
+/// The check the running request belongs to.
+pub(crate) fn current_check() -> &'static str {
+    CHECK.try_with(|c| *c).unwrap_or("other (baselines, setup)")
 }
 
 /// A quote breaks the query and a doubled quote does not: the database error is a response to the quote, not
@@ -439,7 +490,7 @@ fn sum(sh: &Shared) -> (u64, u64, u64) {
 /// What an answer says apart from the text sent: character references decoded and the payload (the input, when
 /// `orig` is given) blanked out, so a page that echoes the query it ran (an error page, a debug line) answers alike
 /// to conditions that differ only in what they say.
-fn shape(a: &Answer, payload: &str) -> (u16, String) {
+pub(crate) fn shape(a: &Answer, payload: &str) -> (u16, String) {
     let body = decode_entities(&a.body);
     let body = if payload.len() >= 3 {
         body.replace(payload, "\u{0}")

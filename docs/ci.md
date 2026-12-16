@@ -33,6 +33,49 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
 - `--strength low|medium|high`, `--check ID` (repeatable), `--max-requests N`, `--concurrency N` and
   `--timeout SECONDS` bound the work.
 
+## When the target pushes back or cannot answer
+
+The scan reads every answer's status, and the summary on stderr (and `--json`) says what it saw: responses by status,
+`429`, `503` and `Retry-After` counts, and the requests that got no answer.
+
+- **Throttling.** A `429` (or a `503` with `Retry-After`) is never taken as a result. The request is sent again after
+  a wait that follows `Retry-After`, and the scan halves the requests it keeps in flight to that host, then creeps
+  back up after a run of good answers. A `502`, `503` or `504` alone is an answer like any other; it counts as
+  overload only when a quarter of the host's recent answers are bad. A request still refused after four tries gives
+  no answer, its unit is run again at the end with fewer requests at a time, and a unit that still cannot be
+  verified is listed as `not verified`: its result, finding or not, rests on refused requests.
+- **Targets that cannot answer.** When a target has answered everything with one status that means nothing is
+  there (`404`, `403`, `405`...), or its plain request works but the probes are all rejected (an input filter or
+  WAF), the rest of its points are skipped, every eighth one still runs as a spot check (the skip lifts if the
+  target turns out to be alive), and the summary lists each skipped target with the reason. `--no-prune` tests
+  everything anyway.
+- **Points that ignore their value.** A point whose answer never changed, for the plain request, a quote, a double
+  quote and a marker, is not given the boolean SQL injection, XPath and LDAP checks, which can only conclude from a
+  page that changes. The summary counts them (`--no-prune` tests them anyway).
+- **A session that ends.** With a login (`session`), an answer that looks logged out (a `401`, a redirect to a login
+  page, or whatever the login's expiry rule says) makes the scan sign in again and send the request once more. A scan
+  that carries its own session (`--header 'Cookie: ...'`) has nothing to renew it with, so say what logged out looks
+  like: `--logged-out-redirect /login`, `--logged-out-status 401` or `--logged-out-body 'Please sign in'`. Such an
+  answer is never judged: it reaches no check and is not counted when deciding whether a target can answer. Its
+  unit is run again at the end, and is listed as `not verified` if it still gets the login page. If 25 answers in a
+  row look logged out, the scan stops and says the session ended. Without one of these flags nothing is judged,
+  because a `401` is often a normal answer to a probe.
+- **Logged-in text and a poll page.** `--logged-in-body 'Sign out'` names text every signed-in page has; a successful
+  HTML page without it counts as logged out. That is a weaker sign than a login redirect, so a scan that signs in
+  again for it takes the second answer as it comes, and remembers the page: an error page that never has the text
+  does not cost a sign-in every time. `--session-poll-url /account` (with `--session-poll-secs`, default 15) asks one
+  page now and then with the scan's credentials; its answer is judged by the `--logged-out-*` or `--logged-in-body`
+  rules, and a dead session found that way stops the probes at once, even when the probed pages look normal.
+- **Anti-CSRF tokens.** A form post with a token field (`csrf`, `_token`, `user_token`, `authenticity_token`,
+  `__RequestVerificationToken`, and similar) is sent with a token read from the page the form is on (the request's
+  `Referer`, else its own address). The page is read twice the first time: a token that stays the same is reused
+  (and read again after a new sign-in); one that changes on every read is read before every post, and posts to that
+  form go one at a time, because the server remembers only the latest token. A probe in the token field itself keeps
+  its payload. `--no-csrf-refresh` turns this off. The reads show up as `csrf token refresh` in `requests by check`.
+- **After a new sign-in** the page a post came from (its `Referer`) is visited once, so an app that keeps "you have
+  seen the form" in the session finds it there.
+- `requests by check` in the summary shows which checks cost the most requests.
+
 ## Exit codes
 
 | Code | Meaning |

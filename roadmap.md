@@ -394,11 +394,68 @@ described here.
 
 #### WP-30 Multi-user server semantics · Phase 9 · L
 
-- **Why:** all users share one intercept queue and one history; proxy traffic isn't linked to any user; proxy auth is
-  one shared plaintext credential, with no brute-force limit.
-- **Do:** proxy credentials per user (a username plus an API token with a `proxy` scope); record which user sent each
-  flow and filter history by user; intercept queues per user, or claiming an item so others can't act on it;
-  rate-limit failed proxy authentication.
+- **Why:** all users share one intercept queue and one history; proxy traffic is not linked to any user; proxy auth is
+  one shared plaintext credential, with no brute-force limit. What the code does today:
+  - `ProxyConfig.auth` is one `ProxyAuth` (username and password, or a password file). `Proxy-Authorization` is compared
+    with one expected value (`authorised` in `bosun-proxy/src/server.rs`), constant time, with no limit on failures.
+  - API users and tokens live in the app database (`users`, `api_tokens`; `TokenScope` is `Read` or `Full`). The
+    proxy knows none of that.
+  - `flows` (project database) has no user column. Tools record a `FlowSource` but not who started them.
+  - One `InterceptController` serves the whole engine: one setting, one queue, and any tester can decide any item.
+  - The API already has a failed-login limit; the proxy has nothing like it.
+- **Decisions for the owner (stop and ask before slice 1; my recommendation first):**
+  1. *The shared `proxy.auth`.* Keep it working as a "service" credential (traffic from it is attributed to no user),
+     and say so in the docs; do not remove it, because `bosun run`, containers and existing setups use it.
+  2. *Intercept model.* Per-user: a request is held only for the user whose proxy credential sent it, only that user
+     or an admin can decide it, and each user has their own intercept switch and filters. Traffic with no user (the
+     service credential, `allow_clients`) goes to a shared queue any tester can act on. The alternative, one shared
+     queue where an item is claimed by whoever opens it, is simpler but lets two people fight over one browser's
+     traffic.
+  3. *How a flow names its user.* A username string (`flows.owner`), not the user id: a project file can be opened on
+     another server, where ids mean nothing. A deleted user's flows keep the name.
+  4. *Roles.* A proxy credential needs the tester role or above, checked on every new connection, so a demotion or a
+     deleted account takes effect at once. Viewers cannot use the proxy.
+- **Design:**
+  - *Credential:* a new token scope `proxy` (`TokenScope::Proxy`), valid only at the proxy listener and refused by the
+    API. The proxy sends `Proxy-Authorization: Basic user:token`; the proxy looks the token up by its hash (the same
+    `token_hash` the API uses) through a small `ProxyAuthenticator` trait that `bosun-proxy` defines and the engine
+    implements over the app database, so the proxy crate does not learn about users. Positive lookups are cached for a
+    few seconds only, so a revoked token stops working almost at once. Tokens are shown once and stored hashed, like API
+    tokens, with an expiry.
+  - *Attribution:* a new project migration adds `flows.owner TEXT` (nullable; never edit existing migrations). The
+    proxy records the authenticated username; Repeater, Intruder, scans, crawls and imports record the API caller.
+    History gets an `owner:` field in the query language, a column that can be shown and a filter in the UI, and the API
+    a query parameter and the `owner` in the flow JSON (OpenAPI, `bosun-client`).
+  - *Intercept:* `InterceptController` keeps one queue but each item and setting carries an owner. `list` and `get`
+    show a user their own and the shared items (an admin sees all, each marked with its owner); `resolve` refuses
+    anyone else with 403. Events carry the owner so the UI of another user does not show the item. Settings
+    (`intercept`, response filter) become per user, kept in user preferences or a new table; the shared queue uses the
+    project's existing setting.
+  - *Brute force:* failed proxy authentication is counted per client address, with the same limiter and settings style
+    as the API's: after a burst of failures the address gets 407 without a lookup for a growing pause. Failures are
+    audited as one summary entry per address per minute, not one per attempt, so a guesser cannot flood the log. The
+    existing constant-time comparison stays for the service credential.
+  - *Surfaces:* `POST /tokens` accepts the `proxy` scope (the UI creates one under Settings, Account, shows the proxy
+    address, username and token once, and offers the browser setup line); a `bosun token create --scope proxy` command;
+    audit entries for creating and revoking proxy tokens (already the rule for tokens).
+  - *Wire note for the docs and threat model:* Basic credentials cross the network in clear to an HTTP proxy. On loopback
+    that is fine; for a proxy on a LAN, the docs recommend a trusted network or an SSH or VPN tunnel. TLS to the proxy
+    itself is out of scope for this package.
+- **Slices, one pull request each:**
+  1. `TokenScope::Proxy`, `ProxyAuthenticator`, per-user proxy credentials, failed-auth limiter and its audit summary;
+     the service credential unchanged. Done when two users' tokens both work, a revoked or demoted user is refused, and
+     repeated wrong tokens are throttled.
+  2. `flows.owner`: migration, recording from the proxy and the tools, the query field, column, filter and API field.
+     Done when History filters by user and Repeater sends carry the caller.
+  3. Per-user intercept (queue, settings, events, 403 for other users, admin view, shared queue for unattributed
+     traffic) and its UI. Done when two users on one server each hold and forward only their own traffic.
+  4. Settings UI for proxy tokens, CLI, docs (`docs/site`, `docs/architecture.md`), threat model, example config.
+- **Tests:** proxy integration tests with two credentials, a revoked token, a demoted user, the service credential and
+  the limiter (including that failures from one address do not throttle another); store tests for the migration on an
+  existing project file; API tests for the 403 and the admin view; an e2e case with two accounts intercepting at once;
+  a regression test that a `proxy` token is refused by every API route.
+- **Done when:** two users on one server each have their own proxy credential, see their own intercept queue, and the
+  history shows who sent each request.
 
 #### WP-64 Teams: OIDC, per-project permissions, collaboration · Phase 9 · L
 

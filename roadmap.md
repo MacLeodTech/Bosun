@@ -275,8 +275,19 @@ described here.
   the deb and runs the app headless (`BOSUN_DESKTOP_SMOKE`); a winget manifest template (`packaging/winget`,
   `scripts/winget-manifest.sh`). The design for signed auto-update is `docs/desktop-updates.md`.
 - **Left:**
-  1. The updater: `tauri-plugin-updater` (approved 2026-12-03) and an update signing key as a release secret. Off by
-     default under a managed-environment policy.
+  1. The updater (`tauri-plugin-updater`, approved 2026-12-03). **Done (2026-12-16, not committed):** the update key
+     (public half `crates/bosun-desktop/update-key.pub`, private half in the release secrets `TAURI_SIGNING_PRIVATE_KEY`
+     and `..._PASSWORD`, with an offline copy in `pass`); the rules (`update.rs`: install kind, policy order, no downgrade,
+     release-host URL only; 13 tests); the daily check and status file (`checker.rs`, run for real: it reached GitHub and
+     recorded "no feed yet"); the engine's `GET /desktop/update` (viewer) and `PUT /desktop/update/settings` (admin,
+     audited, refused under policy), the shell's events copied into the audit log; the Settings "Updates" section (only
+     with a desktop app); the Rust client methods; `release.yml` signs the updater files and builds
+     `bosun-desktop-update.json` (the feed step was tried locally with fake files; the bundler step is untested until a
+     tagged run); threat-model section. **Left:** the verified download and install with the restart action (a request on
+     the focus socket, not IPC), the tests with a local server (bad signature, lower version, truncated file, wrong
+     platform), a real run against the first release that carries the feed, an e2e test for the Updates section (it
+     needs an embedded engine), the audit copy on a timer instead of on the next read. Off by default under a
+     managed-environment policy: done.
   2. Signing and notarisation (needs the owner's accounts), then MSIX if still wanted. A free route to try is SignPath
      Foundation, which signs open-source projects.
   3. A Flatpak; the winget submission (a PR to `microsoft/winget-pkgs`, needs a released Windows installer); Windows on

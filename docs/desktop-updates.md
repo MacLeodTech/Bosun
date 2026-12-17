@@ -1,7 +1,12 @@
 # Design: signed auto-update for the desktop app
 
-Status: a design, not built (WP-22). Nothing in the app checks for updates today. This page records what would be
-built, so the owner can decide, and so the missing pieces (a dependency, a signing key) are named.
+Status (2026-12-16): the check is built; installing is not. The dependency was approved on 2026-12-03 and the update key
+was made on 2026-12-16 (public half in `crates/bosun-desktop/update-key.pub`, private half in the release secrets
+`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Done: policy and refusal rules (`update.rs`), the
+daily check and its status file (`checker.rs`), the engine's read-only endpoint and audited switch (`GET /desktop/update`,
+`PUT /desktop/update/settings`), the Settings row, and the release workflow (signed updater files and the feed). Not
+done: the download and install with the restart action, and a real run against a published release (the first one that
+carries the feed). The sections below are the design; "Work to do" at the end says what is left.
 
 ## Goals and non-goals
 
@@ -102,12 +107,14 @@ Building bundles also needs `tauri-cli` (`cargo install tauri-cli`), a build too
 release workflow already uses it for the installers (pinned in `release.yml`); updates would additionally have it
 write the `.sig` files.
 
-## Work to do when approved
+## Work to do
 
-1. Owner: approve `tauri-plugin-updater`; generate the update key pair; store the private key as a release secret.
-2. Release workflow: sign each updatable bundle, build and publish `bosun-desktop-update.json`.
-3. Shell: policy reading (registry, profile, file), install-kind detection, the check, the verified download.
-4. Engine and UI: the read-only hint endpoint, a settings row, the restart action.
-5. Tests: a feed with a bad signature, a lower version, a truncated file and a wrong platform are all refused, with a
+1. Done: approval of `tauri-plugin-updater`; the key pair and the release secrets.
+2. Done, untested in CI: the release workflow signs each updatable bundle and builds `bosun-desktop-update.json`.
+   Left: the first tagged release will show whether the bundler's file names are what `release.yml` expects.
+3. Shell: policy reading, install-kind detection and the check are done. Left: the verified download and install.
+4. Engine and UI: the read-only endpoint and the settings row are done. Left: the restart action.
+5. Tests (done for the rules, the endpoint and the audit; left: a local server with a bad signature, a truncated file and a
+   wrong platform, once the download exists): a feed with a bad signature, a lower version, a truncated file and a wrong platform are all refused, with a
    local server; policy precedence is unit tested per platform.
-6. Threat model: a "Desktop updates" section.
+6. Done: the threat model has a "Desktop updates" section.

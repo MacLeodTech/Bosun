@@ -958,6 +958,37 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - The desktop window exposes no Tauri IPC commands and may only navigate to the engine's own origin; the engine runs
   as a child process that ends when the shell does.
 
+## Desktop updates (WP-22)
+
+The desktop shell checks for a newer release and tells the user (`docs/desktop-updates.md`). It is the one place the
+shell talks to the network, so it is small and has fixed limits.
+
+- *Where it runs.* The check runs in the shell's own process, never in the webview. The updater plugin is registered,
+  so its IPC commands exist, but the window's capability set stays empty, so the page cannot call them. The shell
+  contacts only the compiled-in feed URL; a URL read from the feed is never shown in, opened by or navigated to by the
+  webview, and the check refuses a file whose URL is not under `https://github.com/MacLeodTech/Bosun/releases/`
+  even if its signature is good.
+- *What makes an update acceptable.* A newer version only (a downgrade or the same version is never offered), for this
+  platform, from the release host, signed with the update key whose public half is compiled in (`update-key.pub`). The
+  signature is checked by the plugin before anything is run. At this step the app only checks and reports; it
+  downloads and installs nothing yet, and installing will always need a click.
+- *Who can turn it off.* Package installs (deb, rpm) never update themselves. Machine policy (Windows registry,
+  macOS profile, `/etc/bosun/policy.toml`) beats the user, and a managed machine is off unless the user turns it on.
+  With checks off the app makes no request. The check sends a plain GET and nothing that identifies the install.
+- *The engine's part.* The engine reads `desktop-update.json` from the data directory and serves it read-only to a
+  viewer; it never fetches anything. Text from the file (the notes, an error) is cut to a size and shown as text. The
+  switch is `PUT /desktop/update/settings` (admin, audited, refused when policy decides it); the shell's events
+  (`update.check`, `update.available`, `update.check_failed`, `update.refused`) are copied into the audit log as
+  `desktop.update.*`, only from a fixed list of names. The events are copied when the status is next read, so an
+  entry can be late but cannot be lost.
+- *If the update key leaks.* Whoever has the private key and can publish to a release host path the app trusts could
+  sign an update. The key lives only as the release secrets `TAURI_SIGNING_PRIVATE_KEY` and its password, plus an
+  offline copy. A leaked or lost key means a manual reinstall for everyone, which is why the key is not kept anywhere
+  else. The URL rule above means a leaked key alone is not enough: the file must also sit in this project's releases.
+- *Not covered.* The feed and files travel over HTTPS from GitHub, so a compromised GitHub account that can edit a
+  release is the same risk as for every other release file. OS code signing (Authenticode, notarisation) is separate and
+  still waits for the owner's accounts.
+
 ## Lookout (the OAST server, WP-58)
 
 Lookout (`crates/bosun-lookout`, binary `bosun-lookout`) records out-of-band interactions: a client registers a

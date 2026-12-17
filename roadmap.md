@@ -20,7 +20,25 @@ Guiding goals, which apply to every milestone:
 Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs/releases.md`.
 
 ---
-## Where we are (2026-12-10): resume here
+## Where we are (2026-12-17): resume here
+
+**Where we left off (2026-12-17, late):**
+- **Order now:** the non-scanner roadmap first; scanner work (WP-72/99/101/102) is parked on purpose and comes back
+  once the rest is done. Branch `wp-72-dvwa-gaps` holds 21 scanner commits that are committed locally and **not
+  pushed**; keep that branch, and push it only when the owner says.
+- **WP-22 (desktop updater):** the check, the engine endpoints, the Settings section and the signed-feed release step
+  are merged (#108). The install action, `requireSignedVersion` and the plugin tests against a local server are in
+  **PR #111 (branch `wp-22-update-install`), open and waiting for the owner**: CI was still running when we stopped;
+  merge it once green (re-run the Rust job if it fails on a port-in-use test).
+- **CI base image:** #109 (merged) renewed the two Trivy ignores for the distroless libssl3/libc6 CVEs to
+  **2026-12-30** and fixed the zizmor version comments. That is a deadline, not a fix: distroless had not been rebuilt,
+  so before 2026-12-30 re-check the pinned `distroless/cc-debian12:nonroot` digest, and bump it or renew again.
+- **Flaky tests seen in CI (fix them):** `the_api_needs_a_valid_key_and_locks_out_guessers`
+  (`crates/bosun-lookout/tests/end_to_end.rs`) and `a_proxy_nobody_listens_on_is_refused`
+  (`crates/bosun/tests/run_cmd.rs`) both fail now and then on a port collision; a re-run passes.
+- **Next after #111:** the rest of WP-22 (below), then the later items in "Next" (WP-74 HTTP/3, WP-30 then WP-64, ...).
+  A first release that carries the update feed is also what proves the bundler's file names and version binding.
+
 
 **Released:** v0.5.0 (2026-12-10), v0.4.0 (2026-12-08), v0.3.0 (2026-12-03) and v0.2.0 (2026-11-28), with signed binaries for six targets, multi-arch images,
 an SBOM and checksums (`docs/releases-verify.md`). The desktop shell and its unsigned installers, the docs site
@@ -275,7 +293,7 @@ described here.
   the deb and runs the app headless (`BOSUN_DESKTOP_SMOKE`); a winget manifest template (`packaging/winget`,
   `scripts/winget-manifest.sh`). The design for signed auto-update is `docs/desktop-updates.md`.
 - **Left:**
-  1. The updater (`tauri-plugin-updater`, approved 2026-12-03). **Done (2026-12-16, not committed):** the update key
+  1. The updater (`tauri-plugin-updater`, approved 2026-12-03). **Done (2026-12-16, merged in #108):** the update key
      (public half `crates/bosun-desktop/update-key.pub`, private half in the release secrets `TAURI_SIGNING_PRIVATE_KEY`
      and `..._PASSWORD`, with an offline copy in `pass`); the rules (`update.rs`: install kind, policy order, no downgrade,
      release-host URL only; 13 tests); the daily check and status file (`checker.rs`, run for real: it reached GitHub and
@@ -283,7 +301,7 @@ described here.
      audited, refused under policy), the shell's events copied into the audit log; the Settings "Updates" section (only
      with a desktop app); the Rust client methods; `release.yml` signs the updater files and builds
      `bosun-desktop-update.json` (the feed step was tried locally with fake files; the bundler step is untested until a
-     tagged run); threat-model section. **Done (2026-12-17, not committed):** the install
+     tagged run); threat-model section. **Done (2026-12-17, PR #111, open):** the install
      (`POST /desktop/update/install`: admin, audited, a button with a confirmation; the engine sends one line to the
      shell's focus socket and the shell downloads, verifies and installs, then restarts), `requireSignedVersion`, and
      the plugin tests against a local server (bad signature, truncated, replayed older release, no signed version,

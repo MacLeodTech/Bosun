@@ -18,7 +18,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
     "category": "DeveloperTool",
     "shortDescription": "Intercepting proxy and DAST toolkit",
     "longDescription": "Bosun is an intercepting proxy and DAST toolkit. This app runs the Bosun engine on your machine and shows its web UI in a native window.",
@@ -26,5 +29,13 @@
     "license": "Apache-2.0",
     "licenseFile": "../../LICENSE",
     "copyright": "MacLeodTech"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENGRTYyMDZEMTNBNDk1RDcKUldUWGxhUVRiU0RteitET3doK2tQQnNTMXp1YVpMK0JOdFRzd1VSZVhkSTRHNGJYSHp3WjdUNEoK",
+      "endpoints": [
+        "https://github.com/MacLeodTech/Bosun/releases/latest/download/bosun-desktop-update.json"
+      ]
+    }
   }
 }

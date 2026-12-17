@@ -776,6 +776,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/desktop/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Whether the desktop app checks for updates and what its last check found. `desktop` is false when no desktop app runs this engine. Read-only; the app checks and downloads in its own process. Needs the viewer role. */
+        get: operations["desktop_update"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desktop/update/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Turn the desktop app's update checks on or off. Refused (409) when machine policy or the install type decides it. Needs the admin role; audited. */
+        put: operations["desktop_update_setting"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/discover/runs": {
         parameters: {
             query?: never;
@@ -3575,6 +3609,46 @@ export interface components {
             /** Format: int64 */
             deleted: number;
         };
+        DesktopUpdate: {
+            /** @default null */
+            available: components["schemas"]["UpdateAvailable"] | null;
+            /**
+             * Format: int64
+             * @description When the last check ended, in seconds since 1970 (0: never).
+             * @default 0
+             */
+            checked_at: number;
+            /**
+             * @description The version running now.
+             * @default
+             */
+            current: string;
+            /**
+             * @description False when no desktop app is running this engine: there is nothing to update.
+             * @default false
+             */
+            desktop: boolean;
+            /**
+             * @description Whether the app checks for updates.
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * @description What went wrong with the last check, if anything.
+             * @default null
+             */
+            error: string | null;
+            /**
+             * @description Machine policy or the install type decides it, so the switch cannot be changed here.
+             * @default false
+             */
+            locked: boolean;
+            /**
+             * @description Why updates are on or off, in words.
+             * @default
+             */
+            reason: string;
+        };
         Destination: {
             /**
              * @description Let a host name that resolves to loopback or a private network be this destination (a receiver on your own
@@ -5987,6 +6061,14 @@ export interface components {
             /** @description The JSON body for the tracker's create-issue call. */
             payload: Record<string, never>;
             title: string;
+        };
+        UpdateAvailable: {
+            notes: string;
+            version: string;
+        };
+        UpdateSetting: {
+            /** @description Check for updates (the app only ever checks and tells; installing needs a click). */
+            check_updates: boolean;
         };
         User: {
             /** Format: int64 */
@@ -9024,6 +9106,102 @@ export interface operations {
             };
             /** @description Input too large */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    desktop_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopUpdate"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    desktop_update_setting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSetting"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No desktop app here */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Set by policy */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

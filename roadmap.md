@@ -590,8 +590,9 @@ described here.
      from what the client sees.
   3. **Done (same branch; e2e drives a real Chromium over QUIC).** The UDP client-side listener in reverse and transparent modes, then the UI form in the Listeners page. Done when
      an HTTP/3 client (a test client built on the same crates) through the listener is recorded and can be intercepted.
-  4. Docs (`docs/site`, architecture, threat model), the footprint budget entry, and a real-browser check by the owner
-     (Chrome with `--origin-to-force-quic-on` against the testbed, since a normal Chrome will not use QUIC through the
+  4. **Docs and footprint done (same branch); owner's real-browser check left.** Release binary +2.3 MB (39.07 to 41.36 MB, about 6%), idle RSS unchanged (25.0 MB); the image
+     baseline (40 MB, budget 60) is for CI to re-measure. Docs: `docs/site`, architecture, threat model, dependencies.
+     Owner's check: a real-browser check (Chrome with `--origin-to-force-quic-on` against the testbed, since a normal Chrome will not use QUIC through the
      proxy).
 - **Tests:** unit tests for the version token in `raw.rs` and for the Alt-Svc rewrite; integration tests against the
   testbed's HTTP/3 server (success, certificate refusal, UDP blocked so TCP fallback, scope refusal); a limits test (too

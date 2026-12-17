@@ -436,13 +436,13 @@ described here.
   - Upstream, the proxy and the tool engine pick HTTP/1.1 or HTTP/2 by ALPN (`upstream.rs`, `UpstreamVersions`); the
     raw engine (`bosun-http`) writes its own HTTP/2 frames. History stores every message as HTTP/1.1 text with the
     version token `HTTP/2` (`bosun-model/src/raw.rs`), and HTTP/3 needs the same treatment.
-- **Decisions for the owner (stop and ask before slice 1; my recommendation first):**
-  1. *Crates.* The rustls-based QUIC stack was approved in general (2026-12-03). Proposed: `quinn` (with its rustls and
+- **Decisions (items 1 and 3 decided by the owner on 2026-12-17; items 2 and 4 are still my recommendation, so confirm them before slice 1):**
+  1. *Crates (decided).* The rustls-based QUIC stack was approved in general (2026-12-03), and on 2026-12-17 the owner approved by name: `quinn` (with its rustls and
      `ring` provider, to match `rustls` 0.23 in `Cargo.toml`), `h3` and `h3-quinn`. `h3` is 0.0.x, so its API moves;
      pin exact versions, check `cargo deny` (licences, advisories) and the footprint budget before the first commit.
   2. *Client-side entry.* A UDP listener in reverse and transparent modes (WP-78), terminating QUIC with a forged
      certificate. MASQUE is out of scope for now.
-  3. *Alt-Svc.* Strip `Alt-Svc` from proxied responses by default (setting `proxy.strip_alt_svc`, on), so a browser
+  3. *Alt-Svc (decided).* Strip `Alt-Svc` from proxied responses by default (setting `proxy.strip_alt_svc`, on), so a browser
      stays on a path Bosun sees. Off only when the person turns it off.
   4. *Upstream HTTP/3 from the proxy.* Opt-in per host (`proxy.http3_hosts`, a restart-only config list like
      `legacy_tls_hosts`), not automatic discovery from `Alt-Svc`; discovery can follow once it has proved stable.

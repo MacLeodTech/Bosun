@@ -214,6 +214,37 @@ pub async fn start(cfg: &Config) -> Result<Lookout> {
     start_with(cfg, shared).await
 }
 
+/// How often DNS binding is tried when the port is left to the system (port 0).
+const DNS_BIND_ATTEMPTS: u32 = 16;
+
+/// Runs `f` again while it fails with "address in use", up to `attempts` tries in all; any other result is returned.
+async fn retry_in_use<T, F, Fut>(attempts: u32, mut f: F) -> std::io::Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = std::io::Result<T>>,
+{
+    let mut tried = 1;
+    loop {
+        match f().await {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && tried < attempts => tried += 1,
+            r => return r,
+        }
+    }
+}
+
+/// DNS answers on UDP and TCP at the same port. With port 0 the system picks the UDP port, and the TCP port of the
+/// same number can already belong to another process: pick again. A fixed port is tried once and its error reported.
+async fn bind_dns(a: SocketAddr) -> Result<(UdpSocket, TcpListener)> {
+    let attempts = if a.port() == 0 { DNS_BIND_ATTEMPTS } else { 1 };
+    retry_in_use(attempts, || async {
+        let udp = UdpSocket::bind(a).await?;
+        let tcp = TcpListener::bind(udp.local_addr()?).await?;
+        Ok((udp, tcp))
+    })
+    .await
+    .with_context(|| format!("binding DNS (UDP and TCP) on {a}"))
+}
+
 pub async fn start_with(cfg: &Config, shared: Arc<Shared>) -> Result<Lookout> {
     let mut addrs = Addrs::default();
     let mut tasks = Vec::new();
@@ -221,13 +252,8 @@ pub async fn start_with(cfg: &Config, shared: Arc<Shared>) -> Result<Lookout> {
     let timeout = Duration::from_secs(cfg.limits.connection_timeout_secs);
 
     if let Some(a) = cfg.dns_listen {
-        let udp = UdpSocket::bind(a)
-            .await
-            .with_context(|| format!("binding DNS/UDP on {a}"))?;
+        let (udp, tcp) = bind_dns(a).await?;
         let local = udp.local_addr()?;
-        let tcp = TcpListener::bind(local)
-            .await
-            .with_context(|| format!("binding DNS/TCP on {local}"))?;
         addrs.dns_udp = Some(local);
         addrs.dns_tcp = Some(tcp.local_addr()?);
         tasks.push(tokio::spawn(dns_udp(udp, shared.clone())));
@@ -555,6 +581,52 @@ async fn smtp_conn(shared: Arc<Shared>, mut c: TcpStream, peer: SocketAddr) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn in_use() -> std::io::Error {
+        std::io::Error::from(std::io::ErrorKind::AddrInUse)
+    }
+
+    #[tokio::test]
+    async fn a_taken_port_is_tried_again_until_one_is_free() {
+        let mut calls = 0;
+        let r = retry_in_use(5, || {
+            calls += 1;
+            let n = calls;
+            async move { if n < 3 { Err(in_use()) } else { Ok(n) } }
+        })
+        .await;
+        assert_eq!(r.unwrap(), 3);
+    }
+
+    #[tokio::test]
+    async fn retrying_stops_after_the_last_attempt_and_for_other_errors() {
+        let mut calls = 0;
+        let r: std::io::Result<()> = retry_in_use(3, || {
+            calls += 1;
+            async { Err(in_use()) }
+        })
+        .await;
+        assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::AddrInUse);
+        assert_eq!(calls, 3);
+
+        let mut calls = 0;
+        let r: std::io::Result<()> = retry_in_use(3, || {
+            calls += 1;
+            async { Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)) }
+        })
+        .await;
+        assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(calls, 1);
+    }
+
+    #[tokio::test]
+    async fn a_fixed_dns_port_that_is_taken_is_an_error_not_a_retry() {
+        let held = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = held.local_addr().unwrap().port();
+        // The UDP port of that number may or may not be free; the TCP one is not, so the pair cannot be bound.
+        let r = bind_dns(SocketAddr::from(([127, 0, 0, 1], port))).await;
+        assert!(r.is_err());
+    }
 
     #[test]
     fn host_header_parsing() {

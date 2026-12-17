@@ -588,7 +588,7 @@ described here.
   2. **Done (same branch).** `proxy.strip_alt_svc` (default on) and `proxy.http3_hosts` (proxy upstream over HTTP/3 with TCP fallback).
      Done when a browser-style request through the proxy to an HTTP/3-only host is recorded, and `Alt-Svc` is gone
      from what the client sees.
-  3. The UDP client-side listener in reverse and transparent modes, then the UI form in the Listeners page. Done when
+  3. **Done (same branch; e2e drives a real Chromium over QUIC).** The UDP client-side listener in reverse and transparent modes, then the UI form in the Listeners page. Done when
      an HTTP/3 client (a test client built on the same crates) through the listener is recorded and can be intercepted.
   4. Docs (`docs/site`, architecture, threat model), the footprint budget entry, and a real-browser check by the owner
      (Chrome with `--origin-to-force-quic-on` against the testbed, since a normal Chrome will not use QUIC through the

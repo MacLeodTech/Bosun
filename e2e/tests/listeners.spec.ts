@@ -1,4 +1,5 @@
-import { type Page, expect, test } from '@playwright/test';
+import { X509Certificate, createHash } from 'node:crypto';
+import { type Page, chromium, expect, test } from '@playwright/test';
 import { BARE_PROXY_PORT, BARE_UI_PORT, TARGET_PORT } from '../ports';
 import { type Engine, startEngine } from '../engine';
 import { viaProxy } from '../target';
@@ -92,4 +93,50 @@ test('reverse listener: keeping the client Host is shown and passed through', as
   await row.getByRole('button', { name: 'Stop' }).click();
   await expect(box.getByTestId('listener-row').filter({ hasText: `127.0.0.1:${port}` })).toHaveCount(0);
   await expect.poll(() => viaProxy(port, 'http://app.client.invalid/echo').then(() => 'open', () => 'closed')).toBe('closed');
+});
+
+test('HTTP/3: a reverse listener with the UDP side takes a QUIC browser, and History shows the version', async () => {
+  const port = BARE_PROXY_PORT + 40;
+  await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
+  const box = page.getByTestId('listeners');
+  // The checkbox needs a reverse upstream or the invisible option.
+  await expect(box.getByLabel('HTTP/3 (UDP)')).toBeDisabled();
+  await box.getByLabel('Listener address').fill(`127.0.0.1:${port}`);
+  await box.getByLabel('Reverse proxy upstream').fill(UPSTREAM);
+  await expect(box.getByLabel('HTTP/3 (UDP)')).toBeEnabled();
+  await box.getByLabel('HTTP/3 (UDP)').check();
+  await box.getByRole('button', { name: 'Add listener' }).click();
+  const row = box.getByTestId('listener-row').filter({ hasText: `127.0.0.1:${port}` });
+  await expect(row).toContainText('HTTP/3 on UDP');
+
+  // A second Chromium that is made to use QUIC for that origin (a normal one would not try it through a proxy
+  // listener) and to accept the Bosun CA.
+  const ca = await viaProxy(BARE_PROXY_PORT, 'http://bosun/cert.pem');
+  const spki = createHash('sha256')
+    .update(new X509Certificate(ca.body).publicKey.export({ type: 'spki', format: 'der' }))
+    .digest('base64');
+  const quic = await chromium.launch({
+    args: ['--enable-quic', `--origin-to-force-quic-on=127.0.0.1:${port}`, `--ignore-certificate-errors-spki-list=${spki}`],
+  });
+  try {
+    const p = await quic.newPage();
+    const resp = await p.goto(`https://127.0.0.1:${port}/echo`);
+    expect(resp?.status()).toBe(200);
+    expect(await p.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming).nextHopProtocol)).toBe('h3');
+  } finally {
+    await quic.close();
+  }
+
+  // The flow was recorded, and the request is shown as HTTP/3.
+  await expect
+    .poll(async () => {
+      const list = await (await page.request.get(`${UI}/api/v1/flows?limit=50`)).json();
+      const flows: { path: string; http_version: string }[] = Array.isArray(list) ? list : list.flows;
+      return flows.some((f) => f.path.startsWith('/echo') && f.http_version === 'HTTP/3');
+    })
+    .toBe(true);
+
+  // Turning the UDP side off from the row closes it: the same browser cannot use QUIC any more.
+  await row.getByRole('button', { name: 'Turn HTTP/3 off' }).click();
+  await expect(row).not.toContainText('HTTP/3 on UDP');
 });

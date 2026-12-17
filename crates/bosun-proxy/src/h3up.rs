@@ -337,7 +337,7 @@ async fn exchange(
     });
     let (mut parts, ()) = resp.into_parts();
     parts.version = http::Version::HTTP_3;
-    Ok(http::Response::from_parts(parts, H3Body { rx, len }))
+    Ok(http::Response::from_parts(parts, H3Body::new(rx, len)))
 }
 
 /// A response body read from a QUIC stream.
@@ -345,6 +345,27 @@ async fn exchange(
 pub struct H3Body {
     rx: mpsc::Receiver<Result<Frame<Bytes>, BoxError>>,
     len: Option<u64>,
+    empty: bool,
+}
+
+impl H3Body {
+    pub(crate) fn new(rx: mpsc::Receiver<Result<Frame<Bytes>, BoxError>>, len: Option<u64>) -> Self {
+        Self {
+            rx,
+            len,
+            empty: false,
+        }
+    }
+
+    /// A body with nothing in it.
+    pub(crate) fn empty() -> Self {
+        let (_tx, rx) = mpsc::channel(1);
+        Self {
+            rx,
+            len: Some(0),
+            empty: true,
+        }
+    }
 }
 
 impl Body for H3Body {
@@ -356,6 +377,10 @@ impl Body for H3Body {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         self.rx.poll_recv(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.empty
     }
 
     fn size_hint(&self) -> SizeHint {

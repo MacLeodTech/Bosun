@@ -4316,6 +4316,12 @@ export interface components {
             /** @description Only these client networks may use this listener (empty: anyone who can reach it). */
             allow_clients?: string[];
             auth?: components["schemas"]["ProxyAuth"] | null;
+            /**
+             * @description Also accept HTTP/3 (QUIC) on UDP at the same address and port. Only for a reverse or a transparent
+             *     (`invisible`) listener: an explicit-proxy browser cannot send QUIC through a proxy. Clients must trust the
+             *     Bosun CA, as for HTTPS.
+             */
+            http3?: boolean;
             /** @description Accept origin-form requests (`GET /path` with a Host header) as if they were proxied. */
             invisible?: boolean;
             /**

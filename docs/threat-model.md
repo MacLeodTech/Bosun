@@ -141,6 +141,21 @@ This document says what is protected, from whom, and how. Code comments refer ba
   connection is up is reported (502) and not repeated, because the server may have seen the request. After a failed
   handshake the host stays on TCP for a minute. One connection per origin is kept (at most 64 origins, 30 s idle).
   Response bodies are streamed through a bounded queue, so QUIC flow control paces the target.
+- *HTTP/3 client side (WP-74).* A reverse or transparent listener can also take QUIC on UDP at its own address
+  (`http3` on the listener, or `proxy.http3` for the configured one; refused on any other listener, because browsers
+  cannot send QUIC through an explicit proxy). It is new attack surface reachable by anyone who can send UDP to that
+  port, so: the handshake terminates with a leaf from the Bosun CA for the SNI (the upstream's name for a reverse
+  listener when none is sent; none, no connection, for a transparent one), TLS 1.3 only, no 0-RTT, no connection
+  migration; a client address that has not been validated gets a QUIC retry before any state is kept (spoofed sources
+  cannot make us hold connections); handshakes in flight are capped (1024), as are connections per client address (32),
+  per listener (`max_connections`), and across the proxy (`max_connections`, shared with TCP); requests per connection
+  are capped (100) and header sections limited (64 KiB); idle connections close at 30 s. `allow_clients` applies to the
+  UDP source as to TCP. Requests go to the same handler as HTTP/1.1 and HTTP/2, so scope, rules, intercept, the memory
+  budget and recording apply unchanged, and CONNECT is refused. The loop guard knows our own outbound UDP flows
+  (`LoopGuard::is_own_udp`, matched by port because the socket is bound to a wildcard address), and the UDP address is
+  one of our own listeners for the upstream clients' self-target check. Starting or stopping the UDP side is a
+  listener change and is audited with the listener's other options. A transparent UDP listener assumes port 443 for
+  the target (UDP has no original destination to ask the kernel for).
 - *Legacy TLS (opt-in OpenSSL).* The `legacy-tls` build feature adds the system OpenSSL for targets that only speak
   SSLv3, TLS 1.0/1.1 or weak ciphers (`SendOptions::legacy_tls`, `proxy.legacy_tls_hosts`, restart-only). It is off in
   default builds and in the published images (CI fails if `openssl-sys` is in the default dependency tree), so the

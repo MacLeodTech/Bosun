@@ -1404,6 +1404,7 @@ async fn listener_connection_cap_applies_per_listener_and_changes_live() {
         allow_clients: vec![],
         max_connections: max,
         reverse: None,
+        http3: false,
     };
     let info = h.proxy.add_listener(spec("127.0.0.1:0", Some(1))).await.unwrap();
     let capped = info.spec.addr;

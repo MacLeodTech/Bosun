@@ -136,6 +136,9 @@ pub struct ProxyConfig {
     /// as usual, and HTTP/3 is not tried again for that host for a minute. Not used with an upstream HTTP or SOCKS5
     /// proxy, which cannot carry UDP. Needs a restart.
     pub http3_hosts: Vec<String>,
+    /// Also accept HTTP/3 (QUIC) on UDP at `listen`'s address, for a reverse or transparent listener (see
+    /// [`ListenerSpec::http3`]). Needs a restart.
+    pub http3: bool,
     /// Offer HTTP/2 to clients (browsers) over ALPN.
     pub http2: bool,
     /// Requests whose body is larger than this are refused with 413.
@@ -213,6 +216,7 @@ impl Default for ProxyConfig {
             legacy_tls_hosts: Vec::new(),
             strip_alt_svc: true,
             http3_hosts: Vec::new(),
+            http3: false,
             http2: true,
             max_request_body: 64 * 1024 * 1024,
             record_body_limit: 16 * 1024 * 1024,
@@ -305,6 +309,9 @@ impl ProxyConfig {
         {
             return Err("proxy.http3_hosts: each entry is a bare host name or address".into());
         }
+        if self.http3 && self.reverse.is_none() && !self.invisible {
+            return Err("proxy.http3 needs a reverse or a transparent (invisible) listener".into());
+        }
         if !self.http3_hosts.is_empty() && self.upstream.is_some() {
             return Err(
                 "proxy.http3_hosts cannot be combined with an upstream proxy: HTTP and SOCKS5 proxies do not carry UDP"
@@ -365,6 +372,11 @@ pub struct ListenerSpec {
     /// Clients talk to it as to the upstream itself, not as to a proxy. Cannot be combined with `invisible` or `auth`.
     #[serde(default)]
     pub reverse: Option<ReverseSpec>,
+    /// Also accept HTTP/3 (QUIC) on UDP at the same address and port. Only for a reverse or a transparent
+    /// (`invisible`) listener: an explicit-proxy browser cannot send QUIC through a proxy. Clients must trust the
+    /// Bosun CA, as for HTTPS.
+    #[serde(default)]
+    pub http3: bool,
 }
 
 impl ListenerSpec {
@@ -397,6 +409,13 @@ impl ListenerSpec {
                 );
             }
         }
+        if self.http3 && self.reverse.is_none() && !self.invisible {
+            return Err(
+                "http3 needs a reverse or a transparent (invisible) listener: browsers cannot send QUIC through an \
+                 explicit proxy"
+                    .into(),
+            );
+        }
         if self.tls_passthrough.len() > 1000 || self.allow_clients.len() > 1000 {
             return Err("too many pass-through hosts or client networks".into());
         }
@@ -415,6 +434,7 @@ impl ProxyConfig {
             allow_clients: self.allow_clients.clone(),
             max_connections: None,
             reverse: self.reverse.clone(),
+            http3: self.http3,
         }
     }
 }
@@ -477,6 +497,7 @@ pub const RESTART_ONLY: &[&str] = &[
     "legacy_tls_hosts",
     "strip_alt_svc",
     "http3_hosts",
+    "http3",
     "memory_budget_mib",
     "max_intercept_items",
     "max_intercept_bytes",
@@ -587,6 +608,7 @@ mod tests {
             allow_clients: vec![],
             max_connections: None,
             reverse: Some(spec("http://example.com")),
+            http3: false,
         };
         assert!(l.validate().is_err());
         let l = ListenerSpec {

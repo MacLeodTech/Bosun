@@ -43,6 +43,8 @@ struct StoredSpec {
     max_connections: Option<usize>,
     #[serde(default)]
     reverse: Option<ReverseSpec>,
+    #[serde(default)]
+    http3: bool,
 }
 
 impl From<&ListenerSpec> for StoredSpec {
@@ -55,6 +57,7 @@ impl From<&ListenerSpec> for StoredSpec {
             allow_clients: s.allow_clients.clone(),
             max_connections: s.max_connections,
             reverse: s.reverse.clone(),
+            http3: s.http3,
         }
     }
 }
@@ -73,19 +76,21 @@ impl From<StoredSpec> for ListenerSpec {
             allow_clients: s.allow_clients,
             max_connections: s.max_connections,
             reverse: s.reverse,
+            http3: s.http3,
         }
     }
 }
 
 fn describe(s: &ListenerSpec) -> String {
     format!(
-        "{} invisible={} passthrough={} auth={} allow_clients={} max_connections={} reverse={}",
+        "{} invisible={} passthrough={} auth={} allow_clients={} max_connections={} http3={} reverse={}",
         s.addr,
         s.invisible,
         s.tls_passthrough.len(),
         s.auth.as_ref().map_or("none", |a| a.username.as_str()),
         s.allow_clients.len(),
         s.max_connections.map_or("none".to_string(), |n| n.to_string()),
+        s.http3,
         s.reverse.as_ref().map_or("none".to_string(), |r| format!(
             "{} rewrite_host={}",
             r.upstream, r.rewrite_host

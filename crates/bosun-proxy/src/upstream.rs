@@ -74,6 +74,23 @@ impl LoopGuard {
             .remove(&canon_pair(*pair));
     }
 
+    /// The same for a UDP datagram flow (QUIC). The outbound socket is usually bound to a wildcard address, so the
+    /// registered local address may be unspecified: then the port alone identifies it, and a wildcard `local` (our
+    /// listener bound to every address) matches any destination address with that port.
+    pub fn is_own_udp(&self, peer: &SocketAddr, local: &SocketAddr) -> bool {
+        let (peer, local) = (canon(*peer), canon(*local));
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|(l, r)| {
+                l.port() == peer.port()
+                    && (l.ip().is_unspecified() || l.ip() == peer.ip())
+                    && r.port() == local.port()
+                    && (local.ip().is_unspecified() || r.ip() == local.ip())
+            })
+    }
+
     /// Is the incoming connection from `peer` to our listener at `local` one of our own outbound connections?
     /// With `local` unknown, any destination matches.
     pub fn is_own(&self, peer: &SocketAddr, local: Option<&SocketAddr>) -> bool {
@@ -592,6 +609,26 @@ impl ServerCertVerifier for AcceptAny {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_udp_flow_from_a_wildcard_socket_is_recognised_by_its_port() {
+        let g = LoopGuard::default();
+        let wild: SocketAddr = "0.0.0.0:50000".parse().unwrap();
+        let listener: SocketAddr = "127.0.0.1:8443".parse().unwrap();
+        g.add((wild, listener));
+        // The datagram arrives from the socket's real source address.
+        assert!(g.is_own_udp(&"127.0.0.1:50000".parse().unwrap(), &listener));
+        assert!(g.is_own_udp(
+            &"127.0.0.1:50000".parse().unwrap(),
+            &"0.0.0.0:8443".parse().unwrap()
+        ));
+        // Another source port, or another listener port, is somebody else's.
+        assert!(!g.is_own_udp(&"127.0.0.1:50001".parse().unwrap(), &listener));
+        assert!(!g.is_own_udp(
+            &"127.0.0.1:50000".parse().unwrap(),
+            &"127.0.0.1:9443".parse().unwrap()
+        ));
+    }
 
     #[test]
     fn an_unrelated_client_with_the_same_source_port_is_not_one_of_ours() {

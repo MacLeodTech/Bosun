@@ -140,6 +140,18 @@ configuration file's `proxy` section, both need a restart) deal with HTTP/3:
   carry UDP. Requests to those hosts are read whole before they are sent, so very large uploads count against
   `max_request_body` and the memory budget.
 
+### HTTP/3 clients
+
+A reverse or transparent (invisible) listener can also take HTTP/3 from clients: tick "HTTP/3 (UDP)" when adding it in
+Settings → Listeners, or use the button on its row, or set `http3 = true` in the `proxy` section for the configured
+listener (restart needed). Bosun then listens on UDP at the same address and port. Clients must trust the Bosun CA, just
+as for HTTPS; the certificate is made for the name the client asked for (a reverse listener uses its upstream's name if
+the client sent none). Requests are recorded, held in the intercept queue and edited like any other, and History shows
+`HTTP/3` as their version. A transparent listener has no way to learn the original UDP destination, so the target is the
+name in the handshake on port 443. A browser behind an explicit proxy never sends QUIC to it; to try this with Chrome,
+start it with `--enable-quic --origin-to-force-quic-on=host:port` and trust the CA (for example with
+`--ignore-certificate-errors-spki-list`, as Bosun's own browser does).
+
 ## The CA
 
 To read HTTPS, Bosun makes a certificate for each site on the fly, signed by a certificate authority (CA) created

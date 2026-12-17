@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+use crate::h3srv::ReqBody;
 use crate::h3up::{H3Error, UpstreamBody};
 use bosun_ca::CertificateAuthority;
 use bosun_model::{FlowId, FlowSource, RawRequest, RawResponse, Scheme};
@@ -283,10 +284,10 @@ pub(crate) struct Shared {
 
 /// A listener's options, compiled. Swapped whole when they change, so a request sees one consistent set.
 pub(crate) struct ListenerOpts {
-    spec: ListenerSpec,
+    pub(crate) spec: ListenerSpec,
     passthrough: Scope,
     expected_auth: Option<String>,
-    reverse: Option<ReverseTarget>,
+    pub(crate) reverse: Option<ReverseTarget>,
 }
 
 impl ListenerOpts {
@@ -331,10 +332,12 @@ pub(crate) struct ListenerRt {
     /// Connections open now, against `max_connections`.
     open: Arc<std::sync::atomic::AtomicUsize>,
     task: Mutex<Option<tokio::task::AbortHandle>>,
+    /// The UDP side (HTTP/3), when the listener has one.
+    h3_task: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 /// Holds one slot of a listener's connection cap until the connection ends.
-struct OpenGuard(Arc<std::sync::atomic::AtomicUsize>);
+pub(crate) struct OpenGuard(Arc<std::sync::atomic::AtomicUsize>);
 
 impl Drop for OpenGuard {
     fn drop(&mut self) {
@@ -343,8 +346,16 @@ impl Drop for OpenGuard {
 }
 
 impl ListenerRt {
+    pub(crate) fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub(crate) fn count_accept(&self) {
+        self.accepted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// A slot for a new connection, or `None` when the listener's `max_connections` is reached.
-    fn try_open(&self) -> Option<OpenGuard> {
+    pub(crate) fn try_open(&self) -> Option<OpenGuard> {
         use std::sync::atomic::Ordering::AcqRel;
         let max = self.opts().spec.max_connections.unwrap_or(usize::MAX);
         if self.open.fetch_add(1, AcqRel) >= max {
@@ -354,7 +365,7 @@ impl ListenerRt {
         Some(OpenGuard(self.open.clone()))
     }
 
-    fn opts(&self) -> Arc<ListenerOpts> {
+    pub(crate) fn opts(&self) -> Arc<ListenerOpts> {
         self.opts.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
@@ -384,22 +395,22 @@ pub(crate) struct Active {
 }
 
 #[derive(Clone, Debug)]
-struct Tunnel {
-    scheme: Scheme,
-    host: String,
-    port: u16,
+pub(crate) struct Tunnel {
+    pub(crate) scheme: Scheme,
+    pub(crate) host: String,
+    pub(crate) port: u16,
 }
 
 #[derive(Clone)]
-struct ConnCtx {
-    peer: SocketAddr,
+pub(crate) struct ConnCtx {
+    pub(crate) peer: SocketAddr,
     /// The proxy address this client connected to.
-    local: Option<SocketAddr>,
-    listener: Arc<ListenerRt>,
-    tunnel: Option<Tunnel>,
+    pub(crate) local: Option<SocketAddr>,
+    pub(crate) listener: Arc<ListenerRt>,
+    pub(crate) tunnel: Option<Tunnel>,
     /// Where a redirected (transparent) connection was originally headed; `None` when it was addressed to the
     /// proxy itself or the platform can't say.
-    orig_dst: Option<SocketAddr>,
+    pub(crate) orig_dst: Option<SocketAddr>,
 }
 
 /// The original destination of a connection redirected to us by the firewall (Linux `SO_ORIGINAL_DST`).
@@ -735,6 +746,9 @@ impl Proxy {
         };
         let rt = self.register(addr, true, opts);
         self.shared.guard.add_self([addr]);
+        if let Err(e) = self.sync_h3(&rt) {
+            tracing::error!(error = %e, "HTTP/3 is not available on the configured listener");
+        }
         accept_loop(self.shared.clone(), rt, listener, shutdown).await;
     }
 
@@ -749,6 +763,7 @@ impl Proxy {
             accepted: AtomicU64::new(0),
             open: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             task: Mutex::new(None),
+            h3_task: Mutex::new(None),
         });
         l.all.push(rt.clone());
         rt
@@ -821,7 +836,30 @@ impl Proxy {
             std::future::pending::<()>(),
         ));
         *rt.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle.abort_handle());
+        if let Err(e) = self.sync_h3(&rt) {
+            let _ = self.remove_listener(rt.id);
+            return Err(e);
+        }
         Ok(Self::info(&rt))
+    }
+
+    /// Make the UDP side (HTTP/3) of a listener match its options: started when `http3` is on and nothing runs,
+    /// stopped when it is off. A running one is left alone (it reads its options at each handshake).
+    fn sync_h3(&self, rt: &Arc<ListenerRt>) -> Result<(), ProxyError> {
+        let mut slot = rt.h3_task.lock().unwrap_or_else(|e| e.into_inner());
+        if !rt.opts().spec.http3 {
+            if let Some(h) = slot.take() {
+                h.abort();
+            }
+            return Ok(());
+        }
+        if slot.as_ref().is_some_and(|h| !h.is_finished()) {
+            return Ok(());
+        }
+        let endpoint = crate::h3srv::bind(&self.shared, rt).map_err(ProxyError::Config)?;
+        let handle = tokio::spawn(crate::h3srv::serve(self.shared.clone(), rt.clone(), endpoint));
+        *slot = Some(handle.abort_handle());
+        Ok(())
     }
 
     /// Change a listener's options, in effect for the next request on it. Connections already open keep running
@@ -844,7 +882,19 @@ impl Proxy {
             self.remove_listener(id)?;
             return Ok(fresh);
         }
+        let was = rt.opts().spec.http3;
         *rt.opts.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(opts);
+        if let Err(e) = self.sync_h3(&rt) {
+            // Put the old options back: the listener must not claim HTTP/3 it does not have.
+            if !was {
+                let mut o = rt.opts().spec.clone();
+                o.http3 = false;
+                if let Ok(o) = ListenerOpts::compile(o) {
+                    *rt.opts.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(o);
+                }
+            }
+            return Err(e);
+        }
         Ok(Self::info(&rt))
     }
 
@@ -866,6 +916,9 @@ impl Proxy {
         }
         let rt = l.all.remove(i);
         if let Some(h) = rt.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            h.abort();
+        }
+        if let Some(h) = rt.h3_task.lock().unwrap_or_else(|e| e.into_inner()).take() {
             h.abort();
         }
         self.shared.guard.remove_self(&rt.addr);
@@ -929,6 +982,11 @@ async fn accept_loop(
 }
 
 impl Shared {
+    pub(crate) fn note_client_tls_failure(&self) {
+        self.client_tls_failures
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn active(&self) -> Arc<Active> {
         self.active.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -1009,7 +1067,7 @@ impl Shared {
         let svc = service_fn(move |req| {
             let shared = shared.clone();
             let ctx = ctx.clone();
-            async move { Ok::<_, Infallible>(shared.entry(ctx, req).await) }
+            async move { Ok::<_, Infallible>(shared.entry(ctx, req.map(ReqBody::Hyper)).await) }
         });
         let res = hyper::server::conn::http1::Builder::new()
             .preserve_header_case(true)
@@ -1024,15 +1082,15 @@ impl Shared {
     }
 
     /// Boxed so the CONNECT -> MITM -> entry recursion has a concrete (and `Send`) type.
-    fn entry(
+    pub(crate) fn entry(
         self: Arc<Self>,
         ctx: ConnCtx,
-        req: Request<Incoming>,
+        req: Request<ReqBody>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Response<RespBody>> + Send>> {
         Box::pin(self.entry_inner(ctx, req))
     }
 
-    async fn entry_inner(self: Arc<Self>, ctx: ConnCtx, req: Request<Incoming>) -> Response<RespBody> {
+    async fn entry_inner(self: Arc<Self>, ctx: ConnCtx, req: Request<ReqBody>) -> Response<RespBody> {
         // Also checked at accept time; this catches connections accepted before the outbound side registered.
         if self.guard.is_own(&ctx.peer, ctx.local.as_ref()) {
             return text(
@@ -1069,7 +1127,14 @@ impl Shared {
             return Response::from_parts(parts, UnsyncBoxBody::new(ThrottleBody::new(body, bps)));
         }
         if req.method() == Method::CONNECT {
-            return self.connect(ctx, req).await;
+            let (parts, body) = req.into_parts();
+            return match body {
+                ReqBody::Hyper(b) => self.connect(ctx, Request::from_parts(parts, b)).await,
+                ReqBody::H3(_) => text(
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    "CONNECT is not supported over HTTP/3",
+                ),
+            };
         }
         let uri_host = req.uri().host().map(str::to_ascii_lowercase);
         let host_header = req
@@ -1270,7 +1335,7 @@ impl Shared {
             let svc = service_fn(move |req| {
                 let shared = shared.clone();
                 let ctx = ctx.clone();
-                async move { Ok::<_, Infallible>(shared.entry(ctx, req).await) }
+                async move { Ok::<_, Infallible>(shared.entry(ctx, req.map(ReqBody::Hyper)).await) }
             });
             let mut b = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
             b.http1()
@@ -1299,7 +1364,7 @@ impl Shared {
         }
     }
 
-    fn magic(&self, req: &Request<Incoming>) -> Response<RespBody> {
+    fn magic<B>(&self, req: &Request<B>) -> Response<RespBody> {
         let path = req.uri().path();
         let (ctype, disposition, body): (&str, Option<&str>, Vec<u8>) = match path {
             "/cert" | "/cert.pem" => (
@@ -1341,7 +1406,7 @@ impl Shared {
         self: Arc<Self>,
         ctx: ConnCtx,
         target: Tunnel,
-        mut req: Request<Incoming>,
+        mut req: Request<ReqBody>,
         decision: MapDecision,
     ) -> Response<RespBody> {
         let started = bosun_model::now_ms();
@@ -1357,7 +1422,8 @@ impl Shared {
             .unwrap_or_else(|| "/".into());
         let path = if path.is_empty() { "/".to_string() } else { path };
         let version = version_label(parts.version);
-        let authority_for_h2 = (parts.version == Version::HTTP_2).then(|| authority(&target));
+        let authority_for_h2 =
+            matches!(parts.version, Version::HTTP_2 | Version::HTTP_3).then(|| authority(&target));
         let in_scope = self
             .gate
             .scope()

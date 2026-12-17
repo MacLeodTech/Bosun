@@ -29,6 +29,8 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# The mock runtime, for the updater tests against a local server (a feature of the existing dependency).
+tauri = { version = "2.12", features = ["test"] }
 
 [lints]
 workspace = true

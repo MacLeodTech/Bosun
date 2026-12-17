@@ -3,9 +3,7 @@
 //!
 //! Nothing here touches the network, the webview or Tauri, so every rule is unit tested. The signature check and the
 //! download belong to the updater plugin; this module decides whether it is allowed to run at all, and refuses
-//! offers that the design forbids (a downgrade, a platform with no entry, a file URL outside the release host).
-
-#![allow(dead_code)] // wired in by the updater slice that follows (WP-22)
+//! offers that the design forbids (a downgrade, a file URL outside the release host).
 
 use std::cmp::Ordering;
 use std::path::Path;
@@ -113,6 +111,7 @@ pub fn parse_policy_file(text: &str) -> Machine {
 }
 
 /// The text of `reg query HKLM\Software\Policies\Bosun /v AutoUpdate`: `AutoUpdate    REG_DWORD    0x0`.
+#[cfg_attr(not(windows), allow(dead_code))] // read on Windows; tested everywhere
 pub fn parse_reg_query(out: &str) -> Option<bool> {
     let line = out.lines().find(|l| l.trim_start().starts_with("AutoUpdate"))?;
     let v = line.split_whitespace().last()?;
@@ -124,6 +123,7 @@ pub fn parse_reg_query(out: &str) -> Option<bool> {
 }
 
 /// The text of `defaults read "/Library/Managed Preferences/dev.bosun.desktop" AutoUpdate`: `0` or `1`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // read on macOS; tested everywhere
 pub fn parse_defaults_read(out: &str) -> Option<bool> {
     match out.trim() {
         "0" | "false" | "NO" => Some(false),
@@ -187,18 +187,6 @@ pub fn read_machine() -> Machine {
     Machine::SelfManaged
 }
 
-/// The platform key the feed uses, such as `linux-x86_64`.
-pub fn platform_key() -> String {
-    let os = if cfg!(target_os = "macos") {
-        "darwin"
-    } else if cfg!(windows) {
-        "windows"
-    } else {
-        "linux"
-    };
-    format!("{os}-{}", std::env::consts::ARCH)
-}
-
 /// A dotted version compared by number, with a `-suffix` (a pre-release) sorting below the plain release.
 pub fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
     fn split(v: &str) -> Option<(Vec<u64>, bool)> {
@@ -226,73 +214,17 @@ pub fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
     Some(bp.cmp(&ap))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct Feed {
-    pub version: String,
-    #[serde(default)]
-    pub notes: String,
-    #[serde(default)]
-    pub platforms: std::collections::BTreeMap<String, FeedFile>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct FeedFile {
-    pub url: String,
-    pub signature: String,
-}
-
-/// An update worth showing.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Offer {
-    pub version: String,
-    pub notes: String,
-    pub url: String,
-}
-
-/// Why a feed gave no offer. `Current` is not an error; the others are logged and audited.
+/// Why an update was not accepted. `Current` is not an error; the others are logged and audited.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// The feed's version is the app's own or older: nothing to do, and a downgrade is never offered.
     Current,
     BadFeed(String),
-    NoPlatform(String),
     ForeignUrl(String),
-    NoSignature,
 }
 
-/// Judge a feed against the running version and platform. The signature itself is verified later by the plugin;
-/// here it must at least be present.
-pub fn offer(feed_json: &str, current: &str, platform: &str) -> Result<Offer, Refusal> {
-    let feed: Feed = serde_json::from_str(feed_json).map_err(|e| Refusal::BadFeed(e.to_string()))?;
-    match compare_versions(&feed.version, current) {
-        None => {
-            return Err(Refusal::BadFeed(format!(
-                "version {:?} is not a version",
-                feed.version
-            )));
-        }
-        Some(Ordering::Less | Ordering::Equal) => return Err(Refusal::Current),
-        Some(Ordering::Greater) => {}
-    }
-    let file = feed
-        .platforms
-        .get(platform)
-        .ok_or_else(|| Refusal::NoPlatform(platform.to_string()))?;
-    if !ALLOWED_URL_PREFIXES.iter().any(|p| file.url.starts_with(p)) {
-        return Err(Refusal::ForeignUrl(file.url.clone()));
-    }
-    if file.signature.trim().is_empty() {
-        return Err(Refusal::NoSignature);
-    }
-    Ok(Offer {
-        version: feed.version,
-        notes: feed.notes,
-        url: file.url.clone(),
-    })
-}
-
-/// The same refusals as `offer`, for an update the plugin has already fetched and matched to this platform: the
-/// version must be newer than the app's and the file must come from the release host.
+/// Our own refusals for an update the plugin has already fetched, matched to this platform and checked for a
+/// signature: the version must be newer than the app's and the file must come from the release host.
 pub fn vet(current: &str, version: &str, url: &str) -> Result<(), Refusal> {
     match compare_versions(version, current) {
         None => return Err(Refusal::BadFeed(format!("version {version:?} is not a version"))),
@@ -305,33 +237,29 @@ pub fn vet(current: &str, version: &str, url: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Whether the shell may install now: updates must be on (machine policy, install type and the user's switch all
+/// count, exactly as for the check), and the update must pass the same vetting as a check. The reason is for the
+/// audit log.
+pub fn may_install(d: &Decision, current: &str, version: &str, url: &str) -> Result<(), String> {
+    if !d.enabled {
+        return Err(format!("updates are off: {}", d.reason));
+    }
+    vet(current, version, url).map_err(|r| format!("refused {version}: {r:?}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const URL: &str = "https://github.com/MacLeodTech/Bosun/releases/download/v0.5.0/bosun.AppImage";
 
-    fn feed(version: &str, url: &str, sig: &str) -> String {
-        serde_json::json!({ "version": version, "notes": "n",
-            "platforms": { "linux-x86_64": { "url": url, "signature": sig } } })
-        .to_string()
-    }
-
     #[test]
-    fn a_newer_version_for_this_platform_is_offered() {
-        let o = offer(&feed("0.5.0", URL, "sig"), "0.4.0", "linux-x86_64").unwrap();
-        assert_eq!((o.version.as_str(), o.url.as_str()), ("0.5.0", URL));
-    }
-
-    #[test]
-    fn the_same_or_an_older_version_is_never_offered() {
+    fn the_same_or_an_older_version_is_never_accepted() {
+        assert_eq!(vet("0.4.0", "0.5.0", URL), Ok(()));
         for v in ["0.4.0", "0.3.9", "0.4"] {
-            assert_eq!(
-                offer(&feed(v, URL, "sig"), "0.4.0", "linux-x86_64"),
-                Err(Refusal::Current),
-                "{v}"
-            );
+            assert_eq!(vet("0.4.0", v, URL), Err(Refusal::Current), "{v}");
         }
+        assert!(matches!(vet("0.4.0", "soon", URL), Err(Refusal::BadFeed(_))));
     }
 
     #[test]
@@ -343,14 +271,6 @@ mod tests {
     }
 
     #[test]
-    fn a_platform_without_an_entry_is_refused() {
-        assert_eq!(
-            offer(&feed("0.5.0", URL, "sig"), "0.4.0", "windows-x86_64"),
-            Err(Refusal::NoPlatform("windows-x86_64".into()))
-        );
-    }
-
-    #[test]
     fn a_file_outside_the_release_host_is_refused_whatever_it_says() {
         for u in [
             "http://github.com/MacLeodTech/Bosun/releases/download/v0.5.0/x",
@@ -359,40 +279,10 @@ mod tests {
             "https://github.com/Other/Bosun/releases/download/v0.5.0/x",
         ] {
             assert!(
-                matches!(
-                    offer(&feed("0.5.0", u, "sig"), "0.4.0", "linux-x86_64"),
-                    Err(Refusal::ForeignUrl(_))
-                ),
+                matches!(vet("0.4.0", "0.5.0", u), Err(Refusal::ForeignUrl(_))),
                 "{u}"
             );
         }
-    }
-
-    #[test]
-    fn an_entry_with_no_signature_or_a_broken_feed_is_refused() {
-        assert_eq!(
-            offer(&feed("0.5.0", URL, "  "), "0.4.0", "linux-x86_64"),
-            Err(Refusal::NoSignature)
-        );
-        assert!(matches!(
-            offer("{", "0.4.0", "linux-x86_64"),
-            Err(Refusal::BadFeed(_))
-        ));
-        assert!(matches!(
-            offer(&feed("soon", URL, "s"), "0.4.0", "linux-x86_64"),
-            Err(Refusal::BadFeed(_))
-        ));
-    }
-
-    #[test]
-    fn a_fetched_update_is_vetted_like_a_feed_entry() {
-        assert_eq!(vet("0.4.0", "0.5.0", URL), Ok(()));
-        assert_eq!(vet("0.5.0", "0.5.0", URL), Err(Refusal::Current));
-        assert_eq!(vet("0.5.0", "0.4.0", URL), Err(Refusal::Current));
-        assert!(matches!(
-            vet("0.4.0", "0.5.0", "https://evil.example/x"),
-            Err(Refusal::ForeignUrl(_))
-        ));
     }
 
     #[test]
@@ -465,5 +355,20 @@ mod tests {
             parse_defaults_read("The domain/default pair does not exist"),
             None
         );
+    }
+
+    #[test]
+    fn nothing_installs_when_updates_are_off_or_the_update_fails_the_vetting() {
+        let url = "https://github.com/MacLeodTech/Bosun/releases/download/v0.5.0/bosun.AppImage";
+        let on = decide(InstallKind::SelfManaged, Machine::SelfManaged, None);
+        let off = decide(InstallKind::SelfManaged, Machine::SelfManaged, Some(false));
+        let pkg = decide(InstallKind::Package, Machine::SelfManaged, Some(true));
+        assert_eq!(may_install(&on, "0.4.0", "0.5.0", url), Ok(()));
+        assert!(may_install(&off, "0.4.0", "0.5.0", url).is_err());
+        assert!(may_install(&pkg, "0.4.0", "0.5.0", url).is_err());
+        // A lower or equal version, and a file from elsewhere, are refused even with updates on.
+        assert!(may_install(&on, "0.4.0", "0.4.0", url).is_err());
+        assert!(may_install(&on, "0.4.0", "0.3.9", url).is_err());
+        assert!(may_install(&on, "0.4.0", "0.5.0", "https://evil.example/x.AppImage").is_err());
     }
 }

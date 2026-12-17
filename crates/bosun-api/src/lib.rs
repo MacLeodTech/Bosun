@@ -514,6 +514,10 @@ pub fn router(st: AppState) -> Router {
         .route("/scope/summary", get(uiprefs::scope_summary))
         .route("/desktop/update", get(desktop::get_update))
         .route(
+            "/desktop/update/install",
+            axum::routing::post(desktop::post_install),
+        )
+        .route(
             "/desktop/update/settings",
             axum::routing::put(desktop::put_setting),
         )

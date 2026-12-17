@@ -176,3 +176,119 @@ async fn the_switch_needs_an_admin_is_audited_and_policy_locks_it() {
             .unwrap();
     assert_eq!(saved["check_updates"], false);
 }
+
+/// A stand-in for the shell: listens on loopback, writes the port file the engine reads, and keeps what it receives.
+fn fake_shell(dir: &std::path::Path) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    use std::io::Read;
+    let l = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    std::fs::write(
+        dir.join("desktop.port"),
+        l.local_addr().unwrap().port().to_string(),
+    )
+    .unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for mut c in l.incoming().flatten() {
+            let mut b = Vec::new();
+            let _ = c.read_to_end(&mut b);
+            let _ = tx.send(b);
+        }
+    });
+    rx
+}
+
+#[tokio::test]
+async fn install_is_an_admins_audited_request_the_engine_only_passes_to_the_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let s = stack_with(true, move |c| c.desktop_dir = Some(path)).await;
+    let (c, csrf) = s.admin().await;
+    let post = |c: &reqwest::Client, t: &str| {
+        c.post(s.url("/desktop/update/install"))
+            .header("x-csrf-token", t.to_string())
+            .send()
+    };
+
+    // No update waiting: nothing is sent, nothing is audited.
+    let shell = fake_shell(dir.path());
+    std::fs::write(
+        dir.path().join("desktop-update.json"),
+        json!({"enabled": true, "locked": false, "reason": "r", "current": "0.4.0", "checked_at": 5,
+               "available": null, "error": null})
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(post(&c, &csrf).await.unwrap().status(), StatusCode::CONFLICT);
+    assert!(shell.recv_timeout(std::time::Duration::from_millis(300)).is_err());
+
+    // Updates off: refused even though a version is listed.
+    status_file(dir.path(), true);
+    assert_eq!(post(&c, &csrf).await.unwrap().status(), StatusCode::CONFLICT);
+    assert!(shell.recv_timeout(std::time::Duration::from_millis(300)).is_err());
+
+    // A viewer may not ask.
+    status_file(dir.path(), false);
+    c.post(s.url("/users"))
+        .header("x-csrf-token", &csrf)
+        .json(&json!({"username": "viewer", "password": "another long password", "role": "viewer"}))
+        .send()
+        .await
+        .unwrap();
+    let v = common::client();
+    let login = v
+        .post(s.url("/auth/login"))
+        .json(&json!({"username": "viewer", "password": "another long password"}))
+        .send()
+        .await
+        .unwrap();
+    let vcsrf = login.json::<Value>().await.unwrap()["csrf"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(post(&v, &vcsrf).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert!(shell.recv_timeout(std::time::Duration::from_millis(300)).is_err());
+
+    // The admin's request reaches the shell as exactly one line and is audited with the version.
+    assert_eq!(post(&c, &csrf).await.unwrap().status(), StatusCode::ACCEPTED);
+    assert_eq!(
+        shell.recv_timeout(std::time::Duration::from_secs(5)).unwrap(),
+        b"install\n"
+    );
+    let log = actions(&c, &s).await;
+    assert_eq!(
+        log.iter().filter(|(a, _)| a == "desktop.update_install").count(),
+        1
+    );
+    assert!(
+        log.iter()
+            .any(|(a, d)| a == "desktop.update_install" && d == "0.5.0")
+    );
+}
+
+#[tokio::test]
+async fn install_says_so_when_the_shell_does_not_answer_and_audits_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let s = stack_with(true, move |c| c.desktop_dir = Some(path)).await;
+    let (c, csrf) = s.admin().await;
+    status_file(dir.path(), false);
+    // The port file names a port nobody listens on.
+    let port = {
+        let l = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        l.local_addr().unwrap().port()
+    };
+    std::fs::write(dir.path().join("desktop.port"), port.to_string()).unwrap();
+    let r = c
+        .post(s.url("/desktop/update/install"))
+        .header("x-csrf-token", &csrf)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::BAD_GATEWAY);
+    assert!(
+        !actions(&c, &s)
+            .await
+            .iter()
+            .any(|(a, _)| a == "desktop.update_install")
+    );
+}

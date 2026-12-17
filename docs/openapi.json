@@ -3413,6 +3413,70 @@
         }
       }
     },
+    "/desktop/update/install": {
+      "post": {
+        "tags": [
+          "desktop"
+        ],
+        "description": "Ask the desktop app to download, verify and install the update it found, then restart. The app checks the signature itself and refuses a file that does not match; the engine only passes the request on. Refused (409) when no update is waiting or updates are off. Needs the admin role; audited.",
+        "operationId": "desktop_update_install",
+        "responses": {
+          "202": {
+            "description": "The app was asked"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No desktop app here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No update waiting, or updates are off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The app did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/desktop/update/settings": {
       "put": {
         "tags": [

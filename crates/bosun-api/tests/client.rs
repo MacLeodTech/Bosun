@@ -1129,6 +1129,7 @@ fn the_client_covers_every_documented_operation() {
         ("get", "/audit", "audit"),
         ("get", "/desktop/update", "desktop_update"),
         ("put", "/desktop/update/settings", "desktop_update_setting"),
+        ("post", "/desktop/update/install", "desktop_update_install"),
         ("get", "/events", "events"),
     ];
     let documented: std::collections::BTreeSet<_> = bosun_api::openapi::OPERATIONS
@@ -1168,6 +1169,9 @@ async fn the_client_reads_and_sets_the_desktop_update_switch() {
     assert_eq!(u.available.unwrap().version, "0.5.0");
     c.desktop_update_setting(false).await.unwrap();
     assert!(dir.path().join("desktop-settings.json").exists());
+    // Updates are off now (the file above says on, the switch is the shell's to re-read), and no shell listens:
+    // the call reaches the endpoint and its refusal comes back as an error, not a panic.
+    assert!(c.desktop_update_install().await.is_err());
 }
 
 #[tokio::test]

@@ -283,10 +283,14 @@ described here.
      audited, refused under policy), the shell's events copied into the audit log; the Settings "Updates" section (only
      with a desktop app); the Rust client methods; `release.yml` signs the updater files and builds
      `bosun-desktop-update.json` (the feed step was tried locally with fake files; the bundler step is untested until a
-     tagged run); threat-model section. **Left:** the verified download and install with the restart action (a request on
-     the focus socket, not IPC), the tests with a local server (bad signature, lower version, truncated file, wrong
-     platform), a real run against the first release that carries the feed, an e2e test for the Updates section (it
-     needs an embedded engine), the audit copy on a timer instead of on the next read. Off by default under a
+     tagged run); threat-model section. **Done (2026-12-17, not committed):** the install
+     (`POST /desktop/update/install`: admin, audited, a button with a confirmation; the engine sends one line to the
+     shell's focus socket and the shell downloads, verifies and installs, then restarts), `requireSignedVersion`, and
+     the plugin tests against a local server (bad signature, truncated, replayed older release, no signed version,
+     lower version, wrong platform). **Left:** a real run against the first release that carries the feed (it also
+     shows whether the bundler's file names and version binding are as assumed), an e2e test for the Updates section
+     (it needs an embedded engine), the audit copy on a timer instead of on the next read, and a run of the Windows and macOS policy
+     code paths (only Linux has been run). Off by default under a
      managed-environment policy: done.
   2. Signing and notarisation (needs the owner's accounts), then MSIX if still wanted. A free route to try is SignPath
      Foundation, which signs open-source projects.

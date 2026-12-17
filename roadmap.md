@@ -425,8 +425,59 @@ described here.
 
 #### WP-74 HTTP/3 · Phase 9 · L
 
-- **Do:** HTTP/3 (QUIC) for the client side (the browser to the proxy) and upstream, on a rustls-based QUIC stack
-  (approved 2026-12-03), with recording and interception like HTTP/2.
+- **Why:** a growing share of sites answer HTTP/3 (QUIC), and Burp and mitmproxy handle it (`docs/competitive-analysis.md`).
+  Today Bosun speaks HTTP/1.1, HTTP/2 and WebSocket only. The state of play, from reading the proxy:
+  - Explicit-proxy browsers never send HTTP/3 through the proxy: `CONNECT` tunnels TCP only, so they stay on HTTP/2.
+    QUIC reaches the proxy only through a UDP listener (transparent or reverse mode) or MASQUE (`CONNECT-UDP`,
+    RFC 9298), which browsers barely support. So "client side" means a UDP listener, not the main listener.
+  - Nothing strips or rewrites `Alt-Svc` on responses. A browser that learns `h3` from a proxied response can try
+    QUIC around the proxy wherever UDP is not blocked, and then its traffic is not recorded.
+  - Upstream, the proxy and the tool engine pick HTTP/1.1 or HTTP/2 by ALPN (`upstream.rs`, `UpstreamVersions`); the
+    raw engine (`bosun-http`) writes its own HTTP/2 frames. History stores every message as HTTP/1.1 text with the
+    version token `HTTP/2` (`bosun-model/src/raw.rs`), and HTTP/3 needs the same treatment.
+- **Decisions (items 1 and 3 decided by the owner on 2026-12-17; items 2 and 4 are still my recommendation, so confirm them before slice 1):**
+  1. *Crates (decided).* The rustls-based QUIC stack was approved in general (2026-12-03), and on 2026-12-17 the owner approved by name: `quinn` (with its rustls and
+     `ring` provider, to match `rustls` 0.23 in `Cargo.toml`), `h3` and `h3-quinn`. `h3` is 0.0.x, so its API moves;
+     pin exact versions, check `cargo deny` (licences, advisories) and the footprint budget before the first commit.
+  2. *Client-side entry.* A UDP listener in reverse and transparent modes (WP-78), terminating QUIC with a forged
+     certificate. MASQUE is out of scope for now.
+  3. *Alt-Svc (decided).* Strip `Alt-Svc` from proxied responses by default (setting `proxy.strip_alt_svc`, on), so a browser
+     stays on a path Bosun sees. Off only when the person turns it off.
+  4. *Upstream HTTP/3 from the proxy.* Opt-in per host (`proxy.http3_hosts`, a restart-only config list like
+     `legacy_tls_hosts`), not automatic discovery from `Alt-Svc`; discovery can follow once it has proved stable.
+- **Design:**
+  - *Upstream client* (new module in `bosun-http`, used by the Repeater first): a QUIC connection to the address
+    `Gate::check` pinned (UDP this time), ALPN `h3`, the same TLS verification, SNI and client-certificate rules as
+    TCP, the key log (WP-78) on the QUIC TLS session, 0-RTT never used (replay risk). Requests are well-formed only:
+    `h3` does not write malformed frames, and that limit goes in the docs.
+  - *Version handling:* `http_version` becomes `HTTP/3`; `raw.rs` parses and prints it like `HTTP/2`; the flow, the
+    Logger and the viewer show it. Timings add the QUIC handshake in place of TCP connect plus TLS.
+  - *Proxy upstream:* for hosts in `proxy.http3_hosts`, forward over HTTP/3 through the same request pipeline; a
+    failure to connect over UDP falls back to TCP (HTTP/2) and is noted on the flow.
+  - *Proxy client side:* a UDP listener (`quinn` endpoint) with a certificate from `bosun-ca` for the SNI host,
+    ALPN `h3`, each request handed to the same handler as HTTP/2 (scope, rules, intercept, recording) through a small
+    adapter from `h3` request and response types. Intercept holds the request exactly as for HTTP/2.
+  - *Limits and security (add to `docs/threat-model.md`):* UDP is open to spoofed sources, so use QUIC address
+    validation (retry) and cap handshakes, connections per source, streams per connection and bytes in flight, all
+    against the memory budget (WP-05); no connection migration; idle timeouts as for TCP. Every upstream send still goes
+    through `Gate::check` and the self-loop guard (`LoopGuard`), now for UDP addresses too. New listeners follow the
+    listener rules of WP-78 (explicit bind address, audit entry when started or stopped).
+- **Slices, one pull request each:**
+  1. Upstream client in `bosun-http` with the `HTTP/3` version token, a Repeater "HTTP/3" option, the `bosun-client`
+     and CLI flag, and an HTTP/3 test server in `bosun-testbed`. Done when a Repeater send reaches an HTTP/3-only
+     test server and is recorded as `HTTP/3`; an out-of-scope target is refused.
+  2. `proxy.strip_alt_svc` (default on) and `proxy.http3_hosts` (proxy upstream over HTTP/3 with TCP fallback).
+     Done when a browser-style request through the proxy to an HTTP/3-only host is recorded, and `Alt-Svc` is gone
+     from what the client sees.
+  3. The UDP client-side listener in reverse and transparent modes, then the UI form in the Listeners page. Done when
+     an HTTP/3 client (a test client built on the same crates) through the listener is recorded and can be intercepted.
+  4. Docs (`docs/site`, architecture, threat model), the footprint budget entry, and a real-browser check by the owner
+     (Chrome with `--origin-to-force-quic-on` against the testbed, since a normal Chrome will not use QUIC through the
+     proxy).
+- **Tests:** unit tests for the version token in `raw.rs` and for the Alt-Svc rewrite; integration tests against the
+  testbed's HTTP/3 server (success, certificate refusal, UDP blocked so TCP fallback, scope refusal); a limits test (too
+  many handshakes from one source are refused); an e2e case showing an HTTP/3 flow in History with its version.
+  The wire formats are parsed by the libraries, so no new fuzz target unless we write our own frame code (we do not).
 - **Done when:** a browser using HTTP/3 through the proxy is recorded, and an upstream HTTP/3-only test server is
   reachable.
 

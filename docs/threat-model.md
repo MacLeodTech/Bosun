@@ -126,6 +126,21 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - *Upstream SNI override.* `proxy.upstream_sni` (restart-only, a config-file setting) sends a chosen server name to a
   target instead of its own. It changes only the TLS name; the request still goes through `Gate::check` for the
   original host, and with `verify_upstream_tls` the certificate is checked against the name sent.
+- *Alt-Svc stripping (WP-74).* `proxy.strip_alt_svc` (on by default, restart-only) removes `Alt-Svc` from every
+  response the client receives, an edited response included, so a browser is not told about an HTTP/3 endpoint it
+  could then use around the proxy where UDP is open (its traffic would not be recorded). The recorded response keeps
+  the header, so History shows what the target said. Turning it off is the person's explicit choice.
+- *Proxy upstream over HTTP/3 (WP-74).* `proxy.http3_hosts` (restart-only, exact host names) makes the proxy reach those
+  `https` targets over QUIC (`h3up.rs`). TLS 1.3 only, ALPN `h3`, no 0-RTT, certificate checking only with
+  `verify_upstream_tls`, SNI overrides and client certificates as for TCP, TLS secrets to the key log. Each resolved
+  address is checked against our own listeners (`Connector::is_self_target`) and the UDP flow is registered with the
+  loop guard. The proxy does not pin addresses for TCP either, so this adds no weaker path. UDP cannot cross an
+  upstream HTTP or SOCKS5 proxy: the configuration refuses `http3_hosts` together with `upstream`, so traffic never
+  quietly bypasses it. A request to a listed host is read whole (up to `max_request_body`, against the memory budget)
+  instead of streamed, so a failed QUIC handshake can be repeated over TCP with the same bytes; a failure after the
+  connection is up is reported (502) and not repeated, because the server may have seen the request. After a failed
+  handshake the host stays on TCP for a minute. One connection per origin is kept (at most 64 origins, 30 s idle).
+  Response bodies are streamed through a bounded queue, so QUIC flow control paces the target.
 - *Legacy TLS (opt-in OpenSSL).* The `legacy-tls` build feature adds the system OpenSSL for targets that only speak
   SSLv3, TLS 1.0/1.1 or weak ciphers (`SendOptions::legacy_tls`, `proxy.legacy_tls_hosts`, restart-only). It is off in
   default builds and in the published images (CI fails if `openssl-sys` is in the default dependency tree), so the

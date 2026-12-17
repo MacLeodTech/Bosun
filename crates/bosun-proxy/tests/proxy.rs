@@ -1515,3 +1515,204 @@ async fn a_client_that_does_not_trust_the_ca_is_counted() {
         "the failed handshake is counted"
     );
 }
+
+// ---- Alt-Svc and HTTP/3 upstream (WP-74) ----
+
+/// Answers every request with an `Alt-Svc` header that advertises HTTP/3.
+async fn upstream_alt_svc() -> SocketAddr {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (s, _) = l.accept().await.unwrap();
+            tokio::spawn(async move {
+                let svc = service_fn(|_req: Request<Incoming>| async {
+                    Ok::<_, Infallible>(
+                        Response::builder()
+                            .header("alt-svc", "h3=\":443\"; ma=86400")
+                            .body(Full::new(Bytes::from("hi")))
+                            .unwrap(),
+                    )
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(s), svc)
+                    .await;
+            });
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn alt_svc_is_removed_for_the_client_but_the_history_keeps_it() {
+    let up = upstream_alt_svc().await;
+    let h = start(ProxyConfig::default(), &[]).await;
+    assert!(h.proxy.config().strip_alt_svc, "on by default");
+    let r = client(&h).get(format!("http://{up}/a")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(
+        r.headers().get("alt-svc").is_none(),
+        "the client must not learn about an HTTP/3 endpoint: {:?}",
+        r.headers()
+    );
+    h.proxy.flush();
+    let flows = h.project.list_flows(&FlowFilter::default()).unwrap();
+    let d = h.project.get_flow(flows[0].id).unwrap().unwrap();
+    let resp = String::from_utf8_lossy(d.response.as_ref().unwrap()).to_ascii_lowercase();
+    assert!(
+        resp.contains("alt-svc: h3="),
+        "History shows what the target said: {resp}"
+    );
+}
+
+#[tokio::test]
+async fn alt_svc_passes_through_when_stripping_is_off() {
+    let up = upstream_alt_svc().await;
+    let cfg = ProxyConfig {
+        strip_alt_svc: false,
+        ..ProxyConfig::default()
+    };
+    let h = start(cfg, &[]).await;
+    let r = client(&h).get(format!("http://{up}/a")).send().await.unwrap();
+    assert!(r.headers().get("alt-svc").is_some());
+}
+
+#[tokio::test]
+async fn alt_svc_is_removed_from_a_streamed_and_a_buffered_response_alike() {
+    // A response body rule forces the buffered path; the default is the streamed one.
+    let up = upstream_alt_svc().await;
+    let h = start(ProxyConfig::default(), &[]).await;
+    h.proxy
+        .set_rules(vec![RuleSpec {
+            enabled: true,
+            target: RuleTarget::ResponseBody,
+            pattern: "hi".into(),
+            replace: "ho".into(),
+            regex: false,
+            comment: String::new(),
+            operation: String::new(),
+        }])
+        .unwrap();
+    let r = client(&h).get(format!("http://{up}/a")).send().await.unwrap();
+    assert!(r.headers().get("alt-svc").is_none());
+    assert_eq!(r.text().await.unwrap(), "ho");
+}
+
+#[test]
+fn http3_hosts_are_validated() {
+    let mut cfg = ProxyConfig::default();
+    assert!(cfg.http3_hosts.is_empty() && cfg.strip_alt_svc);
+    cfg.http3_hosts = vec!["Quic.Example".into()];
+    assert!(cfg.validate().is_ok());
+    cfg.http3_hosts = vec!["https://quic.example/".into()];
+    assert!(cfg.validate().is_err());
+    cfg.http3_hosts = vec!["quic.example".into()];
+    cfg.upstream = Some(UpstreamProxy::Http {
+        addr: "127.0.0.1:3128".into(),
+        username: None,
+        password: None,
+        password_file: None,
+    });
+    let e = cfg.validate().unwrap_err();
+    assert!(e.contains("UDP"), "{e}");
+}
+
+#[tokio::test]
+async fn a_listed_host_is_reached_over_http3_and_recorded_as_http3() {
+    let tb = bosun_testbed::start_h3().await.unwrap();
+    let cfg = ProxyConfig {
+        http3_hosts: vec!["127.0.0.1".into()],
+        ..ProxyConfig::default()
+    };
+    let h = start(cfg, &[]).await;
+    // Nothing listens on that port over TCP, so only QUIC can answer.
+    for _ in 0..2 {
+        let r = client(&h)
+            .get(format!("https://127.0.0.1:{}/about", tb.addr.port()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        assert!(r.text().await.unwrap().contains("team"));
+    }
+    assert_eq!(tb.hits(), vec!["GET /about", "GET /about"]);
+    h.proxy.flush();
+    let flows = h.project.list_flows(&FlowFilter::default()).unwrap();
+    assert_eq!(flows.len(), 2);
+    let d = h.project.get_flow(flows[0].id).unwrap().unwrap();
+    let resp = String::from_utf8_lossy(d.response.as_ref().unwrap()).into_owned();
+    assert!(resp.starts_with("HTTP/3 200"), "{resp}");
+}
+
+#[tokio::test]
+async fn a_request_with_a_body_goes_over_http3_intact() {
+    let tb = bosun_testbed::start_h3().await.unwrap();
+    let cfg = ProxyConfig {
+        http3_hosts: vec!["127.0.0.1".into()],
+        ..ProxyConfig::default()
+    };
+    let h = start(cfg, &[]).await;
+    let r = client(&h)
+        .post(format!("https://127.0.0.1:{}/comment", tb.addr.port()))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("text=over+quic")
+        .send()
+        .await
+        .unwrap();
+    let status = r.status();
+    let text = r.text().await.unwrap();
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains("Thanks: over quic"), "{text}");
+}
+
+#[tokio::test]
+async fn a_host_that_is_not_listed_stays_on_tcp() {
+    let tb = bosun_testbed::start_h3().await.unwrap();
+    let cfg = ProxyConfig {
+        http3_hosts: vec!["elsewhere.example".into()],
+        ..ProxyConfig::default()
+    };
+    let h = start(cfg, &[]).await;
+    let r = client(&h)
+        .get(format!("https://127.0.0.1:{}/about", tb.addr.port()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 502, "the QUIC-only server has no TCP side");
+    assert!(tb.hits().is_empty());
+}
+
+#[tokio::test]
+async fn when_quic_does_not_answer_the_request_goes_over_tcp() {
+    // One port number, two sockets: a TCP origin that works, and a UDP socket that swallows every datagram.
+    let up = upstream_https().await;
+    let _blackhole = tokio::net::UdpSocket::bind(up).await.unwrap();
+    let cfg = ProxyConfig {
+        http3_hosts: vec!["localhost".into()],
+        upstream_timeout_secs: 2,
+        ..ProxyConfig::default()
+    };
+    let h = start(cfg, &[]).await;
+    let c = client(&h);
+    let url = format!("https://localhost:{}/fallback", up.port());
+    let r = c.get(&url).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(r.text().await.unwrap().starts_with("GET /fallback"));
+    // The second request does not wait for another handshake attempt.
+    let t = std::time::Instant::now();
+    let r = c.get(&url).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(
+        t.elapsed() < Duration::from_millis(1500),
+        "a host that failed is left on TCP for a while: {:?}",
+        t.elapsed()
+    );
+    h.proxy.flush();
+    let flows = h.project.list_flows(&FlowFilter::default()).unwrap();
+    let d = h.project.get_flow(flows[0].id).unwrap().unwrap();
+    let resp = String::from_utf8_lossy(d.response.as_ref().unwrap()).into_owned();
+    assert!(
+        !resp.starts_with("HTTP/3"),
+        "recorded as what was really used: {resp}"
+    );
+}

@@ -11,6 +11,7 @@ pub mod capture;
 pub mod clientcert;
 pub mod config;
 pub mod events;
+pub mod h3up;
 pub mod intercept;
 pub mod keylog;
 mod limits;

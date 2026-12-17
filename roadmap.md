@@ -585,7 +585,7 @@ described here.
   1. **Done (branch `wp-74-http3-upstream`).** Upstream client in `bosun-http` with the `HTTP/3` version token, a Repeater "HTTP/3" option, the `bosun-client`
      and CLI flag, and an HTTP/3 test server in `bosun-testbed`. Done when a Repeater send reaches an HTTP/3-only
      test server and is recorded as `HTTP/3`; an out-of-scope target is refused.
-  2. `proxy.strip_alt_svc` (default on) and `proxy.http3_hosts` (proxy upstream over HTTP/3 with TCP fallback).
+  2. **Done (same branch).** `proxy.strip_alt_svc` (default on) and `proxy.http3_hosts` (proxy upstream over HTTP/3 with TCP fallback).
      Done when a browser-style request through the proxy to an HTTP/3-only host is recorded, and `Alt-Svc` is gone
      from what the client sees.
   3. The UDP client-side listener in reverse and transparent modes, then the UI form in the Listeners page. Done when

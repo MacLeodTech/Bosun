@@ -449,7 +449,7 @@ jobs:
           limit-severities-for-sarif: true
       - name: Upload Trivy fs results
         if: ${{ always() && hashFiles('trivy-fs.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with: {sarif_file: trivy-fs.sarif, category: trivy-fs}
 
   # Footprint budgets: idle memory of a release `bosun serve` (budget in footprint-budgets.json), and below, in the
@@ -561,7 +561,7 @@ jobs:
           limit-severities-for-sarif: true
       - name: Upload Trivy image results
         if: ${{ always() && hashFiles('trivy-image.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with: {sarif_file: trivy-image.sarif, category: trivy-image}
 
   # Lookout, the OAST server, has its own image (docker/lookout.Dockerfile). Smoke test: it starts from a config, a
@@ -623,7 +623,7 @@ jobs:
           limit-severities-for-sarif: true
       - name: Upload Trivy image results
         if: ${{ always() && hashFiles('trivy-lookout.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with: {sarif_file: trivy-lookout.sarif, category: trivy-lookout}
 
   # The same image under rootless Podman (the runner user is not root): built in Docker format so the HEALTHCHECK is

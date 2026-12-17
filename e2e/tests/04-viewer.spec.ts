@@ -79,15 +79,22 @@ test('viewer: a gRPC response shows its fields, a project schema names them, and
   await editor.click();
   await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.type('POST /shop.v1.Shop/Get HTTP/1.1\nHost: 127.0.0.1\nContent-Type: application/grpc\n\n');
+  // Opening the gRPC view decodes the (empty) body in the engine. On a slow machine that answer can arrive while the
+  // person is typing: it must not replace what they have typed. Hold it back and type slowly so it lands mid-edit.
+  await page.route('**/decoder/apply', async (route) => {
+    if ((route.request().postData() ?? '').includes('grpc_decode')) await new Promise((r) => setTimeout(r, 400));
+    await route.fulfill({ response: await route.fetch() });
+  });
   await rp.getByRole('button', { name: 'gRPC', exact: true }).click();
   const decoded = rp.getByLabel('Request (gRPC messages)');
   await decoded.click();
-  await page.keyboard.type('@message\nid: 9\nname: "yo"\n');
+  await page.keyboard.type('@message\nid: 9\nname: "yo"\n', { delay: 40 });
   await rp.getByRole('button', { name: 'hex', exact: true }).click();
   await expect(rp.getByLabel('Request', { exact: true })).toHaveValue(/00 00 00 00 06 08 09 12 02 79 6f/);
   // Back in the gRPC view the frames read as text again.
   await rp.getByRole('button', { name: 'gRPC', exact: true }).click();
   await expect(rp.getByLabel('Request (gRPC messages)')).toContainText('name: "yo"');
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 test('viewer: the edited request shows what changed, and a header can filter the history', async () => {

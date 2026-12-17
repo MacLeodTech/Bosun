@@ -459,9 +459,71 @@ described here.
 
 #### WP-64 Teams: OIDC, per-project permissions, collaboration · Phase 9 · L
 
-- **Do:** OIDC sign-in, per-project permissions, and collaboration (shared projects with live updates over the WP-17
-  event stream). Builds on WP-30's per-user attribution.
-- **Done when:** two users on one server see each other's work live and can't open projects they aren't allowed to.
+- **Why:** WP-30 gives each user their own proxy credential, intercept queue and flow attribution. A team still cannot
+  share a server safely: any tester can open, export or delete any project, and nothing says who may see what. What the
+  code does today:
+  - *OIDC is already there* (`bosun-api/src/sso.rs`: authorisation code with PKCE, an edge-proxy mode, an explicit
+    `email_roles` allow-list that sets a global role). What is missing is not sign-in but who may do what in which
+    project.
+  - Roles are global (`Viewer`, `Tester`, `Admin`). Projects are files in the data directory with no owner or members.
+  - The engine has **one open project at a time**: `projects::Manager.current` is process-wide, and so are the proxy
+    listener, the scope, the intercept state and the event stream. Opening another project switches it for everyone
+    (the `reload` event tells the UI).
+  - The event stream (WP-17) has sequence numbers and resume, and sends every event to every connected client.
+- **The central decision (the owner decides before slice 1; this changes the size of the package):**
+  - *Option A, recommended:* keep one open project per engine, and add membership. A project has members with a project
+    role; only members see its data; a non-member who is signed in sees the project list (filtered to what they may
+    open) and their account, and gets 403 on project data. Switching the open project is for the project's owner or an
+    admin, and every connected client gets a `project.switching` event first. Teams that need two projects at once run
+    two engines (a second container). This is a few pull requests.
+  - *Option B:* several projects open at once, each with its own proxy listener, scope, intercept and event stream.
+    That rewrites `AppState` and every handler that reads "the current project", and the proxy has to route by
+    listener. It is a package of its own (call it WP-64b) and should only start if Option A proves too limiting.
+- **Other decisions (my recommendation first):**
+  1. *Project roles.* `viewer`, `tester`, `owner`, per project; the effective role is the lower of the global role and
+     the project role; a global admin is treated as owner everywhere and is audited when acting on a project they are
+     not a member of.
+  2. *Who may create a project.* Any tester; the creator becomes its owner. Existing projects (no members yet) are
+     owned by the admin who first opens them after the upgrade, and the migration is written so that nothing is
+     visible to more people than before.
+  3. *SSO.* Keep `email_roles` for the global role. Group-to-project mapping from an ID-token claim is a later slice:
+     claims differ between providers, and a wrong mapping grants access, so it needs its own tests.
+  4. *Shared or per-user state.* Repeater tabs and UI layouts stay per user (layouts already are); scope, rules,
+     findings, notes and tags are the project's and shared. Scope and rule changes by anyone with the tester role stay
+     audited with the user's name (WP-30 attribution).
+- **Design:**
+  - *Storage:* an app-database migration adds `project_members(project, user_id, role)`; the project name is the key
+    (the same name the file has), with a row-per-member, never a list in a column. Deleting or renaming a project moves
+    or removes its rows in the same transaction as the file operation.
+  - *Enforcement:* one new check, `caller.require_project(role)`, the project-scoped sibling of `caller.require`.
+    Because there are hundreds of handlers, enforce it centrally: a layer that classifies every route as `account`,
+    `server` (admin only) or `project data`, and applies the membership check to the last group. A test walks the
+    OpenAPI route list and fails when a route is not classified, so a new endpoint cannot ship unchecked. Audit
+    entries for member changes, ownership changes and every refused access to a project's data.
+  - *Live collaboration:* events carry the project; the stream is filtered by membership; `GET /presence` and
+    `presence` events list who is connected (user and what panel, nothing from target traffic); items another user
+    changed arrive over the stream, so History, Findings and the scope chip update without a reload. Project switches
+    announce first (`project.switching`), then reload.
+  - *Proxy and tools:* proxy tokens (WP-30) work for the open project only; a token of a non-member is refused at the
+    proxy. Scans and crawls belong to the user who started them; others on the project may read them; only the starter
+    or an owner may stop them.
+  - *Surfaces:* a Members section in the project's settings (owner and admin), the project list marks the open one
+    and your role, `bosun project members` in the CLI, the API in OpenAPI and `bosun-client`, docs and threat model
+    (the new trust boundary: members of one project must not learn of other projects, including their names).
+- **Slices, one pull request each (Option A):**
+  1. Membership table, `require_project`, the central route classification with its completeness test, the filtered
+     project list, and the admin-owns-legacy-projects migration. Done when a non-member gets 403 on every
+     project-data route and cannot see the project in the list.
+  2. Members API, CLI and UI; owner-only switching with `project.switching`; audit entries.
+  3. Event filtering by membership, presence, and live updates of the shared views.
+  4. SSO group mapping (if wanted), docs, threat model, example config, and a hand-run with a real identity provider
+     (the owner; there is no provider in CI).
+- **Tests:** store tests for the migration on a database from the previous release; API tests for each role against
+  each route class, including the completeness test; an events test that a non-member receives nothing from the open
+  project, including after a membership is removed (the connection must be filtered at once, not at reconnect); an
+  e2e case with two browsers (two accounts) where one sees the other's finding appear; the existing SSO tests stay.
+- **Done when:** two users on one server see each other's work live, and a user who is not a member cannot open the
+  project or read anything from it.
 
 #### WP-65 In-container browser over CDP screencast · Phase 9 · L
 

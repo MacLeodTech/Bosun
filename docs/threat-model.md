@@ -970,15 +970,25 @@ shell talks to the network, so it is small and has fixed limits.
   even if its signature is good.
 - *What makes an update acceptable.* A newer version only (a downgrade or the same version is never offered), for this
   platform, from the release host, signed with the update key whose public half is compiled in (`update-key.pub`). The
-  signature is checked by the plugin before anything is run. At this step the app only checks and reports; it
-  downloads and installs nothing yet, and installing will always need a click.
+  signature is checked by the plugin before anything is run. The check only reports. Installing needs an admin's
+  click and a second confirmation in Settings, and runs in the shell: `POST /desktop/update/install` (admin, audited as
+  `desktop.update_install`, refused with 409 unless the status file shows an update waiting and updates on) passes one
+  line, `install`, to the shell's loopback focus socket. The request carries no version or URL, so the caller cannot
+  choose what is installed: the shell asks the feed again, applies the same refusals (updates on under policy, newer
+  version, release host) and lets the plugin verify the signature before it replaces anything. A file that fails
+  (bad signature, truncated, wrong platform, a signature that names no version or another version than the feed
+  announces; `requireSignedVersion` is on, so an older release cannot be passed off as a new one) leaves the install as it was and ends in an `update.install_failed`
+  event. Any local process can write to that socket, as it can already ask the window to focus; the worst it can do
+  is start the install of an update that is signed, newer and from the release host, which the user has already
+  been offered.
 - *Who can turn it off.* Package installs (deb, rpm) never update themselves. Machine policy (Windows registry,
   macOS profile, `/etc/bosun/policy.toml`) beats the user, and a managed machine is off unless the user turns it on.
   With checks off the app makes no request. The check sends a plain GET and nothing that identifies the install.
 - *The engine's part.* The engine reads `desktop-update.json` from the data directory and serves it read-only to a
   viewer; it never fetches anything. Text from the file (the notes, an error) is cut to a size and shown as text. The
   switch is `PUT /desktop/update/settings` (admin, audited, refused when policy decides it); the shell's events
-  (`update.check`, `update.available`, `update.check_failed`, `update.refused`) are copied into the audit log as
+  (`update.check`, `update.available`, `update.check_failed`, `update.refused`, `update.install_started`,
+  `update.installed`, `update.install_failed`) are copied into the audit log as
   `desktop.update.*`, only from a fixed list of names. The events are copied when the status is next read, so an
   entry can be late but cannot be lost.
 - *If the update key leaks.* Whoever has the private key and can publish to a release host path the app trusts could

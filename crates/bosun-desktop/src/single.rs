@@ -1,7 +1,9 @@
 //! One running desktop app per data directory. The first instance holds an advisory lock on `desktop.lock` (released
 //! by the OS if it crashes, so there is no stale state to clean up) and listens on a loopback socket whose port it
 //! writes to `desktop.port`. A second instance connects there, says `focus`, and exits; the first brings its window
-//! to the front. No dependency: `File::try_lock` and a plain TCP socket.
+//! to the front. The same socket takes one more request, `install` (the Updates section's "Install and restart",
+//! sent by the engine, WP-22); it only ever installs the signed update the shell itself found. No dependency:
+//! `File::try_lock` and a plain TCP socket.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Write};
@@ -21,15 +23,31 @@ pub enum Instance {
     Running,
 }
 
+/// What a client of the socket can ask for.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Request {
+    Focus,
+    Install,
+}
+
+/// The one line a client sends. Anything else is ignored.
+pub fn parse_request(line: &[u8]) -> Option<Request> {
+    match line {
+        b"focus\n" => Some(Request::Focus),
+        b"install\n" => Some(Request::Install),
+        _ => None,
+    }
+}
+
 pub struct Guard {
     _lock: File,
     listener: TcpListener,
 }
 
 impl Guard {
-    /// Call `on_focus` (on a background thread) whenever a second instance asks for the window. The thread owns the
-    /// lock, so it is held until the process ends.
-    pub fn serve_focus_requests(self, on_focus: impl Fn() + Send + 'static) {
+    /// Call `on_request` (on a background thread) for each request on the socket. The thread owns the lock, so it
+    /// is held until the process ends.
+    pub fn serve_requests(self, on_request: impl Fn(Request) + Send + 'static) {
         let Guard { _lock, listener } = self;
         std::thread::spawn(move || {
             let _held = _lock;
@@ -37,8 +55,8 @@ impl Guard {
                 let _ = conn.set_read_timeout(Some(Duration::from_secs(1)));
                 let mut buf = [0u8; 16];
                 let n = (&conn).read(&mut buf).unwrap_or(0);
-                if &buf[..n] == b"focus\n" {
-                    on_focus();
+                if let Some(r) = parse_request(&buf[..n]) {
+                    on_request(r);
                 }
             }
         });
@@ -107,12 +125,15 @@ mod tests {
             panic!("the first one must win");
         };
         let (tx, rx) = mpsc::channel();
-        guard.serve_focus_requests(move || {
-            let _ = tx.send(());
+        guard.serve_requests(move |r| {
+            let _ = tx.send(r);
         });
         assert!(matches!(acquire(&dir).unwrap(), Instance::Running));
-        rx.recv_timeout(Duration::from_secs(5))
-            .expect("the first instance was asked to focus");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5))
+                .expect("the first instance was asked to focus"),
+            Request::Focus
+        );
         // Stray bytes on the socket do not focus anything.
         let port: u16 = std::fs::read_to_string(dir.join(PORT))
             .unwrap()
@@ -124,6 +145,27 @@ mod tests {
             .write_all(b"hello\n")
             .unwrap();
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
+        // The install request arrives as its own kind.
+        TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .unwrap()
+            .write_all(b"install\n")
+            .unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Request::Install);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_two_known_lines_are_requests() {
+        assert_eq!(parse_request(b"focus\n"), Some(Request::Focus));
+        assert_eq!(parse_request(b"install\n"), Some(Request::Install));
+        for bad in [
+            &b"install"[..],
+            b"install 9.9.9\n",
+            b"INSTALL\n",
+            b"",
+            b"focus\ninstall\n",
+        ] {
+            assert_eq!(parse_request(bad), None, "{bad:?}");
+        }
     }
 }

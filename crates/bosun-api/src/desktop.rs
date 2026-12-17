@@ -2,7 +2,8 @@
 //!
 //! The shell checks for updates in its own process and writes `desktop-update.json` to the data directory; this
 //! module only serves that file, read-only, and records the shell's events in the audit log. Nothing here makes a
-//! request to the outside, and nothing here installs anything. A value from the file is shown as text and never as
+//! request to the outside. Installing is the shell's own act: an admin's click here sends it one line on its
+//! loopback focus socket, and the shell downloads, verifies the signature and installs. A value from the file is shown as text and never as
 //! a link, and the user's switch is a file the shell reads (`desktop-settings.json`), written only by an admin.
 
 use axum::Json;
@@ -27,6 +28,9 @@ const EVENTS: &[&str] = &[
     "update.available",
     "update.check_failed",
     "update.refused",
+    "update.install_started",
+    "update.installed",
+    "update.install_failed",
 ];
 const MAX_EVENTS: usize = 50;
 const MAX_DETAIL: usize = 300;
@@ -125,6 +129,54 @@ pub async fn get_update(State(st): State<AppState>, caller: Caller) -> R {
         None => DesktopUpdate::default(),
     })
     .into_response())
+}
+
+/// Ask the running shell to install the update it found. The engine never fetches or runs anything itself; it
+/// only passes the request on, and only when the status file shows an update waiting and updates are on.
+pub async fn post_install(State(st): State<AppState>, caller: Caller) -> R {
+    caller.require(Role::Admin)?;
+    let Some(dir) = st.inner.desktop_dir.clone() else {
+        return Err(reject(StatusCode::NOT_FOUND, "there is no desktop app here"));
+    };
+    let status = tokio::fs::read_to_string(dir.join(STATUS_FILE))
+        .await
+        .ok()
+        .and_then(|t| serde_json::from_str::<DesktopUpdate>(&t).ok())
+        .unwrap_or_default();
+    let Some(avail) = status.available.filter(|_| status.enabled) else {
+        return Err(reject(
+            StatusCode::CONFLICT,
+            "there is no update waiting, or updates are off",
+        ));
+    };
+    if send_install(&dir).await.is_err() {
+        return Err(reject(
+            StatusCode::BAD_GATEWAY,
+            "the desktop app did not answer; restart it and try again",
+        ));
+    }
+    caller
+        .audit(&st, "desktop.update_install", &clip(&avail.version, 40))
+        .await;
+    Ok(empty(StatusCode::ACCEPTED))
+}
+
+/// The one line the shell's focus socket takes for this (`crates/bosun-desktop/src/single.rs`). The port is in a
+/// file the shell wrote; the connection is to loopback only.
+async fn send_install(dir: &std::path::Path) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let port: u16 = tokio::fs::read_to_string(dir.join("desktop.port"))
+        .await?
+        .trim()
+        .parse()
+        .map_err(|_| std::io::Error::other("bad port file"))?;
+    let mut s = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)),
+    )
+    .await
+    .map_err(|_| std::io::Error::other("timed out"))??;
+    s.write_all(b"install\n").await
 }
 
 pub async fn put_setting(State(st): State<AppState>, caller: Caller, Json(b): Json<UpdateSetting>) -> R {

@@ -1,12 +1,12 @@
 # Design: signed auto-update for the desktop app
 
-Status (2026-12-16): the check is built; installing is not. The dependency was approved on 2026-12-03 and the update key
+Status (2026-12-16): the check and the install are built (the install is untested against a real release). The dependency was approved on 2026-12-03 and the update key
 was made on 2026-12-16 (public half in `crates/bosun-desktop/update-key.pub`, private half in the release secrets
 `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Done: policy and refusal rules (`update.rs`), the
 daily check and its status file (`checker.rs`), the engine's read-only endpoint and audited switch (`GET /desktop/update`,
-`PUT /desktop/update/settings`), the Settings row, and the release workflow (signed updater files and the feed). Not
-done: the download and install with the restart action, and a real run against a published release (the first one that
-carries the feed). The sections below are the design; "Work to do" at the end says what is left.
+`PUT /desktop/update/settings`), the Settings row, the install action (`POST /desktop/update/install`, a button with a confirmation, one line to the shell's focus socket,
+the shell downloads, verifies and installs, then restarts), and the release workflow (signed updater files and the feed).
+Not done: a real run against a published release (the first one that carries the feed). The sections below are the design; "Work to do" at the end says what is left.
 
 ## Goals and non-goals
 
@@ -89,8 +89,9 @@ The shell has no Tauri IPC (`docs/threat-model.md`), and an updater must not cha
   loopback focus socket, not an IPC command.
 - Only the compiled-in feed URL and the file URLs under it are contacted; the same navigation filter rule applies:
   no URL from the feed is ever shown in, or opened by, the webview.
-- The installer runs only after the user confirms and after verification; the verified file is written to a
-  private directory under the data directory (0700) and never executed from a world-writable location.
+- The installer runs only after the user confirms and after verification. The plugin holds the download in memory
+  and checks the signature against the compiled-in key before it installs anything, so a file that fails is dropped
+  with nothing replaced.
 - Every check, download, verification failure and install is audited.
 
 ## The one dependency
@@ -112,9 +113,12 @@ write the `.sig` files.
 1. Done: approval of `tauri-plugin-updater`; the key pair and the release secrets.
 2. Done, untested in CI: the release workflow signs each updatable bundle and builds `bosun-desktop-update.json`.
    Left: the first tagged release will show whether the bundler's file names are what `release.yml` expects.
-3. Shell: policy reading, install-kind detection and the check are done. Left: the verified download and install.
-4. Engine and UI: the read-only endpoint and the settings row are done. Left: the restart action.
-5. Tests (done for the rules, the endpoint and the audit; left: a local server with a bad signature, a truncated file and a
-   wrong platform, once the download exists): a feed with a bad signature, a lower version, a truncated file and a wrong platform are all refused, with a
-   local server; policy precedence is unit tested per platform.
+3. Shell: policy reading, install-kind detection and the check are done. The verified download and install, and the restart, are done (the plugin does the download and the signature check).
+4. Engine and UI: the read-only endpoint and the settings row are done. The install action with its confirmation is done.
+5. Done: tests for the rules, the endpoint and the audit, and (in `checker.rs`) tests that run the plugin against a local
+   server with a throwaway key: a good update downloads and verifies (the control), and a changed file, a truncated
+   file (cut short, and dropped mid-body), an older genuinely signed release announced as a new one, a signature with
+   no version, the same or a lower version, and a platform with no entry are all refused. The configuration sets
+   `requireSignedVersion`, so a signature must name the version it was made for (the bundler writes it) and the feed's
+   version must match it; the feed itself is not signed. Policy precedence is unit tested per platform.
 6. Done: the threat model has a "Desktop updates" section.

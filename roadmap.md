@@ -403,10 +403,10 @@ described here.
   - `flows` (project database) has no user column. Tools record a `FlowSource` but not who started them.
   - One `InterceptController` serves the whole engine: one setting, one queue, and any tester can decide any item.
   - The API already has a failed-login limit; the proxy has nothing like it.
-- **Decisions for the owner (stop and ask before slice 1; my recommendation first):**
-  1. *The shared `proxy.auth`.* Keep it working as a "service" credential (traffic from it is attributed to no user),
+- **Decisions (items 1 and 2 decided by the owner on 2026-12-17; items 3 and 4 are still my recommendation, so confirm them before slice 1):**
+  1. *The shared `proxy.auth` (decided).* Keep it working as a "service" credential (traffic from it is attributed to no user),
      and say so in the docs; do not remove it, because `bosun run`, containers and existing setups use it.
-  2. *Intercept model.* Per-user: a request is held only for the user whose proxy credential sent it, only that user
+  2. *Intercept model (decided).* Per-user: a request is held only for the user whose proxy credential sent it, only that user
      or an admin can decide it, and each user has their own intercept switch and filters. Traffic with no user (the
      service credential, `allow_clients`) goes to a shared queue any tester can act on. The alternative, one shared
      queue where an item is claimed by whoever opens it, is simpler but lets two people fight over one browser's
@@ -470,8 +470,8 @@ described here.
     listener, the scope, the intercept state and the event stream. Opening another project switches it for everyone
     (the `reload` event tells the UI).
   - The event stream (WP-17) has sequence numbers and resume, and sends every event to every connected client.
-- **The central decision (the owner decides before slice 1; this changes the size of the package):**
-  - *Option A, recommended:* keep one open project per engine, and add membership. A project has members with a project
+- **The central decision (decided by the owner on 2026-12-17: Option A):**
+  - *Option A, chosen:* keep one open project per engine, and add membership. A project has members with a project
     role; only members see its data; a non-member who is signed in sees the project list (filtered to what they may
     open) and their account, and gets 403 on project data. Switching the open project is for the project's owner or an
     admin, and every connected client gets a `project.switching` event first. Teams that need two projects at once run
@@ -479,7 +479,7 @@ described here.
   - *Option B:* several projects open at once, each with its own proxy listener, scope, intercept and event stream.
     That rewrites `AppState` and every handler that reads "the current project", and the proxy has to route by
     listener. It is a package of its own (call it WP-64b) and should only start if Option A proves too limiting.
-- **Other decisions (my recommendation first):**
+- **Other decisions (not yet confirmed by the owner; my recommendation first):**
   1. *Project roles.* `viewer`, `tester`, `owner`, per project; the effective role is the lower of the global role and
      the project role; a global admin is treated as owner everywhere and is audited when acting on a project they are
      not a member of.

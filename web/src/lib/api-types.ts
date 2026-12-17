@@ -5127,7 +5127,7 @@ export interface components {
             source: string;
         };
         /** @enum {string} */
-        Protocol: "http1" | "h2";
+        Protocol: "http1" | "h2" | "h3";
         ProxyAuth: {
             /** @description File holding the password (container secrets); read at start-up, and instead of `password`. */
             password_file?: string | null;

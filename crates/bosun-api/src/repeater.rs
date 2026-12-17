@@ -39,6 +39,9 @@ pub enum Protocol {
     Http1,
     /// The request is converted to HTTP/2 (`Host` becomes `:authority`, hop-by-hop headers are dropped).
     H2,
+    /// HTTP/3 over QUIC (UDP), `https` targets only. Converted like HTTP/2. A malformed request cannot be sent, and
+    /// there is no single-packet mode, redirect following or legacy TLS.
+    H3,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
@@ -216,13 +219,16 @@ pub async fn send(State(st): State<AppState>, caller: Caller, Json(b): Json<Send
             "single-packet needs protocol h2 and at most 50 requests",
         ));
     }
-    if b.follow_redirects && b.protocol == Protocol::H2 {
+    if b.follow_redirects && b.protocol != Protocol::Http1 {
         return Err(reject(
             StatusCode::BAD_REQUEST,
             "redirects are followed over HTTP/1.1 only",
         ));
     }
-    if b.legacy_tls && b.protocol == Protocol::H2 {
+    if b.protocol == Protocol::H3 && b.scheme != Scheme::Https {
+        return Err(reject(StatusCode::BAD_REQUEST, "HTTP/3 needs an https target"));
+    }
+    if b.legacy_tls && b.protocol != Protocol::Http1 {
         return Err(reject(
             StatusCode::BAD_REQUEST,
             "legacy TLS is used over HTTP/1.1 only",
@@ -362,6 +368,33 @@ pub async fn send(State(st): State<AppState>, caller: Caller, Json(b): Json<Send
                     }
                     v
                 }
+            };
+            for (i, r) in outcomes {
+                match r {
+                    Ok(ex) => results.push(result(&st, i, 0, &ex)),
+                    Err(e) => results.push(failed(i, req_of(i), &e)),
+                }
+            }
+        }
+        Protocol::H3 => {
+            let one = |i: u32| {
+                let (eng, target, raw, opts) =
+                    (eng.clone(), target.clone(), req_of(i).to_vec(), opts.clone());
+                async move { (i, eng.send_h3(&target, &raw, &opts).await) }
+            };
+            let outcomes = if b.mode == Mode::Parallel {
+                futures_util::future::join_all((0..b.count).map(one)).await
+            } else {
+                let mut v = Vec::new();
+                for i in 0..b.count {
+                    let o = one(i).await;
+                    let stop = matches!(o.1, Err(SendError::Refused(_)));
+                    v.push(o);
+                    if stop {
+                        break;
+                    }
+                }
+                v
             };
             for (i, r) in outcomes {
                 match r {

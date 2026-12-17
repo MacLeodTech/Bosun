@@ -20752,7 +20752,8 @@
         "type": "string",
         "enum": [
           "http1",
-          "h2"
+          "h2",
+          "h3"
         ]
       },
       "ProxyAuth": {

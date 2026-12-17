@@ -731,6 +731,14 @@ This document says what is protected, from whom, and how. Code comments refer ba
     every path goes through the gate; a plan whose header blocks cannot be decoded is refused rather than sent
     unchecked. HPACK decoding uses `fluke-hpack`, which panics on some cut-off blocks; a structural check runs
     first and a panic is caught, so server bytes cannot take the caller down.
+  - *HTTP/3 (QUIC, `send_h3`; WP-74).* The Repeater can send over HTTP/3 to an `https` target. The path goes through
+    the gate and the connection goes to an address the gate pinned, over UDP; each pinned address is also checked
+    against Bosun's own listeners, so a send aimed back at the proxy or the API is refused. HTTP and SOCKS5 upstream
+    proxies do not carry UDP, so with one configured an HTTP/3 send fails instead of going around it. The QUIC
+    stack (`quinn`, `h3`) writes the frames, so a malformed request cannot be sent this way (a header it refuses is
+    refused with a message), and 0-RTT is never used because a replayed request is not a risk to take. TLS 1.3 only,
+    ALPN `h3`, the same certificate checking, SNI override and client-certificate rules as TCP. The response is read
+    under the memory budget and the per-message cap, and the response header section is capped at 256 KiB.
   - Certificate checking is off by default for tools, because test targets often have bad certificates;
     `verify_tls` turns it on.
   - *Connection reuse and multiplexing.* Pooling is off unless a send asks for it. The gate is asked on every

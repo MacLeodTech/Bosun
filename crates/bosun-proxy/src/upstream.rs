@@ -390,6 +390,28 @@ impl Connector {
         ))
     }
 
+    /// Is every connection made directly, with no upstream HTTP or SOCKS5 proxy in between? UDP cannot go through
+    /// those, so QUIC (HTTP/3) is only attempted when this is true.
+    pub fn is_direct(&self) -> bool {
+        matches!(self.route, Route::Direct(_))
+    }
+
+    /// Would a connection to `host:port` reach one of our own listeners (the proxy's or the API's)? Applies to UDP
+    /// as much as TCP: our own listeners are registered by address, whatever the transport.
+    pub fn is_self_target(&self, host: &str, port: u16) -> bool {
+        self.targets_self(host, port)
+    }
+
+    /// Register an outbound UDP flow (`local` to `remote`) with the loop guard for as long as the returned value
+    /// lives, so a datagram that comes back to one of our own listeners from `local` is recognised as our own.
+    pub fn register_udp(&self, local: SocketAddr, remote: SocketAddr) -> Registration {
+        self.guard.add((local, remote));
+        Registration {
+            pair: Some((local, remote)),
+            guard: self.guard.clone(),
+        }
+    }
+
     /// Cheap pre-check for obvious loops: a loopback/unspecified target on one of our own ports.
     fn targets_self(&self, host: &str, port: u16) -> bool {
         let selfs = self.guard.selfs.lock().unwrap_or_else(|e| e.into_inner()).clone();

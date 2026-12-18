@@ -879,6 +879,10 @@ enum RepeaterCmd {
         conn: Conn,
         #[arg(long)]
         http2: bool,
+        /// Send over HTTP/3 (QUIC, UDP). `https` targets only; the request is converted as for `--http2`, and a
+        /// malformed request cannot be sent this way.
+        #[arg(long, conflicts_with = "http2")]
+        http3: bool,
         /// Send it this many times (a group).
         #[arg(long, default_value_t = 1)]
         count: u32,
@@ -1627,6 +1631,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     file,
                     conn,
                     http2,
+                    http3,
                     count,
                     mode,
                     update_content_length,
@@ -1642,6 +1647,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 target,
                 file,
                 http2,
+                http3,
                 count,
                 mode,
                 update_content_length,

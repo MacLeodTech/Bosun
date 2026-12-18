@@ -88,38 +88,47 @@ fn version_str(v: Option<u8>) -> String {
     }
 }
 
-/// HTTP/2 messages are shown as `HTTP/2`; httparse only knows 1.x, so rewrite the version for parsing.
-fn swap_h2_version(input: &[u8], in_start_line_prefix: bool) -> (Vec<u8>, bool) {
+/// HTTP/2 and HTTP/3 messages are shown as `HTTP/2` and `HTTP/3`; httparse only knows 1.x, so rewrite the version
+/// for parsing. Returns the rewritten message and the token that was there (`HTTP/2` or `HTTP/3`; `HTTP/2.0` and
+/// `HTTP/3.0` count as them), if any.
+fn swap_h2_version(input: &[u8], in_start_line_prefix: bool) -> (Vec<u8>, Option<&'static str>) {
+    const TOKENS: [(&[u8], &str); 4] = [
+        (b"HTTP/2.0", "HTTP/2"),
+        (b"HTTP/3.0", "HTTP/3"),
+        (b"HTTP/2", "HTTP/2"),
+        (b"HTTP/3", "HTTP/3"),
+    ];
     let line_end = input.iter().position(|&b| b == b'\n').unwrap_or(input.len());
     let line = &input[..line_end];
-    let needle = b"HTTP/2";
-    let pos = if in_start_line_prefix {
-        line.starts_with(needle).then_some(0)
+    // The token is the first word of a status line, or the last word of a request line. Only that position
+    // counts: a target such as `/HTTP/2/x` must not be rewritten, because the rewrite would change the target and
+    // mark the message as HTTP/2.
+    let (start, word_end) = if in_start_line_prefix {
+        let end = line.iter().position(|&b| b == b' ').unwrap_or(line.len());
+        (0, end)
     } else {
-        // Only the version token (the last word of the request line) counts. A target such as `/HTTP/2/x`
-        // must not be rewritten: the rewrite would change the target and mark the message as HTTP/2.
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        line.iter()
-            .rposition(|&b| b == b' ')
-            .map(|sp| sp + 1)
-            .filter(|&p| &line[p..] == needle || &line[p..] == b"HTTP/2.0")
-    };
-    match pos {
-        Some(p) if !line[p..].starts_with(b"HTTP/2.") || line[p..].starts_with(b"HTTP/2.0") => {
-            let tail_len = if line[p..].starts_with(b"HTTP/2.0") { 8 } else { 6 };
-            let mut out = Vec::with_capacity(input.len() + 2);
-            out.extend_from_slice(&input[..p]);
-            out.extend_from_slice(b"HTTP/1.1");
-            out.extend_from_slice(&input[p + tail_len..]);
-            (out, true)
+        match line.iter().rposition(|&b| b == b' ') {
+            Some(sp) => (sp + 1, line.len()),
+            None => return (input.to_vec(), None),
         }
-        _ => (input.to_vec(), false),
+    };
+    let word = &line[start..word_end];
+    match TOKENS.iter().find(|(t, _)| *t == word) {
+        Some((t, shown)) => {
+            let mut out = Vec::with_capacity(input.len() + 2);
+            out.extend_from_slice(&input[..start]);
+            out.extend_from_slice(b"HTTP/1.1");
+            out.extend_from_slice(&input[start + t.len()..]);
+            (out, Some(shown))
+        }
+        None => (input.to_vec(), None),
     }
 }
 
 impl RawRequest {
     pub fn parse(input: &[u8]) -> Result<Self, ParseError> {
-        let (swapped, was_h2) = swap_h2_version(input, false);
+        let (swapped, shown) = swap_h2_version(input, false);
         let data = normalise_head(&swapped);
         let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
         let mut req = httparse::Request::new(&mut headers);
@@ -129,11 +138,7 @@ impl RawRequest {
         };
         let method = req.method.ok_or(ParseError::Incomplete)?.to_string();
         let target = req.path.ok_or(ParseError::Incomplete)?.to_string();
-        let version = if was_h2 {
-            "HTTP/2".to_string()
-        } else {
-            version_str(req.version)
-        };
+        let version = shown.map_or_else(|| version_str(req.version), str::to_string);
         let headers = req
             .headers
             .iter()
@@ -171,7 +176,7 @@ impl RawRequest {
 
 impl RawResponse {
     pub fn parse(input: &[u8]) -> Result<Self, ParseError> {
-        let (swapped, was_h2) = swap_h2_version(input, true);
+        let (swapped, shown) = swap_h2_version(input, true);
         let data = normalise_head(&swapped);
         let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
         let mut resp = httparse::Response::new(&mut headers);
@@ -181,11 +186,7 @@ impl RawResponse {
         let httparse::Status::Complete(head_len) = status else {
             return Err(ParseError::Incomplete);
         };
-        let version = if was_h2 {
-            "HTTP/2".to_string()
-        } else {
-            version_str(resp.version)
-        };
+        let version = shown.map_or_else(|| version_str(resp.version), str::to_string);
         Ok(Self {
             version,
             status: resp.code.ok_or(ParseError::Incomplete)?,
@@ -258,6 +259,23 @@ mod tests {
         let resp = RawResponse::parse(b"HTTP/2 204\r\nx: y\r\n\r\n").unwrap();
         assert_eq!(resp.status, 204);
         assert_eq!(resp.version, "HTTP/2");
+    }
+
+    #[test]
+    fn handles_http3_version_text() {
+        let req = RawRequest::parse(b"GET / HTTP/3\r\nhost: a\r\n\r\n").unwrap();
+        assert_eq!(req.version, "HTTP/3");
+        assert_eq!(req.to_bytes(), b"GET / HTTP/3\r\nhost: a\r\n\r\n");
+        let resp = RawResponse::parse(b"HTTP/3 204\r\nx: y\r\n\r\n").unwrap();
+        assert_eq!((resp.status, resp.version.as_str()), (204, "HTTP/3"));
+        // As with HTTP/2, the token only counts in the version position.
+        let req = RawRequest::parse(b"GET /HTTP/3 HTTP/1.1\r\nh: a\r\n\r\n").unwrap();
+        assert_eq!(
+            (req.target.as_str(), req.version.as_str()),
+            ("/HTTP/3", "HTTP/1.1")
+        );
+        let req = RawRequest::parse(b"GET /HTTP/3 HTTP/3.0\nh: a\n\n").unwrap();
+        assert_eq!((req.target.as_str(), req.version.as_str()), ("/HTTP/3", "HTTP/3"));
     }
 
     #[test]

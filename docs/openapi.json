@@ -18321,6 +18321,10 @@
               }
             ]
           },
+          "http3": {
+            "type": "boolean",
+            "description": "Also accept HTTP/3 (QUIC) on UDP at the same address and port. Only for a reverse or a transparent\n(`invisible`) listener: an explicit-proxy browser cannot send QUIC through a proxy. Clients must trust the\nBosun CA, as for HTTPS."
+          },
           "invisible": {
             "type": "boolean",
             "description": "Accept origin-form requests (`GET /path` with a Host header) as if they were proxied."
@@ -20752,7 +20756,8 @@
         "type": "string",
         "enum": [
           "http1",
-          "h2"
+          "h2",
+          "h3"
         ]
       },
       "ProxyAuth": {

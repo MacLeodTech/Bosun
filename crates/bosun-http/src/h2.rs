@@ -485,9 +485,14 @@ pub(crate) fn pseudo<'a>(h: &'a Headers, name: &str) -> Option<&'a [u8]> {
 
 /// A text rendering of a request for storage and display: `METHOD path HTTP/2`, then the headers, then the body.
 pub(crate) fn render_request(h: &Headers, body: &[u8]) -> Vec<u8> {
+    render_request_as(h, body, "HTTP/2")
+}
+
+/// [`render_request`] with another version token (`HTTP/3` for the QUIC engine).
+pub(crate) fn render_request_as(h: &Headers, body: &[u8], version: &str) -> Vec<u8> {
     let lossy = |b: Option<&[u8]>| b.map_or(String::new(), |b| String::from_utf8_lossy(b).into_owned());
     let mut out = format!(
-        "{} {} HTTP/2\r\n",
+        "{} {} {version}\r\n",
         lossy(pseudo(h, ":method")),
         lossy(pseudo(h, ":path"))
     )
@@ -503,7 +508,11 @@ pub(crate) fn render_request(h: &Headers, body: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn render_response(status: &[u8], h: &Headers, body: &[u8]) -> Vec<u8> {
-    let mut out = b"HTTP/2 ".to_vec();
+    render_response_as(status, h, body, "HTTP/2")
+}
+
+pub(crate) fn render_response_as(status: &[u8], h: &Headers, body: &[u8], version: &str) -> Vec<u8> {
+    let mut out = format!("{version} ").into_bytes();
     out.extend_from_slice(status);
     out.extend_from_slice(b"\r\n");
     push_headers(&mut out, h);

@@ -1688,6 +1688,9 @@ async fn when_quic_does_not_answer_the_request_goes_over_tcp() {
     // One port number, two sockets: a TCP origin that works, and a UDP socket that swallows every datagram.
     let up = upstream_https().await;
     let _blackhole = tokio::net::UdpSocket::bind(up).await.unwrap();
+    // `localhost` is both 127.0.0.1 and ::1 on many machines (CI runners among them): the budget for reaching QUIC
+    // is shared by the addresses, or two silent ones used up the whole request time and the fallback never ran.
+    let _blackhole6 = tokio::net::UdpSocket::bind(("::1", up.port())).await.ok();
     let cfg = ProxyConfig {
         http3_hosts: vec!["localhost".into()],
         upstream_timeout_secs: 2,

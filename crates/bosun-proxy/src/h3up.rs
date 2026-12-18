@@ -200,6 +200,9 @@ impl H3Upstream {
             .map_err(|e| format!("cannot resolve {bare}: {e}"))?
             .collect();
         let mut last = format!("{bare} has no address");
+        // One budget for all the addresses of the name: with a timeout per address, a name with several
+        // addresses that all swallow UDP would outlast the caller's own limit and the TCP fallback never ran.
+        let deadline = Instant::now() + connect_timeout;
         for addr in addrs {
             if inner
                 .connector
@@ -226,7 +229,7 @@ impl H3Upstream {
                     continue;
                 }
             };
-            let conn = match tokio::time::timeout(connect_timeout, connecting).await {
+            let conn = match tokio::time::timeout_at(deadline.into(), connecting).await {
                 Ok(Ok(c)) => c,
                 Ok(Err(e)) => {
                     last = format!("{addr}: {e}");

@@ -24,6 +24,10 @@ env:
   RUST_TOOLCHAIN: 1.100.0
   IMAGE: ghcr.io/macleodtech/bosun
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # CI must be green on the commit that is tagged. Re-run it here so a tag on a broken commit cannot publish.
   ci:

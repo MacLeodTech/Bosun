@@ -330,6 +330,7 @@ async fn a_reverse_listener_can_be_added_live_and_is_validated() {
         allow_clients: vec![],
         max_connections: None,
         reverse,
+        http3: false,
     };
     for bad in [
         "ftp://x.example",

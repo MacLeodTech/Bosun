@@ -197,13 +197,10 @@ fn a_command_that_cannot_start_is_an_error_naming_it() {
 #[test]
 fn a_proxy_nobody_listens_on_is_refused() {
     let (data, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    let out = run(
-        data.path(),
-        home.path(),
-        &["--proxy", &free.to_string()],
-        &["true"],
-    );
+    // Port 1 is reserved and cannot be bound without privileges, so nothing listens there and no parallel test can
+    // take it. (A port that was free a moment ago can be taken by another test before this one connects.)
+    let nobody = "127.0.0.1:1";
+    let out = run(data.path(), home.path(), &["--proxy", nobody], &["true"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("nothing is listening"));
 }

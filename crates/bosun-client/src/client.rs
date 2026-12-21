@@ -1495,6 +1495,28 @@ impl Client {
         .await
     }
 
+    // --- desktop updates ---------------------------------------------------------------------------------------
+
+    /// Whether the desktop app checks for updates and what its last check found (`desktop` is false with no app).
+    pub async fn desktop_update(&self) -> Result<DesktopUpdate> {
+        self.json(self.req(Method::GET, "/desktop/update")).await
+    }
+
+    /// Turn the desktop app's update checks on or off (admin; refused with 409 when policy decides it).
+    pub async fn desktop_update_setting(&self, check_updates: bool) -> Result<()> {
+        self.unit(
+            self.req(Method::PUT, "/desktop/update/settings")
+                .json(&json!({ "check_updates": check_updates })),
+        )
+        .await
+    }
+
+    /// Ask the desktop app to download, verify and install the update it found, then restart (admin; 409 when none
+    /// is waiting or updates are off; 502 when the app does not answer).
+    pub async fn desktop_update_install(&self) -> Result<()> {
+        self.unit(self.req(Method::POST, "/desktop/update/install")).await
+    }
+
     // --- client certificates -----------------------------------------------------------------------------------
 
     pub async fn client_certs(&self) -> Result<Vec<ClientCert>> {

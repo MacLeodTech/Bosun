@@ -239,6 +239,7 @@ impl Engine {
                     .plugin_dir
                     .clone()
                     .or_else(|| Some(paths.data.join("plugins"))),
+                desktop_dir: embedded.then(|| paths.data.clone()),
                 ..cfg.api.clone()
             };
             let ui_tls = if cfg.api.tls {

@@ -34,6 +34,9 @@
   const steps = $derived(grpcSteps(contentTypeOf(parts.head) ?? ''));
   const view = $derived(want === 'decoded' && !steps ? 'text' : want);
   let decoded = $state('');
+  // Counts edits made in the gRPC view; a decode that started before the latest edit is stale and is dropped.
+  let encodeTimer: ReturnType<typeof setTimeout> | undefined;
+  let encodeSeq = 0;
   let decodeNote = $state('');
   // The body (and schema) the decoded text stands for, so our own edit does not decode itself again.
   let shownFor = '';
@@ -54,12 +57,13 @@
     const ops = steps.decode;
     const extra = protoSchema.forCall(requestPath(parts.head), false);
     let live = true;
+    const startedAt = encodeSeq;
     decodeNote = '';
     if (body.length > (1 << 20)) { decoded = ''; decodeNote = 'The body is too large to edit as text.'; return; }
     api
       .post<{ steps: { output: string }[]; error: { message: string } | null }>('/decoder/apply', { input: bytesToB64(body), ops, ...extra })
       .then((r) => {
-        if (!live) return;
+        if (!live || encodeSeq !== startedAt) return; // an edit since the call began: keep what was typed
         shownFor = key;
         if (r.error) { decoded = ''; decodeNote = r.error.message; return; }
         decoded = bytesToText(b64ToBytes(r.steps[ops.length - 1]!.output)).text;
@@ -68,8 +72,6 @@
     return () => (live = false);
   });
 
-  let encodeTimer: ReturnType<typeof setTimeout> | undefined;
-  let encodeSeq = 0;
   function editDecoded(t: string) {
     decoded = t;
     clearTimeout(encodeTimer);

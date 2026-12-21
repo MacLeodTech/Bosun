@@ -125,6 +125,33 @@ add `--tls-key-log-tools` (or `tls_key_log_tools = true` next to `tls_key_log_fi
 so one Wireshark setting covers everything; the option needs the file and prints a second warning at start-up. Connections
 made through the legacy OpenSSL path (`legacy_tls_hosts`) are not logged.
 
+## HTTP/3 (QUIC)
+
+Browsers going through the proxy's main listener stay on HTTP/2: `CONNECT` carries TCP only. Two settings (in the
+configuration file's `proxy` section, both need a restart) deal with HTTP/3:
+
+- `strip_alt_svc` (on by default) removes the `Alt-Svc` header from responses before the browser sees them. Without
+  that, a browser that learns a site speaks HTTP/3 could switch to QUIC around the proxy, and Bosun would no longer see
+  its traffic. History still shows the header the site sent. Turn it off only if you want clients to try QUIC themselves.
+- `http3_hosts` (empty by default) lists hosts the proxy reaches over HTTP/3 instead of TCP, for `https` targets, for
+  example `http3_hosts = ["quic.example"]`. If the QUIC handshake fails (UDP blocked, no HTTP/3 on that port) the request
+  goes over TCP as usual and HTTP/3 is not tried again for that host for a minute. The history shows `HTTP/3` in the
+  response's first line when QUIC was used. It cannot be combined with an upstream HTTP or SOCKS5 proxy, which do not
+  carry UDP. Requests to those hosts are read whole before they are sent, so very large uploads count against
+  `max_request_body` and the memory budget.
+
+### HTTP/3 clients
+
+A reverse or transparent (invisible) listener can also take HTTP/3 from clients: tick "HTTP/3 (UDP)" when adding it in
+Settings → Listeners, or use the button on its row, or set `http3 = true` in the `proxy` section for the configured
+listener (restart needed). Bosun then listens on UDP at the same address and port. Clients must trust the Bosun CA, just
+as for HTTPS; the certificate is made for the name the client asked for (a reverse listener uses its upstream's name if
+the client sent none). Requests are recorded, held in the intercept queue and edited like any other, and History shows
+`HTTP/3` as their version. A transparent listener has no way to learn the original UDP destination, so the target is the
+name in the handshake on port 443. A browser behind an explicit proxy never sends QUIC to it; to try this with Chrome,
+start it with `--enable-quic --origin-to-force-quic-on=host:port` and trust the CA (for example with
+`--ignore-certificate-errors-spki-list`, as Bosun's own browser does).
+
 ## The CA
 
 To read HTTPS, Bosun makes a certificate for each site on the fly, signed by a certificate authority (CA) created

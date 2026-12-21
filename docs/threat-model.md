@@ -126,6 +126,36 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - *Upstream SNI override.* `proxy.upstream_sni` (restart-only, a config-file setting) sends a chosen server name to a
   target instead of its own. It changes only the TLS name; the request still goes through `Gate::check` for the
   original host, and with `verify_upstream_tls` the certificate is checked against the name sent.
+- *Alt-Svc stripping (WP-74).* `proxy.strip_alt_svc` (on by default, restart-only) removes `Alt-Svc` from every
+  response the client receives, an edited response included, so a browser is not told about an HTTP/3 endpoint it
+  could then use around the proxy where UDP is open (its traffic would not be recorded). The recorded response keeps
+  the header, so History shows what the target said. Turning it off is the person's explicit choice.
+- *Proxy upstream over HTTP/3 (WP-74).* `proxy.http3_hosts` (restart-only, exact host names) makes the proxy reach those
+  `https` targets over QUIC (`h3up.rs`). TLS 1.3 only, ALPN `h3`, no 0-RTT, certificate checking only with
+  `verify_upstream_tls`, SNI overrides and client certificates as for TCP, TLS secrets to the key log. Each resolved
+  address is checked against our own listeners (`Connector::is_self_target`) and the UDP flow is registered with the
+  loop guard. The proxy does not pin addresses for TCP either, so this adds no weaker path. UDP cannot cross an
+  upstream HTTP or SOCKS5 proxy: the configuration refuses `http3_hosts` together with `upstream`, so traffic never
+  quietly bypasses it. A request to a listed host is read whole (up to `max_request_body`, against the memory budget)
+  instead of streamed, so a failed QUIC handshake can be repeated over TCP with the same bytes; a failure after the
+  connection is up is reported (502) and not repeated, because the server may have seen the request. After a failed
+  handshake the host stays on TCP for a minute. One connection per origin is kept (at most 64 origins, 30 s idle).
+  Response bodies are streamed through a bounded queue, so QUIC flow control paces the target.
+- *HTTP/3 client side (WP-74).* A reverse or transparent listener can also take QUIC on UDP at its own address
+  (`http3` on the listener, or `proxy.http3` for the configured one; refused on any other listener, because browsers
+  cannot send QUIC through an explicit proxy). It is new attack surface reachable by anyone who can send UDP to that
+  port, so: the handshake terminates with a leaf from the Bosun CA for the SNI (the upstream's name for a reverse
+  listener when none is sent; none, no connection, for a transparent one), TLS 1.3 only, no 0-RTT, no connection
+  migration; a client address that has not been validated gets a QUIC retry before any state is kept (spoofed sources
+  cannot make us hold connections); handshakes in flight are capped (1024), as are connections per client address (32),
+  per listener (`max_connections`), and across the proxy (`max_connections`, shared with TCP); requests per connection
+  are capped (100) and header sections limited (64 KiB); idle connections close at 30 s. `allow_clients` applies to the
+  UDP source as to TCP. Requests go to the same handler as HTTP/1.1 and HTTP/2, so scope, rules, intercept, the memory
+  budget and recording apply unchanged, and CONNECT is refused. The loop guard knows our own outbound UDP flows
+  (`LoopGuard::is_own_udp`, matched by port because the socket is bound to a wildcard address), and the UDP address is
+  one of our own listeners for the upstream clients' self-target check. Starting or stopping the UDP side is a
+  listener change and is audited with the listener's other options. A transparent UDP listener assumes port 443 for
+  the target (UDP has no original destination to ask the kernel for).
 - *Legacy TLS (opt-in OpenSSL).* The `legacy-tls` build feature adds the system OpenSSL for targets that only speak
   SSLv3, TLS 1.0/1.1 or weak ciphers (`SendOptions::legacy_tls`, `proxy.legacy_tls_hosts`, restart-only). It is off in
   default builds and in the published images (CI fails if `openssl-sys` is in the default dependency tree), so the
@@ -731,6 +761,14 @@ This document says what is protected, from whom, and how. Code comments refer ba
     every path goes through the gate; a plan whose header blocks cannot be decoded is refused rather than sent
     unchecked. HPACK decoding uses `fluke-hpack`, which panics on some cut-off blocks; a structural check runs
     first and a panic is caught, so server bytes cannot take the caller down.
+  - *HTTP/3 (QUIC, `send_h3`; WP-74).* The Repeater can send over HTTP/3 to an `https` target. The path goes through
+    the gate and the connection goes to an address the gate pinned, over UDP; each pinned address is also checked
+    against Bosun's own listeners, so a send aimed back at the proxy or the API is refused. HTTP and SOCKS5 upstream
+    proxies do not carry UDP, so with one configured an HTTP/3 send fails instead of going around it. The QUIC
+    stack (`quinn`, `h3`) writes the frames, so a malformed request cannot be sent this way (a header it refuses is
+    refused with a message), and 0-RTT is never used because a replayed request is not a risk to take. TLS 1.3 only,
+    ALPN `h3`, the same certificate checking, SNI override and client-certificate rules as TCP. The response is read
+    under the memory budget and the per-message cap, and the response header section is capped at 256 KiB.
   - Certificate checking is off by default for tools, because test targets often have bad certificates;
     `verify_tls` turns it on.
   - *Connection reuse and multiplexing.* Pooling is off unless a send asks for it. The gate is asked on every
@@ -957,6 +995,47 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - Containers run as nonroot on a distroless base, read-only root, all capabilities dropped.
 - The desktop window exposes no Tauri IPC commands and may only navigate to the engine's own origin; the engine runs
   as a child process that ends when the shell does.
+
+## Desktop updates (WP-22)
+
+The desktop shell checks for a newer release and tells the user (`docs/desktop-updates.md`). It is the one place the
+shell talks to the network, so it is small and has fixed limits.
+
+- *Where it runs.* The check runs in the shell's own process, never in the webview. The updater plugin is registered,
+  so its IPC commands exist, but the window's capability set stays empty, so the page cannot call them. The shell
+  contacts only the compiled-in feed URL; a URL read from the feed is never shown in, opened by or navigated to by the
+  webview, and the check refuses a file whose URL is not under `https://github.com/MacLeodTech/Bosun/releases/`
+  even if its signature is good.
+- *What makes an update acceptable.* A newer version only (a downgrade or the same version is never offered), for this
+  platform, from the release host, signed with the update key whose public half is compiled in (`update-key.pub`). The
+  signature is checked by the plugin before anything is run. The check only reports. Installing needs an admin's
+  click and a second confirmation in Settings, and runs in the shell: `POST /desktop/update/install` (admin, audited as
+  `desktop.update_install`, refused with 409 unless the status file shows an update waiting and updates on) passes one
+  line, `install`, to the shell's loopback focus socket. The request carries no version or URL, so the caller cannot
+  choose what is installed: the shell asks the feed again, applies the same refusals (updates on under policy, newer
+  version, release host) and lets the plugin verify the signature before it replaces anything. A file that fails
+  (bad signature, truncated, wrong platform, a signature that names no version or another version than the feed
+  announces; `requireSignedVersion` is on, so an older release cannot be passed off as a new one) leaves the install as it was and ends in an `update.install_failed`
+  event. Any local process can write to that socket, as it can already ask the window to focus; the worst it can do
+  is start the install of an update that is signed, newer and from the release host, which the user has already
+  been offered.
+- *Who can turn it off.* Package installs (deb, rpm) never update themselves. Machine policy (Windows registry,
+  macOS profile, `/etc/bosun/policy.toml`) beats the user, and a managed machine is off unless the user turns it on.
+  With checks off the app makes no request. The check sends a plain GET and nothing that identifies the install.
+- *The engine's part.* The engine reads `desktop-update.json` from the data directory and serves it read-only to a
+  viewer; it never fetches anything. Text from the file (the notes, an error) is cut to a size and shown as text. The
+  switch is `PUT /desktop/update/settings` (admin, audited, refused when policy decides it); the shell's events
+  (`update.check`, `update.available`, `update.check_failed`, `update.refused`, `update.install_started`,
+  `update.installed`, `update.install_failed`) are copied into the audit log as
+  `desktop.update.*`, only from a fixed list of names. The events are copied when the status is next read, so an
+  entry can be late but cannot be lost.
+- *If the update key leaks.* Whoever has the private key and can publish to a release host path the app trusts could
+  sign an update. The key lives only as the release secrets `TAURI_SIGNING_PRIVATE_KEY` and its password, plus an
+  offline copy. A leaked or lost key means a manual reinstall for everyone, which is why the key is not kept anywhere
+  else. The URL rule above means a leaked key alone is not enough: the file must also sit in this project's releases.
+- *Not covered.* The feed and files travel over HTTPS from GitHub, so a compromised GitHub account that can edit a
+  release is the same risk as for every other release file. OS code signing (Authenticode, notarisation) is separate and
+  still waits for the owner's accounts.
 
 ## Lookout (the OAST server, WP-58)
 

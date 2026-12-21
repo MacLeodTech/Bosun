@@ -25,7 +25,7 @@
   interface WsFrame { opcode: number; fin: boolean; rsv: number; mask: string; payload: string; hex: boolean }
   interface Tab {
     kind: 'http' | 'ws'; frames: WsFrame[]; listenMs: number;
-    id: number; scheme: 'http' | 'https'; host: string; port: number; protocol: 'http1' | 'h2';
+    id: number; scheme: 'http' | 'https'; host: string; port: number; protocol: 'http1' | 'h2' | 'h3';
     request: string; mode: TextMode; updateLength: boolean; verifyTls: boolean; legacyTls: boolean; follow: boolean;
     count: number; sendMode: Mode; history: Sent[]; shown: number;
     /** Query parameters including the disabled ones, which are not in `request` (see lib/params.ts). */
@@ -282,7 +282,7 @@
     <select bind:value={tab.scheme} onchange={() => setScheme(tab!, tab!.scheme)} aria-label="Scheme"><option>http</option><option>https</option></select>
     <input class="grow mono" placeholder="host" bind:value={tab.host} aria-label="Host" />
     <input class="port mono" type="number" min="1" max="65535" bind:value={tab.port} aria-label="Port" />
-    {#if tab.kind === 'http'}<select bind:value={tab.protocol} aria-label="Protocol"><option value="http1">HTTP/1.1</option><option value="h2">HTTP/2</option></select>{/if}
+    {#if tab.kind === 'http'}<select bind:value={tab.protocol} aria-label="Protocol"><option value="http1">HTTP/1.1</option><option value="h2">HTTP/2</option><option value="h3" title="QUIC over UDP; https targets only. A malformed request cannot be sent this way.">HTTP/3</option></select>{/if}
     {#if tab.kind === 'http'}
       <select aria-label="OAST payload token" title="Copies a token to paste into the request. Each send replaces it with an out-of-band host of its own, from the project's OAST server (set in Scans); a callback shows on the request and becomes an issue." disabled={!canSend}
         onchange={(e) => { const v = e.currentTarget.value; if (v) void navigator.clipboard?.writeText(v); e.currentTarget.value = ''; }}>
@@ -300,8 +300,8 @@
   <div class="toolbar small">
     <label><input type="checkbox" bind:checked={tab.updateLength} /> Update Content-Length</label>
     <label><input type="checkbox" bind:checked={tab.verifyTls} /> Verify certificate</label>
-    <label><input type="checkbox" bind:checked={tab.follow} disabled={tab.protocol === 'h2'} /> Follow redirects</label>
-    <label title="Old servers (SSLv3, TLS 1.0 and 1.1, weak ciphers) through OpenSSL; needs a build with the legacy-tls feature. HTTP/1.1 only."><input type="checkbox" bind:checked={tab.legacyTls} disabled={tab.protocol === 'h2'} /> Legacy TLS</label>
+    <label><input type="checkbox" bind:checked={tab.follow} disabled={tab.protocol !== 'http1'} /> Follow redirects</label>
+    <label title="Old servers (SSLv3, TLS 1.0 and 1.1, weak ciphers) through OpenSSL; needs a build with the legacy-tls feature. HTTP/1.1 only."><input type="checkbox" bind:checked={tab.legacyTls} disabled={tab.protocol !== 'http1'} /> Legacy TLS</label>
     {#if plugins.editors.length && canSend}
       <select aria-label="Edit with a plugin" onchange={(e) => { void editWith(e.currentTarget.value); e.currentTarget.value = ''; }}>
         <option value="">Edit with a plugin…</option>

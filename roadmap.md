@@ -20,7 +20,24 @@ Guiding goals, which apply to every milestone:
 Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs/releases.md`.
 
 ---
-## Where we are (2026-12-10): resume here
+## Where we are (2026-12-17): resume here
+
+**Where we left off (2026-12-17, late):**
+- **Order now:** the non-scanner roadmap first; scanner work (WP-72/99/101/102) is parked on purpose and comes back
+  once the rest is done. Branch `wp-72-dvwa-gaps` holds 21 scanner commits that are committed locally and **not
+  pushed**; keep that branch, and push it only when the owner says.
+- **WP-22 (desktop updater):** the check, the engine endpoints, the Settings section, the signed-feed release step
+  (#108), the install action, `requireSignedVersion` and the plugin tests against a local server (#111) are merged.
+  What is left of WP-22 is in its entry below.
+- **CI base image:** #109 renewed the two Trivy ignores for the distroless libssl3/libc6 CVEs to **2026-12-30**. That is
+  a deadline, not a fix. Re-checked 2026-12-17: the pinned `distroless/cc-debian12:nonroot` digest is still the current
+  upstream one (not rebuilt), so before 2026-12-30 check it again, and bump it or renew the ignores.
+- **Flaky tests (fixed 2026-12-17):** the Lookout tests failed when the TCP port matching the system-picked DNS/UDP port
+  was taken (binding is now retried), and `a_proxy_nobody_listens_on_is_refused` used a port freed a moment earlier (it
+  now uses `127.0.0.1:1`). Also fixed in #111: a late gRPC decode in the message editor overwrote text typed meanwhile
+  (the `04-viewer` e2e failure).
+- **Next:** WP-74 (HTTP/3) brief, then WP-30 and WP-64. A first release that carries the update feed is also what proves
+  the bundler's file names and version binding.
 
 **Released:** v0.5.0 (2026-12-10), v0.4.0 (2026-12-08), v0.3.0 (2026-12-03) and v0.2.0 (2026-11-28), with signed binaries for six targets, multi-arch images,
 an SBOM and checksums (`docs/releases-verify.md`). The desktop shell and its unsigned installers, the docs site
@@ -275,8 +292,23 @@ described here.
   the deb and runs the app headless (`BOSUN_DESKTOP_SMOKE`); a winget manifest template (`packaging/winget`,
   `scripts/winget-manifest.sh`). The design for signed auto-update is `docs/desktop-updates.md`.
 - **Left:**
-  1. The updater: `tauri-plugin-updater` (approved 2026-12-03) and an update signing key as a release secret. Off by
-     default under a managed-environment policy.
+  1. The updater (`tauri-plugin-updater`, approved 2026-12-03). **Done (2026-12-16, merged in #108):** the update key
+     (public half `crates/bosun-desktop/update-key.pub`, private half in the release secrets `TAURI_SIGNING_PRIVATE_KEY`
+     and `..._PASSWORD`, with an offline copy in `pass`); the rules (`update.rs`: install kind, policy order, no downgrade,
+     release-host URL only; 13 tests); the daily check and status file (`checker.rs`, run for real: it reached GitHub and
+     recorded "no feed yet"); the engine's `GET /desktop/update` (viewer) and `PUT /desktop/update/settings` (admin,
+     audited, refused under policy), the shell's events copied into the audit log; the Settings "Updates" section (only
+     with a desktop app); the Rust client methods; `release.yml` signs the updater files and builds
+     `bosun-desktop-update.json` (the feed step was tried locally with fake files; the bundler step is untested until a
+     tagged run); threat-model section. **Done (2026-12-17, merged in #111):** the install
+     (`POST /desktop/update/install`: admin, audited, a button with a confirmation; the engine sends one line to the
+     shell's focus socket and the shell downloads, verifies and installs, then restarts), `requireSignedVersion`, and
+     the plugin tests against a local server (bad signature, truncated, replayed older release, no signed version,
+     lower version, wrong platform). **Left:** a real run against the first release that carries the feed (it also
+     shows whether the bundler's file names and version binding are as assumed), an e2e test for the Updates section
+     (it needs an embedded engine), the audit copy on a timer instead of on the next read, and a run of the Windows and macOS policy
+     code paths (only Linux has been run). Off by default under a
+     managed-environment policy: done.
   2. Signing and notarisation (needs the owner's accounts), then MSIX if still wanted. A free route to try is SignPath
      Foundation, which signs open-source projects.
   3. A Flatpak; the winget submission (a PR to `microsoft/winget-pkgs`, needs a released Windows installer); Windows on
@@ -361,17 +393,136 @@ described here.
 
 #### WP-30 Multi-user server semantics · Phase 9 · L
 
-- **Why:** all users share one intercept queue and one history; proxy traffic isn't linked to any user; proxy auth is
-  one shared plaintext credential, with no brute-force limit.
-- **Do:** proxy credentials per user (a username plus an API token with a `proxy` scope); record which user sent each
-  flow and filter history by user; intercept queues per user, or claiming an item so others can't act on it;
-  rate-limit failed proxy authentication.
+- **Why:** all users share one intercept queue and one history; proxy traffic is not linked to any user; proxy auth is
+  one shared plaintext credential, with no brute-force limit. What the code does today:
+  - `ProxyConfig.auth` is one `ProxyAuth` (username and password, or a password file). `Proxy-Authorization` is compared
+    with one expected value (`authorised` in `bosun-proxy/src/server.rs`), constant time, with no limit on failures.
+  - API users and tokens live in the app database (`users`, `api_tokens`; `TokenScope` is `Read` or `Full`). The
+    proxy knows none of that.
+  - `flows` (project database) has no user column. Tools record a `FlowSource` but not who started them.
+  - One `InterceptController` serves the whole engine: one setting, one queue, and any tester can decide any item.
+  - The API already has a failed-login limit; the proxy has nothing like it.
+- **Decisions (all four decided by the owner on 2026-12-17: items 1 and 2 by name, items 3 and 4 by accepting the recommendation):**
+  1. *The shared `proxy.auth` (decided).* Keep it working as a "service" credential (traffic from it is attributed to no user),
+     and say so in the docs; do not remove it, because `bosun run`, containers and existing setups use it.
+  2. *Intercept model (decided).* Per-user: a request is held only for the user whose proxy credential sent it, only that user
+     or an admin can decide it, and each user has their own intercept switch and filters. Traffic with no user (the
+     service credential, `allow_clients`) goes to a shared queue any tester can act on. The alternative, one shared
+     queue where an item is claimed by whoever opens it, is simpler but lets two people fight over one browser's
+     traffic.
+  3. *How a flow names its user.* A username string (`flows.owner`), not the user id: a project file can be opened on
+     another server, where ids mean nothing. A deleted user's flows keep the name.
+  4. *Roles.* A proxy credential needs the tester role or above, checked on every new connection, so a demotion or a
+     deleted account takes effect at once. Viewers cannot use the proxy.
+- **Design:**
+  - *Credential:* a new token scope `proxy` (`TokenScope::Proxy`), valid only at the proxy listener and refused by the
+    API. The proxy sends `Proxy-Authorization: Basic user:token`; the proxy looks the token up by its hash (the same
+    `token_hash` the API uses) through a small `ProxyAuthenticator` trait that `bosun-proxy` defines and the engine
+    implements over the app database, so the proxy crate does not learn about users. Positive lookups are cached for a
+    few seconds only, so a revoked token stops working almost at once. Tokens are shown once and stored hashed, like API
+    tokens, with an expiry.
+  - *Attribution:* a new project migration adds `flows.owner TEXT` (nullable; never edit existing migrations). The
+    proxy records the authenticated username; Repeater, Intruder, scans, crawls and imports record the API caller.
+    History gets an `owner:` field in the query language, a column that can be shown and a filter in the UI, and the API
+    a query parameter and the `owner` in the flow JSON (OpenAPI, `bosun-client`).
+  - *Intercept:* `InterceptController` keeps one queue but each item and setting carries an owner. `list` and `get`
+    show a user their own and the shared items (an admin sees all, each marked with its owner); `resolve` refuses
+    anyone else with 403. Events carry the owner so the UI of another user does not show the item. Settings
+    (`intercept`, response filter) become per user, kept in user preferences or a new table; the shared queue uses the
+    project's existing setting.
+  - *Brute force:* failed proxy authentication is counted per client address, with the same limiter and settings style
+    as the API's: after a burst of failures the address gets 407 without a lookup for a growing pause. Failures are
+    audited as one summary entry per address per minute, not one per attempt, so a guesser cannot flood the log. The
+    existing constant-time comparison stays for the service credential.
+  - *Surfaces:* `POST /tokens` accepts the `proxy` scope (the UI creates one under Settings, Account, shows the proxy
+    address, username and token once, and offers the browser setup line); a `bosun token create --scope proxy` command;
+    audit entries for creating and revoking proxy tokens (already the rule for tokens).
+  - *Wire note for the docs and threat model:* Basic credentials cross the network in clear to an HTTP proxy. On loopback
+    that is fine; for a proxy on a LAN, the docs recommend a trusted network or an SSH or VPN tunnel. TLS to the proxy
+    itself is out of scope for this package.
+- **Slices, one pull request each:**
+  1. `TokenScope::Proxy`, `ProxyAuthenticator`, per-user proxy credentials, failed-auth limiter and its audit summary;
+     the service credential unchanged. Done when two users' tokens both work, a revoked or demoted user is refused, and
+     repeated wrong tokens are throttled.
+  2. `flows.owner`: migration, recording from the proxy and the tools, the query field, column, filter and API field.
+     Done when History filters by user and Repeater sends carry the caller.
+  3. Per-user intercept (queue, settings, events, 403 for other users, admin view, shared queue for unattributed
+     traffic) and its UI. Done when two users on one server each hold and forward only their own traffic.
+  4. Settings UI for proxy tokens, CLI, docs (`docs/site`, `docs/architecture.md`), threat model, example config.
+- **Tests:** proxy integration tests with two credentials, a revoked token, a demoted user, the service credential and
+  the limiter (including that failures from one address do not throttle another); store tests for the migration on an
+  existing project file; API tests for the 403 and the admin view; an e2e case with two accounts intercepting at once;
+  a regression test that a `proxy` token is refused by every API route.
+- **Done when:** two users on one server each have their own proxy credential, see their own intercept queue, and the
+  history shows who sent each request.
 
 #### WP-64 Teams: OIDC, per-project permissions, collaboration · Phase 9 · L
 
-- **Do:** OIDC sign-in, per-project permissions, and collaboration (shared projects with live updates over the WP-17
-  event stream). Builds on WP-30's per-user attribution.
-- **Done when:** two users on one server see each other's work live and can't open projects they aren't allowed to.
+- **Why:** WP-30 gives each user their own proxy credential, intercept queue and flow attribution. A team still cannot
+  share a server safely: any tester can open, export or delete any project, and nothing says who may see what. What the
+  code does today:
+  - *OIDC is already there* (`bosun-api/src/sso.rs`: authorisation code with PKCE, an edge-proxy mode, an explicit
+    `email_roles` allow-list that sets a global role). What is missing is not sign-in but who may do what in which
+    project.
+  - Roles are global (`Viewer`, `Tester`, `Admin`). Projects are files in the data directory with no owner or members.
+  - The engine has **one open project at a time**: `projects::Manager.current` is process-wide, and so are the proxy
+    listener, the scope, the intercept state and the event stream. Opening another project switches it for everyone
+    (the `reload` event tells the UI).
+  - The event stream (WP-17) has sequence numbers and resume, and sends every event to every connected client.
+- **The central decision (decided by the owner on 2026-12-17: Option A):**
+  - *Option A, chosen:* keep one open project per engine, and add membership. A project has members with a project
+    role; only members see its data; a non-member who is signed in sees the project list (filtered to what they may
+    open) and their account, and gets 403 on project data. Switching the open project is for the project's owner or an
+    admin, and every connected client gets a `project.switching` event first. Teams that need two projects at once run
+    two engines (a second container). This is a few pull requests.
+  - *Option B:* several projects open at once, each with its own proxy listener, scope, intercept and event stream.
+    That rewrites `AppState` and every handler that reads "the current project", and the proxy has to route by
+    listener. It is a package of its own (call it WP-64b) and should only start if Option A proves too limiting.
+- **Other decisions (decided by the owner on 2026-12-17 by accepting the recommendations):**
+  1. *Project roles.* `viewer`, `tester`, `owner`, per project; the effective role is the lower of the global role and
+     the project role; a global admin is treated as owner everywhere and is audited when acting on a project they are
+     not a member of.
+  2. *Who may create a project.* Any tester; the creator becomes its owner. Existing projects (no members yet) are
+     owned by the admin who first opens them after the upgrade, and the migration is written so that nothing is
+     visible to more people than before.
+  3. *SSO.* Keep `email_roles` for the global role. Group-to-project mapping from an ID-token claim is a later slice:
+     claims differ between providers, and a wrong mapping grants access, so it needs its own tests.
+  4. *Shared or per-user state.* Repeater tabs and UI layouts stay per user (layouts already are); scope, rules,
+     findings, notes and tags are the project's and shared. Scope and rule changes by anyone with the tester role stay
+     audited with the user's name (WP-30 attribution).
+- **Design:**
+  - *Storage:* an app-database migration adds `project_members(project, user_id, role)`; the project name is the key
+    (the same name the file has), with a row-per-member, never a list in a column. Deleting or renaming a project moves
+    or removes its rows in the same transaction as the file operation.
+  - *Enforcement:* one new check, `caller.require_project(role)`, the project-scoped sibling of `caller.require`.
+    Because there are hundreds of handlers, enforce it centrally: a layer that classifies every route as `account`,
+    `server` (admin only) or `project data`, and applies the membership check to the last group. A test walks the
+    OpenAPI route list and fails when a route is not classified, so a new endpoint cannot ship unchecked. Audit
+    entries for member changes, ownership changes and every refused access to a project's data.
+  - *Live collaboration:* events carry the project; the stream is filtered by membership; `GET /presence` and
+    `presence` events list who is connected (user and what panel, nothing from target traffic); items another user
+    changed arrive over the stream, so History, Findings and the scope chip update without a reload. Project switches
+    announce first (`project.switching`), then reload.
+  - *Proxy and tools:* proxy tokens (WP-30) work for the open project only; a token of a non-member is refused at the
+    proxy. Scans and crawls belong to the user who started them; others on the project may read them; only the starter
+    or an owner may stop them.
+  - *Surfaces:* a Members section in the project's settings (owner and admin), the project list marks the open one
+    and your role, `bosun project members` in the CLI, the API in OpenAPI and `bosun-client`, docs and threat model
+    (the new trust boundary: members of one project must not learn of other projects, including their names).
+- **Slices, one pull request each (Option A):**
+  1. Membership table, `require_project`, the central route classification with its completeness test, the filtered
+     project list, and the admin-owns-legacy-projects migration. Done when a non-member gets 403 on every
+     project-data route and cannot see the project in the list.
+  2. Members API, CLI and UI; owner-only switching with `project.switching`; audit entries.
+  3. Event filtering by membership, presence, and live updates of the shared views.
+  4. SSO group mapping (if wanted), docs, threat model, example config, and a hand-run with a real identity provider
+     (the owner; there is no provider in CI).
+- **Tests:** store tests for the migration on a database from the previous release; API tests for each role against
+  each route class, including the completeness test; an events test that a non-member receives nothing from the open
+  project, including after a membership is removed (the connection must be filtered at once, not at reconnect); an
+  e2e case with two browsers (two accounts) where one sees the other's finding appear; the existing SSO tests stay.
+- **Done when:** two users on one server see each other's work live, and a user who is not a member cannot open the
+  project or read anything from it.
 
 #### WP-65 In-container browser over CDP screencast · Phase 9 · L
 
@@ -393,8 +544,60 @@ described here.
 
 #### WP-74 HTTP/3 · Phase 9 · L
 
-- **Do:** HTTP/3 (QUIC) for the client side (the browser to the proxy) and upstream, on a rustls-based QUIC stack
-  (approved 2026-12-03), with recording and interception like HTTP/2.
+- **Why:** a growing share of sites answer HTTP/3 (QUIC), and Burp and mitmproxy handle it (`docs/competitive-analysis.md`).
+  Today Bosun speaks HTTP/1.1, HTTP/2 and WebSocket only. The state of play, from reading the proxy:
+  - Explicit-proxy browsers never send HTTP/3 through the proxy: `CONNECT` tunnels TCP only, so they stay on HTTP/2.
+    QUIC reaches the proxy only through a UDP listener (transparent or reverse mode) or MASQUE (`CONNECT-UDP`,
+    RFC 9298), which browsers barely support. So "client side" means a UDP listener, not the main listener.
+  - Nothing strips or rewrites `Alt-Svc` on responses. A browser that learns `h3` from a proxied response can try
+    QUIC around the proxy wherever UDP is not blocked, and then its traffic is not recorded.
+  - Upstream, the proxy and the tool engine pick HTTP/1.1 or HTTP/2 by ALPN (`upstream.rs`, `UpstreamVersions`); the
+    raw engine (`bosun-http`) writes its own HTTP/2 frames. History stores every message as HTTP/1.1 text with the
+    version token `HTTP/2` (`bosun-model/src/raw.rs`), and HTTP/3 needs the same treatment.
+- **Decisions (all four decided by the owner on 2026-12-17: items 1 and 3 by name, items 2 and 4 by accepting the recommendation):**
+  1. *Crates (decided).* The rustls-based QUIC stack was approved in general (2026-12-03), and on 2026-12-17 the owner approved by name: `quinn` (with its rustls and
+     `ring` provider, to match `rustls` 0.23 in `Cargo.toml`), `h3` and `h3-quinn`. `h3` is 0.0.x, so its API moves;
+     pin exact versions, check `cargo deny` (licences, advisories) and the footprint budget before the first commit.
+  2. *Client-side entry.* A UDP listener in reverse and transparent modes (WP-78), terminating QUIC with a forged
+     certificate. MASQUE is out of scope for now.
+  3. *Alt-Svc (decided).* Strip `Alt-Svc` from proxied responses by default (setting `proxy.strip_alt_svc`, on), so a browser
+     stays on a path Bosun sees. Off only when the person turns it off.
+  4. *Upstream HTTP/3 from the proxy.* Opt-in per host (`proxy.http3_hosts`, a restart-only config list like
+     `legacy_tls_hosts`), not automatic discovery from `Alt-Svc`; discovery can follow once it has proved stable.
+- **Design:**
+  - *Upstream client* (new module in `bosun-http`, used by the Repeater first): a QUIC connection to the address
+    `Gate::check` pinned (UDP this time), ALPN `h3`, the same TLS verification, SNI and client-certificate rules as
+    TCP, the key log (WP-78) on the QUIC TLS session, 0-RTT never used (replay risk). Requests are well-formed only:
+    `h3` does not write malformed frames, and that limit goes in the docs.
+  - *Version handling:* `http_version` becomes `HTTP/3`; `raw.rs` parses and prints it like `HTTP/2`; the flow, the
+    Logger and the viewer show it. Timings add the QUIC handshake in place of TCP connect plus TLS.
+  - *Proxy upstream:* for hosts in `proxy.http3_hosts`, forward over HTTP/3 through the same request pipeline; a
+    failure to connect over UDP falls back to TCP (HTTP/2) and is noted on the flow.
+  - *Proxy client side:* a UDP listener (`quinn` endpoint) with a certificate from `bosun-ca` for the SNI host,
+    ALPN `h3`, each request handed to the same handler as HTTP/2 (scope, rules, intercept, recording) through a small
+    adapter from `h3` request and response types. Intercept holds the request exactly as for HTTP/2.
+  - *Limits and security (add to `docs/threat-model.md`):* UDP is open to spoofed sources, so use QUIC address
+    validation (retry) and cap handshakes, connections per source, streams per connection and bytes in flight, all
+    against the memory budget (WP-05); no connection migration; idle timeouts as for TCP. Every upstream send still goes
+    through `Gate::check` and the self-loop guard (`LoopGuard`), now for UDP addresses too. New listeners follow the
+    listener rules of WP-78 (explicit bind address, audit entry when started or stopped).
+- **Slices, one pull request each:**
+  1. **Done (branch `wp-74-http3-upstream`).** Upstream client in `bosun-http` with the `HTTP/3` version token, a Repeater "HTTP/3" option, the `bosun-client`
+     and CLI flag, and an HTTP/3 test server in `bosun-testbed`. Done when a Repeater send reaches an HTTP/3-only
+     test server and is recorded as `HTTP/3`; an out-of-scope target is refused.
+  2. **Done (same branch).** `proxy.strip_alt_svc` (default on) and `proxy.http3_hosts` (proxy upstream over HTTP/3 with TCP fallback).
+     Done when a browser-style request through the proxy to an HTTP/3-only host is recorded, and `Alt-Svc` is gone
+     from what the client sees.
+  3. **Done (same branch; e2e drives a real Chromium over QUIC).** The UDP client-side listener in reverse and transparent modes, then the UI form in the Listeners page. Done when
+     an HTTP/3 client (a test client built on the same crates) through the listener is recorded and can be intercepted.
+  4. **Docs and footprint done (same branch); owner's real-browser check left.** Release binary +2.3 MB (39.07 to 41.36 MB, about 6%), idle RSS unchanged (25.0 MB); the image
+     baseline (40 MB, budget 60) is for CI to re-measure. Docs: `docs/site`, architecture, threat model, dependencies.
+     Owner's check: a real-browser check (Chrome with `--origin-to-force-quic-on` against the testbed, since a normal Chrome will not use QUIC through the
+     proxy).
+- **Tests:** unit tests for the version token in `raw.rs` and for the Alt-Svc rewrite; integration tests against the
+  testbed's HTTP/3 server (success, certificate refusal, UDP blocked so TCP fallback, scope refusal); a limits test (too
+  many handshakes from one source are refused); an e2e case showing an HTTP/3 flow in History with its version.
+  The wire formats are parsed by the libraries, so no new fuzz target unless we write our own frame code (we do not).
 - **Done when:** a browser using HTTP/3 through the proxy is recorded, and an upstream HTTP/3-only test server is
   reachable.
 

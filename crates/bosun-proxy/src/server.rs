@@ -6,6 +6,8 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+use crate::h3srv::ReqBody;
+use crate::h3up::{H3Error, UpstreamBody};
 use bosun_ca::CertificateAuthority;
 use bosun_model::{FlowId, FlowSource, RawRequest, RawResponse, Scheme};
 use bosun_scope::{Gate, RuleSpec as ScopeRule, Scope, ScopeSpec};
@@ -266,6 +268,8 @@ pub(crate) struct Shared {
     pub up_versions: UpstreamVersions,
     /// Opens plain TCP for pass-through tunnels: same upstream proxy and loop guard as the HTTP clients.
     pub tcp: Connector,
+    /// Reaches the `proxy.http3_hosts` over QUIC (none when the list is empty or an upstream proxy is set).
+    pub h3: Option<crate::h3up::H3Upstream>,
     pub guard: LoopGuard,
     pub limit: ConnLimit,
     /// Client TLS handshakes that failed before a request was read (usually a client that does not trust the CA).
@@ -280,10 +284,10 @@ pub(crate) struct Shared {
 
 /// A listener's options, compiled. Swapped whole when they change, so a request sees one consistent set.
 pub(crate) struct ListenerOpts {
-    spec: ListenerSpec,
+    pub(crate) spec: ListenerSpec,
     passthrough: Scope,
     expected_auth: Option<String>,
-    reverse: Option<ReverseTarget>,
+    pub(crate) reverse: Option<ReverseTarget>,
 }
 
 impl ListenerOpts {
@@ -328,10 +332,12 @@ pub(crate) struct ListenerRt {
     /// Connections open now, against `max_connections`.
     open: Arc<std::sync::atomic::AtomicUsize>,
     task: Mutex<Option<tokio::task::AbortHandle>>,
+    /// The UDP side (HTTP/3), when the listener has one.
+    h3_task: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 /// Holds one slot of a listener's connection cap until the connection ends.
-struct OpenGuard(Arc<std::sync::atomic::AtomicUsize>);
+pub(crate) struct OpenGuard(Arc<std::sync::atomic::AtomicUsize>);
 
 impl Drop for OpenGuard {
     fn drop(&mut self) {
@@ -340,8 +346,16 @@ impl Drop for OpenGuard {
 }
 
 impl ListenerRt {
+    pub(crate) fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub(crate) fn count_accept(&self) {
+        self.accepted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// A slot for a new connection, or `None` when the listener's `max_connections` is reached.
-    fn try_open(&self) -> Option<OpenGuard> {
+    pub(crate) fn try_open(&self) -> Option<OpenGuard> {
         use std::sync::atomic::Ordering::AcqRel;
         let max = self.opts().spec.max_connections.unwrap_or(usize::MAX);
         if self.open.fetch_add(1, AcqRel) >= max {
@@ -351,7 +365,7 @@ impl ListenerRt {
         Some(OpenGuard(self.open.clone()))
     }
 
-    fn opts(&self) -> Arc<ListenerOpts> {
+    pub(crate) fn opts(&self) -> Arc<ListenerOpts> {
         self.opts.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
@@ -381,22 +395,22 @@ pub(crate) struct Active {
 }
 
 #[derive(Clone, Debug)]
-struct Tunnel {
-    scheme: Scheme,
-    host: String,
-    port: u16,
+pub(crate) struct Tunnel {
+    pub(crate) scheme: Scheme,
+    pub(crate) host: String,
+    pub(crate) port: u16,
 }
 
 #[derive(Clone)]
-struct ConnCtx {
-    peer: SocketAddr,
+pub(crate) struct ConnCtx {
+    pub(crate) peer: SocketAddr,
     /// The proxy address this client connected to.
-    local: Option<SocketAddr>,
-    listener: Arc<ListenerRt>,
-    tunnel: Option<Tunnel>,
+    pub(crate) local: Option<SocketAddr>,
+    pub(crate) listener: Arc<ListenerRt>,
+    pub(crate) tunnel: Option<Tunnel>,
     /// Where a redirected (transparent) connection was originally headed; `None` when it was addressed to the
     /// proxy itself or the platform can't say.
-    orig_dst: Option<SocketAddr>,
+    pub(crate) orig_dst: Option<SocketAddr>,
 }
 
 /// The original destination of a connection redirected to us by the firewall (Linux `SO_ORIGINAL_DST`).
@@ -515,6 +529,7 @@ impl Proxy {
         .with_legacy_tls_hosts(&cfg.legacy_tls_hosts)
         .with_client_certs(certs.clone());
         let tcp = with_log(tcp);
+        let h3 = crate::h3up::H3Upstream::new(&cfg.http3_hosts, tcp.clone());
         let limit = ConnLimit::new("proxy", cfg.max_connections);
         let client = mk(true)?;
         let ws_client = mk(false)?;
@@ -550,6 +565,7 @@ impl Proxy {
                 ws_client,
                 up_versions,
                 tcp,
+                h3,
                 guard,
                 limit,
                 client_tls_failures: std::sync::atomic::AtomicU64::new(0),
@@ -730,6 +746,9 @@ impl Proxy {
         };
         let rt = self.register(addr, true, opts);
         self.shared.guard.add_self([addr]);
+        if let Err(e) = self.sync_h3(&rt) {
+            tracing::error!(error = %e, "HTTP/3 is not available on the configured listener");
+        }
         accept_loop(self.shared.clone(), rt, listener, shutdown).await;
     }
 
@@ -744,6 +763,7 @@ impl Proxy {
             accepted: AtomicU64::new(0),
             open: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             task: Mutex::new(None),
+            h3_task: Mutex::new(None),
         });
         l.all.push(rt.clone());
         rt
@@ -816,7 +836,30 @@ impl Proxy {
             std::future::pending::<()>(),
         ));
         *rt.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle.abort_handle());
+        if let Err(e) = self.sync_h3(&rt) {
+            let _ = self.remove_listener(rt.id);
+            return Err(e);
+        }
         Ok(Self::info(&rt))
+    }
+
+    /// Make the UDP side (HTTP/3) of a listener match its options: started when `http3` is on and nothing runs,
+    /// stopped when it is off. A running one is left alone (it reads its options at each handshake).
+    fn sync_h3(&self, rt: &Arc<ListenerRt>) -> Result<(), ProxyError> {
+        let mut slot = rt.h3_task.lock().unwrap_or_else(|e| e.into_inner());
+        if !rt.opts().spec.http3 {
+            if let Some(h) = slot.take() {
+                h.abort();
+            }
+            return Ok(());
+        }
+        if slot.as_ref().is_some_and(|h| !h.is_finished()) {
+            return Ok(());
+        }
+        let endpoint = crate::h3srv::bind(&self.shared, rt).map_err(ProxyError::Config)?;
+        let handle = tokio::spawn(crate::h3srv::serve(self.shared.clone(), rt.clone(), endpoint));
+        *slot = Some(handle.abort_handle());
+        Ok(())
     }
 
     /// Change a listener's options, in effect for the next request on it. Connections already open keep running
@@ -839,7 +882,19 @@ impl Proxy {
             self.remove_listener(id)?;
             return Ok(fresh);
         }
+        let was = rt.opts().spec.http3;
         *rt.opts.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(opts);
+        if let Err(e) = self.sync_h3(&rt) {
+            // Put the old options back: the listener must not claim HTTP/3 it does not have.
+            if !was {
+                let mut o = rt.opts().spec.clone();
+                o.http3 = false;
+                if let Ok(o) = ListenerOpts::compile(o) {
+                    *rt.opts.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(o);
+                }
+            }
+            return Err(e);
+        }
         Ok(Self::info(&rt))
     }
 
@@ -861,6 +916,9 @@ impl Proxy {
         }
         let rt = l.all.remove(i);
         if let Some(h) = rt.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            h.abort();
+        }
+        if let Some(h) = rt.h3_task.lock().unwrap_or_else(|e| e.into_inner()).take() {
             h.abort();
         }
         self.shared.guard.remove_self(&rt.addr);
@@ -924,6 +982,11 @@ async fn accept_loop(
 }
 
 impl Shared {
+    pub(crate) fn note_client_tls_failure(&self) {
+        self.client_tls_failures
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn active(&self) -> Arc<Active> {
         self.active.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -1004,7 +1067,7 @@ impl Shared {
         let svc = service_fn(move |req| {
             let shared = shared.clone();
             let ctx = ctx.clone();
-            async move { Ok::<_, Infallible>(shared.entry(ctx, req).await) }
+            async move { Ok::<_, Infallible>(shared.entry(ctx, req.map(ReqBody::Hyper)).await) }
         });
         let res = hyper::server::conn::http1::Builder::new()
             .preserve_header_case(true)
@@ -1019,15 +1082,15 @@ impl Shared {
     }
 
     /// Boxed so the CONNECT -> MITM -> entry recursion has a concrete (and `Send`) type.
-    fn entry(
+    pub(crate) fn entry(
         self: Arc<Self>,
         ctx: ConnCtx,
-        req: Request<Incoming>,
+        req: Request<ReqBody>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Response<RespBody>> + Send>> {
         Box::pin(self.entry_inner(ctx, req))
     }
 
-    async fn entry_inner(self: Arc<Self>, ctx: ConnCtx, req: Request<Incoming>) -> Response<RespBody> {
+    async fn entry_inner(self: Arc<Self>, ctx: ConnCtx, req: Request<ReqBody>) -> Response<RespBody> {
         // Also checked at accept time; this catches connections accepted before the outbound side registered.
         if self.guard.is_own(&ctx.peer, ctx.local.as_ref()) {
             return text(
@@ -1064,7 +1127,14 @@ impl Shared {
             return Response::from_parts(parts, UnsyncBoxBody::new(ThrottleBody::new(body, bps)));
         }
         if req.method() == Method::CONNECT {
-            return self.connect(ctx, req).await;
+            let (parts, body) = req.into_parts();
+            return match body {
+                ReqBody::Hyper(b) => self.connect(ctx, Request::from_parts(parts, b)).await,
+                ReqBody::H3(_) => text(
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    "CONNECT is not supported over HTTP/3",
+                ),
+            };
         }
         let uri_host = req.uri().host().map(str::to_ascii_lowercase);
         let host_header = req
@@ -1265,7 +1335,7 @@ impl Shared {
             let svc = service_fn(move |req| {
                 let shared = shared.clone();
                 let ctx = ctx.clone();
-                async move { Ok::<_, Infallible>(shared.entry(ctx, req).await) }
+                async move { Ok::<_, Infallible>(shared.entry(ctx, req.map(ReqBody::Hyper)).await) }
             });
             let mut b = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
             b.http1()
@@ -1294,7 +1364,7 @@ impl Shared {
         }
     }
 
-    fn magic(&self, req: &Request<Incoming>) -> Response<RespBody> {
+    fn magic<B>(&self, req: &Request<B>) -> Response<RespBody> {
         let path = req.uri().path();
         let (ctype, disposition, body): (&str, Option<&str>, Vec<u8>) = match path {
             "/cert" | "/cert.pem" => (
@@ -1336,7 +1406,7 @@ impl Shared {
         self: Arc<Self>,
         ctx: ConnCtx,
         target: Tunnel,
-        mut req: Request<Incoming>,
+        mut req: Request<ReqBody>,
         decision: MapDecision,
     ) -> Response<RespBody> {
         let started = bosun_model::now_ms();
@@ -1352,7 +1422,8 @@ impl Shared {
             .unwrap_or_else(|| "/".into());
         let path = if path.is_empty() { "/".to_string() } else { path };
         let version = version_label(parts.version);
-        let authority_for_h2 = (parts.version == Version::HTTP_2).then(|| authority(&target));
+        let authority_for_h2 =
+            matches!(parts.version, Version::HTTP_2 | Version::HTTP_3).then(|| authority(&target));
         let in_scope = self
             .gate
             .scope()
@@ -1370,9 +1441,17 @@ impl Shared {
         });
         // A request body is streamed (with a capped copy for the record) unless intercept or a body rule needs it
         // whole.
+        // A request that may go over HTTP/3 is read whole too: it is written to the QUIC stream from memory, and
+        // a failed handshake can then be answered by sending the same bytes over TCP.
+        let may_use_h3 = target.scheme == bosun_model::Scheme::Https
+            && self
+                .h3
+                .as_ref()
+                .is_some_and(|h3| h3.wants(&target.host, target.port));
         let stream_request = !wants_upgrade
             && !hold_request
             && !body.is_end_stream()
+            && !may_use_h3
             && !rules.has(|t| t == RuleTarget::RequestBody);
         let mut stream_body: Option<UpBody> = None;
         let mut tail = None;
@@ -1737,6 +1816,18 @@ impl Shared {
             return text(StatusCode::BAD_REQUEST, "invalid request target");
         };
         let retry_body = can_retry_without_host.then(|| out_body.clone());
+        // HTTP/3 is tried for the hosts that were asked for, when the request is whole (not streamed) and plain
+        // (not an upgrade). The request is rebuilt from the same method, target and headers as the TCP one.
+        let h3_try = self
+            .h3
+            .as_ref()
+            .filter(|h3| {
+                https_out
+                    && !wants_upgrade
+                    && stream_body.is_none()
+                    && h3.wants(&out_target.host, out_target.port)
+            })
+            .map(|h3| (h3.clone(), out_body.clone()));
         let mut out = Request::new(stream_body.unwrap_or_else(|| {
             UnsyncBoxBody::new(Full::new(out_body).map_err(|never: Infallible| match never {}))
         }));
@@ -1772,7 +1863,63 @@ impl Shared {
                 )
             });
         let timeout = Duration::from_secs(self.live().upstream_timeout_secs);
-        let mut first = tokio::time::timeout(timeout, client.request(out)).await;
+        let h3_resp = match h3_try {
+            Some((h3, body)) => {
+                let connect = timeout.min(Duration::from_secs(5));
+                match match h3_head(out.method(), out.uri(), out.headers()) {
+                    Ok(req) => {
+                        h3_request(
+                            &h3,
+                            (&out_target.host, out_target.port),
+                            req,
+                            body,
+                            connect,
+                            timeout,
+                        )
+                        .await
+                    }
+                    Err(e) => Err(H3Outcome::Error(e)),
+                } {
+                    Ok(resp) => Some(resp),
+                    Err(H3Outcome::Fallback(why)) => {
+                        tracing::warn!(host = %out_target.host, port = out_target.port, %why,
+                            "HTTP/3 to the target failed; using TCP");
+                        None
+                    }
+                    Err(H3Outcome::Error(msg)) => {
+                        if record {
+                            submit(
+                                &active,
+                                self.new_flow(
+                                    flow_id.unwrap_or_default(),
+                                    &target,
+                                    started,
+                                    t0,
+                                    req_state,
+                                    None,
+                                    None,
+                                    None,
+                                    false,
+                                    Some(msg.clone()),
+                                    in_scope,
+                                ),
+                            );
+                        }
+                        return text(
+                            StatusCode::BAD_GATEWAY,
+                            &format!("Bosun could not reach {}: {msg}", origin(&out_target)),
+                        );
+                    }
+                }
+            }
+            None => None,
+        };
+        let mut first = match h3_resp {
+            Some(r) => Ok(Ok(r)),
+            None => tokio::time::timeout(timeout, client.request(out))
+                .await
+                .map(|r| r.map(|r| r.map(UpstreamBody::Hyper))),
+        };
         if let (Ok(Err(e)), Some((method, uri, headers, ext, body))) = (&first, retry)
             && error_chain(e).contains("http2 error")
             && self.up_versions.is_h2(&out_target.host, out_target.port)
@@ -1786,7 +1933,9 @@ impl Shared {
             *again.uri_mut() = uri;
             *again.headers_mut() = headers;
             *again.extensions_mut() = ext;
-            first = tokio::time::timeout(timeout, client.request(again)).await;
+            first = tokio::time::timeout(timeout, client.request(again))
+                .await
+                .map(|r| r.map(|r| r.map(UpstreamBody::Hyper)));
         }
         let resp = match first {
             Ok(Ok(r)) => {
@@ -1996,7 +2145,10 @@ impl Shared {
             };
             let response = if original_response.is_some() {
                 match response_from_raw(&resp_raw, true) {
-                    Ok(r) => r,
+                    Ok(mut r) => {
+                        self.scrub_response(r.headers_mut());
+                        r
+                    }
                     Err(e) => {
                         return text(
                             StatusCode::BAD_GATEWAY,
@@ -2006,6 +2158,7 @@ impl Shared {
                 }
             } else {
                 strip_hop_by_hop(&mut rparts.headers, false);
+                self.scrub_response(&mut rparts.headers);
                 Response::from_parts(rparts, full(rbody))
             };
             if record {
@@ -2054,6 +2207,7 @@ impl Shared {
             }
         }
         strip_hop_by_hop(&mut rparts.headers, false);
+        self.scrub_response(&mut rparts.headers);
         let status = Some(rparts.status.as_u16());
         let shared = self.clone();
         let tee = TeeBody::new(
@@ -2088,6 +2242,14 @@ impl Shared {
             }),
         );
         Response::from_parts(rparts, UnsyncBoxBody::new(tee.with_budget(&self.budget)))
+    }
+
+    /// Headers of a response that must not reach the client as the target sent them. The recorded response keeps
+    /// them: History shows what the target said.
+    fn scrub_response(&self, h: &mut HeaderMap) {
+        if self.cfg.strip_alt_svc {
+            h.remove("alt-svc");
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2130,6 +2292,49 @@ impl Shared {
             response_truncated: truncated,
         };
         Built { flow, pending }
+    }
+}
+
+/// How an attempt over HTTP/3 ended when it produced no response.
+enum H3Outcome {
+    /// Nothing was sent: use TCP.
+    Fallback(String),
+    /// The exchange failed after the connection was up; the request is not repeated on another path.
+    Error(String),
+}
+
+/// The head of a request for HTTP/3: the method, target and headers of the TCP request, without a `Host` that only
+/// repeats the authority (HTTP/3 carries it in `:authority`).
+fn h3_head(method: &http::Method, uri: &http::Uri, headers: &HeaderMap) -> Result<http::Request<()>, String> {
+    let authority = uri.authority().map(|a| a.as_str().to_ascii_lowercase());
+    let mut b = http::Request::builder().method(method.clone()).uri(uri.clone());
+    for (n, v) in headers {
+        let repeats_authority = n == header::HOST
+            && authority
+                .as_deref()
+                .is_some_and(|a| v.as_bytes().eq_ignore_ascii_case(a.as_bytes()));
+        if !repeats_authority {
+            b = b.header(n, v);
+        }
+    }
+    b.body(())
+        .map_err(|e| format!("the request cannot be sent over HTTP/3: {e}"))
+}
+
+/// Send `req` and `body` over HTTP/3 and return the response with its body as a stream.
+async fn h3_request(
+    h3: &crate::h3up::H3Upstream,
+    (host, port): (&str, u16),
+    req: http::Request<()>,
+    body: Bytes,
+    connect: Duration,
+    response: Duration,
+) -> Result<Response<UpstreamBody>, H3Outcome> {
+    match tokio::time::timeout(connect + response, h3.request(host, port, req, body, connect)).await {
+        Ok(Ok(resp)) => Ok(resp.map(UpstreamBody::H3)),
+        Ok(Err(H3Error::Unreachable(why))) => Err(H3Outcome::Fallback(why)),
+        Ok(Err(H3Error::Failed(why))) => Err(H3Outcome::Error(why)),
+        Err(_) => Err(H3Outcome::Error("timed out waiting for the response".into())),
     }
 }
 

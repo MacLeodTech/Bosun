@@ -20,9 +20,11 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod checker;
 mod engine;
 mod notice;
 mod single;
+mod update;
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -83,6 +85,7 @@ fn run() -> Result<()> {
     let stopping = Arc::new(AtomicBool::new(false));
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup({
             let (engine, stopping, data) = (engine.clone(), stopping.clone(), data.clone());
             move |app| {
@@ -156,18 +159,30 @@ fn run() -> Result<()> {
 
                 // A second launch brings this window forward.
                 let handle = app.handle().clone();
-                guard.serve_focus_requests(move || {
-                    let h = handle.clone();
-                    let _ = handle.run_on_main_thread(move || {
-                        if let Some(w) = h.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.unminimize();
-                            let _ = w.set_focus();
-                        }
-                    });
+                let install_data = data.clone();
+                guard.serve_requests(move |req| match req {
+                    single::Request::Focus => {
+                        let h = handle.clone();
+                        let _ = handle.run_on_main_thread(move || {
+                            if let Some(w) = h.get_webview_window("main") {
+                                let _ = w.show();
+                                let _ = w.unminimize();
+                                let _ = w.set_focus();
+                            }
+                        });
+                    }
+                    // Not in a smoke run: nothing there has asked a person.
+                    single::Request::Install if !smoke => {
+                        let (h, d) = (handle.clone(), install_data.clone());
+                        tauri::async_runtime::spawn(async move { checker::install(&h, &d).await });
+                    }
+                    single::Request::Install => {}
                 });
 
                 watch_engine(app.handle().clone(), engine.clone(), stopping.clone());
+                if !smoke {
+                    checker::start(app.handle(), data.clone());
+                }
                 if smoke {
                     watch_smoke(app.handle().clone());
                 }

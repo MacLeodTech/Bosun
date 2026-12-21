@@ -38,6 +38,9 @@ ipnet.workspace = true
 flate2.workspace = true
 p12-keystore = "0.4.1"
 x509-parser.workspace = true
+quinn.workspace = true
+h3.workspace = true
+h3-quinn.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Safe wrapper over getsockopt(SO_ORIGINAL_DST) for transparent (redirected) connections.
@@ -51,6 +54,7 @@ futures-util.workspace = true
 rcgen.workspace = true
 proptest.workspace = true
 criterion.workspace = true
+bosun-testbed = { path = "../bosun-testbed" }
 
 [[bench]]
 name = "proxy"

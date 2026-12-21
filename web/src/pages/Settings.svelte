@@ -8,6 +8,8 @@
   import { isPanelId } from '../lib/panelids';
   import { firstRun } from '../lib/firstrun.svelte';
   import { fmtTime } from '../lib/bytes';
+  import type { components } from '../lib/api-types';
+  import DesktopUpdateSettings from '../components/DesktopUpdateSettings.svelte';
   import TotpPanel from '../components/TotpPanel.svelte';
   import ProxyListeners from '../components/ProxyListeners.svelte';
   import TrackerSettings from '../components/TrackerSettings.svelte';
@@ -30,6 +32,7 @@
     { id: 'trackers', label: 'Trackers' },
     { id: 'ai', label: 'AI' },
     { id: 'plugins', label: 'Plugins' },
+    { id: 'updates', label: 'Updates' },
     { id: 'tokens', label: 'Tokens' },
     { id: 'account', label: 'Account' },
     { id: 'admin', label: 'Admin' },
@@ -37,7 +40,7 @@
   const panel = usePanel();
   let current = $state<string>('appearance');
   let page = $state<HTMLElement | undefined>();
-  const shownSections = $derived(SECTIONS.filter((x) => (x.id === 'browser' ? session.can('tester') && !!browser : x.id === 'admin' ? session.can('admin') : true)));
+  const shownSections = $derived(SECTIONS.filter((x) => (x.id === 'browser' ? session.can('tester') && !!browser : x.id === 'admin' ? session.can('admin') : x.id === 'updates' ? !!desktopUpdate?.desktop : true)));
 
   /** Scroll to the section an address names (`#settings?section=proxy`), if it exists. */
   async function goToSection(id: string | null) {
@@ -50,6 +53,7 @@
 
   let proxy = $state<ProxyInfo | null>(null);
   let browser = $state<BrowserInfo | null>(null);
+  let desktopUpdate = $state<components['schemas']['DesktopUpdate'] | null>(null);
   let browserPoll: ReturnType<typeof setInterval> | undefined;
   const SOURCES: Record<string, string> = { configured: 'set in the configuration', bundled: 'shipped with Bosun', downloaded: 'downloaded by Bosun', system: 'installed on this system', per_user: 'installed for this user', packaged: 'snap or flatpak', path: 'found on PATH' };
   let ca = $state<CaInfo | null>(null);
@@ -89,6 +93,14 @@
     certs = (await api.get<{ certs: ClientCert[] }>('/client-certs')).certs;
     totpRequired = (await api.get<{ required: boolean }>('/auth/totp')).required;
     if (session.can('admin')) [users, audit] = await Promise.all([api.get<User[]>('/users'), api.get<AuditEntry[]>('/audit')]);
+  }
+
+  async function loadDesktopUpdate() {
+    try {
+      desktopUpdate = await api.get('/desktop/update');
+    } catch {
+      desktopUpdate = null;
+    }
   }
 
   async function loadBrowser() {
@@ -157,6 +169,7 @@
   onMount(() => {
     load().then(onHash, onHash);
     loadBrowser();
+    loadDesktopUpdate();
     return () => clearInterval(browserPoll);
   });
 
@@ -325,6 +338,13 @@
     <h2>Plugins</h2>
     <PluginSettings />
   </section>
+
+  {#if desktopUpdate?.desktop}
+    <section id="settings-updates" data-section="updates" data-testid="updates">
+      <h2>Updates</h2>
+      <DesktopUpdateSettings bind:status={desktopUpdate} />
+    </section>
+  {/if}
 
   <section id="settings-tokens" data-section="tokens">
     <h2>API tokens</h2>

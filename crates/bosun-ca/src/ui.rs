@@ -72,7 +72,7 @@ impl std::fmt::Debug for UiTls {
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(crate::ring_provider())
 }
 
 fn build(
@@ -238,7 +238,7 @@ fn generate(
     hosts: &[String],
     now: OffsetDateTime,
 ) -> Result<(String, CertificateDer<'static>, KeyPair), CaError> {
-    let pair = KeyPair::generate()?;
+    let pair = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
     let mut params = CertificateParams::default();
     let mut sans = Vec::new();
     for h in hosts {
@@ -317,7 +317,7 @@ mod tests {
     fn configured_files_are_served_and_reloaded() {
         let dir = tempfile::tempdir().unwrap();
         let write = |host: &str| {
-            let pair = KeyPair::generate().unwrap();
+            let pair = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
             let params = CertificateParams::new(vec![host.to_string()]).unwrap();
             let cert = params.self_signed(&pair).unwrap();
             std::fs::write(dir.path().join("c.pem"), cert.pem()).unwrap();

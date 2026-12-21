@@ -46,3 +46,10 @@ paths = ['''^fuzz/seeds/curl_parse/''', '''^crates/bosun-import/src/curl_tests\.
 description = "Fake model key in the AI endpoint tests"
 targetRules = ["generic-api-key"]
 paths = ['''^crates/bosun-api/tests/ai\.rs$''']
+
+# The desktop updater's public key (minisign, base64) is compiled into the app so it can verify updates; it is public by
+# design, and the private half lives only in the release secrets. Only that rule, only in the two files that hold it.
+[[allowlists]]
+description = "Desktop update public key"
+targetRules = ["generic-api-key"]
+paths = ['''^crates/bosun-desktop/update-key\.pub$''', '''^crates/bosun-desktop/tauri\.conf\.json$''']

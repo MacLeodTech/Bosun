@@ -10,7 +10,7 @@ hobbyists and individual security testers.
 > The bosun is the ship's officer who inspects the hull and rigging and reports what is wrong before the
 > weather finds it. Bosun does that for web applications.
 
-**Status: early. v0.4.0 was released on 2026-12-08** (CLI, web UI, Docker and Podman images, desktop installers
+**Status: early. v0.5.0 was released on 2026-12-10** (CLI, web UI, Docker and Podman images, desktop installers
 for Linux, macOS and Windows, and binaries for Linux, macOS and Windows; the installers are not signed yet). The documentation
 site covers installing, a first session and every tool: start at [docs/site/overview.md](docs/site/overview.md).
 What is left is in [roadmap.md](roadmap.md) and what has landed is in [docs/releases.md](docs/releases.md).
@@ -107,8 +107,8 @@ What CI covers per OS: Linux builds, runs clippy, the tests, the web checks, the
 the container image and the desktop shell. Windows runs `cargo test` only. macOS is not in the per-pull-request CI (the job is
 paused, see Housekeeping in [roadmap.md](roadmap.md)); the release workflow builds it, and the `platforms` workflow
 checks the browser download, the capture plans and `bosun run` on macOS and Windows every week. Open browser launches
-Chromium/Chrome; the platform checks download, unpack and start Chrome for Testing on both, but nobody has yet used the
-Open browser button itself on Windows or macOS.
+Chromium/Chrome; the platform checks download, unpack and start Chrome for Testing on both, and on Windows the button itself
+was used by hand (2026-12-10, from `bosun serve` and from the desktop app). Nobody has yet used it on macOS.
 
 ### Desktop app (`bosun-desktop`)
 

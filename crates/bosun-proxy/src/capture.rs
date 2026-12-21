@@ -51,7 +51,7 @@ pub enum CaptureError {
     Listener,
     #[error("the port list needs 1 to {MAX_PORTS} ports, each 1 to 65535, and not the listener's own port")]
     Ports,
-    #[error("the user name must match ^[_a-z][a-z0-9_-]{{0,31}}$")]
+    #[error("the user name must match ^[A-Za-z_][A-Za-z0-9._-]{{0,31}}$")]
     User,
 }
 
@@ -81,15 +81,16 @@ pub struct CapturePlan {
     pub notes: Vec<String>,
 }
 
-/// A user name as the generated text may contain it: a lowercase portable name of at most 32 characters.
+/// A user name as the generated text may contain it: letters, digits, `_`, `-` and `.` (macOS short names such as
+/// `jane.doe` and `Jane.Doe` are common), starting with a letter or `_`, at most 32 characters.
 pub fn valid_user(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty()
         && b.len() <= 32
-        && (b[0] == b'_' || b[0].is_ascii_lowercase())
+        && (b[0] == b'_' || b[0].is_ascii_alphabetic())
         && b[1..]
             .iter()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_' || *c == b'-')
+            .all(|c| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'-' | b'.'))
 }
 
 /// Check the ports: 1 to [`MAX_PORTS`] distinct values, none zero. Sorted and de-duplicated.
@@ -291,8 +292,11 @@ mod tests {
             "bosun\" return\n flush ruleset #",
             "$(id)",
             "`id`",
-            "Bosun",
             "1bosun",
+            "-bosun",
+            ".bosun",
+            "bo sun",
+            "bosun/../x",
             "",
             "a b",
             "bosun\n",
@@ -343,7 +347,15 @@ mod tests {
 
     #[test]
     fn user_rule_matches_the_documented_pattern() {
-        for ok in ["bosun", "_apt", "a", "svc-bosun_1", &"a".repeat(32)] {
+        for ok in [
+            "bosun",
+            "_apt",
+            "a",
+            "svc-bosun_1",
+            "Scott.MacLeod",
+            "jane.doe",
+            &"a".repeat(32),
+        ] {
             assert!(valid_user(ok), "{ok}");
         }
     }

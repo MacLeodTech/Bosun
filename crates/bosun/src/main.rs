@@ -884,6 +884,10 @@ enum RepeaterCmd {
         conn: Conn,
         #[arg(long)]
         http2: bool,
+        /// Send over HTTP/3 (QUIC, UDP). `https` targets only; the request is converted as for `--http2`, and a
+        /// malformed request cannot be sent this way.
+        #[arg(long, conflicts_with = "http2")]
+        http3: bool,
         /// Send it this many times (a group).
         #[arg(long, default_value_t = 1)]
         count: u32,
@@ -952,7 +956,7 @@ enum CaptureCmd {
         /// The invisible listener to send traffic to; must be a loopback address.
         #[arg(long, default_value = "127.0.0.1:8081")]
         listener: std::net::SocketAddr,
-        /// The user Bosun runs as; its own traffic is not captured (^[_a-z][a-z0-9_-]{0,31}$; unused for windows).
+        /// The user Bosun runs as; its own traffic is not captured (^[A-Za-z_][A-Za-z0-9._-]{0,31}$; unused for windows).
         #[arg(long, default_value = "bosun")]
         run_as: String,
         /// Destination TCP ports to capture, comma-separated (at most 16).
@@ -1633,6 +1637,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     file,
                     conn,
                     http2,
+                    http3,
                     count,
                     mode,
                     update_content_length,
@@ -1648,6 +1653,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 target,
                 file,
                 http2,
+                http3,
                 count,
                 mode,
                 update_content_length,

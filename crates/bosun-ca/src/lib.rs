@@ -30,6 +30,17 @@ use time::{Duration, OffsetDateTime};
 pub use sealed::{DataKey, SealError};
 pub use ui::UiTls;
 
+/// The `ring` crypto provider every Bosun TLS config is built on.
+///
+/// rustls 0.23.48 deprecated `ring::default_provider()` because it offers no post-quantum key
+/// exchange. Bosun stays on `ring` (no `aws-lc` build dependency), so the deprecation is allowed
+/// here, in one place, instead of at each call site.
+#[allow(deprecated)]
+#[must_use]
+pub fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 const CA_CERT_FILE: &str = "ca.crt.pem";
 const CA_KEY_FILE: &str = "ca.key.sealed";
 const SEAL_PURPOSE: &str = "bosun-ca-key-v1";
@@ -187,11 +198,11 @@ impl CertificateAuthority {
             issuer,
             ca_der,
             ca_pem: pem.to_string(),
-            leaf_key: KeyPair::generate()?,
+            leaf_key: KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?,
             cache: Mutex::new(lru::LruCache::new(
                 NonZeroUsize::new(LEAF_CACHE).unwrap_or(NonZeroUsize::MIN),
             )),
-            provider: Arc::new(rustls::crypto::ring::default_provider()),
+            provider: Arc::new(crate::ring_provider()),
             cert_path,
             not_after,
             permitted_domains,
@@ -358,7 +369,7 @@ fn normalise_domain(d: &str) -> Result<String, CaError> {
 }
 
 fn generate_ca(opts: &CaOptions) -> Result<(String, KeyPair), CaError> {
-    let key = KeyPair::generate()?;
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
     let mut params = CertificateParams::default();
     let mut id = [0u8; 4];
     rand::Rng::fill_bytes(&mut rand::rng(), &mut id);

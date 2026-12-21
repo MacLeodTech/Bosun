@@ -18,6 +18,7 @@ pub mod clientcerts;
 pub mod codec;
 pub mod crawl;
 pub mod curlparse;
+pub mod desktop;
 pub mod discover;
 pub mod encryption;
 pub mod engage;
@@ -121,6 +122,10 @@ pub struct ApiConfig {
     /// Where plugin packages live (`<dir>/<name>/manifest.json`, `plugin.wasm`, `plugin.sig`). Set by the engine to
     /// `<data>/plugins`; plugins are off when unset.
     pub plugin_dir: Option<std::path::PathBuf>,
+    /// The data directory of a desktop app's engine, where the shell leaves its update status. Set by the engine; off
+    /// when unset. Not a setting of `bosun.toml`.
+    #[serde(skip)]
+    pub desktop_dir: Option<std::path::PathBuf>,
     /// Serve the embedded web UI. Off for an engine driven only through the API (`bosun scan`): every path outside
     /// `/api/v1` is then a 404. Not a setting of `bosun.toml`.
     #[serde(skip)]
@@ -149,6 +154,7 @@ impl Default for ApiConfig {
             sso: None,
             wordlist_dir: None,
             plugin_dir: None,
+            desktop_dir: None,
             no_web_ui: false,
             cheap_project_kdf: false,
         }
@@ -223,6 +229,7 @@ pub struct Inner {
     pub intruder: intruder::Attacks,
     pub wordlist_dir: Option<std::path::PathBuf>,
     pub plugin_dir: Option<std::path::PathBuf>,
+    pub desktop_dir: Option<std::path::PathBuf>,
     /// The plugins that loaded: approved, verified, ready for hooks (WP-62).
     pub plugins: plugins::Registry,
     pub ca: Arc<CertificateAuthority>,
@@ -409,6 +416,7 @@ impl AppState {
             intruder: intruder::Attacks::default(),
             wordlist_dir: cfg.wordlist_dir.clone(),
             plugin_dir: cfg.plugin_dir.clone(),
+            desktop_dir: cfg.desktop_dir.clone(),
             plugins: plugins::Registry::default(),
             proxy: d.proxy,
             gate: d.gate,
@@ -504,6 +512,15 @@ pub fn router(st: AppState) -> Router {
         .route("/scope", get(h::get_scope).put(h::put_scope))
         .route("/scope/label", get(uiprefs::get_label).put(uiprefs::put_label))
         .route("/scope/summary", get(uiprefs::scope_summary))
+        .route("/desktop/update", get(desktop::get_update))
+        .route(
+            "/desktop/update/install",
+            axum::routing::post(desktop::post_install),
+        )
+        .route(
+            "/desktop/update/settings",
+            axum::routing::put(desktop::put_setting),
+        )
         .route("/me/prefs", get(uiprefs::get_prefs))
         .route(
             "/me/prefs/{key}",

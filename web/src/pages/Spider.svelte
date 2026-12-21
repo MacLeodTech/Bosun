@@ -11,6 +11,7 @@
   import { api } from '../lib/api';
   import { session } from '../lib/session.svelte';
   import type { components } from '../lib/api-types';
+  import { loginSession } from '../lib/loginsession';
 
   type Detail = components['schemas']['CrawlDetail'];
   type Page = components['schemas']['CrawlPage'];
@@ -29,6 +30,9 @@
   let signIn = $state(false);
   let loginUrl = $state('http://');
   let loginBody = $state('user=&pass=');
+  // A one-time token (CSRF) read from the login page first; it goes where the body says `{{token}}`.
+  let tokenUrl = $state('');
+  let tokenPattern = $state('');
   let vault = $state<{ id: number; name: string }[]>([]);
   /** Saved login macros (Recorded logins); one chosen is named in the request instead of typing a login. */
   let macros = $state<string[]>([]);
@@ -80,8 +84,8 @@
         : await api.post<{ id: number }>('/crawl/crawls', {
             start: [url.trim()], max_depth: depth, max_pages: maxPages, respect_robots: robots, use_sitemap: sitemap, submit_post_forms: postForms,
             // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
-            session: signIn && !macro ? { login: { url: loginUrl.trim(), body: loginBody }, capture: { kind: 'cookies' } } : undefined,
-      session_macro: signIn && macro ? macro : undefined,
+            session: signIn && !macro ? loginSession(loginUrl, loginBody, tokenUrl, tokenPattern) : undefined,
+            session_macro: signIn && macro ? macro : undefined,
           });
       // Until the first answer arrives the page reads these lists (`out_of_scope.length`), so they start empty.
       status = { id: i.id, state: 'running', pages: 0, requests: 0, out_of_scope: [], forms: [], truncated: false, results: [] } as unknown as Detail;
@@ -136,6 +140,10 @@
       <option value="">add a vault secret…</option>
       {#each vault as v (v.id)}<option value={String(v.id)}>{v.name}</option>{/each}
     </select>
+    {#if !macro}
+      <input class="mono grow" aria-label="Token page URL" placeholder="token page URL (optional, for a CSRF token)" bind:value={tokenUrl} />
+      <input class="mono grow" aria-label="Token pattern" placeholder={'pattern with one group, e.g. name="csrf" value="([^"]+)"'} autocomplete="off" bind:value={tokenPattern} />
+    {/if}
   {/if}
 </div>
 {#if error}<p class="error" role="alert">{error}</p>{/if}

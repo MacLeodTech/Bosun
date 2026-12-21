@@ -268,6 +268,31 @@ test('scans: a queued scan shows live progress, ends in Done and its probes are 
   expect(hist).toContain('scanner');
 });
 
+test('scans: a sign-in may read a token from the login page first, and the form sends it as `prefetch`', async () => {
+  await page.getByRole('navigation').getByRole('button', { name: 'Scans' }).click();
+  const sc = page.getByRole('tabpanel', { name: 'Scans', exact: true });
+  await sc.getByLabel('URLs to scan').fill(`${TARGET}/spider/a?q=boat`);
+  await sc.getByLabel('Sign in first').check();
+  await sc.getByLabel('Login URL', { exact: true }).fill(`${TARGET}/csrf/login`);
+  await sc.getByLabel('Login body', { exact: true }).fill('token={{token|url}}&user=a&pass=b');
+  await sc.getByLabel('Token page URL').fill(`${TARGET}/csrf/login`);
+  await sc.getByLabel('Token pattern').fill('name="token" value="([^"]+)"');
+  // Look at the request the form sends, and answer it ourselves so no scan is started.
+  let sent: any;
+  await page.route('**/api/v1/scan/scans', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    sent = route.request().postDataJSON();
+    await route.fulfill({ status: 400, contentType: 'application/json', body: '{"error":"stub"}' });
+  });
+  await sc.getByTestId('scans-start').click();
+  await expect.poll(() => sent).toBeTruthy();
+  await page.unroute('**/api/v1/scan/scans');
+  expect(sent.session.login).toEqual({ url: `${TARGET}/csrf/login`, body: 'token={{token|url}}&user=a&pass=b' });
+  expect(sent.session.prefetch).toEqual({ request: { url: `${TARGET}/csrf/login` }, pattern: 'name="token" value="([^"]+)"' });
+  // The stubbed answer left an error on the panel; start the next test clean.
+  await page.reload();
+});
+
 test('discover: finds the real page on a site that answers 200 to everything, and reports nothing for made-up names', async () => {
   await page.getByRole('navigation').getByRole('button', { name: 'Discover content' }).click();
   const dp = page.getByRole('tabpanel', { name: 'Discover content', exact: true });

@@ -17,6 +17,7 @@
 //! HTTP/2 connection between many requests.
 
 pub mod h2;
+pub mod h3;
 mod legacy;
 pub mod mux;
 pub mod pace;

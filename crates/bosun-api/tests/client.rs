@@ -1127,6 +1127,9 @@ fn the_client_covers_every_documented_operation() {
         ("get", "/projects/{name}/export", "export_project"),
         ("post", "/projects/{name}/backup", "backup_project"),
         ("get", "/audit", "audit"),
+        ("get", "/desktop/update", "desktop_update"),
+        ("put", "/desktop/update/settings", "desktop_update_setting"),
+        ("post", "/desktop/update/install", "desktop_update_install"),
         ("get", "/events", "events"),
     ];
     let documented: std::collections::BTreeSet<_> = bosun_api::openapi::OPERATIONS
@@ -1147,6 +1150,28 @@ fn the_client_covers_every_documented_operation() {
             "the client has no `{name}` for {path}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_client_reads_and_sets_the_desktop_update_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let s = stack_with(true, move |c| c.desktop_dir = Some(path)).await;
+    let c = admin(&s).await;
+    assert!(!c.desktop_update().await.unwrap().desktop, "no status file yet");
+    std::fs::write(
+        dir.path().join("desktop-update.json"),
+        r#"{"enabled":true,"locked":false,"reason":"r","current":"0.4.0","checked_at":7,"available":{"version":"0.5.0","notes":"n"},"error":null}"#,
+    )
+    .unwrap();
+    let u = c.desktop_update().await.unwrap();
+    assert!(u.desktop && u.enabled);
+    assert_eq!(u.available.unwrap().version, "0.5.0");
+    c.desktop_update_setting(false).await.unwrap();
+    assert!(dir.path().join("desktop-settings.json").exists());
+    // Updates are off now (the file above says on, the switch is the shell's to re-read), and no shell listens:
+    // the call reaches the endpoint and its refusal comes back as an error, not a panic.
+    assert!(c.desktop_update_install().await.is_err());
 }
 
 #[tokio::test]

@@ -191,7 +191,7 @@ pub const CHECKS: &[(&str, &str)] = &[
     ),
     (
         smuggle::REQUEST_SMUGGLING,
-        "HTTP request smuggling (CL.TE, and TE.CL at high strength; on https targets that negotiate h2, H2.TE, and H2.CL at high strength): a request whose framing headers disagree with its body makes the server wait for bytes that never come, twice, while a plain request is answered at once. Timing only, nothing is smuggled; off unless named",
+        "HTTP request smuggling (CL.TE, and TE.CL at high strength; on https targets that negotiate h2, H2.TE, and H2.CL at high strength): a request whose framing headers disagree with its body makes the server wait for bytes that never come, twice, while a plain request is answered at once. At medium strength and up a CL.TE hang is confirmed with a request the back end reads as two (a request for a missing path, then the page, on one connection); off unless named",
     ),
     (
         oauth::OAUTH_REDIRECT_URI,
@@ -1359,14 +1359,23 @@ impl Shared {
         verify_tls: bool,
         signed: bool,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Answer>> + Send + 'a>> {
-        Box::pin(async move { self.send_core(req, raw, verify_tls, None, signed).await })
+        Box::pin(async move { self.send_core(req, raw, verify_tls, None, signed, false).await })
     }
 
     /// Send `raw` exactly as written (its lengths are not corrected) and give up after `wait`: the request
     /// smuggling check reads a server that waits for bytes that never come as the answer. No answer in time is
     /// `None`, like any other failure; the caller measures the time to tell them apart.
     pub(crate) async fn send_framed(&self, req: &Req, raw: Vec<u8>, wait: Duration) -> Option<Answer> {
-        self.send_core(req, raw, self.opts.verify_tls, Some(wait), false)
+        self.send_core(req, raw, self.opts.verify_tls, Some(wait), false, false)
+            .await
+    }
+
+    /// [`Shared::send_framed`] over a connection that is kept for the next call: the request is sent as written, and
+    /// when the answer leaves the connection clean the next `send_chained` to the same origin uses it. The
+    /// confirming request of the smuggling check sends the request that leaves a prefix behind, then one that
+    /// meets it.
+    pub(crate) async fn send_chained(&self, req: &Req, raw: Vec<u8>, wait: Duration) -> Option<Answer> {
+        self.send_core(req, raw, self.opts.verify_tls, Some(wait), false, true)
             .await
     }
 
@@ -1517,6 +1526,7 @@ impl Shared {
         verify_tls: bool,
         framed: Option<Duration>,
         signed: bool,
+        reuse: bool,
     ) -> Option<Answer> {
         let wait = framed.unwrap_or(Duration::from_secs(self.opts.timeout_secs));
         let send = SendOptions {
@@ -1527,7 +1537,7 @@ impl Shared {
             idle_timeout: wait,
             total_timeout: wait,
             max_response: self.opts.max_body,
-            reuse: false,
+            reuse,
             legacy_tls: false,
             pace: None,
         };

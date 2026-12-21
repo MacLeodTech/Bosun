@@ -55,7 +55,7 @@ async fn upstream_http() -> SocketAddr {
 
 async fn upstream_https() -> SocketAddr {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
-    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(bosun_ca::ring_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
@@ -330,6 +330,7 @@ async fn a_reverse_listener_can_be_added_live_and_is_validated() {
         allow_clients: vec![],
         max_connections: None,
         reverse,
+        http3: false,
     };
     for bad in [
         "ftp://x.example",
@@ -427,7 +428,7 @@ async fn recording_relay(target: SocketAddr) -> (SocketAddr, Capture, Capture) {
 async fn tls_get(via: SocketAddr, ca: &CertificateAuthority, name: &str, request: &str) -> String {
     let provider = Arc::new(rustls::crypto::CryptoProvider {
         cipher_suites: vec![rustls::crypto::ring::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256],
-        ..rustls::crypto::ring::default_provider()
+        ..bosun_ca::ring_provider()
     });
     let mut roots = rustls::RootCertStore::empty();
     roots

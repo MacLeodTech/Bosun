@@ -69,13 +69,14 @@ pub(crate) fn chunked_end(b: &[u8]) -> Result<Option<usize>, ()> {
     }
 }
 
-async fn reply(s: &mut TcpStream, status: &str) {
+async fn reply(s: &mut TcpStream, status: &str, keep: bool) {
     let body = "ok";
     let _ = s
         .write_all(
             format!(
-                "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
+                "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n{}\r\n{body}",
+                body.len(),
+                if keep { "" } else { "Connection: close\r\n" }
             )
             .as_bytes(),
         )
@@ -85,48 +86,79 @@ async fn reply(s: &mut TcpStream, status: &str) {
 async fn serve(mut s: TcpStream, mode: Framing, hits: Arc<Mutex<Vec<String>>>) {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 2048];
-    let head_end = loop {
-        if let Some(i) = find(&buf, b"\r\n\r\n") {
-            break i + 4;
-        }
-        match s.read(&mut tmp).await {
-            Ok(n) if n > 0 => buf.extend_from_slice(&tmp[..n]),
-            _ => return,
-        }
-    };
-    let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
-    hits.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(head.lines().next().unwrap_or("").replacen(" HTTP/1.1", "", 1));
-    let cl: Option<usize> = header(&head, "content-length").and_then(|v| v.parse().ok());
-    let mut te = header(&head, "transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked"));
-    let mut mode = mode;
-    if mode == Framing::ClTeObfuscated {
-        let te_lines: Vec<&str> = head
-            .lines()
-            .skip(1)
-            .filter(|l| {
-                l.split_once(':')
-                    .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case("transfer-encoding"))
-            })
-            .collect();
-        let exact = te_lines.len() == 1 && te_lines[0].eq_ignore_ascii_case("Transfer-Encoding: chunked");
-        let lenient = te_lines
-            .iter()
-            .any(|l| l.to_ascii_lowercase().contains("chunked"));
-        te = exact || lenient;
-        mode = if exact { Framing::Strict } else { Framing::ClTe };
-    }
-    // Read until the framing this server uses says the body is complete; a body that never completes is a wait
-    // for more bytes, which is what the check looks for.
+    // One request at a time. A request that does not ask for the connection to be closed, on a server that reads
+    // `Transfer-Encoding` behind a front end that reads `Content-Length`, leaves what the front end passed and the
+    // back end did not read at the front of the next request: the smuggled request of the confirming probe.
     loop {
-        match complete(mode, te, cl, &buf[head_end..]) {
-            Ok(true) => return reply(&mut s, "200 OK").await,
-            Ok(false) => {}
-            Err(()) => return reply(&mut s, "400 Bad Request").await,
+        let head_end = loop {
+            if let Some(i) = find(&buf, b"\r\n\r\n") {
+                break i + 4;
+            }
+            match s.read(&mut tmp).await {
+                Ok(n) if n > 0 => buf.extend_from_slice(&tmp[..n]),
+                _ => return,
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+        let line = head.lines().next().unwrap_or("").replacen(" HTTP/1.1", "", 1);
+        hits.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(line.clone());
+        let route = line.split(' ').nth(1).unwrap_or("");
+        let cl: Option<usize> = header(&head, "content-length").and_then(|v| v.parse().ok());
+        let mut te = header(&head, "transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked"));
+        let close = header(&head, "connection").is_some_and(|v| v.eq_ignore_ascii_case("close"));
+        let mut mode = mode;
+        if mode == Framing::ClTeObfuscated {
+            let te_lines: Vec<&str> = head
+                .lines()
+                .skip(1)
+                .filter(|l| {
+                    l.split_once(':')
+                        .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case("transfer-encoding"))
+                })
+                .collect();
+            let exact = te_lines.len() == 1 && te_lines[0].eq_ignore_ascii_case("Transfer-Encoding: chunked");
+            let lenient = te_lines
+                .iter()
+                .any(|l| l.to_ascii_lowercase().contains("chunked"));
+            te = exact || lenient;
+            mode = if exact { Framing::Strict } else { Framing::ClTe };
         }
-        match s.read(&mut tmp).await {
-            Ok(n) if n > 0 => buf.extend_from_slice(&tmp[..n]),
+        // Read until the framing this server uses says the body is complete; a body that never completes is a wait
+        // for more bytes, which is what the check looks for.
+        loop {
+            match complete(mode, te, cl, &buf[head_end..]) {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(()) => return reply(&mut s, "400 Bad Request", false).await,
+            }
+            match s.read(&mut tmp).await {
+                Ok(n) if n > 0 => buf.extend_from_slice(&tmp[..n]),
+                _ => return,
+            }
+        }
+        let body = &buf[head_end..];
+        // What follows this request on the connection. Only the front end that frames by length (`ClTe`) hands the
+        // back end more than it reads.
+        let rest: Option<Vec<u8>> = match (mode, te, cl) {
+            (Framing::ClTe, true, Some(n)) => {
+                let end = chunked_end(&body[..n]).ok().flatten().unwrap_or(n);
+                let mut r = body[end..n].to_vec();
+                r.extend_from_slice(&body[n..]);
+                Some(r)
+            }
+            _ => None,
+        };
+        let keep = !close && rest.is_some();
+        let status = if route.starts_with("/bosun-smuggle-") {
+            "404 Not Found"
+        } else {
+            "200 OK"
+        };
+        reply(&mut s, status, keep).await;
+        match rest {
+            Some(r) if keep => buf = r,
             _ => return,
         }
     }

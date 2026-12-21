@@ -61,7 +61,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
@@ -111,6 +111,11 @@ hyper-util = { version = "0.1", features = ["tokio", "server", "server-auto", "c
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "1"
+# HTTP/3 (WP-74), approved by the owner 2026-12-17. `h3` is 0.0.x and its API moves, so every version is pinned exactly.
+# quinn uses the same rustls and ring as the rest of the workspace (no aws-lc).
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
+h3 = "=0.0.9"
+h3-quinn = "=0.0.12"
 # Only for the opt-in `legacy-tls` feature of bosun-http (and the testbed's legacy servers); linked from the system.
 openssl = "0.10"
 # Only for `legacy-tls-vendored`: names the OpenSSL source crate so its `ssl3` and `weak-crypto` features can be
@@ -123,7 +128,7 @@ qrcodegen = "1"
 x509-parser = "0.18"
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto", "x509-parser"] }
 utoipa = { version = "6", default-features = false, features = ["macros"] }
-rusqlite = { version = "0.43", features = ["bundled", "blob", "hooks"] }
+rusqlite = { version = "0.44", features = ["bundled", "blob", "hooks"] }
 zstd = { version = "0.14", default-features = false }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 flate2 = "1"

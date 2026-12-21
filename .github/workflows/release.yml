@@ -24,6 +24,10 @@ env:
   RUST_TOOLCHAIN: 1.100.0
   IMAGE: ghcr.io/macleodtech/bosun
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # CI must be green on the commit that is tagged. Re-run it here so a tag on a broken commit cannot publish.
   ci:
@@ -39,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: {persist-credentials: false}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 26
           package-manager-cache: false   # a release build never restores a cache a pull request could have written
@@ -172,6 +176,11 @@ jobs:
       - name: Bundle
         shell: bash
         working-directory: crates/bosun-desktop
+        # The update signing key (docs/desktop-updates.md): the bundler signs each updatable file with it and writes a
+        # `.sig` next to it. The matching public key is compiled into the app (`update-key.pub`, `tauri.conf.json`).
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: cargo tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config tauri.bundle.conf.json -- --locked
       - name: Name the files like the other release files
         shell: bash
@@ -186,9 +195,10 @@ jobs:
             [ "$n" -eq 1 ] || { echo "::error::expected one file for $1, found $n"; exit 1; }
           }
           case "${{ matrix.bundles }}" in
-            *deb*) copy 'deb/*.deb' .deb; copy 'rpm/*.rpm' .rpm; copy 'appimage/*.AppImage' .AppImage;;
-            dmg)   copy 'dmg/*.dmg' .dmg;;
-            nsis)  copy 'nsis/*-setup.exe' -setup.exe;;
+            *deb*) copy 'deb/*.deb' .deb; copy 'rpm/*.rpm' .rpm; copy 'appimage/*.AppImage' .AppImage
+                   copy 'appimage/*.AppImage.sig' .AppImage.sig;;
+            dmg)   copy 'dmg/*.dmg' .dmg; copy 'macos/*.app.tar.gz' .app.tar.gz; copy 'macos/*.app.tar.gz.sig' .app.tar.gz.sig;;
+            nsis)  copy 'nsis/*-setup.exe' -setup.exe; copy 'nsis/*-setup.exe.sig' -setup.exe.sig;;
           esac
           ls -l out
       # Install the deb the way a user would and start it on a virtual display: proves the sidecar sits next to the
@@ -434,6 +444,31 @@ jobs:
           path: dist
           merge-multiple: true
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+      # The desktop app's update feed (WP-22, docs/desktop-updates.md): the format Tauri's updater reads, with the
+      # bundler's signature of each updatable file. It is built here, before the checksums, so it is listed in
+      # SHA256SUMS and signed with cosign like every other file. Only a tag publishes it.
+      - name: Desktop update feed
+        if: github.ref_type == 'tag'
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          entry() { # entry <platform key> <target triple> <file suffix>
+            local f="bosun-desktop-${GITHUB_REF_NAME}-$2$3"
+            [ -s "$f" ] && [ -s "$f.sig" ] || { echo "::error::no $f or no signature for it" >&2; exit 1; }
+            jq -n --arg k "$1" --arg u "$base/$f" --arg s "$(cat "$f.sig")" '{($k): {url: $u, signature: $s}}'
+          }
+          {
+            entry linux-x86_64   x86_64-unknown-linux-gnu  .AppImage
+            entry linux-aarch64  aarch64-unknown-linux-gnu .AppImage
+            entry darwin-x86_64  x86_64-apple-darwin       .app.tar.gz
+            entry darwin-aarch64 aarch64-apple-darwin      .app.tar.gz
+            entry windows-x86_64 x86_64-pc-windows-msvc    -setup.exe
+          } | jq -s --arg v "$ver" --arg d "$(date -u +%FT%TZ)" \
+                '{version: $v, pub_date: $d, notes: ("Bosun " + $v + ". Release notes: https://github.com/MacLeodTech/Bosun/releases/tag/v" + $v), platforms: (add)}' \
+                > bosun-desktop-update.json
+          jq -e '.platforms | length == 5' bosun-desktop-update.json
       - name: Checksums and signatures
         working-directory: dist
         run: |

@@ -371,6 +371,7 @@ pub struct SendArgs {
     pub target: String,
     pub file: Option<PathBuf>,
     pub http2: bool,
+    pub http3: bool,
     pub count: u32,
     pub mode: String,
     pub update_content_length: bool,
@@ -474,7 +475,7 @@ pub async fn repeater_send(server: Option<&str>, profile: Option<&str>, a: SendA
     let reply = c
         .repeater_send(&json!({
             "scheme": scheme, "host": host, "port": port, "request": B64.encode(&raw),
-            "protocol": if a.http2 { "h2" } else { "http1" },
+            "protocol": if a.http3 { "h3" } else if a.http2 { "h2" } else { "http1" },
             "update_content_length": a.update_content_length, "verify_tls": a.verify_tls,
             "follow_redirects": a.follow, "count": a.count, "mode": a.mode.replace('-', "_"),
         }))

@@ -74,6 +74,23 @@ impl LoopGuard {
             .remove(&canon_pair(*pair));
     }
 
+    /// The same for a UDP datagram flow (QUIC). The outbound socket is usually bound to a wildcard address, so the
+    /// registered local address may be unspecified: then the port alone identifies it, and a wildcard `local` (our
+    /// listener bound to every address) matches any destination address with that port.
+    pub fn is_own_udp(&self, peer: &SocketAddr, local: &SocketAddr) -> bool {
+        let (peer, local) = (canon(*peer), canon(*local));
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|(l, r)| {
+                l.port() == peer.port()
+                    && (l.ip().is_unspecified() || l.ip() == peer.ip())
+                    && r.port() == local.port()
+                    && (local.ip().is_unspecified() || r.ip() == local.ip())
+            })
+    }
+
     /// Is the incoming connection from `peer` to our listener at `local` one of our own outbound connections?
     /// With `local` unknown, any destination matches.
     pub fn is_own(&self, peer: &SocketAddr, local: Option<&SocketAddr>) -> bool {
@@ -219,6 +236,8 @@ impl UpstreamVersions {
 pub struct Connector {
     route: Route,
     cfg: Arc<ClientConfig>,
+    /// The TLS setup for QUIC (HTTP/3): TLS 1.3 only, ALPN `h3`, no early data.
+    quic: Arc<ClientConfig>,
     certs: crate::clientcert::ClientCerts,
     guard: LoopGuard,
     /// Lower-cased target host -> server name to send instead.
@@ -290,6 +309,7 @@ impl Connector {
         Ok(Self {
             route,
             cfg: Arc::new(client_tls(verify_tls, alpn_h2)),
+            quic: Arc::new(quic_tls(verify_tls)),
             certs: crate::clientcert::ClientCerts::default(),
             guard,
             sni: Arc::default(),
@@ -309,9 +329,17 @@ impl Connector {
     #[must_use]
     pub fn with_key_log(mut self, log: Arc<dyn rustls::KeyLog>) -> Self {
         let mut cfg = (*self.cfg).clone();
-        cfg.key_log = log;
+        cfg.key_log = log.clone();
         self.cfg = Arc::new(cfg);
+        let mut quic = (*self.quic).clone();
+        quic.key_log = log;
+        self.quic = Arc::new(quic);
         self
+    }
+
+    /// The TLS configuration for QUIC connections to targets (same certificate checking as the TCP one).
+    pub fn quic_config(&self) -> Arc<ClientConfig> {
+        self.quic.clone()
     }
 
     /// Present client certificates from this shared registry to the hosts they are configured for.
@@ -388,6 +416,28 @@ impl Connector {
                 guard: self.guard.clone(),
             },
         ))
+    }
+
+    /// Is every connection made directly, with no upstream HTTP or SOCKS5 proxy in between? UDP cannot go through
+    /// those, so QUIC (HTTP/3) is only attempted when this is true.
+    pub fn is_direct(&self) -> bool {
+        matches!(self.route, Route::Direct(_))
+    }
+
+    /// Would a connection to `host:port` reach one of our own listeners (the proxy's or the API's)? Applies to UDP
+    /// as much as TCP: our own listeners are registered by address, whatever the transport.
+    pub fn is_self_target(&self, host: &str, port: u16) -> bool {
+        self.targets_self(host, port)
+    }
+
+    /// Register an outbound UDP flow (`local` to `remote`) with the loop guard for as long as the returned value
+    /// lives, so a datagram that comes back to one of our own listeners from `local` is recognised as our own.
+    pub fn register_udp(&self, local: SocketAddr, remote: SocketAddr) -> Registration {
+        self.guard.add((local, remote));
+        Registration {
+            pair: Some((local, remote)),
+            guard: self.guard.clone(),
+        }
     }
 
     /// Cheap pre-check for obvious loops: a loopback/unspecified target on one of our own ports.
@@ -469,8 +519,31 @@ fn bracket(host: &str) -> String {
     }
 }
 
+/// QUIC runs TLS 1.3 and nothing else, with ALPN `h3`. Early data (0-RTT) stays off: a replayed request is not
+/// something an intercepting proxy should risk.
+fn quic_tls(verify: bool) -> ClientConfig {
+    let provider = Arc::new(bosun_ca::ring_provider());
+    let builder = ClientConfig::builder_with_provider(provider.clone())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap_or_else(|e| panic!("rustls defaults: {e}"));
+    let mut cfg = if verify {
+        let roots = rustls::RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        builder.with_root_certificates(roots).with_no_client_auth()
+    } else {
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AcceptAny(provider)))
+            .with_no_client_auth()
+    };
+    cfg.alpn_protocols = vec![b"h3".to_vec()];
+    cfg.enable_early_data = false;
+    cfg
+}
+
 fn client_tls(verify: bool, alpn_h2: bool) -> ClientConfig {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(bosun_ca::ring_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .unwrap_or_else(|e| panic!("rustls defaults: {e}"));
@@ -536,6 +609,26 @@ impl ServerCertVerifier for AcceptAny {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_udp_flow_from_a_wildcard_socket_is_recognised_by_its_port() {
+        let g = LoopGuard::default();
+        let wild: SocketAddr = "0.0.0.0:50000".parse().unwrap();
+        let listener: SocketAddr = "127.0.0.1:8443".parse().unwrap();
+        g.add((wild, listener));
+        // The datagram arrives from the socket's real source address.
+        assert!(g.is_own_udp(&"127.0.0.1:50000".parse().unwrap(), &listener));
+        assert!(g.is_own_udp(
+            &"127.0.0.1:50000".parse().unwrap(),
+            &"0.0.0.0:8443".parse().unwrap()
+        ));
+        // Another source port, or another listener port, is somebody else's.
+        assert!(!g.is_own_udp(&"127.0.0.1:50001".parse().unwrap(), &listener));
+        assert!(!g.is_own_udp(
+            &"127.0.0.1:50000".parse().unwrap(),
+            &"127.0.0.1:9443".parse().unwrap()
+        ));
+    }
 
     #[test]
     fn an_unrelated_client_with_the_same_source_port_is_not_one_of_ours() {

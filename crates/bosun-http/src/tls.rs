@@ -10,26 +10,38 @@ use crate::TlsInfo;
 
 /// The four client configurations (checking on or off, HTTP/1.1 or HTTP/2 offered), built once.
 #[derive(Debug)]
-pub struct Configs([Arc<ClientConfig>; 4]);
+pub struct Configs([Arc<ClientConfig>; 4], [Arc<ClientConfig>; 2]);
 
 impl Configs {
     pub fn new() -> Self {
-        Self([
-            Arc::new(client_config(false, false)),
-            Arc::new(client_config(true, false)),
-            Arc::new(client_config(false, true)),
-            Arc::new(client_config(true, true)),
-        ])
+        Self(
+            [
+                Arc::new(client_config(false, false)),
+                Arc::new(client_config(true, false)),
+                Arc::new(client_config(false, true)),
+                Arc::new(client_config(true, true)),
+            ],
+            [Arc::new(quic_config(false)), Arc::new(quic_config(true))],
+        )
     }
 
     /// The same four configurations, logging TLS secrets to `log`.
     #[must_use]
     pub fn with_key_log(&self, log: Arc<dyn rustls::KeyLog>) -> Self {
-        Self(std::array::from_fn(|i| {
-            let mut c = (*self.0[i]).clone();
+        let with = |c: &Arc<ClientConfig>| {
+            let mut c = (**c).clone();
             c.key_log = log.clone();
             Arc::new(c)
-        }))
+        };
+        Self(
+            std::array::from_fn(|i| with(&self.0[i])),
+            std::array::from_fn(|i| with(&self.1[i])),
+        )
+    }
+
+    /// The configuration for QUIC: TLS 1.3 only, ALPN `h3`.
+    pub fn quic(&self, verify: bool) -> Arc<ClientConfig> {
+        self.1[usize::from(verify)].clone()
     }
 
     pub fn get(&self, verify: bool, h2: bool) -> Arc<ClientConfig> {
@@ -38,11 +50,30 @@ impl Configs {
 }
 
 fn client_config(verify: bool, h2: bool) -> ClientConfig {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut cfg = base_config(verify, &[&rustls::version::TLS13, &rustls::version::TLS12]);
+    cfg.alpn_protocols = if h2 {
+        vec![b"h2".to_vec()]
+    } else {
+        vec![b"http/1.1".to_vec()]
+    };
+    cfg
+}
+
+/// QUIC runs TLS 1.3 and nothing else, and the application protocol is `h3`. Early data (0-RTT) stays off: a
+/// replayed request is not something a testing tool should risk.
+fn quic_config(verify: bool) -> ClientConfig {
+    let mut cfg = base_config(verify, &[&rustls::version::TLS13]);
+    cfg.alpn_protocols = vec![b"h3".to_vec()];
+    cfg.enable_early_data = false;
+    cfg
+}
+
+fn base_config(verify: bool, versions: &[&'static rustls::SupportedProtocolVersion]) -> ClientConfig {
+    let provider = Arc::new(bosun_ca::ring_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .unwrap_or_else(|e| panic!("rustls defaults: {e}"));
-    let mut cfg = if verify {
+    if verify {
         let roots = rustls::RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
@@ -52,13 +83,7 @@ fn client_config(verify: bool, h2: bool) -> ClientConfig {
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(AcceptAny(provider)))
             .with_no_client_auth()
-    };
-    cfg.alpn_protocols = if h2 {
-        vec![b"h2".to_vec()]
-    } else {
-        vec![b"http/1.1".to_vec()]
-    };
-    cfg
+    }
 }
 
 pub fn server_name(host: &str) -> Result<ServerName<'static>, String> {

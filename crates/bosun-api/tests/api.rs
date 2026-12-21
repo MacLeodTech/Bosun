@@ -826,7 +826,7 @@ async fn tls_get(addr: SocketAddr, root_der: &[u8]) -> (Vec<u8>, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut roots = rustls::RootCertStore::empty();
     roots.add(CertificateDer::from(root_der.to_vec())).unwrap();
-    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(bosun_ca::ring_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(roots)
@@ -857,7 +857,7 @@ async fn the_ui_serves_configured_certificate_files_and_otherwise_its_own_self_s
     let dir = tempfile::tempdir().unwrap();
 
     // Configured files: that exact certificate is served, and the UI answers over it.
-    let pair = rcgen::KeyPair::generate().unwrap();
+    let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
         .unwrap()
         .self_signed(&pair)
@@ -893,7 +893,7 @@ async fn the_ui_serves_configured_certificate_files_and_otherwise_its_own_self_s
     roots
         .add(rustls::pki_types::CertificateDer::from(ca.cert_der().to_vec()))
         .unwrap();
-    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(bosun_ca::ring_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(roots)

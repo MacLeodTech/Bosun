@@ -22,6 +22,8 @@ struct Probe {
     body: &'static str,
     /// What the hang means.
     meaning: &'static str,
+    /// Whether a request that is read as two can be built for it (a front end that frames by `Content-Length`).
+    confirmable: bool,
 }
 
 /// A front end that frames by `Content-Length` (4 bytes: `1\r\nA`) in front of a back end that frames by
@@ -32,6 +34,7 @@ const CL_TE: Probe = Probe {
     headers: &["Transfer-Encoding: chunked", "Content-Length: 4"],
     body: "1\r\nA\r\nX\r\n",
     meaning: "the front end reads the body by Content-Length and the back end by Transfer-Encoding",
+    confirmable: true,
 };
 
 /// [`CL_TE`] with the `Transfer-Encoding` header written so that a strict front end does not recognise it (and so
@@ -72,6 +75,7 @@ const TE_CL: Probe = Probe {
     headers: &["Transfer-Encoding: chunked", "Content-Length: 6"],
     body: "0\r\n\r\nX",
     meaning: "the front end reads the body by Transfer-Encoding and the back end by Content-Length",
+    confirmable: false,
 };
 
 /// A request with an ordinary body, to know the server answers promptly at all: the id of its flow if it did.
@@ -97,6 +101,82 @@ impl Probe {
     fn raw(&self, req: &Req) -> Vec<u8> {
         req.framing_probe(self.headers, self.body)
     }
+}
+
+/// What a confirming request left on the wire: the first half of the request the server would read second.
+fn smuggled_prefix(path: &str) -> String {
+    format!("GET {path} HTTP/1.1\r\nX-Bosun: ")
+}
+
+/// One round of the confirming request for a front end that frames by `Content-Length` and a back end that
+/// frames by `Transfer-Encoding`: the body is an empty chunk followed by the start of a request for a path that
+/// does not exist, and `Content-Length` covers all of it. The back end ends the first request at the empty chunk and
+/// keeps the rest, so the next request on the connection is read as its end. `true` if the page asked for next was
+/// answered as the missing path is.
+async fn read_as_two(
+    sh: &Shared,
+    req: &Req,
+    p: &Probe,
+    page: &str,
+    missing: &str,
+    missing_status: u16,
+) -> Option<bool> {
+    let body = format!("0\r\n\r\n{}", smuggled_prefix(missing));
+    let length = format!("Content-Length: {}", body.len());
+    let headers: Vec<&str> = p
+        .headers
+        .iter()
+        .map(|h| {
+            if h.get(..15)
+                .is_some_and(|k| k.eq_ignore_ascii_case("content-length:"))
+            {
+                length.as_str()
+            } else {
+                h
+            }
+        })
+        .collect();
+    sh.send_chained(req, req.framing_probe_open(&headers, &body), HANG)
+        .await?;
+    let next = sh.send_chained(req, req.get_of(page), HANG).await?;
+    Some(next.status == missing_status)
+}
+
+/// Whether a request that is read as two shows the disagreement the hangs fit: the page and a path that does not
+/// exist are asked for on their own first, to know their statuses differ, and the smuggled request must be the
+/// answer to the page's request twice. Anything that cannot be told (the statuses are alike, a request is refused)
+/// is "no".
+async fn confirms(sh: &Shared, req: &Req, p: &Probe) -> bool {
+    // A request left half-read can take the first bytes of someone else's request on a shared back-end connection, so
+    // low strength stays with timing.
+    if !p.confirmable || sh.opts.strength == Strength::Low {
+        return false;
+    }
+    let page = req.page_path();
+    let missing = format!("/bosun-smuggle-{}", sh.marker());
+    let Some(page_status) = sh
+        .send_framed(req, req.get_of(page), HANG)
+        .await
+        .map(|a| a.status)
+    else {
+        return false;
+    };
+    let Some(missing_status) = sh
+        .send_framed(req, req.get_of(&missing), HANG)
+        .await
+        .map(|a| a.status)
+    else {
+        return false;
+    };
+    if page_status == missing_status {
+        return false;
+    }
+    for _ in 0..2 {
+        if read_as_two(sh, req, p, page, &missing, missing_status).await != Some(true) {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) async fn smuggling(sh: &Shared, req: &Req) {
@@ -130,6 +210,7 @@ async fn http1(sh: &Shared, req: &Req) {
         let Some(flow) = answered_at_once(sh, req).await else {
             return;
         };
+        let confirmed = confirms(sh, req, p).await;
         let raw = p.raw(req);
         report(
             sh,
@@ -138,19 +219,35 @@ async fn http1(sh: &Shared, req: &Req) {
             flow,
             Hit {
                 check: REQUEST_SMUGGLING,
-                title: "Possible HTTP request smuggling",
+                title: if confirmed {
+                    "HTTP request smuggling"
+                } else {
+                    "Possible HTTP request smuggling"
+                },
                 severity: Severity::High,
-                confidence: Confidence::Firm,
+                confidence: if confirmed {
+                    Confidence::Certain
+                } else {
+                    Confidence::Firm
+                },
                 payload: String::from_utf8_lossy(&raw).replace("\r\n", "\\r\\n"),
                 detail: format!(
                     "A request with both `Content-Length` and `Transfer-Encoding: chunked`, built so that a server \
                      reading one of them sees the whole body and a server reading the other sees it cut short, was \
                      left unanswered for {} seconds twice, while an ordinary request was answered at once before \
-                     and after. That fits a pair of servers that disagree about where a request ends: {} ({}). \
-                     Timing only: nothing was smuggled, so confirm it with a request that is read as two.",
+                     and after. That fits a pair of servers that disagree about where a request ends: {} ({}). {}",
                     HANG.as_secs(),
                     p.name,
-                    p.meaning
+                    p.meaning,
+                    if confirmed {
+                        "Confirmed: a request whose body ended in the start of a request for a path that does not \
+                         exist was followed, on the same connection, by a request for this page, and the page \
+                         was answered as the missing path is, twice. The back end read the rest of the first body \
+                         as the beginning of the next request."
+                    } else {
+                        "Timing only: a request that is read as two did not show it (a front end that does not \
+                         reuse the connection, or a pair that disagree another way), so confirm it by hand."
+                    }
                 ),
                 remediation: "Make the front end and the back end agree on one framing: reject requests that carry both Content-Length and Transfer-Encoding, refuse obfuscated Transfer-Encoding, prefer HTTP/2 end to end, and do not reuse back-end connections across users.",
                 cwe: 444,

@@ -22,7 +22,9 @@ SHA-256 matches `SHA256SUMS`, checks the cosign signature if `cosign` is install
 sh install.sh --version vX.Y.Z      # or leave --version out for the latest release
 ```
 
-The Windows script is not yet tested on a real Windows machine. `setup.sh` and `setup.ps1` are for building from
+`install.ps1` was run on a real Windows 11 machine for v0.4.0 (checksum verified, installed to
+`%LOCALAPPDATA%\Programs\Bosun`, added to the user PATH). Open a new terminal afterwards: a shell that was already
+running does not see the new PATH entry. `setup.sh` and `setup.ps1` are for building from
 source: they report what is missing (Rust, a C toolchain, Node) and install it only if you agree; add `--check`
 (`-Check` on Windows) to report only.
 

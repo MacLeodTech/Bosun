@@ -2,6 +2,19 @@
 
 What has been delivered, moved here from `roadmap.md` once it landed. `roadmap.md` lists only what is still to do.
 
+**v0.5.0 was released on 2026-12-10.** It adds YAML request checks, callback-capable ones included (WP-54), with
+Nuclei template import (`bosun check import`, an import box on the Checks screen) and per-insertion-point requests;
+blind XXE variants (WP-55); saved login macros by name, token refresh and recorded browser logins (WP-56); AI explain,
+test ideas and check drafting with a token cap, a never-send block and redaction (WP-86; opt-in, nothing is sent unless
+you ask); guided device setup with a QR code (WP-78); the shared viewer rollout (WP-80); more cache, smuggling, OAuth
+and race checks (WP-63); `bosun scan --ignore-robots` and `--exclude`; and the first live scanner benchmark run
+(`docs/benchmarks.md`). Fixes: the capture user pattern accepts the usernames the OS allows; `bosun doctor` never
+creates a key; a sealed CA with no key file next to it is now an error on `serve` instead of a silent new key; the
+reuse test skips where `127.0.0.2` cannot be bound (macOS); the desktop shell shows the engine's last error in a notice
+window instead of closing with no message (adds the `data-url` crate). Checked by hand on Windows: `install.ps1`, `bosun
+run`, Open browser, and the desktop installer, uninstall and keychain. Known: `bosun completions` overflows the stack in
+a Windows debug build (the release binary is fine). The installers are still unsigned.
+
 **v0.4.0 was released on 2026-12-08.** It adds the plugin host and SDK (WP-61, WP-62: WASM plugins, `bosun plugin
 list|trust|reload|approve`, plugin memory counted against the memory budget), portable mode, `bosun run` (one command
 through Bosun with nothing changed on the machine) and the docs that lead with them (WP-88 to WP-90), the reverse
@@ -25,6 +38,20 @@ went out without the desktop shell (WP-19), the docs site (WP-70) and the browse
 them as carried over. Everything below is on `main`. Work packages (WP-nn) keep their numbers, so the roadmap's "Depends on" column still refers to them.
 
 Newest first. Each entry keeps the work package's original brief (why, do, done when) and its "Done" note.
+
+## WP-63: smuggling is confirmed by a request that is read as two (2026-12-10)
+
+- **Request smuggling, CL.TE:** after the two hangs, at medium strength and up, the check sends a `POST` whose body is
+  an empty chunk followed by the start of a request for `/bosun-smuggle-<marker>` (`Content-Length` covers all of it),
+  and on the same connection a `GET` of the page. If that `GET` is answered as the missing path is (the statuses of
+  the page and the missing path are measured on their own first and must differ), twice in a row, the finding is
+  "HTTP request smuggling", certain, and its detail says confirmed. Otherwise it stays "Possible ...", firm, timing
+  only, as before. Low strength and TE.CL stay timing only (a half-read request can take someone else's bytes on a
+  shared back-end connection). The probes use `Shared::send_chained` (a kept connection) and `Req::framing_probe_open`.
+- Testbed: the `ClTe` and `ClTeObfuscated` servers keep the connection open for a request that does not ask to close
+  it, and hand the bytes the back end did not read to the next request on it; `/bosun-smuggle-*` is a 404.
+- Test: `smuggling_is_confirmed_by_a_request_that_the_back_end_reads_as_two` (CL.TE and the obfuscated server are
+  confirmed; low strength and TE.CL are not).
 
 ## WP-63 polish: cache, smuggling, OAuth request and counter race checks (2026-12-09)
 
@@ -130,6 +157,24 @@ Left: a run against a real browser (the CDP script that fills the form is only t
 logins that need a page-load token (CSRF) or several steps, a second factor, or fields that are not the first
 username-then-password pair; a saved macro cannot yet be chosen by name in a scan or crawl body (copy its `session`);
 no `bosun` subcommand.
+
+## WP-56: logins that need a token from the login page (2026-12-10)
+
+A `session` may carry `prefetch`: `{ "request": { "url": ... }, "pattern": "<regex with one capture group>" }`. Before
+every sign-in the session sends that request (a `GET` unless it names a method), reads the first capture group of
+`pattern` from the answer and puts it into the login request where it says `{{token}}`, `{{token|url}}` or
+`{{token|json}}`. The cookies the page sets go with the login request. A page without a match, or a token that is
+empty, over 4 KiB or has a line break, ends the sign-in with the reason and is not retried. Code: `bosun_auth::Prefetch`
+and `Session::with_prefetch`, `PrefetchSpec` in `bosun-api`. The testbed gained `GET` and `POST /csrf/login`. Tests:
+`bosun-auth` `tests/prefetch.rs` (signs in with the token, fails without it, a missing token is not retried) and a
+`fill_token` unit test, and `bosun-api` `tests/session.rs` (the scan signs in through the API; a pattern with no match
+fails the scan; one with no capture group is a 400). No new dependency.
+The Scans and Spider pages have two optional fields under "Sign in first" (token page URL and token pattern, shown when
+a login is typed rather than a saved macro); the form sends them as `prefetch` (`web/src/lib/loginsession.ts`, with unit
+tests, and an end-to-end case that checks the request the form sends).
+Left: a login with several steps, a second factor, or a token read from a response header; the recorder does not
+suggest a prefetch yet (it would have to spot a hidden token field in the recorded login), and a saved macro cannot be
+edited to add one in the UI; no `bosun` subcommand.
 
 ## WP-80: viewer rollout to Intruder results and Findings (2026-12-09)
 

@@ -35,6 +35,13 @@ fn mode(_: &Path) -> Option<u32> {
     None
 }
 
+/// A file-keyed data directory with no key and no sealed CA: nothing has run here yet.
+fn fresh_file_install(cfg: &Config, paths: &Paths) -> bool {
+    crate::keychain::resolve_source(cfg, paths) == crate::keychain::Resolved::File
+        && !paths.key().exists()
+        && !paths.ca().join("ca.key.sealed").exists()
+}
+
 pub fn run(cfg: &Config) -> Vec<Finding> {
     let mut out = Vec::new();
     let (data, source) = cfg.data_dir_source();
@@ -54,9 +61,18 @@ pub fn run(cfg: &Config) -> Vec<Finding> {
         );
     }
     let key_source = crate::keychain::describe(cfg, &paths);
-    match crate::load_key(cfg, &paths) {
-        Ok(_) => push(&mut out, Level::Ok, format!("data key loaded from {key_source}")),
-        Err(e) => push(&mut out, Level::Fail, format!("data key: {e:#}")),
+    if fresh_file_install(cfg, &paths) {
+        // `doctor` only looks: loading would create the key.
+        push(
+            &mut out,
+            Level::Ok,
+            "no data key yet (one is created on first `serve`)",
+        );
+    } else {
+        match crate::load_key(cfg, &paths) {
+            Ok(_) => push(&mut out, Level::Ok, format!("data key loaded from {key_source}")),
+            Err(e) => push(&mut out, Level::Fail, format!("data key: {e:#}")),
+        }
     }
     if paths.ca().join("ca.key.sealed").exists() {
         match crate::load_ca(cfg, &paths) {
@@ -190,4 +206,43 @@ fn in_system_store(pem: &str) -> bool {
     .iter()
     .filter_map(|p| std::fs::read_to_string(p).ok())
     .any(|s| s.lines().collect::<String>().contains(needle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bosun_ca::DataKey;
+
+    fn cfg_for(dir: &Path) -> Config {
+        Config {
+            data_dir: Some(dir.to_path_buf()),
+            ..Config::default()
+        }
+    }
+
+    /// Regression: `doctor` on a directory nothing has run in reported a failure about the missing key, and a
+    /// `doctor` on a directory whose key had moved to the keychain wrote a new key file.
+    #[test]
+    fn doctor_does_not_fail_a_fresh_directory_or_write_a_key() {
+        let d = tempfile::tempdir().unwrap();
+        let findings = run(&cfg_for(d.path()));
+        assert!(findings.iter().all(|f| f.level != Level::Fail), "{findings:?}");
+        assert!(!Paths::new(d.path().to_path_buf()).key().exists());
+    }
+
+    #[test]
+    fn doctor_reports_a_sealed_ca_without_its_key_and_writes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = Paths::new(d.path().to_path_buf());
+        std::fs::create_dir_all(paths.ca()).unwrap();
+        bosun_ca::CertificateAuthority::load_or_create(&paths.ca(), &DataKey::generate()).unwrap();
+        let findings = run(&cfg_for(d.path()));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.level == Level::Fail && f.what.contains("data key")),
+            "{findings:?}"
+        );
+        assert!(!paths.key().exists(), "doctor must not create a key");
+    }
 }

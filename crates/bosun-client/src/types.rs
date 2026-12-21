@@ -115,6 +115,26 @@ pub struct AuditEntry {
     pub remote: Option<String>,
 }
 
+/// An update the desktop app found.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateAvailable {
+    pub version: String,
+    pub notes: String,
+}
+
+/// `GET /desktop/update`: the desktop app's update status.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DesktopUpdate {
+    pub desktop: bool,
+    pub enabled: bool,
+    pub locked: bool,
+    pub reason: String,
+    pub current: String,
+    pub checked_at: u64,
+    pub available: Option<UpdateAvailable>,
+    pub error: Option<String>,
+}
+
 /// Filters for `GET /flows`. Everything is optional.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct FlowQuery {

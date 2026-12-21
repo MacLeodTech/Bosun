@@ -62,12 +62,14 @@ mod bodies;
 mod extra;
 mod found;
 mod h2;
+mod h3;
 mod jwtkeys;
 #[cfg(feature = "legacy-tls")]
 mod legacytls;
 mod oast;
 mod smuggle;
 pub use h2::{Downgrade, start_secure, start_secure_with};
+pub use h3::start_h3;
 pub use smuggle::{Framing, framing_addr, start_desync, start_framing};
 mod sqlsim;
 

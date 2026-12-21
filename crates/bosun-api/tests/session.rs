@@ -220,3 +220,74 @@ async fn a_session_may_name_a_refresh_call_that_can_use_the_vault() {
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
 }
+
+#[tokio::test]
+async fn a_session_may_read_a_token_from_the_login_page_first() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    c.put(s.url("/scope"))
+        .header("x-csrf-token", &csrf)
+        .json(&json!({ "include": [{ "host": "127.0.0.1", "allow_private": true }] }))
+        .send()
+        .await
+        .unwrap();
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    let (_, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/vault",
+        json!({ "name": "alice pw", "kind": "password", "secret": "alicepw" }),
+    )
+    .await;
+    let good = v["id"].as_i64().unwrap();
+    let with_prefetch = |pattern: &str| {
+        let mut sp = spec(port, good);
+        sp["login"]["url"] = json!(format!("http://127.0.0.1:{port}/csrf/login"));
+        sp["login"]["body"] = json!(format!(
+            "token={{{{token|url}}}}&user=alice&pass={{{{vault:{good}|url}}}}"
+        ));
+        sp["prefetch"] = json!({
+            "request": { "url": format!("http://127.0.0.1:{port}/csrf/login") },
+            "pattern": pattern,
+        });
+        sp
+    };
+    let target = format!("http://127.0.0.1:{port}/app/orders/1?q=a");
+    let (st, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({ "targets": [{ "url": target }], "session": with_prefetch(r#"name="token" value="([^"]+)""#) }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let id = v["id"].as_u64().unwrap();
+    let done = until_ended(&s, &c, &format!("/scan/scans/{id}")).await;
+    assert_eq!(done["state"], "done", "{done}");
+
+    // A pattern that finds nothing ends the scan with the reason; one with no capture group is a 400.
+    let (_, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({ "targets": [{ "url": target }], "session": with_prefetch(r#"name="none" value="([^"]+)""#) }),
+    )
+    .await;
+    let id = v["id"].as_u64().unwrap();
+    let done = until_ended(&s, &c, &format!("/scan/scans/{id}")).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert!(done["error"].as_str().unwrap().contains("no token"), "{done}");
+    let (st, _) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({ "targets": [{ "url": target }], "session": with_prefetch("token") }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}

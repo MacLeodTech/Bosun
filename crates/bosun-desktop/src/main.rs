@@ -12,13 +12,19 @@
 //! webview's own cookie jar from the engine's `Set-Cookie` (HttpOnly, SameSite=Strict) and the shell never has to
 //! write cookies through the platform's cookie APIs. Then it navigates to the UI and shows the window.
 //!
+//! When a run ends because the engine died (or could not start), the reason is left in `desktop-error.txt`; the next
+//! launch shows it once in a small window of its own (`notice`).
+//!
 //! `BOSUN_DESKTOP_SMOKE=1` is for CI: once the UI has loaded it asks the page's own origin for `/auth/me` with the
 //! webview's cookie, and exits 0 if that answers 200 (1 otherwise). It needs a display (`xvfb-run` on Linux).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod checker;
 mod engine;
+mod notice;
 mod single;
+mod update;
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -79,6 +85,7 @@ fn run() -> Result<()> {
     let stopping = Arc::new(AtomicBool::new(false));
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup({
             let (engine, stopping, data) = (engine.clone(), stopping.clone(), data.clone());
             move |app| {
@@ -145,20 +152,37 @@ fn run() -> Result<()> {
                     })
                     .build()?;
 
+                // Say why the last run ended, if it left a reason. A smoke run has no one to read it.
+                if !smoke && let Some(reason) = notice::take_last_error(&data) {
+                    show_notice(app, &reason);
+                }
+
                 // A second launch brings this window forward.
                 let handle = app.handle().clone();
-                guard.serve_focus_requests(move || {
-                    let h = handle.clone();
-                    let _ = handle.run_on_main_thread(move || {
-                        if let Some(w) = h.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.unminimize();
-                            let _ = w.set_focus();
-                        }
-                    });
+                let install_data = data.clone();
+                guard.serve_requests(move |req| match req {
+                    single::Request::Focus => {
+                        let h = handle.clone();
+                        let _ = handle.run_on_main_thread(move || {
+                            if let Some(w) = h.get_webview_window("main") {
+                                let _ = w.show();
+                                let _ = w.unminimize();
+                                let _ = w.set_focus();
+                            }
+                        });
+                    }
+                    // Not in a smoke run: nothing there has asked a person.
+                    single::Request::Install if !smoke => {
+                        let (h, d) = (handle.clone(), install_data.clone());
+                        tauri::async_runtime::spawn(async move { checker::install(&h, &d).await });
+                    }
+                    single::Request::Install => {}
                 });
 
                 watch_engine(app.handle().clone(), engine.clone(), stopping.clone());
+                if !smoke {
+                    checker::start(app.handle(), data.clone());
+                }
                 if smoke {
                     watch_smoke(app.handle().clone());
                 }
@@ -170,7 +194,17 @@ fn run() -> Result<()> {
 
     let code = app.run_return({
         let (engine, stopping) = (engine.clone(), stopping.clone());
-        move |_, event| {
+        move |app, event| {
+            // Closing the main window ends the app even if the notice window is still open.
+            if let RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } = &event
+                && label == "main"
+            {
+                app.exit(0);
+            }
             if let RunEvent::Exit = event {
                 stopping.store(true, Ordering::SeqCst);
                 if let Some(e) = engine.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
@@ -183,6 +217,24 @@ fn run() -> Result<()> {
         std::process::exit(code);
     }
     Ok(())
+}
+
+/// A small window with the reason the last run ended. It has no IPC and may only show its own `data:` page.
+fn show_notice(app: &tauri::App, reason: &str) {
+    let built = tauri::Url::parse(&notice::data_url(&notice::page(reason)))
+        .map_err(anyhow::Error::from)
+        .and_then(|url| {
+            WebviewWindowBuilder::new(app, "notice", WebviewUrl::External(url))
+                .title("Bosun")
+                .inner_size(520.0, 260.0)
+                .on_navigation(|u| u.scheme() == "data")
+                .build()
+                .map_err(anyhow::Error::from)
+        });
+    if let Err(e) = built {
+        // Nothing more to be done: the reason was logged when it happened.
+        tracing::warn!("cannot show the last run's reason: {e:#}");
+    }
 }
 
 /// If the engine dies under us, say so and quit rather than show a window that cannot work.

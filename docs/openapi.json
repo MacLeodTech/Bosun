@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
     "/advisories": {
@@ -3361,6 +3361,175 @@
           },
           "413": {
             "description": "Input too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/desktop/update": {
+      "get": {
+        "tags": [
+          "desktop"
+        ],
+        "description": "Whether the desktop app checks for updates and what its last check found. `desktop` is false when no desktop app runs this engine. Read-only; the app checks and downloads in its own process. Needs the viewer role.",
+        "operationId": "desktop_update",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopUpdate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/desktop/update/install": {
+      "post": {
+        "tags": [
+          "desktop"
+        ],
+        "description": "Ask the desktop app to download, verify and install the update it found, then restart. The app checks the signature itself and refuses a file that does not match; the engine only passes the request on. Refused (409) when no update is waiting or updates are off. Needs the admin role; audited.",
+        "operationId": "desktop_update_install",
+        "responses": {
+          "202": {
+            "description": "The app was asked"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No desktop app here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No update waiting, or updates are off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The app did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/desktop/update/settings": {
+      "put": {
+        "tags": [
+          "desktop"
+        ],
+        "description": "Turn the desktop app's update checks on or off. Refused (409) when machine policy or the install type decides it. Needs the admin role; audited.",
+        "operationId": "desktop_update_setting",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Saved"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No desktop app here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Set by policy",
             "content": {
               "application/json": {
                 "schema": {
@@ -16246,6 +16415,62 @@
           }
         }
       },
+      "DesktopUpdate": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateAvailable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "checked_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the last check ended, in seconds since 1970 (0: never).",
+            "default": 0,
+            "minimum": 0
+          },
+          "current": {
+            "type": "string",
+            "description": "The version running now.",
+            "default": ""
+          },
+          "desktop": {
+            "type": "boolean",
+            "description": "False when no desktop app is running this engine: there is nothing to update.",
+            "default": false
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the app checks for updates.",
+            "default": false
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong with the last check, if anything.",
+            "default": null
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "Machine policy or the install type decides it, so the switch cannot be changed here.",
+            "default": false
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why updates are on or off, in words.",
+            "default": ""
+          }
+        }
+      },
       "Destination": {
         "type": "object",
         "required": [
@@ -18167,6 +18392,10 @@
                 "type": "null"
               }
             ]
+          },
+          "http3": {
+            "type": "boolean",
+            "description": "Also accept HTTP/3 (QUIC) on UDP at the same address and port. Only for a reverse or a transparent\n(`invisible`) listener: an explicit-proxy browser cannot send QUIC through a proxy. Clients must trust the\nBosun CA, as for HTTPS."
           },
           "invisible": {
             "type": "boolean",
@@ -20223,6 +20452,24 @@
           }
         }
       },
+      "PrefetchSpec": {
+        "type": "object",
+        "description": "A request sent before every sign-in to read a one-time token (a CSRF token) from the login page. The first capture\ngroup of `pattern` on its answer replaces `{{token}}`, `{{token|url}}` or `{{token|json}}` in the login request; the\ncookies the page sets go with the login request.",
+        "required": [
+          "request",
+          "pattern"
+        ],
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "description": "A regular expression with one capture group, for example `name=\"csrf\" value=\"([^\"]+)\"`."
+          },
+          "request": {
+            "$ref": "#/components/schemas/LoginSpec",
+            "description": "The login page (usually a `GET`; the method defaults to `GET` here)."
+          }
+        }
+      },
       "PrefsReply": {
         "type": "object",
         "required": [
@@ -20581,7 +20828,8 @@
         "type": "string",
         "enum": [
           "http1",
-          "h2"
+          "h2",
+          "h3"
         ]
       },
       "ProxyAuth": {
@@ -23097,6 +23345,17 @@
           "login": {
             "$ref": "#/components/schemas/LoginSpec"
           },
+          "prefetch": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PrefetchSpec",
+                "description": "Read a one-time token from the login page before every sign-in."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "refresh": {
             "oneOf": [
               {
@@ -23846,6 +24105,33 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "UpdateAvailable": {
+        "type": "object",
+        "required": [
+          "version",
+          "notes"
+        ],
+        "properties": {
+          "notes": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateSetting": {
+        "type": "object",
+        "required": [
+          "check_updates"
+        ],
+        "properties": {
+          "check_updates": {
+            "type": "boolean",
+            "description": "Check for updates (the app only ever checks and tells; installing needs a click)."
           }
         }
       },

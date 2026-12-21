@@ -522,7 +522,7 @@ fn bracket(host: &str) -> String {
 /// QUIC runs TLS 1.3 and nothing else, with ALPN `h3`. Early data (0-RTT) stays off: a replayed request is not
 /// something an intercepting proxy should risk.
 fn quic_tls(verify: bool) -> ClientConfig {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(bosun_ca::ring_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .unwrap_or_else(|e| panic!("rustls defaults: {e}"));
@@ -543,7 +543,7 @@ fn quic_tls(verify: bool) -> ClientConfig {
 }
 
 fn client_tls(verify: bool, alpn_h2: bool) -> ClientConfig {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(bosun_ca::ring_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .unwrap_or_else(|e| panic!("rustls defaults: {e}"));

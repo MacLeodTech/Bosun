@@ -348,7 +348,7 @@ async fn https_records_the_tls_details_and_checks_certificates_on_request() {
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
     let ck = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der()));
-    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(bosun_ca::ring_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()

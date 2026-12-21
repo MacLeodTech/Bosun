@@ -25,7 +25,7 @@ struct Pki {
 
 /// A TLS server that demands a certificate from our test CA and answers `mtls-ok` to those that have one.
 async fn mtls_server() -> Pki {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(bosun_ca::ring_provider());
     let ca_key = KeyPair::generate().unwrap();
     let mut p = CertificateParams::new(vec![]).unwrap();
     p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);

@@ -107,7 +107,7 @@ impl ResolvesServerCert for SniResolver {
 }
 
 fn server_config(shared: &Shared, listener: &Arc<ListenerRt>) -> Result<quinn::ServerConfig, String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(bosun_ca::ring_provider());
     let mut tls = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| e.to_string())?

@@ -69,7 +69,7 @@ fn quic_config(verify: bool) -> ClientConfig {
 }
 
 fn base_config(verify: bool, versions: &[&'static rustls::SupportedProtocolVersion]) -> ClientConfig {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(bosun_ca::ring_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(versions)
         .unwrap_or_else(|e| panic!("rustls defaults: {e}"));

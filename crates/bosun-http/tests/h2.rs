@@ -266,13 +266,12 @@ async fn over_tls_h2_is_negotiated_and_a_server_without_it_is_reported() {
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
     let ck = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der()));
-    let mut cfg =
-        rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(vec![ck.cert.der().clone()], key)
-            .unwrap();
+    let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(bosun_ca::ring_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![ck.cert.der().clone()], key)
+        .unwrap();
     cfg.alpn_protocols = vec![b"h2".to_vec()];
     let addr = hyper_server(Some(Arc::new(cfg.clone()))).await;
     let t = Target::new(Scheme::Https, "127.0.0.1", addr.port());

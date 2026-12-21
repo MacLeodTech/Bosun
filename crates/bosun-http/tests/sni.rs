@@ -13,7 +13,7 @@ use tokio::net::TcpListener;
 async fn the_engine_sends_the_sni_override() {
     let cert = rcgen::generate_simple_self_signed(vec!["front.example.net".to_string()]).unwrap();
     let cfg = Arc::new(
-        rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        rustls::ServerConfig::builder_with_provider(Arc::new(bosun_ca::ring_provider()))
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
@@ -83,7 +83,7 @@ async fn the_engine_sends_the_sni_override() {
 async fn tls_server() -> std::net::SocketAddr {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
     let cfg = Arc::new(
-        rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        rustls::ServerConfig::builder_with_provider(Arc::new(bosun_ca::ring_provider()))
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()

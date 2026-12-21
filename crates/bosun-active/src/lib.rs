@@ -497,7 +497,7 @@ pub struct Target {
     pub content_type: Option<String>,
     /// What a form says each field is: its input type (`text`, `hidden`, `submit`, `checkbox`, `radio`), or `select`
     /// or `textarea`, by field name. Empty when the target did not come from a form. Decides which checks a field is
-    /// worth (see [`points::FieldClass`]).
+    /// worth (see `points::FieldClass`).
     #[serde(default)]
     pub fields: std::collections::BTreeMap<String, String>,
 }

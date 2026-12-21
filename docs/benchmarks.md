@@ -167,3 +167,18 @@ traversal on a form field (the answer to the `/dev/null` probe was compared with
 out). DVWA low went from 44 findings to 14. Both have regression tests.
 
 Repeat each release (roadmap, WP-72).
+
+## WebGoat, five runs (2026-12-21, `webgoat-browser`, Bosun at the `wp-72-dvwa-gaps` merge)
+
+The truth path `SqlInjection/attack5a` was wrong (404 on the image); it is `assignment5a`. Five runs after the fix:
+
+| Run | Seconds | Requests | Findings | Expected cases found |
+|---|---|---|---|---|
+| 1 | 329 | 64980 | 48 | 0 of 2 |
+| 2 | 411 | 69016 | 73 | 0 of 2 |
+| 3 | 645 | 65888 | 48 | 1 of 2, plus `assignment5a` |
+| 4 | 323 | 67476 | 24 | 2 of 2, plus `assignment5a` |
+| 5 | 643 | 65343 | 51 | 1 of 2 |
+
+Each of the three SQL injection cases is found in some runs and not others, so all three are marked `flaky`. Making
+this stable is the work of WP-106 to WP-108.

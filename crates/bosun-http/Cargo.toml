@@ -12,6 +12,7 @@ bosun-model.workspace = true
 bosun-scope.workspace = true
 bosun-store.workspace = true
 bosun-proxy.workspace = true
+bosun-ca.workspace = true
 tokio.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true

@@ -68,11 +68,10 @@ impl HttpClient {
         for r in extra_roots {
             roots.add(r.clone()).context("adding the CA certificate")?;
         }
-        let mut cfg =
-            rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+        let mut cfg = rustls::ClientConfig::builder_with_provider(Arc::new(crate::ring_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
         Ok(Self {
             tls: tokio_rustls::TlsConnector::from(Arc::new(cfg)),

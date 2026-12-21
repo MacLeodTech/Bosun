@@ -148,12 +148,11 @@ impl Env {
         for r in roots {
             store.add(r).unwrap();
         }
-        let cfg =
-            rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .unwrap()
-                .with_root_certificates(store)
-                .with_no_client_auth();
+        let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(bosun_lookout::ring_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(store)
+            .with_no_client_auth();
         let tcp = TcpStream::connect(self.https())
             .await
             .map_err(|e| e.to_string())?;
@@ -499,7 +498,7 @@ async fn if_the_audit_log_cannot_be_written_no_certificate_is_served() {
     store
         .add(CertificateDer::from_pem_slice(mock.ca_pem().as_bytes()).unwrap())
         .unwrap();
-    let c = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let c = rustls::ClientConfig::builder_with_provider(Arc::new(bosun_lookout::ring_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(store)

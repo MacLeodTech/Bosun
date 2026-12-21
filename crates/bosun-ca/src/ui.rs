@@ -72,7 +72,7 @@ impl std::fmt::Debug for UiTls {
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(crate::ring_provider())
 }
 
 fn build(

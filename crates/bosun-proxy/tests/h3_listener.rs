@@ -128,7 +128,7 @@ async fn h3_send(
     path: &str,
     body: &[u8],
 ) -> Result<(u16, http::HeaderMap, String), String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(bosun_ca::ring_provider());
     let mut roots = rustls::RootCertStore::empty();
     if let Some(ca) = trust {
         roots
@@ -348,7 +348,7 @@ async fn hold(
     to: SocketAddr,
     ca: &CertificateAuthority,
 ) -> Result<(quinn::Endpoint, quinn::Connection), String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(bosun_ca::ring_provider());
     let mut roots = rustls::RootCertStore::empty();
     roots
         .add(rustls::pki_types::CertificateDer::from(ca.cert_der().to_vec()))

@@ -151,7 +151,9 @@ async fn open(client: &Client, resume: Option<&Position>) -> Result<Socket> {
                     .map_err(|e| Error::Setup(format!("bad CA certificate: {e}")))?;
             }
         }
-        let cfg = rustls::ClientConfig::builder()
+        let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(ring_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| Error::Setup(format!("TLS configuration: {e}")))?
             .with_root_certificates(roots)
             .with_no_client_auth();
         Some(Connector::Rustls(Arc::new(cfg)))
@@ -168,4 +170,11 @@ async fn open(client: &Client, resume: Option<&Position>) -> Result<Socket> {
             e => Error::Events(e.to_string()),
         })?;
     Ok(ws)
+}
+
+/// The `ring` provider. rustls 0.23.48 deprecated `ClientConfig::builder()` and `ring::default_provider()` because
+/// they offer no post-quantum key exchange; Bosun stays on `ring`, so the allowance sits here, once.
+#[allow(deprecated)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }

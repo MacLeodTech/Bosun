@@ -233,8 +233,8 @@ impl<'a> Client<'a> {
         result?;
 
         // A fresh key for every certificate; the account key is never a certificate key.
-        let cert_key =
-            rcgen::KeyPair::generate().map_err(|e| anyhow!("generating the certificate key: {e}"))?;
+        let cert_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+            .map_err(|e| anyhow!("generating the certificate key: {e}"))?;
         let params = rcgen::CertificateParams::new(vec![wildcard.clone()])
             .map_err(|e| anyhow!("building the request: {e}"))?;
         let csr = params

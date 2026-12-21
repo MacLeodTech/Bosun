@@ -27,7 +27,8 @@ impl std::fmt::Debug for AccountKey {
 
 impl AccountKey {
     pub fn generate() -> Result<Self> {
-        let kp = rcgen::KeyPair::generate().map_err(|e| anyhow!("generating the account key: {e}"))?;
+        let kp = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+            .map_err(|e| anyhow!("generating the account key: {e}"))?;
         Self::from_pem(&kp.serialize_pem())
     }
 

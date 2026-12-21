@@ -857,7 +857,7 @@ async fn the_ui_serves_configured_certificate_files_and_otherwise_its_own_self_s
     let dir = tempfile::tempdir().unwrap();
 
     // Configured files: that exact certificate is served, and the UI answers over it.
-    let pair = rcgen::KeyPair::generate().unwrap();
+    let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
         .unwrap()
         .self_signed(&pair)

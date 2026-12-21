@@ -14,7 +14,7 @@ utoipa.workspace = true
 thiserror.workspace = true
 base64.workspace = true
 url = "2"
-serde-saphyr = "2.2"
+serde-saphyr = "3.1"
 quick-xml = "0.42"
 
 [dev-dependencies]

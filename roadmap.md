@@ -406,10 +406,12 @@ after WP-93.
   measured run (`bench/run.py baseline` rewrites them from a run; review the diff). Every Bosun run now reports
   found, missed, unstable (a `flaky` case not found) and new against the file, the request counters, and a reach
   trace per truth case: `tested`, `reached` (a page or form action, no target made of it), `called` (only a script's
-  request, not made a target) or `missed`, from `bosun scan --trace` (`reach.json` beside the output). Left: ZAP's
-  side of the trace, an expected file for the DVWA levels, Gitea and the Benchmark's TLS/ZAP runs, and a CI or
-  preflight gate on `missed`. WebGoat's two findable flaws alternate from run to run (see WP-101), so recall there
-  needs several runs to read.
+  request, not made a target) or `missed`, from `bosun scan --trace` (`reach.json` beside the output). `bench/run.py gate` now fails on a
+  lost expected case or a target that did not run (2026-12-21; on demand, not in preflight: it needs Docker). Five
+  WebGoat runs on 2026-12-21 (`docs/benchmarks.md`): three SQL injection cases, each found in some runs only, so
+  all are `flaky`. The truth held a wrong path (`attack5a`, really `assignment5a`), now fixed. Left: ZAP's side of
+  the trace, an expected file for the DVWA levels, Gitea and the Benchmark's TLS/ZAP runs, and making the three
+  WebGoat cases stable (WP-107, WP-108).
 - **WP-100 Budgets and ordering.** Max duration per check and per scan (ZAP's max rule and scan duration), cheap
   high-signal probes first and the expensive checks only on points that reacted, one representative per page shape in the
   active scan (the crawler already groups them).

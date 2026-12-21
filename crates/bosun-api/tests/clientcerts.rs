@@ -26,12 +26,12 @@ struct Pki {
 /// A TLS server that demands a certificate from our test CA and answers `mtls-ok` to those that have one.
 async fn mtls_server() -> Pki {
     let provider = Arc::new(bosun_ca::ring_provider());
-    let ca_key = KeyPair::generate().unwrap();
+    let ca_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let mut p = CertificateParams::new(vec![]).unwrap();
     p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     p.distinguished_name.push(DnType::CommonName, "test ca");
     let ca = p.self_signed(&ca_key).unwrap();
-    let client_key = KeyPair::generate().unwrap();
+    let client_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let mut cp = CertificateParams::new(vec![]).unwrap();
     cp.distinguished_name
         .push(DnType::CommonName, "bosun test client");
@@ -150,7 +150,9 @@ async fn a_client_certificate_is_sealed_listed_without_its_key_and_presented_by_
         add(json!({ "host": "127.0.0.1", "pem": "junk" })).await.status(),
         400
     );
-    let other = KeyPair::generate().unwrap().serialize_pem();
+    let other = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+        .unwrap()
+        .serialize_pem();
     let mismatched = format!("{}{other}", pki.client_pem);
     assert_eq!(
         add(json!({ "host": "127.0.0.1", "pem": mismatched }))

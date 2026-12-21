@@ -11,4 +11,6 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=bosun /usr/local/bin/bosun /usr/local/bin/bosun
 ENV BOSUN_BROWSER=/usr/bin/chromium BOSUN_DATA_DIR=/tmp/bosun-data HOME=/tmp
+RUN useradd --system --uid 10001 --no-create-home bench
+USER 10001
 ENTRYPOINT ["/usr/local/bin/bosun"]

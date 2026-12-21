@@ -198,7 +198,7 @@ impl CertificateAuthority {
             issuer,
             ca_der,
             ca_pem: pem.to_string(),
-            leaf_key: KeyPair::generate()?,
+            leaf_key: KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?,
             cache: Mutex::new(lru::LruCache::new(
                 NonZeroUsize::new(LEAF_CACHE).unwrap_or(NonZeroUsize::MIN),
             )),
@@ -369,7 +369,7 @@ fn normalise_domain(d: &str) -> Result<String, CaError> {
 }
 
 fn generate_ca(opts: &CaOptions) -> Result<(String, KeyPair), CaError> {
-    let key = KeyPair::generate()?;
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
     let mut params = CertificateParams::default();
     let mut id = [0u8; 4];
     rand::Rng::fill_bytes(&mut rand::rng(), &mut id);

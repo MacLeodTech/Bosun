@@ -128,7 +128,7 @@ impl AcmeMock {
 pub async fn start_acme(opts: AcmeOptions) -> std::io::Result<AcmeMock> {
     let l = TcpListener::bind("127.0.0.1:0").await?;
     let addr = l.local_addr()?;
-    let ca_key = KeyPair::generate().map_err(std::io::Error::other)?;
+    let ca_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(std::io::Error::other)?;
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).map_err(std::io::Error::other)?;
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];

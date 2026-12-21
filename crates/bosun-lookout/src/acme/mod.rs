@@ -361,7 +361,7 @@ mod tests {
 
     /// A self-signed certificate for `names` valid from an hour ago to `hours` from now, and its key.
     fn cert_for(names: &[&str], hours: i64) -> (String, String) {
-        let key = rcgen::KeyPair::generate().unwrap();
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut params =
             rcgen::CertificateParams::new(names.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()).unwrap();
         let now = time::OffsetDateTime::now_utc();

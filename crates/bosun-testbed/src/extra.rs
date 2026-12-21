@@ -737,13 +737,13 @@ pub(crate) fn server_config(kind: TlsKind) -> std::io::Result<rustls::ServerConf
         dn.push(DnType::CommonName, cn);
         dn
     };
-    let leaf_key = KeyPair::generate().map_err(|e| bad(&e))?;
+    let leaf_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(|e| bad(&e))?;
     let mut leaf = CertificateParams::new(vec!["127.0.0.1".to_string()]).map_err(|e| bad(&e))?;
     leaf.distinguished_name = name("testbed leaf");
     let der = if kind == TlsKind::SelfSigned {
         leaf.self_signed(&leaf_key).map_err(|e| bad(&e))?.der().clone()
     } else {
-        let ca_key = KeyPair::generate().map_err(|e| bad(&e))?;
+        let ca_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(|e| bad(&e))?;
         let mut ca = CertificateParams::new(Vec::<String>::new()).map_err(|e| bad(&e))?;
         ca.distinguished_name = name("testbed CA");
         ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);

@@ -12,6 +12,34 @@ CLASSES = run.load_classes()
 
 
 class Scoring(unittest.TestCase):
+    @staticmethod
+    def _recall(**kw):
+        r = {"expected": 1, "found": 0, "missed": [], "unstable": [], "new": [], "unlisted": 0}
+        r.update(kw)
+        return {"targets": {"webgoat": {"tools": {"bosun": {"recall": r}}}}}
+
+    def test_gate_fails_on_a_missed_expected_case(self):
+        problems, _ = run.gate(self._recall(missed=[["sqli", "/a"]]))
+        self.assertEqual(len(problems), 1)
+        for word in ("webgoat", "sqli", "/a"):
+            self.assertIn(word, problems[0])
+
+    def test_gate_ignores_unstable_cases(self):
+        problems, _ = run.gate(self._recall(unstable=[["sqli", "/a"]]))
+        self.assertEqual(problems, [])
+
+    def test_gate_fails_on_a_target_that_did_not_run(self):
+        problems, _ = run.gate({"targets": {"webgoat": {"error": "no sign-in"}}})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("webgoat", problems[0])
+        self.assertIn("did not run", problems[0])
+
+    def test_gate_notes_a_target_without_a_baseline(self):
+        problems, notes = run.gate({"targets": {"x": {"tools": {"bosun": {}}}}})
+        self.assertEqual(problems, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("no baseline", notes[0])
+
     def test_csv_truth(self):
         t = run.truth_from_csv("# test name, category, real vulnerability, cwe\nBenchmarkTest00001, sqli, true, 89\n"
                                "BenchmarkTest00002, sqli, false, 89\n")

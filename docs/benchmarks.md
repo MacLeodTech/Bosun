@@ -59,6 +59,7 @@ default settings with no browser, so what a single-page app or an AJAX-loaded le
 scripts/bosun.sh container                              # builds bosun:local
 python3 bench/run.py run --targets juice-shop,vampi     # all targets by default; images are pulled on first use
 python3 bench/run.py score                              # re-score saved output after editing truth or classes.json
+python3 bench/run.py gate                               # exit 1 if an expected case was lost or a target did not run
 python3 bench/run.py down                               # stop every target
 python3 -m unittest bench/test_bench.py                 # the scoring code, no Docker needed
 python3 bench/run.py coverage                           # what the truth files measure, and what nothing measures

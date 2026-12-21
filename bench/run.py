@@ -499,6 +499,35 @@ def cmd_run(a):
         write_results(out_root, results)
 
 
+def gate(results):
+    """Judge saved results: (problems, notes). A target that did not run, or an expected case Bosun no longer finds,
+    is a problem; a target with no expected file is only a note; unstable (flaky) cases never count."""
+    problems, notes = [], []
+    for name, res in results["targets"].items():
+        if "error" in res:
+            problems.append(f"{name}: did not run ({res['error']})")
+            continue
+        r = res.get("tools", {}).get("bosun", {}).get("recall")
+        if r is None:
+            notes.append(f"{name}: no baseline (no expected file), nothing to gate on")
+            continue
+        for cls, path in r["missed"]:
+            problems.append(f"{name}: expected {cls} at {path} was not found")
+        notes.append(f"{name}: {r['found']} of {r['expected']} expected cases found"
+                     + (f", {len(r['unstable'])} unstable" if r["unstable"] else ""))
+    return problems, notes
+
+
+def cmd_gate(a):
+    problems, notes = gate(json.loads((pathlib.Path(a.out).resolve() / "results.json").read_text()))
+    for n in notes:
+        print(n)
+    for p in problems:
+        print("FAIL:", p)
+    if problems:
+        sys.exit(1)
+
+
 def cmd_score(a):
     out_root = pathlib.Path(a.out).resolve()
     results = json.loads((out_root / "results.json").read_text())
@@ -595,7 +624,7 @@ def write_results(out_root, results):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for n, fn in (("run", cmd_run), ("score", cmd_score), ("report", cmd_report), ("baseline", cmd_baseline), ("down", cmd_down),
+    for n, fn in (("run", cmd_run), ("score", cmd_score), ("report", cmd_report), ("baseline", cmd_baseline), ("gate", cmd_gate), ("down", cmd_down),
                     ("coverage", cmd_coverage)):
         s = sub.add_parser(n)
         s.set_defaults(fn=fn)

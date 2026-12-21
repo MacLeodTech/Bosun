@@ -24,6 +24,7 @@ fuzz_target!(|data: &[u8]| {
             headers: vec![("Cookie".into(), format!("c={}", first.replace([';', '\r', '\n'], "")))],
             body: Some(body.to_string()),
             content_type: Some(content_type.to_string()),
+            fields: Default::default(),
         };
         let Ok(req) = bosun_active::Req::from_target(&t, &[]) else { continue };
         for p in req.points(bosun_active::Strength::High) {

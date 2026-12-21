@@ -19,6 +19,11 @@ base64.workspace = true
 openssl = { workspace = true, optional = true }
 ring.workspace = true
 time.workspace = true
+quinn.workspace = true
+h3.workspace = true
+h3-quinn.workspace = true
+http.workspace = true
+bytes.workspace = true
 
 [features]
 # Servers that speak TLS 1.0 and weak ciphers through the system OpenSSL (for the raw engine's `legacy-tls`).

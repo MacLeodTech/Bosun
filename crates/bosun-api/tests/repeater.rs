@@ -473,3 +473,74 @@ async fn websocket_frames_are_sent_as_described_and_recorded() {
         assert_eq!(post(b).await.status(), StatusCode::BAD_REQUEST);
     }
 }
+
+#[tokio::test]
+async fn an_http3_send_reaches_a_quic_only_server_and_is_recorded_as_http3() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    let tb = bosun_testbed::start_h3().await.unwrap();
+    let post = |b: Value| {
+        let (c, csrf, url) = (c.clone(), csrf.clone(), s.url("/repeater/send"));
+        async move {
+            c.post(url)
+                .header("x-csrf-token", csrf)
+                .json(&b)
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+    let h3 = |count: u32, mode: &str| {
+        let mut b = body(tb.addr.port(), count, mode);
+        b["scheme"] = json!("https");
+        b["protocol"] = json!("h3");
+        b["request"] = json!(B64.encode(b"GET /about HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"));
+        b
+    };
+
+    // Out of scope: refused, and the server saw nothing.
+    let v: Value = post(h3(1, "sequential")).await.json().await.unwrap();
+    assert_eq!(v["results"][0]["refused"], true, "{v}");
+    assert!(tb.hits().is_empty());
+
+    c.put(s.url("/scope"))
+        .header("x-csrf-token", &csrf)
+        .json(&json!({ "include": [{ "host": "127.0.0.1", "allow_private": true }] }))
+        .send()
+        .await
+        .unwrap();
+    let v: Value = post(h3(2, "parallel")).await.json().await.unwrap();
+    let rs = v["results"].as_array().unwrap();
+    assert_eq!(rs.len(), 2, "{v}");
+    for r in rs {
+        assert_eq!(r["status"], 200, "{v}");
+        let resp = B64.decode(r["response"].as_str().unwrap()).unwrap();
+        assert!(
+            resp.starts_with(b"HTTP/3 200\r\n"),
+            "{}",
+            String::from_utf8_lossy(&resp)
+        );
+    }
+    assert_eq!(
+        tb.hits(),
+        vec!["GET /about".to_string(), "GET /about".to_string()]
+    );
+    s.state.inner.proxy.flush();
+    let f: Value = c.get(s.url("/flows")).send().await.unwrap().json().await.unwrap();
+    assert!(f.to_string().contains("HTTP/3"), "{f}");
+
+    // What HTTP/3 does not do is refused up front, before anything is sent.
+    let with = |k: &str, v: Value| {
+        let mut b = h3(1, "sequential");
+        b[k] = v;
+        b
+    };
+    for bad in [
+        with("mode", json!("single_packet")),
+        with("follow_redirects", json!(true)),
+        with("legacy_tls", json!(true)),
+        with("scheme", json!("http")),
+    ] {
+        assert_eq!(post(bad).await.status(), StatusCode::BAD_REQUEST);
+    }
+}

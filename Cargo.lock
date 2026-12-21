@@ -896,12 +896,16 @@ dependencies = [
  "bytes",
  "flate2",
  "fluke-hpack",
+ "h3",
+ "h3-quinn",
+ "http",
  "http-body-util",
  "httparse",
  "hyper",
  "hyper-util",
  "openssl",
  "openssl-src",
+ "quinn",
  "rand 0.10.4",
  "rcgen",
  "rustls",
@@ -1045,10 +1049,13 @@ dependencies = [
  "bosun-scan",
  "bosun-scope",
  "bosun-store",
+ "bosun-testbed",
  "bytes",
  "criterion",
  "flate2",
  "futures-util",
+ "h3",
+ "h3-quinn",
  "http",
  "http-body",
  "http-body-util",
@@ -1058,6 +1065,7 @@ dependencies = [
  "nix 0.32.0",
  "p12-keystore",
  "proptest",
+ "quinn",
  "rand 0.10.4",
  "rcgen",
  "regex",
@@ -1155,9 +1163,14 @@ version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "bosun-lookout",
+ "bytes",
+ "h3",
+ "h3-quinn",
  "hmac 0.13.0",
+ "http",
  "openssl",
  "openssl-src",
+ "quinn",
  "rcgen",
  "reqwest 0.12.28",
  "ring",
@@ -3022,6 +3035,33 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "h3"
+version = "0.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f4e2c6a913fc1792a3f22d0e4b6f48378956aec17a6dc5a59b52c2e7138944e"
+dependencies = [
+ "bytes",
+ "fastrand",
+ "futures-util",
+ "http",
+ "pin-project-lite",
+ "tokio",
+]
+
+[[package]]
+name = "h3-quinn"
+version = "0.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41dac2c8d40fbb0c18ba9b0293aad69b61d0de96fbdd0b6b286bd83d9392d0cf"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "h3",
+ "quinn",
+ "tokio-util",
 ]
 
 [[package]]
@@ -5215,6 +5255,7 @@ checksum = "4051e23e9185c255a7e33ef59cdbca87a22d359052eecd22fc6b901fb37d9d11"
 dependencies = [
  "bytes",
  "cfg_aliases",
+ "futures-io",
  "pin-project-lite",
  "quinn-proto",
  "quinn-udp",
@@ -7299,6 +7340,7 @@ version = "0.1.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
 dependencies = [
+ "log",
  "pin-project-lite",
  "tracing-attributes",
  "tracing-core",

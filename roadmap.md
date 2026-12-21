@@ -402,7 +402,7 @@ described here.
   - `flows` (project database) has no user column. Tools record a `FlowSource` but not who started them.
   - One `InterceptController` serves the whole engine: one setting, one queue, and any tester can decide any item.
   - The API already has a failed-login limit; the proxy has nothing like it.
-- **Decisions (items 1 and 2 decided by the owner on 2026-12-17; items 3 and 4 are still my recommendation, so confirm them before slice 1):**
+- **Decisions (all four decided by the owner on 2026-12-17: items 1 and 2 by name, items 3 and 4 by accepting the recommendation):**
   1. *The shared `proxy.auth` (decided).* Keep it working as a "service" credential (traffic from it is attributed to no user),
      and say so in the docs; do not remove it, because `bosun run`, containers and existing setups use it.
   2. *Intercept model (decided).* Per-user: a request is held only for the user whose proxy credential sent it, only that user
@@ -478,7 +478,7 @@ described here.
   - *Option B:* several projects open at once, each with its own proxy listener, scope, intercept and event stream.
     That rewrites `AppState` and every handler that reads "the current project", and the proxy has to route by
     listener. It is a package of its own (call it WP-64b) and should only start if Option A proves too limiting.
-- **Other decisions (not yet confirmed by the owner; my recommendation first):**
+- **Other decisions (decided by the owner on 2026-12-17 by accepting the recommendations):**
   1. *Project roles.* `viewer`, `tester`, `owner`, per project; the effective role is the lower of the global role and
      the project role; a global admin is treated as owner everywhere and is audited when acting on a project they are
      not a member of.
@@ -554,7 +554,7 @@ described here.
   - Upstream, the proxy and the tool engine pick HTTP/1.1 or HTTP/2 by ALPN (`upstream.rs`, `UpstreamVersions`); the
     raw engine (`bosun-http`) writes its own HTTP/2 frames. History stores every message as HTTP/1.1 text with the
     version token `HTTP/2` (`bosun-model/src/raw.rs`), and HTTP/3 needs the same treatment.
-- **Decisions (items 1 and 3 decided by the owner on 2026-12-17; items 2 and 4 are still my recommendation, so confirm them before slice 1):**
+- **Decisions (all four decided by the owner on 2026-12-17: items 1 and 3 by name, items 2 and 4 by accepting the recommendation):**
   1. *Crates (decided).* The rustls-based QUIC stack was approved in general (2026-12-03), and on 2026-12-17 the owner approved by name: `quinn` (with its rustls and
      `ring` provider, to match `rustls` 0.23 in `Cargo.toml`), `h3` and `h3-quinn`. `h3` is 0.0.x, so its API moves;
      pin exact versions, check `cargo deny` (licences, advisories) and the footprint budget before the first commit.
@@ -582,16 +582,17 @@ described here.
     through `Gate::check` and the self-loop guard (`LoopGuard`), now for UDP addresses too. New listeners follow the
     listener rules of WP-78 (explicit bind address, audit entry when started or stopped).
 - **Slices, one pull request each:**
-  1. Upstream client in `bosun-http` with the `HTTP/3` version token, a Repeater "HTTP/3" option, the `bosun-client`
+  1. **Done (branch `wp-74-http3-upstream`).** Upstream client in `bosun-http` with the `HTTP/3` version token, a Repeater "HTTP/3" option, the `bosun-client`
      and CLI flag, and an HTTP/3 test server in `bosun-testbed`. Done when a Repeater send reaches an HTTP/3-only
      test server and is recorded as `HTTP/3`; an out-of-scope target is refused.
-  2. `proxy.strip_alt_svc` (default on) and `proxy.http3_hosts` (proxy upstream over HTTP/3 with TCP fallback).
+  2. **Done (same branch).** `proxy.strip_alt_svc` (default on) and `proxy.http3_hosts` (proxy upstream over HTTP/3 with TCP fallback).
      Done when a browser-style request through the proxy to an HTTP/3-only host is recorded, and `Alt-Svc` is gone
      from what the client sees.
-  3. The UDP client-side listener in reverse and transparent modes, then the UI form in the Listeners page. Done when
+  3. **Done (same branch; e2e drives a real Chromium over QUIC).** The UDP client-side listener in reverse and transparent modes, then the UI form in the Listeners page. Done when
      an HTTP/3 client (a test client built on the same crates) through the listener is recorded and can be intercepted.
-  4. Docs (`docs/site`, architecture, threat model), the footprint budget entry, and a real-browser check by the owner
-     (Chrome with `--origin-to-force-quic-on` against the testbed, since a normal Chrome will not use QUIC through the
+  4. **Docs and footprint done (same branch); owner's real-browser check left.** Release binary +2.3 MB (39.07 to 41.36 MB, about 6%), idle RSS unchanged (25.0 MB); the image
+     baseline (40 MB, budget 60) is for CI to re-measure. Docs: `docs/site`, architecture, threat model, dependencies.
+     Owner's check: a real-browser check (Chrome with `--origin-to-force-quic-on` against the testbed, since a normal Chrome will not use QUIC through the
      proxy).
 - **Tests:** unit tests for the version token in `raw.rs` and for the Alt-Svc rewrite; integration tests against the
   testbed's HTTP/3 server (success, certificate refusal, UDP blocked so TCP fallback, scope refusal); a limits test (too

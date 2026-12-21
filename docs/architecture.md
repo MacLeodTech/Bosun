@@ -12,7 +12,7 @@ private back door.
 | `bosun-ca` | The per-install CA (P-256, path length 0), leaf certificates on demand (LRU cache), the sealed data key. |
 | `bosun-store` | SQLite storage: projects (`.bosun`: flows, zstd content-addressed bodies, FTS5 trigram search, WebSocket messages, settings) and the account database (users, sessions, API tokens, audit log). |
 | `bosun-scope` | Scope rules and the gate every tool request passes through, with the global stop switch. |
-| `bosun-proxy` | The MITM proxy (hyper 1 + rustls): CONNECT, TLS interception with ALPN, h1/h2, WebSockets, upstream proxies, intercept, match and replace, the recorder, the loop guard. |
+| `bosun-proxy` | The MITM proxy (hyper 1 + rustls): CONNECT, TLS interception with ALPN, h1/h2, HTTP/3 (QUIC on UDP, for reverse and transparent listeners and for listed upstream hosts), WebSockets, upstream proxies, intercept, match and replace, the recorder, the loop guard. |
 | `bosun-api` | axum API, authentication and authorisation, request-level security, the event stream, the embedded web UI, the browser launcher. |
 | `bosun` | The library that assembles an engine from a config (`Engine::start`), and the CLI. |
 | `bosun-desktop` | Tauri 2 shell: starts `bosun serve --embedded` as a child process, signs in with its one-time ticket and shows the web UI in a native window. Does not link the engine. |

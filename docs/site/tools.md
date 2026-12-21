@@ -27,7 +27,7 @@ ZAP feature it replaces.
 
 ## Probe by hand
 
-- **Repeater** sends a request byte for byte over HTTP/1.1 or HTTP/2, in saved tabs, with optional connection reuse,
+- **Repeater** sends a request byte for byte over HTTP/1.1 or HTTP/2 (or over HTTP/3, well-formed requests only, to an https target), in saved tabs, with optional connection reuse,
   single-packet batches and a response diff.
 - **Decoder** encodes, decodes, compresses and hashes in chains, with a smart-decode that guesses. `bosun decode` does
   the same offline.

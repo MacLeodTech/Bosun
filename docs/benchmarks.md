@@ -172,7 +172,7 @@ Repeat each release (roadmap, WP-72).
 
 The truth path `SqlInjection/attack5a` was wrong (404 on the image); it is `assignment5a`. Five runs after the fix:
 
-| Run | Seconds | Requests | Findings | Expected cases found |
+| Run | Seconds | Requests | Findings | Expected cases found (of the first two) |
 |---|---|---|---|---|
 | 1 | 329 | 64980 | 48 | 0 of 2 |
 | 2 | 411 | 69016 | 73 | 0 of 2 |

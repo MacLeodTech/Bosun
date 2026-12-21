@@ -493,12 +493,22 @@ async fn cache_deception_is_found_for_a_signed_in_page_and_not_in_the_private_tw
 
 /// The smuggling check against servers that read a request body in different ways. Returns the findings.
 async fn smuggle(mode: bosun_testbed::Framing, strength: Strength) -> Vec<bosun_active::Finding> {
+    smuggle_signed_in(mode, strength, None).await
+}
+
+/// [`smuggle`] with a rule for what a lost session looks like, as a scan that signed in has.
+async fn smuggle_signed_in(
+    mode: bosun_testbed::Framing,
+    strength: Strength,
+    logged_out: Option<bosun_auth::Expiry>,
+) -> Vec<bosun_active::Finding> {
     let tb = bosun_testbed::start_framing(mode).await.unwrap();
     let t = vec![get(format!("http://127.0.0.1:{}/", tb.addr.port()))];
     let opts = Options {
         checks: vec!["active-request-smuggling".into()],
         strength,
         timeout_secs: 10,
+        logged_out,
         ..Options::default()
     };
     scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
@@ -521,6 +531,22 @@ async fn request_smuggling_is_found_when_front_and_back_end_disagree() {
     assert!(f[0].detail.contains("TE.CL"), "{}", f[0].detail);
     // Servers that agree with themselves are quiet.
     assert!(smuggle(Framing::Strict, Strength::High).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_signed_in_scan_still_chains_the_smuggling_confirmation() {
+    // Signing in turns on the session-loss judging in `send_core`; the confirmation must still go over the kept
+    // connection (`reuse`), or it never meets the prefix the first request left and stays "Possible".
+    let rule = bosun_auth::Expiry {
+        statuses: vec![],
+        redirect_contains: Some("login".into()),
+        body_contains: None,
+        logged_in_contains: None,
+    };
+    let f = smuggle_signed_in(bosun_testbed::Framing::ClTe, Strength::Medium, Some(rule)).await;
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].title, "HTTP request smuggling");
+    assert!(f[0].detail.contains("Confirmed"), "{}", f[0].detail);
 }
 
 #[tokio::test]

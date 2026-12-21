@@ -2,7 +2,7 @@
 
 The plan for Bosun: a free, Rust-based replacement for Burp Suite Professional and OWASP ZAP, for
 homelabbers, hobbyists and individual security testers. This file holds the work still to do. The "Next" list sets the order; the index and details cover the
-work packages (WP-01 to WP-100).
+work packages (WP-01 to WP-110).
 Each phase ends with something usable and tested. Tick items off as they land, and add new work here as a work
 package rather than in issues alone.
 
@@ -151,7 +151,7 @@ Unblocked engineering first, in this order. Items name the work package or doc t
 
 ## Implementation strategy
 
-All work, from the 2026-11-23 codebase review and from the milestones, is in **work packages WP-01 to WP-100**.
+All work, from the 2026-11-23 codebase review and from the milestones, is in **work packages WP-01 to WP-110**.
 Work package numbers are stable identifiers, not the order. The "Next" list above sets the order now; the phase plan
 below is the original grouping, kept for the gates and for the packages that are not started.
 

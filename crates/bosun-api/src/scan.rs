@@ -128,7 +128,7 @@ fn purpose(id: u64) -> String {
     format!("scan-queue:{id}")
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ScanTarget {
     /// Absolute `http` or `https` URL; its query values are insertion points.
     pub url: String,

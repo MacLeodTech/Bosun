@@ -10,13 +10,16 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+use crate::scan::ScanTarget;
 
 /// A segment with this many different slug-like values among otherwise identical paths is a variable.
 const SLUG_SIBLINGS: usize = 6;
 
 /// What grouping did, for the scan summary.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Summary {
     pub seen: usize,
     pub shapes: usize,
@@ -61,32 +64,37 @@ struct Item {
     body: Vec<String>,
 }
 
-fn body_names(t: &Value) -> Vec<String> {
-    let Some(body) = t["body"].as_str() else {
+fn body_names(t: &ScanTarget) -> Vec<String> {
+    let Some(body) = t.body.as_deref() else {
         return Vec::new();
     };
-    let mut v: Vec<String> = match t["content_type"].as_str() {
-        Some("application/json") => match serde_json::from_str::<Value>(body) {
-            Ok(Value::Object(m)) => m.keys().cloned().collect(),
+    let json = t
+        .content_type
+        .as_deref()
+        .is_some_and(|c| c.starts_with("application/json"));
+    let mut v: Vec<String> = if json {
+        match serde_json::from_str::<serde_json::Value>(body) {
+            Ok(serde_json::Value::Object(m)) => m.keys().cloned().collect(),
             _ => Vec::new(),
-        },
-        _ => url::form_urlencoded::parse(body.as_bytes())
+        }
+    } else {
+        url::form_urlencoded::parse(body.as_bytes())
             .map(|(k, _)| k.into_owned())
-            .collect(),
+            .collect()
     };
     v.sort();
     v.dedup();
     v
 }
 
-fn item(at: usize, t: &Value) -> Option<Item> {
-    let u = url::Url::parse(t["url"].as_str()?).ok()?;
+fn item(at: usize, t: &ScanTarget) -> Option<Item> {
+    let u = url::Url::parse(&t.url).ok()?;
     let mut query: Vec<String> = u.query_pairs().map(|(k, _)| k.into_owned()).collect();
     query.sort();
     query.dedup();
     Some(Item {
         at,
-        method: t["method"].as_str().unwrap_or("GET").to_string(),
+        method: t.method.clone().unwrap_or_else(|| "GET".into()),
         authority: format!(
             "{}://{}:{}",
             u.scheme(),
@@ -161,10 +169,10 @@ fn generalise_slugs(items: &mut [Item]) {
 }
 
 /// The members to keep from a group: the first, the last and the middle in path order, up to `samples`, spread out.
-fn pick(members: &[usize], targets: &[Value], samples: usize) -> Vec<usize> {
+fn pick(members: &[usize], targets: &[ScanTarget], samples: usize) -> Vec<usize> {
     let mut sorted: Vec<usize> = members.to_vec();
     let sort_key = |n: &usize| {
-        let u = targets[*n]["url"].as_str().unwrap_or("");
+        let u = targets[*n].url.as_str();
         // Numbers compare as numbers, so the smallest and largest id are both picked.
         let digits: String = u.chars().filter(char::is_ascii_digit).collect();
         (digits.len(), digits, u.to_string())
@@ -185,7 +193,7 @@ fn pick(members: &[usize], targets: &[Value], samples: usize) -> Vec<usize> {
 }
 
 /// Keep up to `samples` targets of each shape, in the order they came. Targets that cannot be read stay.
-pub fn group(targets: Vec<Value>, samples: usize) -> (Vec<Value>, Summary) {
+pub fn group(targets: Vec<ScanTarget>, samples: usize) -> (Vec<ScanTarget>, Summary) {
     let samples = samples.max(1);
     let mut items: Vec<Item> = targets
         .iter()
@@ -225,7 +233,7 @@ pub fn group(targets: Vec<Value>, samples: usize) -> (Vec<Value>, Summary) {
     sizes.sort_by_key(|s| std::cmp::Reverse(s.1));
     sizes.truncate(10);
     summary.largest = sizes;
-    let out: Vec<Value> = targets
+    let out: Vec<ScanTarget> = targets
         .into_iter()
         .zip(keep)
         .filter(|(_, k)| *k)
@@ -240,16 +248,19 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn get(u: &str) -> Value {
-        json!({"method": "GET", "url": u, "body": null, "content_type": null})
+    fn target(v: serde_json::Value) -> ScanTarget {
+        serde_json::from_value(v).unwrap()
     }
-    fn urls(v: &[Value]) -> Vec<String> {
-        v.iter().map(|t| t["url"].as_str().unwrap().to_string()).collect()
+    fn get(u: &str) -> ScanTarget {
+        target(json!({"method": "GET", "url": u}))
+    }
+    fn urls(v: &[ScanTarget]) -> Vec<String> {
+        v.iter().map(|t| t.url.clone()).collect()
     }
 
     #[test]
     fn a_thousand_product_pages_become_a_few_samples_with_the_smallest_and_largest_id() {
-        let t: Vec<Value> = (1..=1000)
+        let t: Vec<ScanTarget> = (1..=1000)
             .map(|n| get(&format!("http://s.test/product/{n}?ref=a")))
             .collect();
         let (kept, s) = group(t, 3);
@@ -304,13 +315,13 @@ mod tests {
             "white-cotton-socks",
             "grey-wool-scarf",
         ];
-        let many: Vec<Value> = slugs
+        let many: Vec<ScanTarget> = slugs
             .iter()
             .map(|s| get(&format!("http://s.test/p/{s}")))
             .collect();
         let (kept, s) = group(many, 2);
         assert_eq!((s.shapes, kept.len()), (1, 2));
-        let few: Vec<Value> = slugs[..3]
+        let few: Vec<ScanTarget> = slugs[..3]
             .iter()
             .map(|s| get(&format!("http://s.test/p/{s}")))
             .collect();
@@ -321,16 +332,32 @@ mod tests {
     fn uuids_and_long_hex_are_ids_and_methods_and_bodies_split_shapes() {
         let a = get("http://s.test/o/123e4567-e89b-12d3-a456-426614174000");
         let b = get("http://s.test/o/00000000-0000-0000-0000-000000000001");
-        let post = json!({"method": "POST", "url": "http://s.test/o/1", "body": "a=1", "content_type": "application/x-www-form-urlencoded"});
-        let post2 = json!({"method": "POST", "url": "http://s.test/o/2", "body": "a=2", "content_type": "application/x-www-form-urlencoded"});
-        let post3 = json!({"method": "POST", "url": "http://s.test/o/3", "body": "b=2", "content_type": "application/x-www-form-urlencoded"});
+        let post = target(
+            json!({"method": "POST", "url": "http://s.test/o/1", "body": "a=1", "content_type": "application/x-www-form-urlencoded"}),
+        );
+        let post2 = target(
+            json!({"method": "POST", "url": "http://s.test/o/2", "body": "a=2", "content_type": "application/x-www-form-urlencoded"}),
+        );
+        let post3 = target(
+            json!({"method": "POST", "url": "http://s.test/o/3", "body": "b=2", "content_type": "application/x-www-form-urlencoded"}),
+        );
         let (_, s) = group(vec![a, b, post, post2, post3], 1);
         assert_eq!(s.shapes, 3);
     }
 
     #[test]
     fn an_unreadable_target_is_kept() {
-        let (kept, _) = group(vec![json!({"method": "GET", "url": "not a url"})], 1);
+        let (kept, _) = group(vec![target(json!({"method": "GET", "url": "not a url"}))], 1);
         assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn a_json_content_type_with_a_charset_still_groups_by_body_keys() {
+        let post = |body: &str| {
+            target(json!({"method": "POST", "url": "http://s.test/a", "body": body,
+                          "content_type": "application/json; charset=utf-8"}))
+        };
+        let (_, s) = group(vec![post(r#"{"a":1}"#), post(r#"{"a":2}"#)], 1);
+        assert_eq!(s.shapes, 1);
     }
 }

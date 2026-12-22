@@ -15,7 +15,6 @@ mod banner;
 mod client_cmd;
 mod client_data;
 mod scan_cmd;
-mod shapes;
 
 #[derive(Parser, Debug)]
 #[command(

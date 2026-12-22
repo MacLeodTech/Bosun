@@ -480,6 +480,19 @@ fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
     out
 }
 
+/// The engine's grouping over the targets as this command still builds them.
+fn group_values(targets: Vec<Value>, samples: usize) -> (Vec<Value>, bosun_api::shapes::Summary) {
+    let typed = targets
+        .into_iter()
+        .filter_map(|t| serde_json::from_value::<bosun_api::scan::ScanTarget>(t).ok())
+        .collect();
+    let (kept, s) = bosun_api::shapes::group(typed, samples);
+    (
+        kept.iter().filter_map(|t| serde_json::to_value(t).ok()).collect(),
+        s,
+    )
+}
+
 fn import_targets(a: &ScanArgs, path: &PathBuf) -> Result<(Vec<Value>, Vec<String>)> {
     let raw = if path.as_os_str() == "-" {
         let mut b = Vec::new();
@@ -611,7 +624,7 @@ async fn scan(
             }
             let mut found = crawl_targets(&done, a.post_forms);
             let summary = (!a.no_group).then(|| {
-                let (kept, s) = crate::shapes::group(std::mem::take(&mut found), a.samples_per_shape);
+                let (kept, s) = group_values(std::mem::take(&mut found), a.samples_per_shape);
                 found = kept;
                 s
             });
@@ -1315,7 +1328,7 @@ mod static_tests {
         results.push(json!({"url": "http://s.test/app.js", "status": 200, "content_type": "text/html"}));
         let all = crawl_targets(&json!({"results": results}), false);
         assert_eq!(all.len(), 50, "the script is dropped");
-        let (kept, s) = crate::shapes::group(all, 3);
+        let (kept, s) = super::group_values(all, 3);
         assert_eq!((kept.len(), s.shapes), (3, 1));
     }
 }

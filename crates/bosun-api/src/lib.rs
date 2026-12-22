@@ -42,6 +42,7 @@ pub mod schedule;
 pub mod security;
 pub mod sequencer;
 pub mod sessionspec;
+pub mod shapes;
 pub mod sso;
 pub mod totp;
 pub mod trackers;

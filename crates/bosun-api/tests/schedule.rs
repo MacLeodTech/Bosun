@@ -347,4 +347,6 @@ async fn a_schedule_made_from_a_crawl_keeps_the_built_targets() {
     // It runs from the list it kept, not from the crawl.
     let started = bosun_api::schedule::tick(&s.state, bosun_model::now_ms() + 301_000).await;
     assert_eq!(started.len(), 1);
+    let (_, log) = get(&s, &c, "/audit?limit=50").await;
+    assert!(log.to_string().contains("from crawl"), "{log}");
 }

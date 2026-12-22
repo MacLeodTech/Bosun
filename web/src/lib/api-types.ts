@@ -6059,6 +6059,8 @@ export interface components {
             grouped?: components["schemas"]["Summary"] | null;
             /** @description Requests left out because they are outside the scope. */
             out_of_scope: number;
+            /** @description Requests left out because their host is a local or internal address and the scope rule does not allow that. */
+            private_address: number;
             targets: components["schemas"]["TargetRef"][];
             /** @description History requests that cannot be sent again as they were (binary body, a tunnel, unreadable). */
             unusable: number;

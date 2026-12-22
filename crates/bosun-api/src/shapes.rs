@@ -72,7 +72,13 @@ pub(crate) fn body_names(t: &ScanTarget) -> Vec<String> {
         .content_type
         .as_deref()
         .is_some_and(|c| c.starts_with("application/json"));
-    let mut v: Vec<String> = if json {
+    let multipart = t
+        .content_type
+        .as_deref()
+        .is_some_and(|c| c.to_ascii_lowercase().starts_with("multipart/"));
+    let mut v: Vec<String> = if multipart {
+        part_names(body, t.content_type.as_deref().unwrap_or(""))
+    } else if json {
         match serde_json::from_str::<serde_json::Value>(body) {
             Ok(serde_json::Value::Object(m)) => m.keys().cloned().collect(),
             _ => Vec::new(),
@@ -85,6 +91,28 @@ pub(crate) fn body_names(t: &ScanTarget) -> Vec<String> {
     v.sort();
     v.dedup();
     v
+}
+
+/// The field names of a multipart body: each part's `Content-Disposition` header, never its content.
+fn part_names(body: &str, content_type: &str) -> Vec<String> {
+    let Some(boundary) = content_type
+        .split(';')
+        .find_map(|p| p.trim().strip_prefix("boundary="))
+        .map(|b| b.trim_matches('"'))
+        .filter(|b| !b.is_empty())
+    else {
+        return Vec::new();
+    };
+    body.split(&format!("--{boundary}"))
+        .filter_map(|part| {
+            let head = part.split("\r\n\r\n").next()?;
+            head.lines()
+                .find(|l| l.to_ascii_lowercase().starts_with("content-disposition:"))?
+                .split(';')
+                .find_map(|p| p.trim().strip_prefix("name="))
+                .map(|n| n.trim_matches('"').to_string())
+        })
+        .collect()
 }
 
 fn item(at: usize, t: &ScanTarget) -> Option<Item> {
@@ -359,5 +387,33 @@ mod tests {
         };
         let (_, s) = group(vec![post(r#"{"a":1}"#), post(r#"{"a":2}"#)], 1);
         assert_eq!(s.shapes, 1);
+    }
+
+    /// Upload forms are told apart by their part names, not by the multipart text before the first `=`.
+    #[test]
+    fn multipart_bodies_are_grouped_by_their_field_names() {
+        let form = |url: &str, name: &str, value: &str| {
+            target(json!({
+                "method": "POST", "url": url, "content_type": "multipart/form-data; boundary=zz",
+                "body": format!("--zz\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n--zz--\r\n"),
+            }))
+        };
+        let different: Vec<ScanTarget> = ["a", "b", "c", "d", "e", "f"]
+            .iter()
+            .map(|n| form("http://s.test/index.php", n, "1"))
+            .collect();
+        let (kept, _) = group(different, 3);
+        assert_eq!(kept.len(), 6);
+        let alike: Vec<ScanTarget> = (1..=50)
+            .map(|n| {
+                form(
+                    &format!("http://s.test/item/{n}/edit"),
+                    "title",
+                    &format!("x&{n}=y"),
+                )
+            })
+            .collect();
+        let (kept, _) = group(alike, 3);
+        assert_eq!(kept.len(), 3);
     }
 }

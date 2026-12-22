@@ -699,3 +699,94 @@ async fn exactly_one_source_is_required_and_typed_targets_keep_their_limit() {
         assert_eq!(st, StatusCode::BAD_REQUEST);
     }
 }
+
+/// "Add host to scope" leaves `allow_private` off, so a name for this machine is in scope and still refused by the
+/// gate: the start must say so rather than run a scan that sends nothing.
+#[tokio::test]
+async fn targets_the_gate_refuses_as_private_are_counted_and_not_started() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    let r = c
+        .put(s.url("/scope"))
+        .header("x-csrf-token", &csrf)
+        .json(
+            &json!({ "include": [{ "host": "127.0.0.1", "allow_private": true }, { "host": "localhost" }] }),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let inside = record(&s, "127.0.0.1", 9, b"GET /a?q=1 HTTP/1.1\r\n\r\n");
+    let private = record(&s, "localhost", 9, b"GET /b?q=1 HTTP/1.1\r\n\r\n");
+    let (st, v) = post(&s, &c, &csrf, "/scan/scans", json!({ "from_flows": [private] })).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("allow_private"), "{v}");
+    let (st, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({ "from_flows": [inside, private] }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["source"]["private_address"], 1, "{v}");
+    assert_eq!(v["source"]["targets"].as_array().unwrap().len(), 1, "{v}");
+}
+
+#[tokio::test]
+async fn history_requests_too_big_to_queue_together_are_refused() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let ids: Vec<i64> = (0..3)
+        .map(|n| {
+            let body = format!("a={n}{}", "x".repeat(23 << 20));
+            let raw = format!(
+                "POST /up HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            record(&s, "127.0.0.1", 9, raw.as_bytes())
+        })
+        .collect();
+    let (st, v) = post(&s, &c, &csrf, "/scan/scans", json!({ "from_flows": ids })).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("too large"), "{v}");
+}
+
+#[tokio::test]
+async fn a_crawl_stopped_by_robots_says_so() {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = l.accept().await {
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let body = "User-agent: *\nDisallow: /\n";
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let (_, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/crawl/crawls",
+        json!({ "start": [format!("http://127.0.0.1:{port}/")] }),
+    )
+    .await;
+    let crawl = v["id"].as_u64().unwrap();
+    finished(&s, &c, &format!("/crawl/crawls/{crawl}")).await;
+    let (st, v) = post(&s, &c, &csrf, "/scan/scans", json!({ "from_crawl": crawl })).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    assert!(v.to_string().contains("robots.txt"), "{v}");
+}

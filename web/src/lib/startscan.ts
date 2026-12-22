@@ -12,6 +12,7 @@ export async function startScan(source: Source): Promise<void> {
   const s = r.source;
   const parts = [`Scan started: ${r.targets} target${r.targets === 1 ? '' : 's'}`];
   if (s?.out_of_scope) parts.push(`${s.out_of_scope} outside the scope`);
+  if (s?.private_address) parts.push(`${s.private_address} to a private address (the scope rule needs allow private)`);
   if (s?.unusable) parts.push(`${s.unusable} could not be used`);
   toasts.push({ text: `${parts.join(', ')}.`, ms: 8000 });
   workspace.open('scans');

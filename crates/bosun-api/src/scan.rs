@@ -1002,11 +1002,7 @@ fn evict(jobs: &mut Vec<Arc<Job>>) {
 
 pub async fn start(State(st): State<AppState>, caller: Caller, Json(mut b): Json<ScanStartBody>) -> R {
     caller.require(Role::Tester)?;
-    let from = match (b.from_crawl, b.from_flows.len()) {
-        (Some(id), _) => format!(", from crawl {id}"),
-        (None, 0) => String::new(),
-        (None, n) => format!(", from {n} history requests"),
-    };
+    let from = crate::targets::source_label(&b);
     let source = crate::targets::resolve(&st, &mut b).await?;
     // Everything is checked now, so a mistake is a 400 and not a failure later in the queue.
     let custom = custom_active(&st).await;

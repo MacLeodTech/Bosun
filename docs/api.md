@@ -84,7 +84,7 @@ a passphrase. A project export or backup is a copy of the file and so holds ciph
   forms are then sent with a small text file. Look-alike pages are grouped and `samples_per_shape` (default 3) of each
   shape are tested; `group: false` tests them all. A crawl that loaded no page is a 409.
 - `from_flows`: ids of history requests (at most 2000), sent with the method, headers, cookies and body they had.
-  Binary bodies, tunnels and upgrades are counted in `unusable`.
+  Binary bodies, tunnels and upgrades are counted in `unusable`; more than 64 MiB of requests is a 400.
 
 For the last two the reply has `source`: the `targets` built, what grouping left out, how many were `out_of_scope` or
 `unusable`, and how many `can_change_data`. `bosun scan` and the Spider and History pages use these sources, so they

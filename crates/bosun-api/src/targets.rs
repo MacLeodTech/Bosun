@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use axum::http::StatusCode;
 use axum::response::Response;
 use bosun_crawl::{Page, Report};
+use bosun_model::FlowSource;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -29,10 +30,29 @@ pub struct SourceSummary {
     pub grouped: Option<crate::shapes::Summary>,
     /// Requests left out because they are outside the scope.
     pub out_of_scope: usize,
+    /// Requests left out because their host is a local or internal address and the scope rule does not allow that.
+    pub private_address: usize,
     /// History requests that cannot be sent again as they were (binary body, a tunnel, unreadable).
     pub unusable: usize,
     /// Targets whose method is not `GET`, `HEAD` or `OPTIONS`.
     pub can_change_data: usize,
+}
+
+/// The most bytes of requests one scan built from a source may hold: all of it is kept in memory and in the queue.
+const MAX_BUILT_BYTES: usize = 64 << 20;
+const TOO_LARGE: &str = "these requests are too large to scan together (64 MiB at most): choose fewer";
+
+fn size(t: &ScanTarget) -> usize {
+    t.url.len() + t.body.as_ref().map_or(0, String::len) + t.headers.iter().map(String::len).sum::<usize>()
+}
+
+/// Where a request's targets come from, for the audit log; empty when it lists them itself.
+pub(crate) fn source_label(b: &ScanStartBody) -> String {
+    match (b.from_crawl, b.from_flows.len()) {
+        (Some(id), _) => format!(", from crawl {id}"),
+        (None, 0) => String::new(),
+        (None, n) => format!(", from {n} history requests"),
+    }
 }
 
 /// Turns `from_crawl` or `from_flows` into `targets`, so that everything after this sees an ordinary scan request.
@@ -58,13 +78,9 @@ pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Opti
         Some(id) => {
             let (start, report) = crate::crawl::finished_report(st, id)?;
             if !report.pages.iter().any(|p| p.error.is_none()) {
-                let why = report.pages.iter().find_map(|p| p.error.as_deref());
                 return Err(reject(
                     StatusCode::CONFLICT,
-                    &format!(
-                        "the crawl could not load any page: {}",
-                        why.unwrap_or("it has none")
-                    ),
+                    &format!("the crawl could not load any page: {}", nothing_loaded(&report)),
                 ));
             }
             (from_crawl(&report, b.post_forms), start)
@@ -73,7 +89,8 @@ pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Opti
             let (p, ids) = (st.project(), b.from_flows.clone());
             let (built, unusable) = tokio::task::spawn_blocking(move || from_history(&p, &ids))
                 .await
-                .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not read the history"))?;
+                .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not read the history"))?
+                .ok_or_else(|| bad(TOO_LARGE))?;
             summary.unusable = unusable;
             (built, Vec::new())
         }
@@ -87,20 +104,17 @@ pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Opti
     } else {
         built
     };
-    let scope = st.inner.gate.scope();
-    let before = built.len();
-    let mut targets: Vec<ScanTarget> = built
-        .into_iter()
-        .filter(|t| {
-            bosun_crawl::parse_url(&t.url).is_some_and(|u| {
-                let path = u.path.split('?').next().unwrap_or("");
-                scope.contains(u.scheme, &u.host, u.port, path)
-            })
-        })
-        .collect();
-    summary.out_of_scope = before - targets.len();
+    let gate = st.inner.gate.clone();
+    let (mut targets, out_of_scope, private_address) =
+        tokio::task::spawn_blocking(move || reachable(&gate, built))
+            .await
+            .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not check the scope"))?;
+    summary.out_of_scope = out_of_scope;
+    summary.private_address = private_address;
     if targets.is_empty() {
-        return Err(bad(if summary.out_of_scope > 0 {
+        return Err(bad(if private_address > 0 {
+            "every request is to a local or internal address: add allow_private to its scope rule"
+        } else if out_of_scope > 0 {
             "every request is outside the scope"
         } else {
             "no request can be scanned"
@@ -110,6 +124,9 @@ pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Opti
         let (kept, grouped) = crate::shapes::group(targets, b.samples_per_shape.unwrap_or(3));
         targets = kept;
         summary.grouped = Some(grouped);
+    }
+    if targets.iter().map(size).sum::<usize>() > MAX_BUILT_BYTES {
+        return Err(bad(TOO_LARGE));
     }
     summary.targets = targets
         .iter()
@@ -129,22 +146,75 @@ pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Opti
     Ok(Some(summary))
 }
 
-/// The chosen history requests as targets, each distinct one once, and how many could not be used.
-fn from_history(project: &bosun_store::Project, ids: &[i64]) -> (Vec<ScanTarget>, usize) {
+/// Why a crawl has no page to test, in words that say what to change.
+fn nothing_loaded(report: &Report) -> String {
+    if let Some(e) = report.pages.iter().find_map(|p| p.error.as_deref()) {
+        e.to_string()
+    } else if !report.robots_blocked.is_empty() {
+        "robots.txt disallows it (`bosun scan --ignore-robots`, or untick Respect robots.txt)".to_string()
+    } else if !report.out_of_scope.is_empty() {
+        "the start address is outside the scope".to_string()
+    } else {
+        "it has none".to_string()
+    }
+}
+
+/// The targets the gate would send, and how many it would refuse as outside the scope and as a private address. A name
+/// that does not resolve is kept: the scan reports it. Each host is asked about once per path.
+fn reachable(gate: &bosun_scope::Gate, built: Vec<ScanTarget>) -> (Vec<ScanTarget>, usize, usize) {
+    let (mut outside, mut private) = (0, 0);
+    // Whether a host and port is refused as private, so that one host is resolved once.
+    let mut hosts: BTreeMap<String, bool> = BTreeMap::new();
+    let scope = gate.scope();
+    let kept = built
+        .into_iter()
+        .filter(|t| {
+            let Some(u) = bosun_crawl::parse_url(&t.url) else {
+                outside += 1;
+                return false;
+            };
+            let path = u.path.split('?').next().unwrap_or("");
+            if !scope.contains(u.scheme, &u.host, u.port, path) {
+                outside += 1;
+                return false;
+            }
+            let refused = *hosts
+                .entry(format!("{}://{}:{}", u.scheme.as_str(), u.host, u.port))
+                .or_insert_with(|| {
+                    matches!(
+                        gate.permitted(FlowSource::Scanner, u.scheme, &u.host, u.port, path),
+                        Err(bosun_scope::ScopeError::PrivateAddress { .. })
+                    )
+                });
+            private += usize::from(refused);
+            !refused
+        })
+        .collect();
+    (kept, outside, private)
+}
+
+/// The chosen history requests as targets, each distinct one once, and how many could not be used. `None` when
+/// together they are larger than a scan may hold.
+fn from_history(project: &bosun_store::Project, ids: &[i64]) -> Option<(Vec<ScanTarget>, usize)> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let mut unusable = 0;
+    let mut bytes = 0;
     for id in ids {
         match project.get_flow(*id).ok().flatten().map(|f| from_flow(&f)) {
             Some(Ok(t)) => {
                 if seen.insert((t.method.clone(), t.url.clone(), t.body.clone())) {
+                    bytes += size(&t);
+                    if bytes > MAX_BUILT_BYTES {
+                        return None;
+                    }
                     out.push(t);
                 }
             }
             _ => unusable += 1,
         }
     }
-    (out, unusable)
+    Some((out, unusable))
 }
 
 /// A request as a scan target. `Content-Type` moves to its own field with its parameters (a multipart body cannot be
@@ -266,6 +336,7 @@ fn from_request_bytes(scheme: &str, host: &str, port: u16, raw: &[u8]) -> Result
     }
     let mut headers = Vec::new();
     let mut chunked = false;
+    let mut length = None;
     for line in lines {
         let (k, v) = line.split_once(':').ok_or(Unusable::Unparseable)?;
         let v = v.trim();
@@ -275,6 +346,9 @@ fn from_request_bytes(scheme: &str, host: &str, port: u16, raw: &[u8]) -> Result
         if k.eq_ignore_ascii_case("upgrade") {
             return Err(Unusable::NotHttp);
         }
+        if k.eq_ignore_ascii_case("content-length") {
+            length = Some(v.parse::<usize>().ok());
+        }
         if k.eq_ignore_ascii_case("transfer-encoding") {
             chunked = v.to_ascii_lowercase().contains("chunked");
         }
@@ -282,9 +356,15 @@ fn from_request_bytes(scheme: &str, host: &str, port: u16, raw: &[u8]) -> Result
             headers.push((k.to_string(), v.to_string()));
         }
     }
+    // The history keeps only the start of a very large body: a request that announces more than it holds is refused.
     let mut body = raw[end + 4..].to_vec();
     if chunked {
+        if !complete_chunked(&body) {
+            return Err(Unusable::Unparseable);
+        }
         body = bosun_crawl::dechunk(&body).ok_or(Unusable::Unparseable)?;
+    } else if length.is_some_and(|n| n != Some(body.len())) {
+        return Err(Unusable::Unparseable);
     }
     let body = if body.is_empty() {
         None
@@ -315,6 +395,28 @@ fn from_request_bytes(scheme: &str, host: &str, port: u16, raw: &[u8]) -> Result
     let t = out.to_target().map_err(|_| Unusable::Unparseable)?;
     bosun_active::Req::from_target(&t, &[]).map_err(|_| Unusable::Unparseable)?;
     Ok(out)
+}
+
+/// Whether a chunked body reaches its last chunk with every chunk whole.
+fn complete_chunked(mut b: &[u8]) -> bool {
+    loop {
+        let Some(eol) = b.windows(2).position(|w| w == b"\r\n") else {
+            return false;
+        };
+        let size = std::str::from_utf8(&b[..eol])
+            .ok()
+            .and_then(|l| l.split(';').next())
+            .and_then(|n| usize::from_str_radix(n.trim(), 16).ok());
+        b = &b[eol + 2..];
+        match size {
+            Some(0) => return true,
+            Some(n) => match n.checked_add(2).and_then(|end| b.get(end..)) {
+                Some(rest) => b = rest,
+                None => return false,
+            },
+            None => return false,
+        }
+    }
 }
 
 /// For the `flow_target` fuzz target: whatever a recorded request holds, building a target from it must not panic.
@@ -706,6 +808,32 @@ mod tests {
         assert_eq!(
             from_flow(&flow(b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\n\r\n")).unwrap_err(),
             Unusable::NotHttp
+        );
+    }
+
+    /// The proxy records only the start of a very large body. Sending that would test a different request.
+    #[test]
+    fn a_request_whose_body_was_cut_off_is_unusable() {
+        let take = |raw: &[u8]| from_request_bytes("http", "a.test", 80, raw).map(|t| t.body);
+        assert_eq!(
+            take(b"POST /a HTTP/1.1\r\nContent-Length: 100\r\n\r\na=1"),
+            Err(Unusable::Unparseable)
+        );
+        assert_eq!(
+            take(b"POST /a HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n10\r\nabc"),
+            Err(Unusable::Unparseable)
+        );
+        assert_eq!(
+            take(b"POST /a HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n"),
+            Err(Unusable::Unparseable)
+        );
+        assert_eq!(
+            take(b"POST /a HTTP/1.1\r\nContent-Length: 3\r\n\r\na=1"),
+            Ok(Some("a=1".into()))
+        );
+        assert_eq!(
+            take(b"POST /a HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\na=1\r\n0\r\n\r\n"),
+            Ok(Some("a=1".into()))
         );
     }
 }

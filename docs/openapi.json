@@ -23509,6 +23509,7 @@
         "required": [
           "targets",
           "out_of_scope",
+          "private_address",
           "unusable",
           "can_change_data"
         ],
@@ -23532,6 +23533,11 @@
           "out_of_scope": {
             "type": "integer",
             "description": "Requests left out because they are outside the scope.",
+            "minimum": 0
+          },
+          "private_address": {
+            "type": "integer",
+            "description": "Requests left out because their host is a local or internal address and the scope rule does not allow that.",
             "minimum": 0
           },
           "targets": {

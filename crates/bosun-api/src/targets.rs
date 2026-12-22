@@ -82,6 +82,107 @@ fn multipart(fields: &[bosun_crawl::Field]) -> String {
     out
 }
 
+/// Why a request in the history cannot be scanned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unusable {
+    Unparseable,
+    /// The body is not text: sending it altered would test a different request.
+    BinaryBody,
+    /// A tunnel or a protocol upgrade.
+    NotHttp,
+}
+
+/// Headers that belong to one connection or that the engine writes itself.
+const DROPPED: &[&str] = &[
+    "host",
+    "content-length",
+    "connection",
+    "proxy-connection",
+    "transfer-encoding",
+    "accept-encoding",
+];
+
+/// A recorded request as a scan target, credentials included. The bytes are untrusted: anything that cannot be sent
+/// again as it was is refused, not repaired.
+pub fn from_flow(flow: &bosun_model::FlowDetail) -> Result<ScanTarget, Unusable> {
+    let s = &flow.summary;
+    from_request_bytes(s.scheme.as_str(), &s.host, s.port, &flow.request)
+}
+
+fn from_request_bytes(scheme: &str, host: &str, port: u16, raw: &[u8]) -> Result<ScanTarget, Unusable> {
+    let end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or(Unusable::Unparseable)?;
+    let head = std::str::from_utf8(&raw[..end]).map_err(|_| Unusable::Unparseable)?;
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next().unwrap_or("").split(' ');
+    let (method, target) = match (first.next(), first.next(), first.next(), first.next()) {
+        (Some(m), Some(t), Some(v), None) if !m.is_empty() && v.starts_with("HTTP/") => (m, t),
+        _ => return Err(Unusable::Unparseable),
+    };
+    if method.eq_ignore_ascii_case("CONNECT") {
+        return Err(Unusable::NotHttp);
+    }
+    let mut headers = Vec::new();
+    let mut chunked = false;
+    for line in lines {
+        let (k, v) = line.split_once(':').ok_or(Unusable::Unparseable)?;
+        let v = v.trim();
+        if k.is_empty() || k.contains(char::is_whitespace) {
+            return Err(Unusable::Unparseable);
+        }
+        if k.eq_ignore_ascii_case("upgrade") {
+            return Err(Unusable::NotHttp);
+        }
+        if k.eq_ignore_ascii_case("transfer-encoding") {
+            chunked = v.to_ascii_lowercase().contains("chunked");
+        }
+        if !DROPPED.iter().any(|d| k.eq_ignore_ascii_case(d)) {
+            headers.push((k.to_string(), v.to_string()));
+        }
+    }
+    let mut body = raw[end + 4..].to_vec();
+    if chunked {
+        body = bosun_crawl::dechunk(&body).ok_or(Unusable::Unparseable)?;
+    }
+    let body = if body.is_empty() {
+        None
+    } else {
+        Some(String::from_utf8(body).map_err(|_| Unusable::BinaryBody)?)
+    };
+    // A request sent to a proxy names the whole URL; only its path and query are used, on the flow's own host.
+    let path = match target.split_once("://") {
+        Some((_, rest)) if !target.starts_with('/') => rest.find('/').map_or("/", |i| &rest[i..]),
+        _ => target,
+    };
+    if !path.starts_with('/') {
+        return Err(Unusable::Unparseable);
+    }
+    let authority = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let out = from_request(
+        method,
+        &format!("{scheme}://{authority}{path}"),
+        &headers,
+        body,
+        &[],
+    );
+    // One request the engine cannot take would refuse the whole scan, so it is left out here.
+    let t = out.to_target().map_err(|_| Unusable::Unparseable)?;
+    bosun_active::Req::from_target(&t, &[]).map_err(|_| Unusable::Unparseable)?;
+    Ok(out)
+}
+
+/// For the `flow_target` fuzz target: whatever a recorded request holds, building a target from it must not panic.
+#[doc(hidden)]
+pub fn fuzz_from_request_bytes(raw: &[u8]) {
+    let _ = from_request_bytes("http", "a.test", 80, raw);
+}
+
 #[derive(Default)]
 struct Found {
     out: Vec<ScanTarget>,
@@ -403,5 +504,68 @@ mod tests {
             ),
         ]);
         assert_eq!(from_crawl(&r, true).len(), 2);
+    }
+
+    fn flow(request: &[u8]) -> bosun_model::FlowDetail {
+        parse(
+            json!({"summary": {"id": 1, "source": "proxy", "started_ms": 1, "duration_ms": 1, "scheme": "https",
+            "host": "a.test", "port": 8443, "method": "POST", "path": "/x", "http_version": "HTTP/1.1",
+            "status": 200, "request_len": 0, "response_len": 0, "mime": null, "in_scope": true, "edited": false,
+            "error": null, "tags": [], "note": null},
+            "request": base64(request), "original_request": null, "response": null, "original_response": null,
+            "response_truncated": false}),
+        )
+    }
+    fn base64(b: &[u8]) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(b)
+    }
+
+    #[test]
+    fn a_history_post_keeps_its_headers_and_body() {
+        let t = from_flow(&flow(b"POST /login?n=1 HTTP/1.1\r\nHost: a.test\r\nCookie: s=1\r\nContent-Type: application/json\r\nContent-Length: 9\r\n\r\n{\"u\":\"a\"}")).unwrap();
+        assert_eq!(t.url, "https://a.test:8443/login?n=1");
+        assert_eq!(t.method.as_deref(), Some("POST"));
+        assert_eq!(t.body.as_deref(), Some("{\"u\":\"a\"}"));
+        assert_eq!(t.content_type.as_deref(), Some("application/json"));
+        assert_eq!(t.headers, ["Cookie: s=1"]);
+    }
+
+    #[test]
+    fn a_chunked_body_is_joined() {
+        let t = from_flow(&flow(
+            b"POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\na=1\r\n3\r\n&b=\r\n0\r\n\r\n",
+        ))
+        .unwrap();
+        assert_eq!(t.body.as_deref(), Some("a=1&b="));
+        assert!(t.headers.is_empty(), "{:?}", t.headers);
+    }
+
+    #[test]
+    fn a_binary_body_is_unusable() {
+        let mut r = b"POST /x HTTP/1.1\r\nHost: a.test\r\n\r\n".to_vec();
+        r.extend_from_slice(&[0xff, 0xfe, 0x00]);
+        assert_eq!(from_flow(&flow(&r)).unwrap_err(), Unusable::BinaryBody);
+    }
+
+    #[test]
+    fn junk_is_unusable() {
+        assert_eq!(from_flow(&flow(b"nonsense")).unwrap_err(), Unusable::Unparseable);
+        assert_eq!(
+            from_flow(&flow(b"GET /x HTTP/1.1\r\nbad header\r\n\r\n")).unwrap_err(),
+            Unusable::Unparseable
+        );
+    }
+
+    #[test]
+    fn a_tunnel_or_an_upgrade_is_not_a_request_to_scan() {
+        assert_eq!(
+            from_flow(&flow(b"CONNECT a.test:443 HTTP/1.1\r\n\r\n")).unwrap_err(),
+            Unusable::NotHttp
+        );
+        assert_eq!(
+            from_flow(&flow(b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\n\r\n")).unwrap_err(),
+            Unusable::NotHttp
+        );
     }
 }

@@ -536,3 +536,72 @@ async fn ldap_injection_is_found_by_error_and_by_wildcard_and_not_on_echo() {
     let p = serve(echo).await;
     assert!(points_found(p, "/s?q=bob", c).await.is_empty());
 }
+
+/// A checkbox or dropdown is one of a fixed set, so the true/false comparisons are not spent on it. The single
+/// broken character that draws an error from the query engine is cheap and must still be sent.
+#[tokio::test]
+async fn a_choice_field_still_gets_the_error_based_xpath_and_ldap_probes_but_not_the_comparisons() {
+    fn xpath(t: &str) -> String {
+        if q_of(t).matches('\'').count() % 2 == 1 {
+            return "Error parsing XPath input".into();
+        }
+        "<p></p>".into()
+    }
+    fn ldap(t: &str) -> String {
+        let q = q_of(t);
+        if q.matches('(').count() != q.matches(')').count() {
+            return "javax.naming.directory.InvalidSearchFilterException".into();
+        }
+        "<p>ok</p>".into()
+    }
+    // Only the comparisons would find these.
+    fn xpath_quiet(t: &str) -> String {
+        if q_of(t).contains(" or count(/*)>") {
+            "<p>Alice</p>".into()
+        } else {
+            "<p></p>".into()
+        }
+    }
+    fn ldap_quiet(t: &str) -> String {
+        if q_of(t).starts_with('*') {
+            "<p>everyone</p>".into()
+        } else {
+            "<p>nobody</p>".into()
+        }
+    }
+    async fn found(port: u16, check: &str, kind: &str) -> Vec<String> {
+        let opts = Options {
+            checks: vec![check.into()],
+            ..Options::default()
+        };
+        let t = Target {
+            fields: [("q".to_string(), kind.to_string())].into_iter().collect(),
+            ..get(format!("http://127.0.0.1:{port}/s?q=bob"))
+        };
+        scan(&engine(port), &opts, &[t], Arc::new(()), &Control::new())
+            .await
+            .unwrap()
+            .findings
+            .into_iter()
+            .map(|f| f.point)
+            .collect()
+    }
+    for kind in ["checkbox", "radio", "select"] {
+        let p = serve(xpath).await;
+        assert_eq!(
+            found(p, "active-xpath-injection", kind).await,
+            ["query:q"],
+            "{kind}"
+        );
+        let p = serve(ldap).await;
+        assert_eq!(
+            found(p, "active-ldap-injection", kind).await,
+            ["query:q"],
+            "{kind}"
+        );
+    }
+    let p = serve(xpath_quiet).await;
+    assert!(found(p, "active-xpath-injection", "select").await.is_empty());
+    let p = serve(ldap_quiet).await;
+    assert!(found(p, "active-ldap-injection", "select").await.is_empty());
+}

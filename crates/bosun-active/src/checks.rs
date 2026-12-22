@@ -143,13 +143,13 @@ pub(crate) async fn run_check(sh: &Shared, req: &Req, point: &Point, id: &str) {
         CMD_INJECTION => step(CMD_INJECTION, || cmd_injection(sh, req, point)).await,
         crate::injection::XPATH_INJECTION => {
             step(crate::injection::XPATH_INJECTION, || {
-                crate::injection::xpath(sh, req, point)
+                crate::injection::xpath(sh, req, point, true)
             })
             .await;
         }
         crate::injection::LDAP_INJECTION => {
             step(crate::injection::LDAP_INJECTION, || {
-                crate::injection::ldap(sh, req, point)
+                crate::injection::ldap(sh, req, point, true)
             })
             .await;
         }
@@ -178,6 +178,8 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
         sh.count(|a| a.fixed_points += 1);
         return;
     }
+    // One of a fixed set: the comparisons are not spent on it, the single probe that draws a parser error still is.
+    let choice = o.prune && class == crate::points::FieldClass::Choice;
     if o.enabled(SQLI_ERROR) {
         step(SQLI_ERROR, || sqli_error(sh, req, point)).await;
     }
@@ -208,15 +210,17 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     if o.enabled(PATH_TRAVERSAL) {
         step(PATH_TRAVERSAL, || path_traversal(sh, req, point)).await;
     }
-    if !skip_differential(sh, class) && o.enabled(crate::injection::XPATH_INJECTION) {
+    let compare = !skip_differential(sh, class);
+    if (compare || choice) && o.enabled(crate::injection::XPATH_INJECTION) {
         step(crate::injection::XPATH_INJECTION, || {
-            crate::injection::xpath(sh, req, point)
+            crate::injection::xpath(sh, req, point, compare)
         })
         .await;
     }
-    if !skip_differential(sh, class) && o.enabled(crate::injection::LDAP_INJECTION) {
+    let compare = !skip_differential(sh, class);
+    if (compare || choice) && o.enabled(crate::injection::LDAP_INJECTION) {
         step(crate::injection::LDAP_INJECTION, || {
-            crate::injection::ldap(sh, req, point)
+            crate::injection::ldap(sh, req, point, compare)
         })
         .await;
     }

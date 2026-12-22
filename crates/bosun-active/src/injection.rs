@@ -55,7 +55,8 @@ fn same(a: &Answer, b: &Answer) -> bool {
     a.status == b.status && a.body == b.body
 }
 
-pub(crate) async fn xpath(sh: &Shared, req: &Req, point: &Point) {
+/// `compare` also sends the true/false conditions, which find an injection that prints no error.
+pub(crate) async fn xpath(sh: &Shared, req: &Req, point: &Point, compare: bool) {
     let orig = req.value(point);
     // A lone quote breaks the expression; a balanced injected condition does not.
     for (broken, balanced) in [("'", "' or 'a'='a"), ("\"", "\" or \"a\"=\"a")] {
@@ -93,6 +94,9 @@ pub(crate) async fn xpath(sh: &Shared, req: &Req, point: &Point) {
                 cwe: 643,
             },
         );
+        return;
+    }
+    if !compare {
         return;
     }
     // Answers that follow the condition: true conditions with different constants answer alike, false ones answer
@@ -148,7 +152,8 @@ pub(crate) async fn xpath(sh: &Shared, req: &Req, point: &Point) {
     }
 }
 
-pub(crate) async fn ldap(sh: &Shared, req: &Req, point: &Point) {
+/// `compare` also sends the true/false conditions, which find an injection that prints no error.
+pub(crate) async fn ldap(sh: &Shared, req: &Req, point: &Point, compare: bool) {
     let orig = req.value(point);
     // A lone bracket unbalances the filter; a balanced pair does not.
     for (broken, balanced) in [(")", "*)(cn=*"), ("(", "*)(|(cn=*")] {
@@ -186,6 +191,9 @@ pub(crate) async fn ldap(sh: &Shared, req: &Req, point: &Point) {
                 cwe: 90,
             },
         );
+        return;
+    }
+    if !compare {
         return;
     }
     // A wildcard matches entries a random value does not, and an injected true filter matches them too.

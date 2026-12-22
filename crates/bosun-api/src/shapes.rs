@@ -64,7 +64,7 @@ struct Item {
     body: Vec<String>,
 }
 
-fn body_names(t: &ScanTarget) -> Vec<String> {
+pub(crate) fn body_names(t: &ScanTarget) -> Vec<String> {
     let Some(body) = t.body.as_deref() else {
         return Vec::new();
     };

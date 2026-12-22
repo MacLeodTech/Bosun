@@ -151,6 +151,24 @@ pub struct ScanTarget {
     pub fields: std::collections::BTreeMap<String, String>,
 }
 
+impl ScanTarget {
+    /// The target as the engine takes it; an error when a header is not `Name: value`.
+    pub(crate) fn to_target(&self) -> Result<Target, Box<Response>> {
+        Ok(Target {
+            method: self.method.clone(),
+            url: self.url.clone(),
+            headers: self
+                .headers
+                .iter()
+                .map(|h| header_pair(h).map_err(Box::new))
+                .collect::<Result<_, _>>()?,
+            body: self.body.clone(),
+            content_type: self.content_type.clone(),
+            fields: self.fields.clone(),
+        })
+    }
+}
+
 /// A page that shows whether the session is alive.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 pub struct SessionPollSpec {
@@ -355,18 +373,7 @@ pub(crate) fn build(
     checked.validate().map_err(|e| bad(&e.to_string()))?;
     let mut targets = Vec::new();
     for t in &b.targets {
-        targets.push(Target {
-            method: t.method.clone(),
-            url: t.url.clone(),
-            headers: t
-                .headers
-                .iter()
-                .map(|h| header_pair(h))
-                .collect::<Result<_, _>>()?,
-            body: t.body.clone(),
-            content_type: t.content_type.clone(),
-            fields: t.fields.clone(),
-        });
+        targets.push(t.to_target().map_err(|r| *r)?);
     }
     // Every target must parse now, so a typo is a 400 and not a failed scan.
     for t in &targets {

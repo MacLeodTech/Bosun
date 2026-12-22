@@ -111,7 +111,8 @@ pub struct ScanArgs {
     /// Seconds to wait for callbacks after the last probe.
     #[arg(long, default_value_t = 20, requires = "oast_url")]
     pub oast_wait: u32,
-    /// The most requests the scan may send (each batch of 2000 targets). 0, the default, sets no limit.
+    /// The most requests the scan may send: the whole scan of a crawled site, or each batch of 2000 targets of an
+    /// `--import`. 0, the default, sets no limit.
     #[arg(long, default_value_t = 0)]
     pub max_requests: u64,
     #[arg(long, default_value_t = 4)]
@@ -283,78 +284,10 @@ fn rule_for(u: &url::Url, allow_private: bool) -> Result<RuleSpec> {
     })
 }
 
-fn target_json(
-    method: &str,
-    url: &str,
-    headers: &[(String, String)],
-    body: Option<String>,
-    fields: &[(String, String)],
-) -> Value {
-    let ct = headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-        .map(|(_, v)| v.split(';').next().unwrap_or("").trim().to_string());
-    // The engine finds insertion points in form and JSON bodies only.
-    let ct = ct.filter(|c| c == "application/json" || c == "application/x-www-form-urlencoded");
-    let hs: Vec<String> = headers
-        .iter()
-        .filter(|(k, _)| !k.eq_ignore_ascii_case("content-type") && !k.eq_ignore_ascii_case("content-length"))
-        .map(|(k, v)| format!("{k}: {v}"))
-        .collect();
-    let fields: serde_json::Map<String, Value> = fields.iter().map(|(n, k)| (n.clone(), json!(k))).collect();
-    json!({ "method": method, "url": url, "headers": hs, "body": body, "content_type": ct, "fields": fields })
-}
-
-/// A key for targets that would test the same thing: method, path and parameter names.
-fn shape(method: &str, u: &url::Url) -> String {
-    let mut names: Vec<String> = u.query_pairs().map(|(k, _)| k.into_owned()).collect();
-    names.sort();
-    format!(
-        "{method} {}://{}:{}{}?{}",
-        u.scheme(),
-        u.host_str().unwrap_or(""),
-        u.port_or_known_default().unwrap_or(0),
-        u.path(),
-        names.join("&")
-    )
-}
-
-/// A script, style sheet, image, font or source map: the browser loads it, but there is nothing in it to attack
-/// (scripts are read for the addresses they name, which is done before this).
-fn is_static_file(path: &str) -> bool {
-    let ext = path
-        .rsplit('/')
-        .next()
-        .and_then(|f| f.rsplit_once('.'))
-        .map_or("", |(_, e)| e);
-    [
-        "js", "mjs", "css", "map", "png", "jpg", "jpeg", "gif", "svg", "ico", "webp", "woff", "woff2", "ttf",
-        "eot",
-    ]
-    .iter()
-    .any(|x| ext.eq_ignore_ascii_case(x))
-}
-
-fn is_page(p: &Value) -> bool {
-    let ok = p["status"].as_u64().is_some_and(|s| (200..400).contains(&s));
-    let ct = p["content_type"].as_str().unwrap_or("").to_ascii_lowercase();
-    ok && p["method"].as_str().unwrap_or("GET") == "GET"
-        && (ct.is_empty()
-            || ["html", "json", "xml", "text/plain"]
-                .iter()
-                .any(|k| ct.contains(k)))
-}
-
-/// What to scan after a crawl: its pages, its GET forms filled with their default values, and (on request) its
-/// POST forms.
-/// Why a crawl that loaded nothing did: the first page's error, when every page it tried failed. A scan that went on
-/// from there would report "0 findings" for a site it never saw.
-fn browser_crawl_error(done: &Value) -> Option<String> {
-    let pages = done["results"].as_array()?;
-    if pages.is_empty() || pages.iter().any(|p| p["error"].is_null()) {
-        return None;
-    }
-    pages[0]["error"].as_str().map(str::to_string)
+/// A request as the engine takes a target.
+fn target_json(method: &str, url: &str, headers: &[(String, String)], body: Option<String>) -> Value {
+    serde_json::to_value(bosun_api::targets::from_request(method, url, headers, body, &[]))
+        .unwrap_or_default()
 }
 
 /// What a crawl saw and what the scan was given, for `--trace`: the pages that loaded, the requests the pages'
@@ -378,121 +311,6 @@ fn crawl_trace(done: &Value, targets: &[Value]) -> Value {
     })
 }
 
-fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut add = |method: &str,
-                   u: &str,
-                   body: Option<String>,
-                   ct: Option<&str>,
-                   cookies: &[&str],
-                   kinds: &[(String, String)]| {
-        let Ok(parsed) = url::Url::parse(u) else { return };
-        if is_static_file(parsed.path()) || !seen.insert(shape(method, &parsed)) {
-            return;
-        }
-        let mut headers: Vec<(String, String)> = ct
-            .map(|c| vec![("Content-Type".to_string(), c.to_string())])
-            .unwrap_or_default();
-        // Cookies the form's page says it uses: sent with a placeholder value, which makes each one an insertion point.
-        if !cookies.is_empty() {
-            let jar: Vec<String> = cookies.iter().map(|n| format!("{n}=test")).collect();
-            headers.push(("Cookie".to_string(), jar.join("; ")));
-        }
-        out.push(target_json(method, u, &headers, body, kinds));
-    };
-    for p in done["results"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|p| is_page(p))
-    {
-        if let Some(u) = p["url"].as_str() {
-            add("GET", u, None, None, &[], &[]);
-        }
-    }
-    // Requests the pages' scripts made (a browser crawl): the API of a single-page app. Bodies are sent only when
-    // posting is allowed, as for forms.
-    for c in done["calls"].as_array().into_iter().flatten() {
-        let (Some(method), Some(u)) = (c["method"].as_str(), c["url"].as_str()) else {
-            continue;
-        };
-        match method {
-            "GET" => add("GET", u, None, None, &[], &[]),
-            "POST" | "PUT" | "PATCH" if post_forms => add(
-                method,
-                u,
-                c["body"].as_str().map(str::to_string),
-                c["content_type"].as_str(),
-                &[],
-                &[],
-            ),
-            _ => {}
-        }
-    }
-    for f in done["forms"].as_array().into_iter().flatten() {
-        let Some(action) = f["action"].as_str() else {
-            continue;
-        };
-        let method = f["method"].as_str().unwrap_or("GET").to_ascii_uppercase();
-        let pairs: Vec<(&str, &str)> = f["fields"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|x| Some((x["name"].as_str()?, x["value"].as_str().unwrap_or(""))))
-            .filter(|(n, _)| !n.is_empty())
-            .collect();
-        let kinds: Vec<(String, String)> = f["fields"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|x| Some((x["name"].as_str()?.to_string(), x["kind"].as_str()?.to_string())))
-            .filter(|(n, _)| !n.is_empty())
-            .collect();
-        let enc = f["enctype"].as_str().unwrap_or("");
-        let cookies: Vec<&str> = f["cookies"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|c| c.as_str())
-            .collect();
-        if method == "GET" {
-            let Ok(mut u) = url::Url::parse(action) else {
-                continue;
-            };
-            u.set_query(None);
-            u.query_pairs_mut().extend_pairs(pairs.iter().copied());
-            add("GET", u.as_str(), None, None, &cookies, &kinds);
-        } else if method == "POST" && post_forms && !enc.contains("multipart") {
-            let body = url::form_urlencoded::Serializer::new(String::new())
-                .extend_pairs(pairs.iter().copied())
-                .finish();
-            add(
-                "POST",
-                action,
-                Some(body),
-                Some("application/x-www-form-urlencoded"),
-                &cookies,
-                &kinds,
-            );
-        }
-    }
-    out
-}
-
-/// The engine's grouping over the targets as this command still builds them.
-fn group_values(targets: Vec<Value>, samples: usize) -> (Vec<Value>, bosun_api::shapes::Summary) {
-    let typed = targets
-        .into_iter()
-        .filter_map(|t| serde_json::from_value::<bosun_api::scan::ScanTarget>(t).ok())
-        .collect();
-    let (kept, s) = bosun_api::shapes::group(typed, samples);
-    (
-        kept.iter().filter_map(|t| serde_json::to_value(t).ok()).collect(),
-        s,
-    )
-}
-
 fn import_targets(a: &ScanArgs, path: &PathBuf) -> Result<(Vec<Value>, Vec<String>)> {
     let raw = if path.as_os_str() == "-" {
         let mut b = Vec::new();
@@ -511,7 +329,7 @@ fn import_targets(a: &ScanArgs, path: &PathBuf) -> Result<(Vec<Value>, Vec<Strin
         .iter()
         .map(|i| {
             let body = (!i.body.is_empty()).then(|| String::from_utf8_lossy(&i.body).into_owned());
-            target_json(&i.method, &i.url, &i.headers, body, &[])
+            target_json(&i.method, &i.url, &i.headers, body)
         })
         .collect();
     Ok((targets, got.notes))
@@ -585,9 +403,10 @@ async fn scan(
     }
     c.put_scope(&spec).await?;
 
+    let mut crawl = None;
     let targets = match imported {
         Some(t) => t,
-        None if a.no_crawl => vec![target_json("GET", base.as_str(), &[], None, &[])],
+        None if a.no_crawl => vec![target_json("GET", base.as_str(), &[], None)],
         None => {
             let started = if a.browser {
                 c.crawl_browser_start(&json!({
@@ -617,72 +436,42 @@ async fn scan(
                     done["error"].as_str().unwrap_or("unknown error")
                 );
             }
-            if a.browser
-                && let Some(why) = browser_crawl_error(&done)
-            {
-                bail!("the browser crawl could not load any page: {why}");
-            }
-            let mut found = crawl_targets(&done, a.post_forms);
-            let summary = (!a.no_group).then(|| {
-                let (kept, s) = group_values(std::mem::take(&mut found), a.samples_per_shape);
-                found = kept;
-                s
-            });
-            if !a.quiet {
-                eprintln!(
-                    "crawled {} pages, {} to scan",
-                    done["results"].as_array().map_or(0, Vec::len),
-                    found.len()
-                );
-                if let Some(s) = summary.filter(|s| s.kept < s.seen) {
-                    eprintln!(
-                        "{} targets in {} shapes; testing {} (up to {} each; --no-group tests all)",
-                        s.seen, s.shapes, s.kept, a.samples_per_shape
-                    );
-                    for (shape, n) in &s.largest {
-                        eprintln!("  {n:>6} x {shape}");
-                    }
-                }
-                for t in found.iter().take(200) {
-                    eprintln!(
-                        "  {} {}",
-                        t["method"].as_str().unwrap_or("GET"),
-                        t["url"].as_str().unwrap_or("")
-                    );
-                }
-            }
-            // The start page is always tested, even when the crawl could not read it.
-            if found.is_empty() {
-                found.push(target_json("GET", base.as_str(), &[], None, &[]));
-            }
-            if let Some(p) = &a.trace {
-                std::fs::write(
-                    p,
-                    serde_json::to_string_pretty(&crawl_trace(&done, &found))? + "\n",
-                )
-                .with_context(|| format!("could not write {}", p.display()))?;
-            }
-            found
+            crawl = Some((id, done));
+            Vec::new()
         }
     };
     // The engine takes at most MAX_TARGETS_PER_SCAN targets in one scan, so a big crawl is scanned in batches
     // (and never cut short without a word). `--max-requests` is the limit of each batch.
-    let batches = batches(targets);
-    if batches.len() > 1 && !a.quiet {
+    // What each scan is asked to test: the crawl by its id (the engine builds the targets), or the listed
+    // targets in batches.
+    let sources: Vec<Value> = match &crawl {
+        Some((id, _)) => vec![json!({
+            "from_crawl": id, "post_forms": a.post_forms, "group": !a.no_group,
+            "samples_per_shape": a.samples_per_shape,
+        })],
+        None => batches(targets)
+            .into_iter()
+            .map(|b| json!({ "targets": b }))
+            .collect(),
+    };
+    if sources.len() > 1 && !a.quiet {
         eprintln!(
             "{} batches of up to {MAX_TARGETS_PER_SCAN} targets",
-            batches.len()
+            sources.len()
         );
     }
     let mut details = Vec::new();
     let mut ids = Vec::new();
     let mut timed_out = false;
-    for batch in batches {
+    for source in sources {
         let mut body = json!({
-            "targets": batch, "checks": a.checks, "strength": a.strength,
+            "checks": a.checks, "strength": a.strength,
             "concurrency": a.concurrency, "max_requests": a.max_requests, "rate": a.rate,
             "headers": a.headers, "verify_tls": a.verify_tls, "prune": !a.no_prune,
         });
+        if let (Some(body), Some(source)) = (body.as_object_mut(), source.as_object()) {
+            body.extend(source.clone());
+        }
         if !a.logged_out_status.is_empty()
             || a.logged_out_redirect.is_some()
             || a.logged_out_body.is_some()
@@ -705,7 +494,7 @@ async fn scan(
         if let (Some(url), Some(key)) = (&a.oast_url, a.oast_key) {
             body["oast"] = json!({ "api_url": url, "vault_key": key, "wait_secs": a.oast_wait });
         }
-        let (id, d, t) = run_batch(a, c, &body, limit).await?;
+        let (id, d, t) = run_batch(a, c, &body, crawl.as_ref().map(|(_, d)| d), limit).await?;
         ids.push(id);
         timed_out = t;
         details.push(d);
@@ -715,6 +504,53 @@ async fn scan(
     }
     let detail = merge_details(details);
     finish(a, c, &ids, &detail, timed_out).await
+}
+
+/// Says what the engine built from the crawl, and writes `--trace`.
+fn report_source(a: &ScanArgs, done: &Value, source: &Value) -> Result<()> {
+    let targets = source["targets"].as_array().cloned().unwrap_or_default();
+    if !a.quiet {
+        eprintln!(
+            "crawled {} pages, {} to scan",
+            done["results"].as_array().map_or(0, Vec::len),
+            targets.len()
+        );
+        let n = |key: &str| source["grouped"][key].as_u64().unwrap_or(0);
+        if n("kept") < n("seen") {
+            eprintln!(
+                "{} targets in {} shapes; testing {} (up to {} each; --no-group tests all)",
+                n("seen"),
+                n("shapes"),
+                n("kept"),
+                a.samples_per_shape
+            );
+            for largest in source["grouped"]["largest"].as_array().into_iter().flatten() {
+                eprintln!(
+                    "  {:>6} x {}",
+                    largest[1].as_u64().unwrap_or(0),
+                    largest[0].as_str().unwrap_or("")
+                );
+            }
+        }
+        if let Some(out) = source["out_of_scope"].as_u64().filter(|n| *n > 0) {
+            eprintln!("{out} target(s) outside the scope were not contacted");
+        }
+        for t in targets.iter().take(200) {
+            eprintln!(
+                "  {} {}",
+                t["method"].as_str().unwrap_or("GET"),
+                t["url"].as_str().unwrap_or("")
+            );
+        }
+    }
+    if let Some(p) = &a.trace {
+        std::fs::write(
+            p,
+            serde_json::to_string_pretty(&crawl_trace(done, &targets))? + "\n",
+        )
+        .with_context(|| format!("could not write {}", p.display()))?;
+    }
+    Ok(())
 }
 
 /// The most targets the engine takes in one scan.
@@ -988,9 +824,13 @@ async fn run_batch(
     a: &ScanArgs,
     c: &Client,
     body: &Value,
+    crawl: Option<&Value>,
     limit: Option<Instant>,
 ) -> Result<(u64, Value, bool)> {
     let started = c.scan_start(body).await?;
+    if let Some(done) = crawl {
+        report_source(a, done, &started["source"])?;
+    }
     let id = started["id"]
         .as_u64()
         .context("the engine did not return a scan id")?;
@@ -1148,36 +988,20 @@ mod batch_tests {
     use super::*;
 
     #[test]
-    fn a_form_that_names_a_cookie_is_scanned_with_it() {
-        let done = json!({"results": [], "forms": [
-            {"action": "http://x/dl", "method": "POST", "enctype": "", "fields": [], "cookies": ["a-1", "b"]},
-            {"action": "http://x/plain", "method": "POST", "enctype": "", "fields": []}]});
-        let t = crawl_targets(&done, true);
-        assert_eq!(t.len(), 2);
-        let cookie = |i: usize| {
-            t[i]["headers"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|h| h.as_str()?.strip_prefix("Cookie: ").map(str::to_string))
-                .next()
-        };
-        assert_eq!(cookie(0), Some("a-1=test; b=test".to_string()));
-        assert_eq!(cookie(1), None);
-    }
-
-    #[test]
     fn the_trace_separates_pages_script_calls_forms_and_scanned_targets() {
         let done = json!({
             "results": [{"url": "http://x/page", "status": 200}],
             "calls": [{"method": "GET", "url": "http://x/api/a", "status": 200}, {"method": "POST", "url": "http://x/api/b"}],
             "forms": [{"action": "http://x/f", "method": "post", "enctype": "", "fields": []}]});
-        let targets = crawl_targets(&done, false);
+        let targets = vec![
+            json!({"method": "GET", "url": "http://x/page"}),
+            json!({"method": "GET", "url": "http://x/api/a"}),
+        ];
         let t = crawl_trace(&done, &targets);
         assert_eq!(t["pages"], json!([{"url": "http://x/page", "status": 200}]));
         assert_eq!(t["calls"].as_array().unwrap().len(), 2);
         assert_eq!(t["forms"], json!([{"method": "POST", "url": "http://x/f"}]));
-        // The POST call and the POST form are not scan targets without --post-forms: seen, not tested.
+        // What the engine did not make a target of is seen, not tested.
         let urls: Vec<_> = t["targets"]
             .as_array()
             .unwrap()
@@ -1185,17 +1009,6 @@ mod batch_tests {
             .map(|x| x["url"].as_str().unwrap())
             .collect();
         assert_eq!(urls, ["http://x/page", "http://x/api/a"]);
-    }
-
-    #[test]
-    fn a_forms_field_types_go_with_its_target() {
-        let done = json!({"results": [], "forms": [
-            {"action": "http://x/q", "method": "GET", "enctype": "", "fields": [
-                {"name": "q", "value": "boat", "kind": "text", "submitted": true},
-                {"name": "go", "value": "Go", "kind": "submit", "submitted": true}]}]});
-        let t = crawl_targets(&done, false);
-        assert_eq!(t.len(), 1);
-        assert_eq!(t[0]["fields"], json!({"q": "text", "go": "submit"}));
     }
 
     #[test]
@@ -1261,74 +1074,39 @@ mod batch_tests {
 }
 
 #[cfg(test)]
-mod call_tests {
+mod import_tests {
     use super::*;
+    use clap::Parser;
 
-    #[test]
-    fn a_crawl_where_every_page_failed_is_an_error_not_an_empty_scan() {
-        let failed = json!({"results": [{"url": "http://x/", "error": "could not start the browser"}]});
-        assert_eq!(
-            browser_crawl_error(&failed).as_deref(),
-            Some("could not start the browser")
-        );
-        let ok = json!({"results": [{"url": "http://x/", "error": null}, {"url": "http://x/a", "error": "timeout"}]});
-        assert_eq!(browser_crawl_error(&ok), None);
-        assert_eq!(browser_crawl_error(&json!({"results": []})), None);
+    #[derive(Parser)]
+    struct Line {
+        #[command(flatten)]
+        a: ScanArgs,
     }
 
     #[test]
-    fn requests_a_page_script_made_become_targets() {
-        let done = json!({"results": [], "forms": [], "calls": [
-            {"page": "http://x/", "method": "GET", "url": "http://x/rest/products/search?q="},
-            {"page": "http://x/", "method": "POST", "url": "http://x/rest/user/login",
-             "content_type": "application/json", "body": "{\"email\":\"a\",\"password\":\"b\"}"},
-            {"page": "http://x/", "method": "DELETE", "url": "http://x/api/x/1"}]});
-        let get_only = crawl_targets(&done, false);
-        assert_eq!(get_only.len(), 1);
-        assert_eq!(get_only[0]["url"], "http://x/rest/products/search?q=");
-        let all = crawl_targets(&done, true);
-        assert_eq!(all.len(), 2);
-        assert_eq!(all[1]["method"], "POST");
-        assert_eq!(all[1]["content_type"], "application/json");
-    }
-}
-
-#[cfg(test)]
-mod static_tests {
-    use super::*;
-
-    #[test]
-    fn static_files_are_not_targets_but_pages_and_endpoints_are() {
-        for p in [
-            "/js/app.js",
-            "/a/b.CSS",
-            "/x/logo.png",
-            "/m.js.map",
-            "/f/font.woff2",
-        ] {
-            assert!(is_static_file(p), "{p}");
-        }
-        for p in [
-            "/",
-            "/page.html",
-            "/rest/products/search",
-            "/v1.2/users",
-            "/a.b/c",
-            "/lesson/x.lesson",
-        ] {
-            assert!(!is_static_file(p), "{p}");
-        }
-    }
-
-    #[test]
-    fn a_crawl_with_static_files_and_many_products_yields_few_targets() {
-        let mut results: Vec<Value> = (1..=50)
-            .map(|n| json!({"url": format!("http://s.test/product/{n}"), "status": 200, "content_type": "text/html"}))
-            .collect();
-        results.push(json!({"url": "http://s.test/app.js", "status": 200, "content_type": "text/html"}));
-        let all = crawl_targets(&json!({"results": results}), false);
-        assert_eq!(all.len(), 50, "the script is dropped");
-        let (kept, s) = super::group_values(all, 3);
-        assert_eq!((kept.len(), s.shapes), (3, 1));
+    fn an_imported_xml_request_keeps_its_content_type() {
+        let har = json!({"log": {"version": "1.2", "creator": {"name": "t", "version": "1"}, "entries": [{
+            "startedDateTime": "2026-12-22T00:00:00Z", "time": 1,
+            "request": {"method": "POST", "url": "http://x.test/api", "httpVersion": "HTTP/1.1",
+                "headers": [{"name": "Content-Type", "value": "application/xml"}], "queryString": [],
+                "cookies": [], "headersSize": -1, "bodySize": 8,
+                "postData": {"mimeType": "application/xml", "text": "<a>1</a>"}},
+            "response": {"status": 200, "statusText": "OK", "httpVersion": "HTTP/1.1", "headers": [], "cookies": [],
+                "content": {"size": 0, "mimeType": "text/plain"}, "redirectURL": "", "headersSize": -1, "bodySize": 0},
+            "cache": {}, "timings": {"send": 0, "wait": 1, "receive": 0}}]}});
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), har.to_string()).unwrap();
+        let line = Line::parse_from([
+            "scan",
+            "--import",
+            "x",
+            "--import-format",
+            "har",
+            "--base-url",
+            "http://x.test",
+        ]);
+        let (t, _) = import_targets(&line.a, &file.path().to_path_buf()).unwrap();
+        assert_eq!(t[0]["content_type"], "application/xml");
     }
 }

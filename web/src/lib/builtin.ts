@@ -16,6 +16,8 @@ import { prefs } from './prefs.svelte';
 import { session } from './session.svelte';
 import { eventTarget, isEditable, isReserved } from './shortcuts';
 import { shell } from './shell.svelte';
+import { startScan } from './startscan';
+import { toasts } from './toasts.svelte';
 import { store } from './store';
 import { theme } from './theme.svelte';
 import { windows } from './windows.svelte';
@@ -179,6 +181,7 @@ export function registerBuiltins(): () => void {
         },
       })),
     ),
+    { id: 'flow.scan', title: 'Scan the selected requests', group: 'Request', when: (c) => tester() && hasFlows(c), run: (c) => startScan({ from_flows: c.flows }).catch((e) => { toasts.push({ text: `Could not scan: ${e instanceof Error ? e.message : e}`, ms: 8000 }); }) },
     { id: 'flow.organize', title: 'Save to Organizer', group: 'Request', when: (c) => tester() && hasFlows(c), run: (c) => saveToOrganizer(c.flows) },
     { id: 'flow.findings', title: 'Find comments, scripts and references', group: 'Request', when: (c) => c.focus !== null, run: (c) => { historyView.openId = c.focus; workspace.reveal('findings', 'flow'); } },
     { id: 'flow.analyse-host', title: 'Analyse this host: endpoints and parameters', group: 'Request', when: (c) => c.focus !== null, run: (c) => analyseHost(c.focus!) },

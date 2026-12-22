@@ -232,6 +232,12 @@
 
   // ---- context menu
 
+  /** "Scan", with how many of the chosen requests are of a method that can change data. */
+  function scanLabel(): string {
+    const changing = shown.filter((f) => selSet.has(f.id) && !['GET', 'HEAD', 'OPTIONS'].includes(f.method)).length;
+    return changing ? `Scan (${changing} can change data)` : 'Scan';
+  }
+
   function menuFor(): MenuItem[] {
     const ctx = currentCtx();
     const c = (id: string, label?: string): MenuItem | null => {
@@ -242,6 +248,7 @@
     return tidyMenu([
       { kind: 'heading', label: 'Send to' }, c('flow.repeater', 'Repeater'), c('flow.intruder', 'Intruder'), c('flow.matrix', 'Access matrix'),
       c('flow.organize', 'Organizer'),
+      c('flow.scan', scanLabel()),
       c('flow.decoder.request', 'Decoder: request'), c('flow.decoder.response', 'Decoder: response'),
       c('flow.comparer.request.a', 'Comparer: request as A'), c('flow.comparer.request.b', 'Comparer: request as B'),
       c('flow.comparer.response.a', 'Comparer: response as A'), c('flow.comparer.response.b', 'Comparer: response as B'),

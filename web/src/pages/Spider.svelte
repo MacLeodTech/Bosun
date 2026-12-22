@@ -12,6 +12,7 @@
   import { session } from '../lib/session.svelte';
   import type { components } from '../lib/api-types';
   import { loginSession } from '../lib/loginsession';
+  import { startScan } from '../lib/startscan';
 
   type Detail = components['schemas']['CrawlDetail'];
   type Page = components['schemas']['CrawlPage'];
@@ -39,6 +40,8 @@
   let macro = $state('');
   let error = $state('');
   let status = $state<Detail | null>(null);
+  // POST forms in the scan of what was found: they can change data, so they are asked for each time.
+  let scanPost = $state(false);
   let pages = $state<Page[]>([]);
   let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -96,6 +99,12 @@
     }
   }
 
+  async function scanFound() {
+    if (!status) return;
+    error = '';
+    try { await startScan({ from_crawl: status.id, post_forms: scanPost }); } catch (e) { fail(e); }
+  }
+
   async function stop() {
     if (!status) return;
     try { await api.post(`/crawl/crawls/${status.id}/stop`); } catch (e) { fail(e); }
@@ -114,6 +123,8 @@
   <label class="small">Pages <input class="num" type="number" min="1" max="20000" aria-label="Page limit" bind:value={maxPages} /></label>
   <button class="primary" data-testid="spider-start" disabled={!canSend || running || url.trim().length < 8} onclick={start}>Start</button>
   <button data-testid="spider-stop" disabled={!running} onclick={stop}>Stop</button>
+  <button data-testid="spider-scan" disabled={!canSend || !(status?.state === 'done' || status?.state === 'stopped')} onclick={scanFound}>Scan what was found</button>
+  <label class="small"><input type="checkbox" aria-label="Include POST forms in the scan" bind:checked={scanPost} /> Include POST forms (can change data)</label>
 </div>
 <div class="toolbar">
   <label class="small"><input type="checkbox" aria-label="Use a real browser" data-testid="spider-browser" bind:checked={browser} /> Use a real browser (finds links that scripts build)</label>

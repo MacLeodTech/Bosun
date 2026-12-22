@@ -1,0 +1,18 @@
+// Start a scan of what Bosun has already seen (a finished crawl, or chosen history requests) and show it.
+// The engine builds the targets, the same way it does for `bosun scan`.
+import { api } from './api';
+import { toasts } from './toasts.svelte';
+import { workspace } from './workspace.svelte';
+import type { components } from './api-types';
+
+type Source = { from_crawl: number; post_forms: boolean } | { from_flows: number[] };
+
+export async function startScan(source: Source): Promise<void> {
+  const r = await api.post<components['schemas']['ScanInfo']>('/scan/scans', source);
+  const s = r.source;
+  const parts = [`Scan started: ${r.targets} target${r.targets === 1 ? '' : 's'}`];
+  if (s?.out_of_scope) parts.push(`${s.out_of_scope} outside the scope`);
+  if (s?.unusable) parts.push(`${s.unusable} could not be used`);
+  toasts.push({ text: `${parts.join(', ')}.`, ms: 8000 });
+  workspace.open('scans');
+}

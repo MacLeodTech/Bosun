@@ -502,6 +502,18 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Cra
     Ok(Json(out).into_response())
 }
 
+/// The start URLs and report of a crawl that has ended (done or stopped), for a scan of what it found.
+pub(crate) fn finished_report(st: &AppState, id: u64) -> Result<(Vec<String>, Report), Response> {
+    let job = find(st, id)?;
+    let g = lock(&job.inner);
+    let why = match g.state {
+        None | Some(CrawlState::Running) => "the crawl is still running: wait for it or stop it".to_string(),
+        Some(CrawlState::Failed) => format!("the crawl failed: {}", g.error.as_deref().unwrap_or("unknown")),
+        Some(_) => return Ok((job.start.clone(), g.report.clone().unwrap_or_default())),
+    };
+    Err(reject(StatusCode::CONFLICT, &why))
+}
+
 pub async fn list(State(st): State<AppState>, caller: Caller) -> R {
     caller.require(Role::Viewer)?;
     let jobs = lock(&st.inner.crawls.jobs).clone();

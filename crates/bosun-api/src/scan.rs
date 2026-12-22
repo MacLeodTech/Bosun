@@ -38,7 +38,9 @@ type R = Result<Response, Response>;
 /// Scans that may run at once, and scans kept (finished ones; waiting and running ones are never dropped).
 const MAX_RUNNING: usize = 2;
 const MAX_KEPT: usize = 8;
-const MAX_TARGETS: usize = 2_000;
+pub(crate) const MAX_TARGETS: usize = 2_000;
+/// The most targets built from a crawl for one scan (a request may name at most [`MAX_TARGETS`] itself).
+const MAX_BUILT_TARGETS: usize = 50_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -180,8 +182,24 @@ pub struct SessionPollSpec {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ScanStartBody {
-    /// The requests to test (1 to 2000).
+    /// The requests to test (1 to 2000). Give exactly one of `targets`, `from_crawl` and `from_flows`.
+    #[serde(default)]
     pub targets: Vec<ScanTarget>,
+    /// Test what a finished crawl found: its pages, forms and script requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_crawl: Option<u64>,
+    /// Test these requests from the history (at most 2000), with the headers and bodies they were sent with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from_flows: Vec<i64>,
+    /// With `from_crawl`: also send POST forms and script requests with a body. They can change data. Default false.
+    #[serde(default)]
+    pub post_forms: bool,
+    /// With `from_crawl`: test a few pages of each shape (`/product/{id}`), not every one. Default true.
+    #[serde(default)]
+    pub group: Option<bool>,
+    /// With `from_crawl` and grouping: how many pages of each shape to test. Default 3.
+    #[serde(default)]
+    pub samples_per_shape: Option<usize>,
     /// Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target), the opt-in prototype pollution and the intrusive SQL injection fingerprint run only when named.
     #[serde(default)]
     pub checks: Vec<String>,
@@ -298,8 +316,8 @@ pub(crate) fn build(
     custom: &[Arc<bosun_checks::Compiled>],
 ) -> Result<(Options, Vec<Target>), Response> {
     let bad = |m: &str| reject(StatusCode::BAD_REQUEST, m);
-    if b.targets.is_empty() || b.targets.len() > MAX_TARGETS {
-        return Err(bad("give 1 to 2000 targets"));
+    if b.targets.is_empty() || b.targets.len() > MAX_BUILT_TARGETS {
+        return Err(bad("give 1 to 50000 targets"));
     }
     let strength = match b.strength.as_deref() {
         None | Some("medium") => Strength::Medium,
@@ -408,6 +426,9 @@ pub struct ScanInfo {
     pub requests: u64,
     pub findings: usize,
     pub error: Option<String>,
+    /// What the targets were built from. Only in the reply that starts a `from_crawl` or `from_flows` scan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::targets::SourceSummary>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -515,6 +536,7 @@ fn info(j: &Job) -> ScanInfo {
         requests: g.requests,
         findings: g.findings.len(),
         error: g.error.clone(),
+        source: None,
     }
 }
 
@@ -978,8 +1000,14 @@ fn evict(jobs: &mut Vec<Arc<Job>>) {
     }
 }
 
-pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<ScanStartBody>) -> R {
+pub async fn start(State(st): State<AppState>, caller: Caller, Json(mut b): Json<ScanStartBody>) -> R {
     caller.require(Role::Tester)?;
+    let from = match (b.from_crawl, b.from_flows.len()) {
+        (Some(id), _) => format!(", from crawl {id}"),
+        (None, 0) => String::new(),
+        (None, n) => format!(", from {n} history requests"),
+    };
+    let source = crate::targets::resolve(&st, &mut b).await?;
     // Everything is checked now, so a mistake is a 400 and not a failure later in the queue.
     let custom = custom_active(&st).await;
     let (opts, targets) = build(&b, &custom)?;
@@ -1017,7 +1045,7 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
             &st,
             "scan.start",
             &format!(
-                "scan {}: {} targets, strength {:?}, {}{}{}{}",
+                "scan {}: {} targets{from}, strength {:?}, {}{}{}{}",
                 id,
                 n_targets,
                 opts.strength,
@@ -1036,7 +1064,9 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
             ),
         )
         .await;
-    Ok(Json(info(&job)).into_response())
+    let mut out = info(&job);
+    out.source = source;
+    Ok(Json(out).into_response())
 }
 
 /// A scan that asks for out-of-band checks: sets the project's OAST server when the request names one. Returns the

@@ -19,7 +19,7 @@ use crate::scan::ScanTarget;
 const SLUG_SIBLINGS: usize = 6;
 
 /// What grouping did, for the scan summary.
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Summary {
     pub seen: usize,
     pub shapes: usize,

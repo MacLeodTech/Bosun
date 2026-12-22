@@ -530,3 +530,172 @@ async fn the_field_kinds_a_target_carries_reach_the_scanner() {
     assert_eq!(d["state"], "done", "{d}");
     assert_eq!(d["fixed_points"], 1, "{d}");
 }
+
+/// Records a request in the history as the proxy would have.
+fn record(s: &Stack, host: &str, port: u16, request: &[u8]) -> i64 {
+    use bosun_model::{FlowSource, Scheme};
+    let project = s.state.project();
+    let id = project.next_flow_id();
+    project
+        .write_batch(
+            &[bosun_store::NewFlow {
+                id,
+                source: FlowSource::Proxy,
+                started_ms: 1,
+                duration_ms: Some(1),
+                ttfb_ms: None,
+                scheme: Scheme::Http,
+                host: host.into(),
+                port,
+                method: "GET".into(),
+                path: "/".into(),
+                http_version: "HTTP/1.1".into(),
+                status: Some(200),
+                in_scope: true,
+                edited: false,
+                error: None,
+                request: request.to_vec(),
+                original_request: None,
+                response: None,
+                original_response: None,
+                response_truncated: false,
+            }],
+            &[],
+        )
+        .unwrap();
+    id
+}
+
+async fn finished(s: &Stack, c: &reqwest::Client, path: &str) -> Value {
+    for _ in 0..600 {
+        let d = get(s, c, path).await;
+        if !matches!(d["state"].as_str(), Some("running" | "queued")) {
+            return d;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{path} never finished");
+}
+
+#[tokio::test]
+async fn a_finished_crawl_can_be_scanned() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let start = format!("http://127.0.0.1:{}/", tb.addr.port());
+    let (st, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/crawl/crawls",
+        json!({ "start": [start], "delay_ms": 0 }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let crawl = v["id"].as_u64().unwrap();
+    finished(&s, &c, &format!("/crawl/crawls/{crawl}")).await;
+    let (st, v) = post(&s, &c, &csrf, "/scan/scans", json!({ "from_crawl": crawl })).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let targets = v["source"]["targets"].as_array().unwrap();
+    assert!(!targets.is_empty(), "{v}");
+    assert_eq!(v["targets"].as_u64().unwrap() as usize, targets.len());
+    let d = finished(&s, &c, &format!("/scan/scans/{}", v["id"])).await;
+    assert_eq!(d["state"], "done", "{d}");
+    assert!(!d["results"].as_array().unwrap().is_empty(), "{d}");
+    assert!(d.get("source").is_none(), "only the start reply names the source");
+    assert!(get(&s, &c, "/audit").await.to_string().contains("from crawl"));
+}
+
+#[tokio::test]
+async fn a_crawl_source_is_refused_when_unknown_or_unfinished() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let (st, _) = post(&s, &c, &csrf, "/scan/scans", json!({ "from_crawl": 999 })).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let start = format!("http://127.0.0.1:{}/", tb.addr.port());
+    // Slow enough to still be running when the scan asks for it.
+    let (_, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/crawl/crawls",
+        json!({ "start": [start], "delay_ms": 2000 }),
+    )
+    .await;
+    let crawl = v["id"].as_u64().unwrap();
+    let (st, v) = post(&s, &c, &csrf, "/scan/scans", json!({ "from_crawl": crawl })).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    post(&s, &c, &csrf, &format!("/crawl/crawls/{crawl}/stop"), json!({})).await;
+    // A crawl that could load nothing has nothing to scan, and says why.
+    let (_, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/crawl/crawls",
+        json!({ "start": ["http://127.0.0.1:1/"] }),
+    )
+    .await;
+    let dead = v["id"].as_u64().unwrap();
+    finished(&s, &c, &format!("/crawl/crawls/{dead}")).await;
+    let (st, v) = post(&s, &c, &csrf, "/scan/scans", json!({ "from_crawl": dead })).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+}
+
+#[tokio::test]
+async fn history_requests_can_be_scanned_and_outside_ones_are_counted() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let inside = record(
+        &s,
+        "127.0.0.1",
+        9,
+        b"POST /a HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nq=1",
+    );
+    let again = record(
+        &s,
+        "127.0.0.1",
+        9,
+        b"POST /a HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nq=1",
+    );
+    let outside = record(&s, "other.test", 80, b"GET /b?q=1 HTTP/1.1\r\n\r\n");
+    let junk = record(&s, "127.0.0.1", 9, b"nonsense");
+    let (st, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({ "from_flows": [inside, again, outside, junk] }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["source"]["targets"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["source"]["out_of_scope"], 1);
+    assert_eq!(v["source"]["unusable"], 1);
+    assert_eq!(v["source"]["can_change_data"], 1);
+    let (st, v) = post(&s, &c, &csrf, "/scan/scans", json!({ "from_flows": [outside] })).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(v.to_string().contains("outside the scope"), "{v}");
+    let (st, v) = post(&s, &c, &csrf, "/scan/scans", json!({ "from_flows": [junk] })).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(v.to_string().contains("no request can be scanned"), "{v}");
+}
+
+#[tokio::test]
+async fn exactly_one_source_is_required_and_typed_targets_keep_their_limit() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    for body in [
+        json!({}),
+        json!({ "targets": [{ "url": "http://127.0.0.1:9/" }], "from_crawl": 1 }),
+        json!({ "targets": [{ "url": "http://127.0.0.1:9/" }], "from_flows": [1] }),
+        json!({ "targets": vec![json!({ "url": "http://127.0.0.1:9/" }); 2001] }),
+    ] {
+        let (st, _) = post(&s, &c, &csrf, "/scan/scans", body).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+}

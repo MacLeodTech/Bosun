@@ -309,3 +309,42 @@ async fn a_schedule_whose_request_no_longer_works_is_switched_off_and_audited() 
     let (_, log) = get(&s, &c, "/audit?limit=50").await;
     assert!(log.to_string().contains("scan.schedule.disable"));
 }
+
+#[tokio::test]
+async fn a_schedule_made_from_a_crawl_keeps_the_built_targets() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let start = format!("http://127.0.0.1:{}/", tb.addr.port());
+    let (_, v) = send(
+        &s,
+        &c,
+        &csrf,
+        reqwest::Method::POST,
+        "/crawl/crawls",
+        json!({ "start": [start], "delay_ms": 0 }),
+    )
+    .await;
+    let crawl = v["id"].as_u64().unwrap();
+    for _ in 0..600 {
+        if get(&s, &c, &format!("/crawl/crawls/{crawl}")).await.1["state"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (st, sch) = send(
+        &s,
+        &c,
+        &csrf,
+        reqwest::Method::POST,
+        "/scan/schedules",
+        json!({ "name": "crawled", "every_secs": 300, "scan": { "from_crawl": crawl } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{sch}");
+    assert!(sch["targets"].as_u64().unwrap() > 0, "{sch}");
+    // It runs from the list it kept, not from the crawl.
+    let started = bosun_api::schedule::tick(&s.state, bosun_model::now_ms() + 301_000).await;
+    assert_eq!(started.len(), 1);
+}

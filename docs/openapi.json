@@ -22546,6 +22546,17 @@
             "format": "int64",
             "minimum": 0
           },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SourceSummary",
+                "description": "What the targets were built from. Only in the reply that starts a `from_crawl` or `from_flows` scan."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/ScanState"
           },
@@ -22601,9 +22612,6 @@
       },
       "ScanStartBody": {
         "type": "object",
-        "required": [
-          "targets"
-        ],
         "properties": {
           "checks": {
             "type": "array",
@@ -22643,6 +22651,30 @@
             "format": "int64",
             "description": "The least time between two request starts in one unit, milliseconds (at most 60000).",
             "minimum": 0
+          },
+          "from_crawl": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Test what a finished crawl found: its pages, forms and script requests.",
+            "minimum": 0
+          },
+          "from_flows": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Test these requests from the history (at most 2000), with the headers and bodies they were sent with."
+          },
+          "group": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "With `from_crawl`: test a few pages of each shape (`/product/{id}`), not every one. Default true."
           },
           "headers": {
             "type": "array",
@@ -22697,6 +22729,10 @@
               }
             ]
           },
+          "post_forms": {
+            "type": "boolean",
+            "description": "With `from_crawl`: also send POST forms and script requests with a body. They can change data. Default false."
+          },
           "prune": {
             "type": [
               "boolean",
@@ -22717,6 +22753,14 @@
               "null"
             ],
             "description": "Run a check that found something once more before reporting it, and drop the finding if the second run does\nnot find it again (findings a callback or fingerprint proved are not run again). Default true."
+          },
+          "samples_per_shape": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "With `from_crawl` and grouping: how many pages of each shape to test. Default 3.",
+            "minimum": 0
           },
           "session": {
             "oneOf": [
@@ -22759,7 +22803,7 @@
             "items": {
               "$ref": "#/components/schemas/ScanTarget"
             },
-            "description": "The requests to test (1 to 2000)."
+            "description": "The requests to test (1 to 2000). Give exactly one of `targets`, `from_crawl` and `from_flows`."
           },
           "verify_tls": {
             "type": "boolean"
@@ -23459,6 +23503,50 @@
           }
         }
       },
+      "SourceSummary": {
+        "type": "object",
+        "description": "What was built from a crawl or from history requests.",
+        "required": [
+          "targets",
+          "out_of_scope",
+          "unusable",
+          "can_change_data"
+        ],
+        "properties": {
+          "can_change_data": {
+            "type": "integer",
+            "description": "Targets whose method is not `GET`, `HEAD` or `OPTIONS`.",
+            "minimum": 0
+          },
+          "grouped": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Summary",
+                "description": "What grouping look-alike pages left out; absent when nothing was grouped."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "out_of_scope": {
+            "type": "integer",
+            "description": "Requests left out because they are outside the scope.",
+            "minimum": 0
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TargetRef"
+            }
+          },
+          "unusable": {
+            "type": "integer",
+            "description": "History requests that cannot be sent again as they were (binary body, a tunnel, unreadable).",
+            "minimum": 0
+          }
+        }
+      },
       "SsoButton": {
         "type": "object",
         "required": [
@@ -23689,6 +23777,47 @@
           }
         }
       },
+      "Summary": {
+        "type": "object",
+        "description": "What grouping did, for the scan summary.",
+        "required": [
+          "seen",
+          "shapes",
+          "kept",
+          "largest"
+        ],
+        "properties": {
+          "kept": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "largest": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            },
+            "description": "The largest groups, most members first: the shape and how many were seen."
+          },
+          "seen": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "shapes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "TabsDoc": {
         "type": "object",
         "description": "The Repeater's tabs as the page keeps them. The server stores them as the page wrote them and looks only at their\ncount and shape, so the page can add a field without a server change.",
@@ -23754,6 +23883,22 @@
           "macos",
           "windows"
         ]
+      },
+      "TargetRef": {
+        "type": "object",
+        "description": "One target as the start reply names it.",
+        "required": [
+          "method",
+          "url"
+        ],
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
       },
       "TermSpan": {
         "type": "object",

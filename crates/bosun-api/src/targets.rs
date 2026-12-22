@@ -2,10 +2,150 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use axum::http::StatusCode;
+use axum::response::Response;
 use bosun_crawl::{Page, Report};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
-use crate::scan::ScanTarget;
+use crate::AppState;
+use crate::scan::{MAX_TARGETS, ScanStartBody, ScanTarget};
+use crate::security::reject;
 use crate::shapes::body_names;
+
+/// One target as the start reply names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TargetRef {
+    pub method: String,
+    pub url: String,
+}
+
+/// What was built from a crawl or from history requests.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct SourceSummary {
+    pub targets: Vec<TargetRef>,
+    /// What grouping look-alike pages left out; absent when nothing was grouped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grouped: Option<crate::shapes::Summary>,
+    /// Requests left out because they are outside the scope.
+    pub out_of_scope: usize,
+    /// History requests that cannot be sent again as they were (binary body, a tunnel, unreadable).
+    pub unusable: usize,
+    /// Targets whose method is not `GET`, `HEAD` or `OPTIONS`.
+    pub can_change_data: usize,
+}
+
+/// Turns `from_crawl` or `from_flows` into `targets`, so that everything after this sees an ordinary scan request.
+/// `None` for a request that listed its own targets.
+pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Option<SourceSummary>, Response> {
+    let bad = |m: &str| reject(StatusCode::BAD_REQUEST, m);
+    let sources = [
+        !b.targets.is_empty(),
+        b.from_crawl.is_some(),
+        !b.from_flows.is_empty(),
+    ];
+    if sources.iter().filter(|s| **s).count() != 1 {
+        return Err(bad("give exactly one of targets, from_crawl and from_flows"));
+    }
+    if b.targets.len() > MAX_TARGETS || b.from_flows.len() > MAX_TARGETS {
+        return Err(bad("give 1 to 2000 targets"));
+    }
+    if !b.targets.is_empty() {
+        return Ok(None);
+    }
+    let mut summary = SourceSummary::default();
+    let (built, start) = match b.from_crawl {
+        Some(id) => {
+            let (start, report) = crate::crawl::finished_report(st, id)?;
+            if !report.pages.iter().any(|p| p.error.is_none()) {
+                let why = report.pages.iter().find_map(|p| p.error.as_deref());
+                return Err(reject(
+                    StatusCode::CONFLICT,
+                    &format!(
+                        "the crawl could not load any page: {}",
+                        why.unwrap_or("it has none")
+                    ),
+                ));
+            }
+            (from_crawl(&report, b.post_forms), start)
+        }
+        None => {
+            let (p, ids) = (st.project(), b.from_flows.clone());
+            let (built, unusable) = tokio::task::spawn_blocking(move || from_history(&p, &ids))
+                .await
+                .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not read the history"))?;
+            summary.unusable = unusable;
+            (built, Vec::new())
+        }
+    };
+    // A crawl that loaded pages but holds nothing to build from still tests where it began.
+    let built = if built.is_empty() {
+        start
+            .iter()
+            .map(|u| from_request("GET", u, &[], None, &[]))
+            .collect()
+    } else {
+        built
+    };
+    let scope = st.inner.gate.scope();
+    let before = built.len();
+    let mut targets: Vec<ScanTarget> = built
+        .into_iter()
+        .filter(|t| {
+            bosun_crawl::parse_url(&t.url).is_some_and(|u| {
+                let path = u.path.split('?').next().unwrap_or("");
+                scope.contains(u.scheme, &u.host, u.port, path)
+            })
+        })
+        .collect();
+    summary.out_of_scope = before - targets.len();
+    if targets.is_empty() {
+        return Err(bad(if summary.out_of_scope > 0 {
+            "every request is outside the scope"
+        } else {
+            "no request can be scanned"
+        }));
+    }
+    if b.from_crawl.is_some() && b.group != Some(false) {
+        let (kept, grouped) = crate::shapes::group(targets, b.samples_per_shape.unwrap_or(3));
+        targets = kept;
+        summary.grouped = Some(grouped);
+    }
+    summary.targets = targets
+        .iter()
+        .map(|t| TargetRef {
+            method: t.method.clone().unwrap_or_else(|| "GET".into()),
+            url: t.url.clone(),
+        })
+        .collect();
+    summary.can_change_data = summary
+        .targets
+        .iter()
+        .filter(|t| !matches!(t.method.as_str(), "GET" | "HEAD" | "OPTIONS"))
+        .count();
+    b.targets = targets;
+    b.from_crawl = None;
+    b.from_flows.clear();
+    Ok(Some(summary))
+}
+
+/// The chosen history requests as targets, each distinct one once, and how many could not be used.
+fn from_history(project: &bosun_store::Project, ids: &[i64]) -> (Vec<ScanTarget>, usize) {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut unusable = 0;
+    for id in ids {
+        match project.get_flow(*id).ok().flatten().map(|f| from_flow(&f)) {
+            Some(Ok(t)) => {
+                if seen.insert((t.method.clone(), t.url.clone(), t.body.clone())) {
+                    out.push(t);
+                }
+            }
+            _ => unusable += 1,
+        }
+    }
+    (out, unusable)
+}
 
 /// A request as a scan target. `Content-Type` moves to its own field with its parameters (a multipart body cannot be
 /// read without its boundary); `Content-Length` is dropped, as the engine writes its own.

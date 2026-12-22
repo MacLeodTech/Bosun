@@ -5712,6 +5712,7 @@ export interface components {
             id: number;
             /** Format: int64 */
             requests: number;
+            source?: components["schemas"]["SourceSummary"] | null;
             state: components["schemas"]["ScanState"];
             targets: number;
             /** @description Units of work (a target and one insertion point) finished, and planned. */
@@ -5748,6 +5749,15 @@ export interface components {
              * @description The least time between two request starts in one unit, milliseconds (at most 60000).
              */
             delay_ms?: number | null;
+            /**
+             * Format: int64
+             * @description Test what a finished crawl found: its pages, forms and script requests.
+             */
+            from_crawl?: number | null;
+            /** @description Test these requests from the history (at most 2000), with the headers and bodies they were sent with. */
+            from_flows?: number[];
+            /** @description With `from_crawl`: test a few pages of each shape (`/product/{id}`), not every one. Default true. */
+            group?: boolean | null;
             /** @description Extra headers for every request, each `Name: value`. */
             headers?: string[];
             logged_out?: components["schemas"]["ExpirySpec"] | null;
@@ -5761,6 +5771,8 @@ export interface components {
             /** @description Report only findings at least this sure: `tentative` (everything), `firm` or `certain`. The rest are counted. */
             min_confidence?: string | null;
             oast?: components["schemas"]["OastSpec"] | null;
+            /** @description With `from_crawl`: also send POST forms and script requests with a body. They can change data. Default false. */
+            post_forms?: boolean;
             /**
              * @description Leave out the points of a target that has answered everything alike (all 404, all 403) or that rejects the
              *     probes while serving the plain request (a WAF), keeping a spot check; each skip is listed in the result.
@@ -5777,14 +5789,16 @@ export interface components {
              *     not find it again (findings a callback or fingerprint proved are not run again). Default true.
              */
             reverify?: boolean | null;
+            /** @description With `from_crawl` and grouping: how many pages of each shape to test. Default 3. */
+            samples_per_shape?: number | null;
             session?: components["schemas"]["SessionSpec"] | null;
             /** @description The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`. */
             session_macro?: string | null;
             session_poll?: components["schemas"]["SessionPollSpec"] | null;
             /** @description `low`, `medium` (default) or `high`: more insertion points and probes. */
             strength?: string | null;
-            /** @description The requests to test (1 to 2000). */
-            targets: components["schemas"]["ScanTarget"][];
+            /** @description The requests to test (1 to 2000). Give exactly one of `targets`, `from_crawl` and `from_flows`. */
+            targets?: components["schemas"]["ScanTarget"][];
             verify_tls?: boolean;
         };
         /** @enum {string} */
@@ -6038,6 +6052,17 @@ export interface components {
             /** @description The input, base64. */
             input: string;
         };
+        /** @description What was built from a crawl or from history requests. */
+        SourceSummary: {
+            /** @description Targets whose method is not `GET`, `HEAD` or `OPTIONS`. */
+            can_change_data: number;
+            grouped?: components["schemas"]["Summary"] | null;
+            /** @description Requests left out because they are outside the scope. */
+            out_of_scope: number;
+            targets: components["schemas"]["TargetRef"][];
+            /** @description History requests that cannot be sent again as they were (binary body, a tunnel, unreadable). */
+            unusable: number;
+        };
         SsoButton: {
             edge?: string | null;
             login: string;
@@ -6107,6 +6132,17 @@ export interface components {
             from: string;
             to: string;
         };
+        /** @description What grouping did, for the scan summary. */
+        Summary: {
+            kept: number;
+            /** @description The largest groups, most members first: the shape and how many were seen. */
+            largest: [
+                string,
+                number
+            ][];
+            seen: number;
+            shapes: number;
+        };
         /**
          * @description The Repeater's tabs as the page keeps them. The server stores them as the page wrote them and looks only at their
          *     count and shape, so the page can add a field without a server change.
@@ -6139,6 +6175,11 @@ export interface components {
         };
         /** @enum {string} */
         TargetOs: "linux" | "macos" | "windows";
+        /** @description One target as the start reply names it. */
+        TargetRef: {
+            method: string;
+            url: string;
+        };
         /** @description A recognised term, for showing as a chip: where it is in the query and what it says. */
         TermSpan: {
             end: number;

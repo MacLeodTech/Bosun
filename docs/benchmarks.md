@@ -182,3 +182,16 @@ The truth path `SqlInjection/attack5a` was wrong (404 on the image); it is `assi
 
 Each of the three SQL injection cases is found in some runs and not others, so all three are marked `flaky`. Making
 this stable is the work of WP-106 to WP-108.
+
+## Shared target building (2026-12-22)
+
+The engine, not `bosun scan`, now turns a crawl into targets. One gate run on that code (`--tools bosun`):
+
+| Target | Expected cases found | Requests | Seconds |
+|---|---|---|---|
+| vampi | 1 of 1 | 1,316 | 6 |
+| dvwa | 7 of 7 | 12,775 | 151 |
+| juice-shop-browser | 3 of 3 | 4,269 | 132 |
+| webgoat-browser | 2 of 3 (1 unstable) | 67,252 | 657 |
+
+The OWASP Benchmark has not been re-run on it.

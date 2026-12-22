@@ -424,6 +424,10 @@ after WP-93.
 4. WP-93 host-level checks, WP-109 DOM issues, WP-110 authenticated single-page apps.
 5. WP-94, WP-96, WP-97 (more classes), then WP-103, WP-104, WP-105.
 6. WP-72 leftovers (OWASP Benchmark with ZAP, crAPI, `docs/benchmarks.md`), then WP-91, WP-92, WP-53, WP-56, WP-63 leftovers.
+
+Scan parity (2026-12-22): slice 1 is done, the engine builds targets from a crawl or from history requests for the
+CLI and the web UI alike. Slice 2, one "scan this site" job with shared crawl settings, is still to be planned
+(`docs/superpowers/specs/2026-12-22-one-scan-job-design.md`).
 7. Platform and release work (WP-22, 21, 24, 73, 70, 88 to 90, 58) and the Phase 9 packages run beside this, as other machines and the owner allow.
 
 #### Scan context packages (WP-101 to WP-105, from the 2026-12-16 WebGoat run)

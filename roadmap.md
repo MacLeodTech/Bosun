@@ -23,14 +23,13 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 ## Where we are (2026-12-23, end of day): resume here
 
 **Start here next session:** build **phase 1** of closing the scanner's gaps:
-`docs/superpowers/plans/2026-12-23-phase1-bug-fixes.md` on branch `scanner-improvements` (worktree
-`~/projects/bosun-scan-targets`; six tasks, ready to build:
+`docs/superpowers/plans/2026-12-23-phase1-bug-fixes.md`, on a new branch from `main` (six tasks, ready to build:
 SQL injection on `<select>` fields, browser checks signed out, DOM XSS in hash routes, upload content type, the weak
 JWT secret list, then measure). Recommended: one session, one independent review at the end.
 
 **Then phase 2**, access control in a normal scan. The design was **approved 2026-12-23** (optional second login;
 signed-out and second-user crawls): `docs/superpowers/specs/2026-12-23-scanner-gaps-design.md` and
-`plans/2026-12-23-phase2-access-control.md` (same branch). Phases 3 to 5 are planned in less detail beside them.
+`plans/2026-12-23-phase2-access-control.md`. Phases 3 to 5 are planned in less detail beside them.
 
 **Still to settle, before the tasks that need them:** the CSRF finding rule and the limits on login attempts (phase 3,
 tasks 1 and 6); licences of the public wordlists (not yet checked); a design for phase 5.

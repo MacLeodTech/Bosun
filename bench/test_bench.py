@@ -1,6 +1,7 @@
 """Tests of the scoring in run.py (no containers): `python3 -I -m unittest bench/test_bench.py` from the repo root."""
 import json
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -188,6 +189,23 @@ class Scoring(unittest.TestCase):
                     run.wait_port(port, timeout=1)
             finally:
                 srv.shutdown()
+
+
+class GateWorkflow(unittest.TestCase):
+    """The gate passes a target that has no expected file with only a note, so a typo would gate on nothing."""
+
+    def test_every_gated_target_exists_and_has_expected_cases(self):
+        here = pathlib.Path(__file__).resolve().parent
+        workflow = (here.parent / ".github/workflows/bench.yml").read_text()
+        targets = json.loads((here / "targets.json").read_text())
+        gated = [n for m in re.findall(r"GATE_TARGETS: ([\w,-]+)", workflow) for n in m.split(",")]
+        self.assertIn("benchmark", gated)
+        self.assertGreaterEqual(len(gated), 4)
+        for name in gated:
+            self.assertIn(name, targets)
+            expected = here / "truth" / "expected" / f"{name}.json"
+            self.assertTrue(expected.is_file(), f"{name} has no expected file")
+            self.assertIn("path", expected.read_text(), f"{name} expects nothing")
 
 
 if __name__ == "__main__":

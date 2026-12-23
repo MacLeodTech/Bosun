@@ -69,6 +69,10 @@ Output goes to `bench/results/` (git-ignored): `results.json`, `results.md`, and
 The manual `bench` workflow (`.github/workflows/bench.yml`) does the same on a GitHub-hosted runner and uploads the
 folder. The Benchmark build and the full images are large; expect gigabytes of pulls and runs of hours.
 
+The same workflow gates recall, Bosun only: a pull request that touches the scanner runs `vampi`, `dvwa` and
+`juice-shop-browser`, and the OWASP Benchmark runs weekly. A lost expected case fails the job. `webgoat-browser` is not
+gated: its cases are found in some runs and not others.
+
 ## Results
 
 Run on 2026-12-09 on one 12-core Linux host (Docker 29.8), Bosun 0.4.0 plus the `--ignore-robots` and `--exclude`

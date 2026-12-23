@@ -17,7 +17,7 @@ real application behaviour, never one shaped to a benchmark page.
 | 9 | APIs: full OpenAPI/GraphQL import, page tokens, WebSocket messages (WP-108) | L | Design approved first |
 | 10 | DOM issues and signed-in single-page apps (WP-109, WP-110) | L | Design approved first |
 
-## Status (2026-12-22, evening)
+## Status (2026-12-23)
 
 | Item | State | Commit |
 |---|---|---|
@@ -26,7 +26,8 @@ real application behaviour, never one shaped to a benchmark page.
 | 3 | Done. `session_ended` warning; a crawled form's page goes with its target. The exit code is unchanged | `dcab6bb` |
 | 4 | Mostly done: causes written down and measured (below); more command injection payloads | see `git log` |
 | 5 | Done. PostgreSQL without a second statement, SQL Server on numbers, Oracle and double-quoted MySQL; six more requests per point that does not delay. PostgreSQL and MariaDB statements checked on real servers, SQL Server and Oracle not. SQLite has no sleep and is left to the other checks | see `git log` |
-| 6 to 10 | Not started. 8, 9 and 10 need a design approved first | |
+| 6 | Done. `--test-system` / `test_system` / the Scans panel's checkbox; in the scan's audit entry. On DVWA it adds stored XSS and file upload. It exposed a bug: a crawled form was sent with every button, which pressed Clear on DVWA's guest book (fixed for all scans) | see `git log` |
+| 7 to 10 | Not started. 8, 9 and 10 need a design approved first | |
 
 ### Item 4: what the OWASP Benchmark misses (253 of the injection cases, from the 2026-12-22 full run)
 

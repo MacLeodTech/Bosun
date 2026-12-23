@@ -70,8 +70,8 @@ The manual `bench` workflow (`.github/workflows/bench.yml`) does the same on a G
 folder. The Benchmark build and the full images are large; expect gigabytes of pulls and runs of hours.
 
 The same workflow gates recall, Bosun only: a pull request that touches the scanner runs `vampi`, `dvwa` and
-`juice-shop-browser`, and the OWASP Benchmark runs weekly. A lost expected case fails the job. `webgoat-browser` is not
-gated: its cases are found in some runs and not others.
+`juice-shop-browser`. A lost expected case fails the job. `webgoat-browser` is not gated (its cases are found in some
+runs and not others), and nor is the OWASP Benchmark (too slow): run it by hand after changing a check.
 
 ## Results
 

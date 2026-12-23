@@ -6,7 +6,7 @@ real application behaviour, never one shaped to a benchmark page.
 
 | Order | Item | Size | Done when |
 |---|---|---|---|
-| 1 | Recall gate on every pull request that touches the scanner; OWASP Benchmark weekly | S | A lost expected case fails the check |
+| 1 | Recall gate on every pull request that touches the scanner | S | A lost expected case fails the check |
 | 2 | Score what is already detected (insecure cookie has no rule mapped in the bench) | S | The class is scored from real findings, or shown to be a real miss |
 | 3 | Notice a lost session without a logged-out rule; pass a form's page on to the scan | M | A scan that is signed out says so |
 | 4 | Sample the 265 missed injection cases; add command injection payloads that break out of quotes and use new lines | M | Causes written down; recall up with no new false positive |

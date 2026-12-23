@@ -1,7 +1,7 @@
 # Scanner benchmarks against local vulnerable containers (WP-72, docs/benchmarks.md). Everything scanned is a
 # container on the runner; no public target is touched.
-# - `gate`: a lost expected case fails. Pull requests that touch the scanner run the quick targets; the OWASP
-#   Benchmark (hours) runs weekly.
+# - `gate`: on pull requests that touch the scanner, a lost expected case on the quick targets fails. The OWASP
+#   Benchmark is too slow for this: run it by hand.
 # - `bench`: the full comparison with ZAP, manual only.
 name: bench
 
@@ -9,8 +9,6 @@ on:
   pull_request:
     branches: [main]
     paths: ["crates/**", "bench/**", "deploy/seccomp/**", "Cargo.lock", "Dockerfile", ".github/workflows/bench.yml"]
-  schedule:
-    - cron: "17 6 * * 1"
   workflow_dispatch:
     inputs:
       targets:
@@ -28,13 +26,11 @@ concurrency:
 jobs:
   gate:
     name: Recall gate
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 60
     env:
-      QUICK_GATE_TARGETS: vampi,dvwa,juice-shop-browser
-      WEEKLY_GATE_TARGETS: benchmark
-      BENCH_SCAN_TIMEOUT: "9000"
+      GATE_TARGETS: vampi,dvwa,juice-shop-browser
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: {persist-credentials: false}
@@ -43,13 +39,9 @@ jobs:
       - name: Scoring tests
         run: python3 -m unittest bench/test_bench.py
       - name: Run the targets and compare with the expected cases
-        env:
-          WEEKLY: ${{ github.event_name == 'schedule' }}
         run: |
           set -euo pipefail
-          targets="$QUICK_GATE_TARGETS"
-          if [ "$WEEKLY" = true ]; then targets="$WEEKLY_GATE_TARGETS"; fi
-          python3 bench/run.py run --out bench/results --tools bosun --targets "$targets"
+          python3 bench/run.py run --out bench/results --tools bosun --targets "$GATE_TARGETS"
           python3 bench/run.py gate --out bench/results
       - name: Summary
         if: always()

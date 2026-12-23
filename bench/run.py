@@ -209,6 +209,8 @@ def scan_bosun(name, t, out, cookie=None):
             "--max-pages", MAX_PAGES,
             "--timeout", str(SCAN_TIMEOUT), "--post-forms", "--ignore-robots", "--sarif", "/out/bosun.sarif", "--json", "/out/bosun.json",
             "--trace", "/out/trace.json"]
+    if t.get("test_system"):  # a throwaway container: the checks that save data may run on it
+        args.insert(1, "--test-system")
     if t.get("browser"):  # crawl with headless Chromium: single-page apps show nothing to a link crawler
         args.insert(1, "--browser")
     if cookie:

@@ -152,9 +152,8 @@ can carry `reachable: false` (client-side DOM XSS, a flow set up through another
 against the detection rate, as it would for a user, and the harness also prints the rate over the reachable cases, so a
 gap in the scanner shows apart from a gap in the method.
 
-`gitea` is the first of the clean-application corpus: a maintained application with no planted flaw, one `safe` case per
-injection class, so every finding in those classes is a false positive. Findings outside them are read by hand. Grafana
-was tried and left out: it is a JavaScript shell with no server-rendered links, so a request-only scan covers nothing.
+There is no clean-application target. Gitea was one until 2026-12-23 and was removed as not worth its scan time, so
+safe cases come from `dvwa-impossible` and the OWASP Benchmark.
 
 `python3 bench/run.py coverage` lists the real and safe cases per class and target, the classes with no truth at all,
 and the checks no class maps to (so nothing measures them against a real application). The test-side counterpart is

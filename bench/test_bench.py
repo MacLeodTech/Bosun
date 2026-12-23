@@ -65,6 +65,17 @@ class Scoring(unittest.TestCase):
         self.assertEqual(s["detection_rate_reachable"], 1.0)
         self.assertEqual(s["truth_unreachable"], 1)
 
+    def test_a_throwaway_target_is_scanned_as_a_test_system(self):
+        seen = []
+        real, run.run_container = run.run_container, lambda _n, _i, args, *_a, **_k: seen.append(args)
+        try:
+            run.scan_bosun("a", {"url": "http://a", "test_system": True}, pathlib.Path("/out"))
+            run.scan_bosun("b", {"url": "http://b"}, pathlib.Path("/out"))
+        finally:
+            run.run_container = real
+        self.assertIn("--test-system", seen[0])
+        self.assertNotIn("--test-system", seen[1])
+
     def test_coverage_names_classes_and_checks_nothing_measures(self):
         classes = {"sqli": {"bosun": ["^active-sqli-"]}, "ssti": {"bosun": ["^active-ssti$"]}}
         truths = {"t": {"vulns": [{"class": "sqli", "path": "/a"}], "safe": []}}

@@ -26,6 +26,10 @@ pub enum Point {
     /// carries the encoded value; the layer says which part of it is changed.
     Nested(Box<Point>, Layer),
     Cookie(usize),
+    /// The name of query parameter number `n`, its value kept: some applications read the name itself.
+    QueryName(usize),
+    /// The name of form field number `n`, its value kept.
+    FormName(usize),
     Header(String),
     /// The last path segment.
     Path,
@@ -512,6 +516,21 @@ impl Req {
             out.push(Point::Header("User-Agent".into()));
             out.push(Point::Header("Referer".into()));
         }
+        if s != Strength::Low {
+            let form = match &self.body {
+                Body::Form(f) => f.len(),
+                _ => 0,
+            };
+            let query = self.query.as_ref().map_or(0, Vec::len);
+            // A button's label or an anti-forgery token has a name nothing reads.
+            let read = |p: Point| self.field_class(&p) != FieldClass::Fixed;
+            out.extend(
+                (0..query)
+                    .filter(|i| read(Point::Query(*i)))
+                    .map(Point::QueryName),
+            );
+            out.extend((0..form).filter(|i| read(Point::Form(*i))).map(Point::FormName));
+        }
         out.truncate(MAX_POINTS);
         out
     }
@@ -552,6 +571,11 @@ impl Req {
             },
             Point::Nested(outer, l) => bodies::inner(&self.value(outer), l),
             Point::Cookie(i) => self.cookies.get(*i).map(|x| x.1.clone()),
+            Point::QueryName(i) => self.query.as_ref().and_then(|q| q.get(*i)).map(|x| x.0.clone()),
+            Point::FormName(i) => match &self.body {
+                Body::Form(f) => f.get(*i).map(|x| x.0.clone()),
+                _ => None,
+            },
             Point::Header(h) => self
                 .headers
                 .iter()
@@ -598,6 +622,8 @@ impl Req {
             Point::Nested(outer, l) => format!("{}>{}", self.label(outer), l.label()),
             Point::Cookie(i) => format!("cookie:{}", self.cookies.get(*i).map_or("", |x| &x.0)),
             Point::Header(h) => format!("header:{h}"),
+            Point::QueryName(i) => format!("query-name:{}", self.value(&Point::QueryName(*i))),
+            Point::FormName(i) => format!("form-name:{}", self.value(&Point::FormName(*i))),
             Point::Path => "path:last-segment".into(),
             Point::Whole => "request".into(),
         }
@@ -659,6 +685,18 @@ impl Req {
                     if let Some(x) = cookies.get_mut(*i) {
                         // A cookie value may not hold `;` or whitespace to stay one cookie.
                         x.1 = v.replace(';', "%3B");
+                    }
+                }
+                Point::QueryName(i) => {
+                    if let Some(x) = query.as_mut().and_then(|q| q.get_mut(*i)) {
+                        x.0 = v.into();
+                    }
+                }
+                Point::FormName(i) => {
+                    if let Body::Form(f) = &mut body
+                        && let Some(x) = f.get_mut(*i)
+                    {
+                        x.0 = v.into();
                     }
                 }
                 Point::Header(h) => {

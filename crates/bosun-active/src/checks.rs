@@ -159,6 +159,26 @@ pub(crate) async fn run_check(sh: &Shared, req: &Req, point: &Point, id: &str) {
     }
 }
 
+/// A parameter's name is read far less often than its value, so it gets only the checks for the common injections.
+async fn run_name(sh: &Shared, req: &Req, point: &Point) {
+    let o: &Options = &sh.opts;
+    if o.enabled(SQLI_ERROR) {
+        step(SQLI_ERROR, || sqli_error(sh, req, point)).await;
+    }
+    if o.enabled(XSS_REFLECTED) {
+        step(XSS_REFLECTED, || xss_reflected(sh, req, point)).await;
+    }
+    if !skip_differential(sh, crate::points::FieldClass::Free) && o.enabled(SQLI_BOOLEAN) {
+        step(SQLI_BOOLEAN, || sqli_boolean(sh, req, point)).await;
+    }
+    if o.enabled(CMD_INJECTION) {
+        step(CMD_INJECTION, || cmd_injection(sh, req, point)).await;
+    }
+    if o.enabled(PATH_TRAVERSAL) {
+        step(PATH_TRAVERSAL, || path_traversal(sh, req, point)).await;
+    }
+}
+
 pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     let o: &Options = &sh.opts;
     if *point == Point::Whole {
@@ -170,7 +190,14 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
         }
         step("whole-page checks", || crate::extra::whole(sh, req)).await;
         step("custom checks", || crate::yaml::run(sh, req)).await;
+        // At low strength no header is tried; at high it is a point of its own as well.
+        if o.enabled(XSS_REFLECTED) && sh.strength() != Strength::Low {
+            step(XSS_REFLECTED, || xss_referer(sh, req)).await;
+        }
         return;
+    }
+    if matches!(point, Point::QueryName(_) | Point::FormName(_)) {
+        return run_name(sh, req, point).await;
     }
     step("custom checks", || crate::yaml::run_point(sh, req, point)).await;
     let class = req.field_class(point);
@@ -428,18 +455,32 @@ async fn sqli_error(sh: &Shared, req: &Req, point: &Point) {
 async fn xss_reflected(sh: &Shared, req: &Req, point: &Point) {
     let marker = sh.marker();
     let payload = format!("{marker}'\"<>");
-    let Some(a) = sh.send(req, req.bytes(Some((point, &payload)))).await else {
+    xss_probe(sh, req, point, &marker, payload.clone(), &payload).await;
+}
+
+/// A `Referer` the application decodes before printing. It is sent percent-encoded, as a browser sends a link's
+/// quotes and angle brackets, so a page that prints it as received is not reported.
+async fn xss_referer(sh: &Shared, req: &Req) {
+    let marker = sh.marker();
+    let sent = format!("{}?q={marker}%27%22%3C%3E", req.base_url());
+    let point = Point::Header("Referer".into());
+    xss_probe(sh, req, &point, &marker, sent, &format!("{marker}'\"<>")).await;
+}
+
+/// Send `sent` at `point`; report when the page holds `payload` (what `sent` means) in a way that breaks out.
+async fn xss_probe(sh: &Shared, req: &Req, point: &Point, marker: &str, sent: String, payload: &str) {
+    let Some(a) = sh.send(req, req.bytes(Some((point, &sent)))).await else {
         return;
     };
     if !is_html(&a) {
         return;
     }
-    let detail = if a.body.contains(&payload) {
+    let detail = if a.body.contains(payload) {
         format!(
             "A value sent in {} comes back in an HTML page with its quotes and angle brackets unescaped.",
             req.label(point)
         )
-    } else if let Some(why) = reflection_breaks_out(&a.body, &marker) {
+    } else if let Some(why) = reflection_breaks_out(&a.body, marker) {
         format!(
             "A value sent in {} comes back in an HTML page with {why}.",
             req.label(point)
@@ -454,7 +495,7 @@ async fn xss_reflected(sh: &Shared, req: &Req, point: &Point) {
         confidence: Confidence::Firm,
         url: req.base_url(),
         point: req.label(point),
-        payload,
+        payload: sent,
         detail,
         remediation:
             "Encode untrusted data for the context it is written into, and send a Content-Security-Policy."
@@ -925,6 +966,28 @@ async fn ssti(sh: &Shared, req: &Req, point: &Point) {
 }
 
 /// An injected command that prints a computed number, or one that sleeps.
+/// What RFC 6265 does not allow in a cookie value (space, `"`, `,`, `;`, `\`, control and non-ASCII bytes) as
+/// `%XX`, the way an application's own script would set it.
+fn cookie_encoded(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    for b in v.bytes() {
+        if b.is_ascii_graphic() && !matches!(b, b'"' | b',' | b';' | b'\\') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Some servers drop a cookie holding a space; others never decode one. Payloads for a cookie go both ways.
+fn encode_for_cookie(point: &Point, payloads: &mut Vec<String>) {
+    if matches!(point, Point::Cookie(_)) {
+        let encoded: Vec<String> = payloads.iter().map(|p| cookie_encoded(p)).collect();
+        payloads.extend(encoded);
+    }
+}
+
 async fn cmd_injection(sh: &Shared, req: &Req, point: &Point) {
     let orig = req.value(point);
     let (a, b, p) = sum(sh);
@@ -940,6 +1003,7 @@ async fn cmd_injection(sh: &Shared, req: &Req, point: &Point) {
     if sh.strength() == Strength::High {
         echoes.push(format!("{orig}&set /a {a}*{b}"));
     }
+    encode_for_cookie(point, &mut echoes);
     for payload in echoes {
         let Some(r) = sh.send(req, req.bytes(Some((point, &payload)))).await else {
             return;
@@ -976,6 +1040,13 @@ async fn cmd_injection(sh: &Shared, req: &Req, point: &Point) {
     if sh.strength() != Strength::Low {
         variants.push((format!("{orig}|sleep {n}"), format!("{orig}|sleep 0")));
         variants.push((format!("{orig}$(sleep {n})"), format!("{orig}$(sleep 0)")));
+    }
+    if matches!(point, Point::Cookie(_)) {
+        let encoded: Vec<_> = variants
+            .iter()
+            .map(|(s, f)| (cookie_encoded(s), cookie_encoded(f)))
+            .collect();
+        variants.extend(encoded);
     }
     for (slow, fast) in variants {
         let Some(r) = timed(sh, req, point, &slow, &fast).await else {

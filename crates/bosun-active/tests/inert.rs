@@ -143,7 +143,8 @@ async fn a_point_that_ignores_its_value_is_not_given_the_boolean_checks() {
     let on = run(port, "/static?a=1&b=2", true).await;
     assert!(boolean_requests(&off) > 20, "{:?}", off.answers.by_check);
     assert_eq!(boolean_requests(&on), 0, "{:?}", on.answers.by_check);
-    assert_eq!(on.answers.inert_points, 2);
+    // Both values and both names.
+    assert_eq!(on.answers.inert_points, 4);
     assert!(on.requests < off.requests);
     assert!(on.findings.is_empty() && off.findings.is_empty());
 }
@@ -152,7 +153,8 @@ async fn a_point_that_ignores_its_value_is_not_given_the_boolean_checks() {
 async fn a_point_that_reacts_still_gets_them_and_the_injection_is_found() {
     let port = server().await;
     let on = run(port, "/item?id=1", true).await;
-    assert_eq!(on.answers.inert_points, 0);
+    // Only the name: `/item` answers the same without an `id`.
+    assert_eq!(on.answers.inert_points, 1);
     assert!(boolean_requests(&on) > 0);
     assert!(
         on.findings.iter().any(|f| f.check == "active-sqli-boolean"),

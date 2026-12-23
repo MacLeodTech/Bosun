@@ -911,3 +911,53 @@ async fn boolean_sqli_is_found_in_a_query_that_needs_its_brackets_closed_and_a_c
     .await;
     assert_eq!(got, want("active-sqli-boolean", "/products", "query:q"));
 }
+
+/// A server that drops a cookie holding a raw space (as Java servers do) and percent-decodes the value before it
+/// hands it to a shell: the injected command only arrives encoded.
+#[tokio::test]
+async fn command_injection_is_found_in_a_cookie_that_must_be_percent_encoded() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let raw = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Cookie: c="))
+                    .filter(|v| !v.contains(' '))
+                    .unwrap_or("none");
+                let value = raw.replace("%20", " ").replace("%3B", ";");
+                let out = value
+                    .split_once(";echo $((")
+                    .and_then(|(_, r)| r.split_once("))"))
+                    .and_then(|(sum, _)| sum.split_once('*'))
+                    .and_then(|(a, b)| Some(a.parse::<u64>().ok()? * b.parse::<u64>().ok()?))
+                    .map_or_else(String::new, |p| p.to_string());
+                let body = format!("done {out}");
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    let t = Target {
+        headers: vec![("Cookie".into(), "c=x".into())],
+        ..get(format!("http://127.0.0.1:{port}/run"))
+    };
+    let opts = Options {
+        checks: vec!["active-cmd-injection".into()],
+        concurrency: 2,
+        ..Options::default()
+    };
+    let r = scan(&engine(port), &opts, &[t], Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let points: Vec<&str> = r.findings.iter().map(|f| f.point.as_str()).collect();
+    assert_eq!(points, ["cookie:c"], "{:?}", r.findings);
+}

@@ -537,7 +537,22 @@ pub fn from_crawl(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
     }
     for f in &report.forms {
         let method = f.method.to_ascii_uppercase();
-        let fields: Vec<&bosun_crawl::Field> = f.fields.iter().filter(|x| !x.name.is_empty()).collect();
+        // As a browser sends it: with the one button that was pressed (the first, as Enter presses), never with all.
+        let mut pressed = false;
+        let sent: Vec<bosun_crawl::Field> = f
+            .fields
+            .iter()
+            .filter(|x| {
+                !x.name.is_empty()
+                    && match x.kind.as_str() {
+                        "button" | "reset" => false,
+                        "submit" | "image" => !std::mem::replace(&mut pressed, true),
+                        _ => true,
+                    }
+            })
+            .cloned()
+            .collect();
+        let fields: Vec<&bosun_crawl::Field> = sent.iter().collect();
         let pairs: Vec<(&str, &str)> = fields
             .iter()
             .map(|x| (x.name.as_str(), x.value.as_str()))
@@ -565,7 +580,7 @@ pub fn from_crawl(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
             );
         } else if method == "POST" && post_forms {
             let (content_type, body) = if f.enctype.contains("multipart") {
-                let (boundary, body) = multipart(&f.fields);
+                let (boundary, body) = multipart(&sent);
                 (format!("multipart/form-data; boundary={boundary}"), body)
             } else {
                 let body = url::form_urlencoded::Serializer::new(String::new())
@@ -709,6 +724,33 @@ mod tests {
         assert_eq!(t[0].url, "http://x/q?q=boat&go=Go");
         assert_eq!(t[0].fields.get("q").map(String::as_str), Some("text"));
         assert_eq!(t[0].fields.get("go").map(String::as_str), Some("submit"));
+    }
+
+    /// A browser sends the one button that was pressed. Sending them all presses "Clear" with every "Sign".
+    #[test]
+    fn a_form_is_sent_with_its_first_button_only() {
+        let fields = || {
+            vec![
+                field("msg", "hi", "textarea"),
+                field("sign", "Sign", "submit"),
+                field("clear", "Clear", "submit"),
+                field("undo", "Undo", "reset"),
+                field("help", "Help", "button"),
+            ]
+        };
+        for (method, enctype) in [("POST", ""), ("POST", "multipart/form-data")] {
+            let t = from_crawl(
+                &forms(vec![form(method, "http://x/g", enctype, fields(), &[])]),
+                true,
+            );
+            let body = t[0].body.as_deref().unwrap_or_default();
+            assert!(body.contains("sign"), "{body}");
+            for unpressed in ["clear", "undo", "help"] {
+                assert!(!body.contains(unpressed), "{unpressed} in {body}");
+            }
+        }
+        let t = from_crawl(&forms(vec![form("GET", "http://x/g", "", fields(), &[])]), false);
+        assert_eq!(t[0].url, "http://x/g?msg=hi&sign=Sign");
     }
 
     #[test]

@@ -237,7 +237,10 @@ pub fn scan(html: &str) -> Doc {
                 if let (Some(f), Some(n)) = (form.as_mut(), attr("name").filter(|n| !n.is_empty())) {
                     let kind = match name.as_str() {
                         "input" => attr("type").unwrap_or("text").to_ascii_lowercase(),
-                        "button" => "submit".to_string(),
+                        "button" => match attr("type").map(str::to_ascii_lowercase) {
+                            Some(t) if t == "button" || t == "reset" => t,
+                            _ => "submit".to_string(),
+                        },
                         other => other.to_string(),
                     };
                     let submitted = match kind.as_str() {
@@ -417,6 +420,16 @@ mod tests {
         assert_eq!(d.base.as_deref(), Some("/x/"));
         assert_eq!(t(LinkKind::Link), ["s.css", "/r", "/one", "two?a=1&b=2", "/f"]);
         assert_eq!(t(LinkKind::Resource), ["a.js", "i.png"]);
+    }
+
+    #[test]
+    fn a_button_element_keeps_its_type() {
+        let d = scan(
+            "<form><button name=a>A</button><button name=b type=Button>B</button>\
+             <button name=c type=reset>C</button><button name=d type=nonsense>D</button></form>",
+        );
+        let kinds: Vec<_> = d.forms[0].fields.iter().map(|f| f.kind.as_str()).collect();
+        assert_eq!(kinds, ["submit", "button", "reset", "submit"]);
     }
 
     #[test]

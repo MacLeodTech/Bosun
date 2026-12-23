@@ -624,6 +624,9 @@ enum CrawlCmd {
         /// The target sees real POSTs.
         #[arg(long)]
         submit_forms: bool,
+        /// Refuse certificates the browser does not trust (they are accepted otherwise, as in scans).
+        #[arg(long)]
+        verify_tls: bool,
         #[arg(long, default_value = "csv", value_parser = ["csv", "json"])]
         format: String,
         /// Write the results here instead of stdout.
@@ -1552,13 +1555,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     concurrency,
                     submit_get_forms,
                     submit_forms,
+                    verify_tls,
                     format,
                     out,
                 },
         } => {
             let body = serde_json::json!({
                 "start": start, "max_depth": max_depth, "max_pages": max_pages, "concurrency": concurrency,
-                "submit_get_forms": submit_get_forms, "submit_forms": submit_forms,
+                "submit_get_forms": submit_get_forms, "submit_forms": submit_forms, "verify_tls": verify_tls,
             });
             return tokio::runtime::Runtime::new()?.block_on(client_cmd::crawl_run(
                 conn.server.as_deref(),

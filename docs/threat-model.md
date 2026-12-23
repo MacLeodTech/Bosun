@@ -272,6 +272,10 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - *Throttle rules* only delay: latency of at most 60 s a rule, and a bandwidth limit on response bodies. They hold a
   connection open longer, so they count against the same connection caps and budgets as a slow upstream.
 
+- *Certificates in the crawling browser.* As the spider and the scanner do, the browser crawl and a scan's browser
+  checks accept any certificate unless asked to verify (`verify_tls`). Someone between Bosun and the target could then
+  answer as it and read what the crawl sends, including a session given in its headers. The browser still resolves only
+  the names the gate approved. The login recorder always verifies.
 - *Client certificates (WP-33).* A project can hold a certificate and private key per host pattern
   (`/client-certs`, table `client_certs`), for targets that require mutual TLS. The key is sealed with the data key
   (purpose bound to the host) before it reaches the project file, so a copied or exported project does not carry a usable

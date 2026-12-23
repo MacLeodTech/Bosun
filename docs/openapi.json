@@ -15001,6 +15001,10 @@
           "submit_get_forms": {
             "type": "boolean",
             "description": "Load `GET` forms with the values the page gives them (default false). Classic `POST` forms are listed, never sent."
+          },
+          "verify_tls": {
+            "type": "boolean",
+            "description": "Refuse certificates the browser does not trust (default false, as for the spider and scans)."
           }
         }
       },

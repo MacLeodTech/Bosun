@@ -61,6 +61,9 @@ pub struct BrowserCrawlStartBody {
     /// Never follow a link whose path contains one of these strings (a `logout` link, say).
     #[serde(default)]
     pub exclude: Vec<String>,
+    /// Refuse certificates the browser does not trust (default false, as for the spider and scans).
+    #[serde(default)]
+    pub verify_tls: bool,
 }
 
 fn parse_headers(raw: &[String]) -> Result<Vec<(String, String)>, Response> {
@@ -146,6 +149,7 @@ pub(crate) async fn browser_pool(
     no_sandbox: bool,
     pages: usize,
     local_network: bool,
+    verify_tls: bool,
 ) -> Pool<ProcessEngine> {
     let pins = {
         let (gate, urls) = (st.inner.gate.clone(), urls.to_vec());
@@ -156,6 +160,7 @@ pub(crate) async fn browser_pool(
     let mut cfg = LaunchConfig::new(bin, filter_env(std::env::vars_os()), pins);
     cfg.sandbox = !no_sandbox;
     cfg.local_network = local_network;
+    cfg.verify_tls = verify_tls;
     Pool::new(ProcessEngine::new(cfg), pages)
 }
 
@@ -170,6 +175,7 @@ pub(crate) async fn browser_checks(
     targets: &[bosun_active::Target],
     ctl: &bosun_active::Control,
     checks: &[String],
+    verify_tls: bool,
 ) -> Result<Vec<bosun_active::Finding>, String> {
     let want = |id: &str| checks.iter().any(|c| c == id);
     let Some(launcher) = st.inner.crawl_browser.as_ref() else {
@@ -194,6 +200,7 @@ pub(crate) async fn browser_checks(
         launcher.no_sandbox,
         2,
         want(bosun_active::CLIENT_SIDE_DESYNC),
+        verify_tls,
     )
     .await;
     let policy: Arc<dyn bosun_browser::engine::RequestPolicy> = Arc::new(GatePolicy::with_source(
@@ -309,7 +316,14 @@ fn dom_finding(d: &bosun_browser::domxss::DomXss) -> bosun_active::Finding {
     }
 }
 
-async fn run(st: AppState, job: Arc<Job>, opts: Options, bin: std::path::PathBuf, no_sandbox: bool) {
+async fn run(
+    st: AppState,
+    job: Arc<Job>,
+    opts: Options,
+    bin: std::path::PathBuf,
+    no_sandbox: bool,
+    verify_tls: bool,
+) {
     let gate = st.inner.gate.clone();
     let pool = browser_pool(
         &st,
@@ -318,6 +332,7 @@ async fn run(st: AppState, job: Arc<Job>, opts: Options, bin: std::path::PathBuf
         no_sandbox,
         opts.concurrency as usize,
         false,
+        verify_tls,
     )
     .await;
     let policy = Arc::new(GatePolicy::new(gate.clone()));
@@ -391,7 +406,7 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Bro
         id: job.id,
         start: job.start.clone(),
     });
-    tokio::spawn(run(st.clone(), job, opts, bin, no_sandbox));
+    tokio::spawn(run(st.clone(), job, opts, bin, no_sandbox, b.verify_tls));
     Ok(Json(out).into_response())
 }
 

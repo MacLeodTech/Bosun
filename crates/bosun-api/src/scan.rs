@@ -1011,7 +1011,9 @@ async fn run(
     .await;
     // DOM XSS goes through the browser, after the checks that send requests, and only when named.
     if opts.checks.iter().any(|c| bosun_active::is_browser_check(c)) && !job.ctl.is_stopped() {
-        match crate::browsercrawl::browser_checks(&st, &targets, &job.ctl, &opts.checks).await {
+        match crate::browsercrawl::browser_checks(&st, &targets, &job.ctl, &opts.checks, opts.verify_tls)
+            .await
+        {
             Ok(found) => {
                 for f in &found {
                     sink.finding(f);

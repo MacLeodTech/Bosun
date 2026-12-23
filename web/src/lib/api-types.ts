@@ -3201,6 +3201,8 @@ export interface components {
             submit_forms?: boolean;
             /** @description Load `GET` forms with the values the page gives them (default false). Classic `POST` forms are listed, never sent. */
             submit_get_forms?: boolean;
+            /** @description Refuse certificates the browser does not trust (default false, as for the spider and scans). */
+            verify_tls?: boolean;
         };
         /** @description What `GET /browser` returns: which browser would be used, and whether a newer one can be downloaded. */
         BrowserInfo: {

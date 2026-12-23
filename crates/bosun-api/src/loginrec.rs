@@ -201,9 +201,16 @@ pub async fn record_login(State(st): State<AppState>, caller: Caller, Json(b): J
     }
 
     let policy: Arc<dyn RequestPolicy> = Arc::new(GatePolicy::new(st.inner.gate.clone()));
-    let pool =
-        crate::browsercrawl::browser_pool(&st, std::slice::from_ref(&b.url), &bin, no_sandbox, 1, false)
-            .await;
+    let pool = crate::browsercrawl::browser_pool(
+        &st,
+        std::slice::from_ref(&b.url),
+        &bin,
+        no_sandbox,
+        1,
+        false,
+        true,
+    )
+    .await;
     let recording = record_with(&pool, policy, &b.url, LoginFill { username, password }, &secrets).await;
     pool.shutdown().await;
     let recording = recording?;

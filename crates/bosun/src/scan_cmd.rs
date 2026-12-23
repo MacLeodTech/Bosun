@@ -417,6 +417,7 @@ async fn scan(
                     "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
                     "concurrency": a.crawl_concurrency, "submit_get_forms": false,
                     "submit_forms": a.post_forms, "headers": a.headers, "exclude": a.exclude,
+                    "verify_tls": a.verify_tls,
                 }))
                 .await?
             } else {

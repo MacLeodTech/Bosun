@@ -617,6 +617,11 @@ fn summary_lines(d: &Value) -> Vec<String> {
             n("session_lost")
         ));
     }
+    if let Some(page) = d["session_ended"].as_str() {
+        out.push(format!(
+            "WARNING: the session ended during the scan ({page} now refuses it), so part of the scan ran signed out. Use a longer-lived token, or give a login or a --logged-out-* rule"
+        ));
+    }
     if n("csrf_refreshes") > 0 {
         out.push(format!(
             "{} form post(s) were sent with a fresh anti-CSRF token (--no-csrf-refresh turns this off)",
@@ -1075,6 +1080,22 @@ mod batch_tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_session_that_ended_is_a_warning_in_the_summary() {
+        let lines = super::summary_lines(&json!({ "session_ended": "http://x/account" }));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("WARNING") && l.contains("http://x/account")),
+            "{lines:?}"
+        );
+        assert!(
+            !super::summary_lines(&json!({}))
+                .iter()
+                .any(|l| l.starts_with("WARNING"))
+        );
+    }
 
     #[test]
     fn the_trace_separates_pages_script_calls_forms_and_scanned_targets() {

@@ -22499,6 +22499,13 @@
                 "description": "Responses that carried a `Retry-After` header.",
                 "minimum": 0
               },
+              "session_ended": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The page that showed, at the end, that the scan's own cookie or token had stopped working (see\n`logged_out`): what was tested after that was tested signed out."
+              },
               "session_lost": {
                 "type": "integer",
                 "format": "int64",

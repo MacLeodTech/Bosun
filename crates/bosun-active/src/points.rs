@@ -338,6 +338,22 @@ impl Req {
         r
     }
 
+    pub(crate) fn is_get(&self) -> bool {
+        self.method == "GET"
+    }
+
+    /// This request without its cookies and `Authorization`, or `None` when it carries neither.
+    pub(crate) fn signed_out(&self) -> Option<Self> {
+        let auth = |k: &str| k.eq_ignore_ascii_case("authorization") || k.eq_ignore_ascii_case("cookie");
+        if self.cookies.is_empty() && !self.headers.iter().any(|(k, _)| auth(k)) {
+            return None;
+        }
+        let mut r = self.clone();
+        r.cookies.clear();
+        r.headers.retain(|(k, _)| !auth(k));
+        Some(r)
+    }
+
     /// A key for the page this request reads: scheme, authority and path, so one GET serves every target on it.
     pub(crate) fn page_key(&self) -> String {
         format!("{}://{}{}", self.scheme.as_str(), self.authority, self.path)

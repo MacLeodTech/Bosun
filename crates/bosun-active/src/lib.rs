@@ -18,6 +18,7 @@
 
 mod bodies;
 mod cache;
+mod canary;
 mod checks;
 mod csrf;
 mod extra;
@@ -599,6 +600,11 @@ pub struct Report {
     /// Sign-ins the session handling did, and why it stopped signing in (when it did).
     pub sign_ins: u32,
     pub session_error: Option<String>,
+    /// For a scan signed in with its own `Cookie` or `Authorization` header and no logged-out rule: the page that
+    /// answered it signed in at the start and like a stranger at the end. What was tested after the session ended
+    /// was tested signed out.
+    #[serde(default)]
+    pub session_ended: Option<String>,
     /// Why polling the OAST server failed, when it did (probes sent stay unproven).
     #[serde(default)]
     pub oast_error: Option<String>,
@@ -1751,6 +1757,12 @@ pub async fn scan_with_session(
         health: health::Health::new(opts.concurrency as usize),
         prune: prune::Prune::default(),
     });
+    // Before anything a server hands out is added to the requests: only the caller's own credentials count.
+    let canary = if shared.expiry.is_none() && shared.session.is_none() {
+        canary::find(&shared, &reqs).await
+    } else {
+        None
+    };
     let tests_points =
         opts.checks.is_empty() || opts.checks.iter().any(|c| POINT_CHECKS.contains(&c.as_str()));
     if opts.strength != Strength::Low && tests_points {
@@ -1825,6 +1837,10 @@ pub async fn scan_with_session(
             }
         }
     }
+    let session_ended = match &canary {
+        Some(c) => c.ended(&shared).await,
+        None => None,
+    };
     let oast_error = oast::collect(&shared).await;
     let mut refused: Vec<String> = shared
         .refused
@@ -1884,6 +1900,7 @@ pub async fn scan_with_session(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone(),
         below_threshold: shared.below_threshold.load(Ordering::SeqCst),
+        session_ended,
         session_error: shared
             .session_error
             .lock()

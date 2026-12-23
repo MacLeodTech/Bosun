@@ -462,6 +462,7 @@
       <h4>Outside the scope (not requested)</h4>
       <ul class="mono">{#each detail.refused as u (u)}<li>{u}</li>{/each}</ul>
     {/if}
+    {#if detail.session_ended}<p class="small pad bad">The session ended during the scan (<span class="mono">{detail.session_ended}</span> now refuses it), so part of the scan ran signed out.</p>{/if}
     {#if detail.oast_error}<p class="small pad bad">The OAST server could not be polled, so callbacks may have been missed: {detail.oast_error}</p>{/if}
     {#if detail.truncated}<p class="small pad">Stopped at the request limit with work left.</p>{/if}
   {/if}

@@ -570,6 +570,9 @@ pub struct ScanDetail {
     pub csrf_refreshes: u64,
     /// Requests to the session poll page.
     pub session_polls: u64,
+    /// The page that showed, at the end, that the scan's own cookie or token had stopped working (see
+    /// `logged_out`): what was tested after that was tested signed out.
+    pub session_ended: Option<String>,
     /// Pages visited again after a sign-in, for the posts that came from them.
     pub state_restores: u64,
     /// Findings dropped because a second run of their check did not find them again, as `check url [point]`.
@@ -665,6 +668,7 @@ fn detail(j: &Job) -> ScanDetail {
         session_lost: r.answers.session_lost,
         csrf_refreshes: r.answers.csrf_refreshes,
         session_polls: r.answers.session_polls,
+        session_ended: r.session_ended,
         state_restores: r.answers.state_restores,
         not_reproduced: r.not_reproduced,
         capped: r.capped,

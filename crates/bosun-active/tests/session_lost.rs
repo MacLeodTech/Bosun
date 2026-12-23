@@ -577,3 +577,92 @@ async fn a_probe_that_changes_the_page_is_not_a_lost_session() {
         r.findings
     );
 }
+
+/// Signed in by a cookie with no logged-out rule: `/search` needs the cookie for its first `life` signed-in requests,
+/// after which the session is over. With `private` false the page needs no cookie at all.
+async fn cookie_server(life: u64, private: bool) -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let hits = Arc::new(AtomicU64::new(0));
+    let paths = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = paths.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = l.accept().await else { return };
+            let (h, seen) = (hits.clone(), seen.clone());
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let mut n = 0;
+                while !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+                    let Ok(k) = s.read(&mut buf[n..]).await else {
+                        return;
+                    };
+                    if k == 0 {
+                        return;
+                    }
+                    n += k;
+                }
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let line = head.lines().next().unwrap_or("");
+                seen.lock().unwrap().push(line.to_string());
+                let signed = head.contains("sid=1") && h.fetch_add(1, Ordering::SeqCst) < life;
+                let reply = if private && !signed {
+                    "HTTP/1.1 302 Found\r\nLocation: /login\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                };
+                let _ = s.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    (port, paths)
+}
+
+async fn signed_scan(life: u64, private: bool, cookie: bool) -> bosun_active::Report {
+    let (port, _) = cookie_server(life, private).await;
+    let mut o = opts(false);
+    if cookie {
+        o.headers = vec![("Cookie".into(), "sid=1".into())];
+    }
+    scan(
+        &engine(port),
+        &o,
+        &[target(port, "q=boat")],
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_session_that_ends_during_the_scan_is_reported_without_a_logged_out_rule() {
+    let r = signed_scan(2, true, true).await;
+    let at = r.session_ended.as_deref().unwrap_or_default();
+    assert!(at.contains("/search"), "{r:?}");
+    assert!(r.session_error.is_none(), "the scan is not stopped: {r:?}");
+}
+
+#[tokio::test]
+async fn a_session_that_lasts_or_was_never_needed_is_not_reported_as_ended() {
+    assert_eq!(signed_scan(u64::MAX, true, true).await.session_ended, None);
+    assert_eq!(signed_scan(2, false, true).await.session_ended, None);
+    assert_eq!(signed_scan(2, true, false).await.session_ended, None);
+}
+
+#[tokio::test]
+async fn a_logout_link_is_never_asked_for_to_check_the_session() {
+    let (port, paths) = cookie_server(u64::MAX, true).await;
+    let mut o = opts(false);
+    o.headers = vec![("Cookie".into(), "sid=1".into())];
+    o.checks = vec!["active-tls".into()];
+    let t = Target {
+        url: format!("http://127.0.0.1:{port}/account/logout"),
+        ..target(port, "")
+    };
+    scan(&engine(port), &o, &[t], Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let asked = paths.lock().unwrap().clone();
+    assert!(asked.iter().all(|l| !l.contains("logout")), "{asked:?}");
+}

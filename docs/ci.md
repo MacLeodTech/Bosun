@@ -66,6 +66,9 @@ The scan reads every answer's status, and the summary on stderr (and `--json`) s
   unit is run again at the end, and is listed as `not verified` if it still gets the login page. If 25 answers in a
   row look logged out, the scan stops and says the session ended. Without one of these flags nothing is judged,
   because a `401` is often a normal answer to a probe.
+  Even without any of these, a scan given a `Cookie` or `Authorization` header asks one page that refuses strangers
+  again at the end, and warns (`session_ended`) when it now refuses the scan too. The warning does not change the
+  exit code, and pages with `logout` in their address are never used.
 - **Logged-in text and a poll page.** `--logged-in-body 'Sign out'` names text every signed-in page has; a successful
   HTML page without it counts as logged out. That is a weaker sign than a login redirect, so a scan that signs in
   again for it takes the second answer as it comes, and remembers the page: an error page that never has the text

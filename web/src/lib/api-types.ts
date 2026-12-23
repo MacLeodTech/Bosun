@@ -5687,6 +5687,11 @@ export interface components {
              */
             retry_after: number;
             /**
+             * @description The page that showed, at the end, that the scan's own cookie or token had stopped working (see
+             *     `logged_out`): what was tested after that was tested signed out.
+             */
+            session_ended?: string | null;
+            /**
              * Format: int64
              * @description Answers that meant the session had ended; they reached no check and their units were run again.
              */

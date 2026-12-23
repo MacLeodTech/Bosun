@@ -544,6 +544,10 @@ pub fn from_crawl(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
             .collect();
         let kinds: Vec<(String, String)> = fields.iter().map(|x| (x.name.clone(), x.kind.clone())).collect();
         let mut headers = Vec::new();
+        // As a browser would say it: the scanner visits this page again before posting the form.
+        if !f.page.is_empty() {
+            headers.push(("Referer".to_string(), f.page.clone()));
+        }
         // Cookies the form's page says it uses: sent with a placeholder value, which makes each an insertion point.
         if !f.cookies.is_empty() {
             let jar: Vec<String> = f.cookies.iter().map(|n| format!("{n}=test")).collect();
@@ -637,6 +641,17 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert_eq!(all[1].method.as_deref(), Some("POST"));
         assert_eq!(all[1].content_type.as_deref(), Some("application/json"));
+    }
+
+    #[test]
+    fn a_forms_target_says_which_page_the_form_was_on() {
+        let mut f = form("POST", "http://x/pay", "", vec![field("q", "1", "text")], &[]);
+        f.page = "http://x/basket".into();
+        let t = from_crawl(&forms(vec![f]), true);
+        assert_eq!(
+            t[0].headers.first().map(String::as_str),
+            Some("Referer: http://x/basket")
+        );
     }
 
     #[test]

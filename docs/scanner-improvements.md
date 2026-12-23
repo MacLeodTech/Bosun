@@ -16,3 +16,26 @@ real application behaviour, never one shaped to a benchmark page.
 | 8 | Access control: scan with two logins and compare what each reaches | L | Design approved first |
 | 9 | APIs: full OpenAPI/GraphQL import, page tokens, WebSocket messages (WP-108) | L | Design approved first |
 | 10 | DOM issues and signed-in single-page apps (WP-109, WP-110) | L | Design approved first |
+
+## Status (2026-12-22, evening)
+
+| Item | State | Commit |
+|---|---|---|
+| 1 | Done. The gate runs on pull requests only (no weekly run). It has not run on GitHub yet: nothing is pushed | `87614f0`, `74342da` |
+| 2 | Done. Passive findings are part of `bosun scan` by default (`--no-passive`) | `5014427` |
+| 3 | Done. `session_ended` warning; a crawled form's page goes with its target. The exit code is unchanged | `dcab6bb` |
+| 4 | Started. Causes below; parameter names and a decoded `Referer` are injected | see `git log` |
+| 5 to 10 | Not started. 8, 9 and 10 need a design approved first | |
+
+### Item 4: what the OWASP Benchmark misses (253 of the injection cases, from the 2026-12-22 full run)
+
+| Input the missed case reads | Misses | State |
+|---|---|---|
+| A parameter's name | 97 | The engine injects names now. These pages only send the name from a script when a button is clicked, so the static crawl used by the bench does not see the request. Not yet tried with `--browser` |
+| `Referer`, decoded and printed (XSS) | 56 | Fixed in testbed; not yet measured on the Benchmark |
+| A header's name (path traversal) | 14 | Left: a header name cannot hold `/` |
+| A cookie (command injection) | 11 | Open. A cookie with a space is dropped by the server; sending it percent-encoded passes the unit test but found 0 of 11 on the Benchmark |
+| Other | 75 | No single cause seen |
+
+Parameter-name points add units for every query and form field; the request cost has not been measured.
+

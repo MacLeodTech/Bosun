@@ -37,21 +37,12 @@ tasks 1 and 6); licences of the public wordlists (not yet checked); a design for
 
 The gap list behind the plans: `docs/scanner-gaps-frameworks-2026-12-23.md`. Committed with the plans.
 
-**Done so far:** items 1 to 7 of `docs/scanner-improvements.md` (branch `scanner-improvements`, tip `655086f`).
-Items 8 to 10 are now phases 2 and 5.
+**Done:** items 1 to 7 of `docs/scanner-improvements.md`, the shared scan-target building, and the DVWA work of PR #125,
+all merged to `main` on 2026-12-23. Items 8 to 10 are now phases 2 and 5. Build each phase on a new branch from `main`.
 
-**Branches, stacked, all pushed 2026-12-23:**
-1. `wp-72-dvwa-gaps` (`~/projects/bosun-wp72`): PR #125 open; its last commit is `58639f3` (XPath/LDAP probes to
-   checkboxes and dropdowns).
-2. `scan-target-building` (`~/projects/bosun-scan-targets`, tip `82a85eb`): the engine builds scan targets from a
-   crawl or history, so the web UI and CLI scan the same way. Reviewed. **Undecided:** merge into `wp-72-dvwa-gaps`,
-   open its own PR, or keep.
-3. `scanner-improvements` (same worktree, checked out). No PR yet.
-
-`scanner-research-plan` (the main folder, based on `main`) holds this roadmap copy and the research notes.
-
-**Before a PR:** a full OWASP Benchmark run (not done since these changes; last 554/1415, 0 false positives), the
-bench gate including VAmPI, and `scripts/preflight.sh --full`.
+**Not yet done for the merged work:** a full OWASP Benchmark run (last 554/1415, 0 false positives, before item 6 and 7).
+Run it early in phase 1 as the baseline.
+**Before each PR:** the bench gate and `scripts/preflight.sh --full`.
 **Known flaky under load** (pass when rerun): the recorder load test (fails on unchanged `main` too), the two API
 sign-in backoff tests, and `plugin_hooks::...without_its_framing_headers...`.
 
@@ -139,23 +130,10 @@ landed in #78 (it replaced #73, #74 and #76); the open PRs are routine Dependabo
 
 ### Start here: scanner gaps (track 1 of the road to 1.0)
 
-Design: `docs/superpowers/specs/2026-12-21-road-to-1.0-design.md`. Plan:
-`docs/superpowers/plans/2026-12-21-scanner-gaps-research-and-build.md`. Research: `docs/scanner-research.md`. OWASP
-Top 10:2025 coverage: `docs/owasp-top10.md`.
-
-To start (after PR #125 is merged), tell Claude: *"/superpowers:executing-plans
-docs/superpowers/plans/2026-12-21-scanner-gaps-research-and-build.md. Do Task 0 and Phase 1 (research), then stop and
-report before any Phase 2 build."* To run one step, name it: *"Execute Task 2 (R2, the WebGoat flapping) only."*
-
-- **Phase 1, research:** Task 1 reach trace plus ZAP, Task 2 WebGoat flapping, Task 3 crAPI and the Benchmark with ZAP,
-  Task 4 technique reading, Task 5 clean-app false positives and the OWASP page, Task 6 this roadmap.
-- **Phase 2, build** (written when Phase 1 reports): WP-107, WP-108, stability fix, WP-100, 95, 98, then WP-92, 109, 93,
-  96, 94, 97, 111, then WP-110. Each step behind `bench/run.py gate`.
-- **Checkpoints:** CP1 WebGoat 4 of 4 SQL cases stable over five runs, Juice Shop at least 2 of 4; CP2 equal to or better
-  than ZAP on all four targets, the Benchmark and crAPI, with fewer false positives.
-- **Owner decisions the plan waits on:** pin target images by digest; run ZAP on the Benchmark first; whether a
-  model-guided crawl step is wanted.
-- **Not for 1.0:** WP-30, WP-64, WP-65 to WP-67 (teams and multi-user are out; individual use only).
+See "Where we are" at the top. To start, tell Claude: *"resume where we left off"*, or
+*"/superpowers:executing-plans docs/superpowers/plans/2026-12-23-phase1-bug-fixes.md"*.
+Background: `docs/superpowers/specs/2026-12-21-road-to-1.0-design.md`, `docs/scanner-research.md`,
+`docs/owasp-top10.md`. The 2026-12-21 research-and-build plan is superseded by the 2026-12-23 phase plans.
 
 ### Next: one ordered list
 

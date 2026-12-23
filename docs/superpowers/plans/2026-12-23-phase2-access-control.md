@@ -11,7 +11,7 @@ active checks, emitting ordinary scan findings.
 **Spec:** `docs/superpowers/specs/2026-12-23-scanner-gaps-design.md` ("Access control design"): approved 2026-12-23.
 
 ## Global Constraints
-- Phase 1 is merged into this branch first.
+- Phase 1 is merged first.
 - Every request goes through `bosun_scope::Gate::check`; API handlers keep `caller.require(Role::Tester)`.
 - GET and HEAD only; POST, PUT, PATCH with `test_system`; DELETE never.
 - The second account's credentials are never stored in the scan queue in clear text and never logged.

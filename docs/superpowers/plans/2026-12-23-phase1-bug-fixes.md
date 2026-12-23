@@ -11,7 +11,7 @@
 **Spec:** `docs/superpowers/specs/2026-12-23-scanner-gaps-design.md`
 
 ## Global Constraints
-- Branch `scanner-improvements`, worktree `~/projects/bosun-scan-targets`. Commit locally; never push.
+- Start a new branch from `main`. Commit locally; push only when the owner says.
 - `export TMPDIR=$PWD/target/tmp; CARGO_BUILD_JOBS=4`; never `--workspace`.
 - `cargo test` and `cargo clippy --all-targets -- -D warnings` pass at the end of each task.
 - No new code dependency. A wordlist needs its licence checked and recorded.

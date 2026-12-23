@@ -24,18 +24,21 @@ real application behaviour, never one shaped to a benchmark page.
 | 1 | Done. The gate runs on pull requests only (no weekly run). It has not run on GitHub yet: nothing is pushed | `87614f0`, `74342da` |
 | 2 | Done. Passive findings are part of `bosun scan` by default (`--no-passive`) | `5014427` |
 | 3 | Done. `session_ended` warning; a crawled form's page goes with its target. The exit code is unchanged | `dcab6bb` |
-| 4 | Started. Causes below; parameter names and a decoded `Referer` are injected | see `git log` |
+| 4 | Mostly done: causes written down and measured (below); more command injection payloads | see `git log` |
 | 5 to 10 | Not started. 8, 9 and 10 need a design approved first | |
 
 ### Item 4: what the OWASP Benchmark misses (253 of the injection cases, from the 2026-12-22 full run)
 
-| Input the missed case reads | Misses | State |
+| Input the missed case reads | Misses | State (measured 2026-12-23) |
 |---|---|---|
-| A parameter's name | 97 | The engine injects names now. These pages only send the name from a script when a button is clicked, so the static crawl used by the bench does not see the request. Not yet tried with `--browser` |
-| `Referer`, decoded and printed (XSS) | 56 | Fixed in testbed; not yet measured on the Benchmark |
+| A parameter's name | 97 | The engine injects names, but these cases stay missed: the page builds the request in a script on a click of an ordinary button. The static crawl never sees it and the browser crawl does not click that button (WP-109) |
+| `Referer`, decoded and printed (XSS) | 56 | 49 found, 0 of 31 safe cases flagged. The other 7 cut or overwrite the input's last character, which clips the probe |
 | A header's name (path traversal) | 14 | Left: a header name cannot hold `/` |
-| A cookie (command injection) | 11 | Open. A cookie with a space is dropped by the server; sending it percent-encoded passes the unit test but found 0 of 11 on the Benchmark |
-| Other | 75 | No single cause seen |
+| A cookie (command injection) | 11 | 8 found, 0 of 8 safe cases flagged. The other 3 only put the cookie in an environment variable |
+| Other | 75 | No single cause seen; command injection has three new payload shapes, not yet measured on these |
 
-Parameter-name points add units for every query and form field; the request cost has not been measured.
+Parameter-name points cost about 15% more requests on four Benchmark form pages (466 to 540, 384 to 434, 526 to 606;
+a cookie-only page did not change). Not measured on a whole run.
 
+Found while measuring: the browser crawl always verifies certificates (it connects straight to the target), so
+`--browser` cannot crawl a site with a self-signed certificate, although scans skip verification unless `--verify-tls`.

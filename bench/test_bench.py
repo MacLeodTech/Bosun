@@ -76,6 +76,24 @@ class Scoring(unittest.TestCase):
         self.assertIn("--test-system", seen[0])
         self.assertNotIn("--test-system", seen[1])
 
+    def test_every_registered_check_is_scored_or_cannot_be(self):
+        src = run.HERE.parent / "crates" / "bosun-active" / "src"
+        checks = {m for f in src.glob("*.rs") for m in re.findall(r'"(active-[a-z0-9-]+)"', f.read_text())}
+        c = run.coverage({}, run.load_classes(), checks)
+        self.assertEqual(c["unmapped_checks"], [])
+        self.assertEqual(sorted(run.NO_TRUTH), ["active-custom-yaml", "active-timing-hint"])
+
+    def test_a_bearer_login_is_sent_as_its_own_header(self):
+        seen = []
+        real, run.run_container = run.run_container, lambda _n, _i, args, *_a, **_k: seen.append(args)
+        try:
+            run.scan_bosun("a", {"url": "http://a"}, pathlib.Path("/out"), "Authorization: Bearer x.y.z")
+            run.scan_bosun("b", {"url": "http://b"}, pathlib.Path("/out"), "sid=1")
+        finally:
+            run.run_container = real
+        self.assertIn("Authorization: Bearer x.y.z", seen[0])
+        self.assertIn("Cookie: sid=1", seen[1])
+
     def test_coverage_names_classes_and_checks_nothing_measures(self):
         classes = {"sqli": {"bosun": ["^active-sqli-"]}, "ssti": {"bosun": ["^active-ssti$"]}}
         truths = {"t": {"vulns": [{"class": "sqli", "path": "/a"}], "safe": []}}

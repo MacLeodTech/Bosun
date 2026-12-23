@@ -201,7 +201,17 @@ def login_webgoat(port):
     return _retry("WebGoat", attempt)
 
 
-LOGINS = {"dvwa": login_dvwa, "webgoat": login_webgoat}
+def login_juice_shop(port):
+    """Sign in as Juice Shop's documented administrator. Returns an Authorization header."""
+    def attempt():
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/rest/user/login", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"email": "admin@juice-sh.op", "password": "admin123"}).encode())
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return "Authorization: Bearer " + json.loads(r.read())["authentication"]["token"]
+    return _retry("Juice Shop", attempt)
+
+
+LOGINS = {"dvwa": login_dvwa, "webgoat": login_webgoat, "juice-shop": login_juice_shop}
 
 
 def scan_bosun(name, t, out, cookie=None):
@@ -213,8 +223,8 @@ def scan_bosun(name, t, out, cookie=None):
         args.insert(1, "--test-system")
     if t.get("browser"):  # crawl with headless Chromium: single-page apps show nothing to a link crawler
         args.insert(1, "--browser")
-    if cookie:
-        args += ["-H", f"Cookie: {cookie}"]
+    if cookie:  # a login gives a cookie, or a whole Authorization header
+        args += ["-H", cookie if cookie.startswith("Authorization:") else f"Cookie: {cookie}"]
     for x in t.get("exclude", []):  # URLs that would end the session or reset the target
         args += ["--exclude", x]
     # TLS certificates of the target are not verified unless --verify-tls is given (the Benchmark is self-signed).
@@ -249,9 +259,10 @@ def scan_zap(name, t, out, cookie=None):
         spec.write_text(json.dumps(d))
         args = ["zap-api-scan.py", "-t", "/zap/wrk/spec-zap.json", "-f", t["import_format"], "-J", "zap.json", "-I"]
     if cookie:  # every request, spider and scanner alike, carries the session
+        header, value = ("Authorization", cookie.split(" ", 1)[1].replace(" ", "\\ ")) if cookie.startswith("Authorization:") else ("Cookie", cookie)
         r = "replacer.full_list(0)"
         args += ["-z", f"-config {r}.description=bench -config {r}.enabled=true -config {r}.matchtype=REQ_HEADER "
-                       f"-config {r}.matchstr=Cookie -config {r}.regex=false -config {r}.replacement={cookie}"]
+                       f"-config {r}.matchstr={header} -config {r}.regex=false -config {r}.replacement={value}"]
     zc = " ".join(f"-config globalexcludeurl.url_list.url({i}).regex=.*{re.escape(x)}.* "
                   f"-config globalexcludeurl.url_list.url({i}).enabled=true"
                   for i, x in enumerate(t.get("exclude", [])))
@@ -384,6 +395,13 @@ def score(findings, truth):
     }
 
 
+# Checks no truth can measure, and why.
+NO_TRUTH = {
+    "active-custom-yaml": "runs the project's own YAML checks",
+    "active-timing-hint": "a hint that steers other checks, never a finding",
+}
+
+
 def coverage(truths, classes, checks):
     """What the truth files measure. `truths` maps a target to its truth, `classes` is classes.json, `checks` the
     registered check ids. Returns the real and safe cases per class and target, the classes with no real cases and
@@ -400,7 +418,7 @@ def coverage(truths, classes, checks):
         "per_class": per,
         "no_real": sorted(c for c, t in per.items() if not any(v["vulns"] for v in t.values())),
         "no_safe": sorted(c for c, t in per.items() if not any(v["safe"] for v in t.values())),
-        "unmapped_checks": sorted(c for c in checks if not any(m.search(c) for m in mapped)),
+        "unmapped_checks": sorted(c for c in checks if c not in NO_TRUTH and not any(m.search(c) for m in mapped)),
     }
 
 
@@ -574,6 +592,7 @@ def cmd_coverage(_a):
     print("Classes with no safe case in any truth file:", ", ".join(c["no_safe"]) or "none")
     print(f"Checks no class maps to, so no truth measures them ({len(c['unmapped_checks'])}):")
     print("  " + ", ".join(c["unmapped_checks"]))
+    print("Checks no truth can measure:", "; ".join(f"{k} ({v})" for k, v in NO_TRUTH.items()))
 
 
 def cmd_down(_a):

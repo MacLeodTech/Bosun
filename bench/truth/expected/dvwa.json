@@ -1,6 +1,6 @@
 {
  "target": "dvwa",
- "source": "wp72-apps-h, 2026-12-16",
+ "source": "item 7 run, 2026-12-23",
  "expected": [
   {
    "class": "sqli",
@@ -29,6 +29,18 @@
   {
    "class": "redirect",
    "path": "/vulnerabilities/open_redirect/"
+  },
+  {
+   "class": "upload",
+   "path": "/vulnerabilities/upload/"
+  },
+  {
+   "class": "securecookie",
+   "path": "/vulnerabilities/weak_id/"
+  },
+  {
+   "class": "session",
+   "path": "/vulnerabilities/weak_id/"
   }
  ]
 }

@@ -1,7 +1,7 @@
 {
   "target": "dvwa",
   "status": "populated",
-  "source": "DVWA's own module list (vulnerabilities/ directory), read from the image's source at each security level. Cases with no class here (brute force, CSRF, file upload, CAPTCHA, weak session ids, JavaScript, CSP bypass, authorisation bypass) are left out. `reachable: false` marks a case a scanner that only sends requests cannot see (client-side, or a second-order flow).",
+  "source": "DVWA's own module list (vulnerabilities/ directory), read from the image's source at each security level. Cases with no class here (brute force, CSRF, CAPTCHA, JavaScript, CSP bypass, authorisation bypass) are left out. `reachable: false` marks a case a scanner that only sends requests cannot see (client-side, or a second-order flow).",
   "vulns": [
     {
       "class": "sqli",
@@ -43,6 +43,21 @@
       "class": "redirect",
       "path": "/vulnerabilities/open_redirect/",
       "note": "Open HTTP Redirect"
+    },
+    {
+      "class": "upload",
+      "path": "/vulnerabilities/upload/",
+      "note": "File Upload: no check"
+    },
+    {
+      "class": "securecookie",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "Weak Session IDs: source/low.php calls setcookie without the Secure flag"
+    },
+    {
+      "class": "session",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "Weak Session IDs: the session cookie has no HttpOnly or SameSite"
     }
   ],
   "safe": []

@@ -11,6 +11,7 @@ and the results table. **Every number below was measured by running the harness;
 | OWASP Juice Shop | `bkimminich/juice-shop` | single-page app with a REST API; ground truth from the project's challenge list |
 | DVWA | `ghcr.io/digininja/dvwa` + MariaDB | the harness creates the database, signs in as admin and sets the security level to low |
 | WebGoat | `webgoat/webgoat` | the harness registers a user and signs in; the lessons are AJAX-loaded, so link crawlers barely reach them |
+| Juice Shop API | the same `bkimminich/juice-shop` | one signed-in API call (`juice-shop-api`), scanned as it is with a bearer token: measures the token checks, not the crawl |
 | VAmPI | `erev0s/vampi` | API only: scanned from its OpenAPI file (`bosun scan --import`) |
 | OWASP Benchmark | built from source by `bench/benchmark/Dockerfile` | thousands of test cases with an expected-results CSV, so it scores without hand-made truth |
 
@@ -70,7 +71,7 @@ The manual `bench` workflow (`.github/workflows/bench.yml`) does the same on a G
 folder. The Benchmark build and the full images are large; expect gigabytes of pulls and runs of hours.
 
 The same workflow gates recall, Bosun only: a pull request that touches the scanner runs `vampi`, `dvwa` and
-`juice-shop-browser`. A lost expected case fails the job. `webgoat-browser` is not gated (its cases are found in some
+`juice-shop-browser` and `juice-shop-api`. A lost expected case fails the job. `webgoat-browser` is not gated (its cases are found in some
 runs and not others), and nor is the OWASP Benchmark (too slow): run it by hand after changing a check.
 
 ## Results
@@ -159,6 +160,18 @@ safe cases come from `dvwa-impossible` and the OWASP Benchmark.
 and the checks no class maps to (so nothing measures them against a real application). The test-side counterpart is
 `crates/bosun-active/tests/coverage.rs`: every check names a test that finds it against a planted target and one that
 shows its safe twin quiet.
+
+Every registered check maps to a class except `active-custom-yaml` (it runs the project's own checks) and
+`active-timing-hint` (a hint, never a finding). Mapping is not measuring: these classes still have no real case in any
+truth file, so only the testbed covers them: cache, cors, crlf, graphql, hostheader, oauth, protopollution, race,
+rebinding, smuggling, ssrf, ssti, tls (ldapi, xpathi, trustbound, weakrand, hash and crypto have none outside the
+Benchmark).
+
+**2026-12-23, the new cases, one run:** DVWA low finds file upload and both session cookie cases, and impossible flags
+neither safe case; the Juice Shop unsigned token is found. Medium and high miss file upload (medium needs an image
+`Content-Type` on the script file, which the check does not send; high needs an image extension). Medium also misses
+both SQL injection pages: `id` is a `<select>`, and the boolean and time checks skip fixed-choice fields
+(`--no-prune` finds both).
 
 **2026-12-15, Bosun only, run after the fixes below (Benchmark not re-run):** DVWA low 7/8 (all 7 reachable), high 5/8 (all
 5 reachable at that point), impossible 0

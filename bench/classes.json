@@ -1,9 +1,9 @@
 {
   "sqli":         {"cwe": [89],        "bosun": ["^active-sqli-"]},
-  "xss":          {"cwe": [79],        "bosun": ["^active-xss-"]},
-  "cmdi":         {"cwe": [78],        "bosun": ["^active-cmd-injection$"]},
+  "xss":          {"cwe": [79],        "bosun": ["^active-xss-", "^active-dom-xss$"]},
+  "cmdi":         {"cwe": [78],        "bosun": ["^active-cmd-injection$", "^active-cmdi-oast$"]},
   "pathtraver":   {"cwe": [22],        "bosun": ["^active-path-traversal$"]},
-  "xxe":          {"cwe": [611],       "bosun": ["^active-xxe$"]},
+  "xxe":          {"cwe": [611],       "bosun": ["^active-xxe$", "^active-xxe-oast$"]},
   "ssti":         {"cwe": [1336, 94],  "bosun": ["^active-ssti$"]},
   "redirect":     {"cwe": [601],       "bosun": ["^active-open-redirect$"]},
   "crlf":         {"cwe": [113],       "bosun": ["^active-crlf-injection$"]},
@@ -14,5 +14,19 @@
   "trustbound":   {"cwe": [501],       "bosun": []},
   "weakrand":     {"cwe": [330],       "bosun": []},
   "hash":         {"cwe": [328],       "bosun": []},
-  "crypto":       {"cwe": [327],       "bosun": []}
+  "crypto":       {"cwe": [327],       "bosun": []},
+  "upload":       {"cwe": [434], "bosun": ["^active-file-upload$"]},
+  "jwt":          {"cwe": [347], "bosun": ["^active-jwt$", "^active-jwt-jku-oast$"]},
+  "session":      {"cwe": [1004, 1275], "bosun": ["^active-session$"]},
+  "cors":         {"cwe": [942], "bosun": ["^active-cors$"]},
+  "hostheader":   {"cwe": [644], "bosun": ["^active-host-header$"]},
+  "ssrf":         {"cwe": [918], "bosun": ["^active-ssrf-oast$"]},
+  "rebinding":    {"cwe": [350], "bosun": ["^active-dns-rebinding-oast$"]},
+  "graphql":      {"cwe": [200], "bosun": ["^active-graphql$"]},
+  "protopollution": {"cwe": [1321], "bosun": ["^active-prototype-pollution$"]},
+  "race":         {"cwe": [362], "bosun": ["^active-race-condition$"]},
+  "smuggling":    {"cwe": [444], "bosun": ["^active-request-smuggling$", "^active-client-side-desync$"]},
+  "cache":        {"cwe": [524, 349], "bosun": ["^active-cache-"]},
+  "oauth":        {"cwe": [346], "bosun": ["^active-oauth-", "^active-oidc-config$"]},
+  "tls":          {"cwe": [326], "bosun": ["^active-tls$"]}
 }

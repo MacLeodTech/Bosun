@@ -1,6 +1,8 @@
 {
   "juice-shop": {"url": "http://juice-shop:3000", "port": 13000, "truth": "truth/juice-shop.json"},
   "juice-shop-browser": {"service": "juice-shop", "url": "http://juice-shop:3000", "port": 13000, "truth": "truth/juice-shop.json", "browser": true},
+  "juice-shop-api": {"service": "juice-shop", "url": "http://juice-shop:3000/rest/order-history", "port": 13000, "truth": "truth/juice-shop-api.json", "login": "juice-shop",
+                     "note": "One signed-in API call, scanned as it is: measures the token checks, not the crawl."},
   "dvwa":       {"url": "http://dvwa", "port": 14280, "truth": "truth/dvwa.json", "login": "dvwa", "exclude": ["logout", "setup.php"], "test_system": true,
                  "note": "DVWA needs its database set up and a login; see docs/benchmarks.md (signed-in runs)."},
   "dvwa-medium":     {"service": "dvwa", "url": "http://dvwa", "port": 14280, "truth": "truth/dvwa-medium.json", "login": "dvwa", "test_system": true, "level": "medium", "exclude": ["logout", "setup.php"]},

@@ -44,6 +44,21 @@
       "class": "redirect",
       "path": "/vulnerabilities/open_redirect/",
       "note": "Open HTTP Redirect: the value must contain \"info.php\", so //host/?info.php gets through"
+    },
+    {
+      "class": "upload",
+      "path": "/vulnerabilities/upload/",
+      "note": "File Upload: an image header lets a script through"
+    },
+    {
+      "class": "securecookie",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "Weak Session IDs: source/high.php calls setcookie without the Secure flag"
+    },
+    {
+      "class": "session",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "Weak Session IDs: the session cookie has no HttpOnly or SameSite"
     }
   ],
   "safe": []

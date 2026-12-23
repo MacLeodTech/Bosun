@@ -38,6 +38,16 @@
       "class": "redirect",
       "path": "/vulnerabilities/open_redirect/",
       "note": "Open HTTP Redirect at impossible: fixed"
+    },
+    {
+      "class": "upload",
+      "path": "/vulnerabilities/upload/",
+      "note": "extension, type and content checked, image re-encoded"
+    },
+    {
+      "class": "securecookie",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "setcookie with Secure and HttpOnly"
     }
   ]
 }

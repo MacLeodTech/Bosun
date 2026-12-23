@@ -27,7 +27,8 @@ real application behaviour, never one shaped to a benchmark page.
 | 4 | Mostly done: causes written down and measured (below); more command injection payloads | see `git log` |
 | 5 | Done. PostgreSQL without a second statement, SQL Server on numbers, Oracle and double-quoted MySQL; six more requests per point that does not delay. PostgreSQL and MariaDB statements checked on real servers, SQL Server and Oracle not. SQLite has no sleep and is left to the other checks | see `git log` |
 | 6 | Done. `--test-system` / `test_system` / the Scans panel's checkbox; in the scan's audit entry. On DVWA it adds stored XSS and file upload. It exposed a bug: a crawled form was sent with every button, which pressed Clear on DVWA's guest book (fixed for all scans) | see `git log` |
-| 7 to 10 | Not started. 8, 9 and 10 need a design approved first | |
+| 7 | Done as written: `coverage` maps every check that can have a case. 19 classes still have no real-application case (`docs/benchmarks.md`). New cases: DVWA upload and session cookies, a Juice Shop unsigned token. Found and not fixed: DOM XSS and desync browser checks get no `-H` session; a hash-route parameter is not a DOM XSS source; boolean and time SQL injection skip `<select>` fields; the upload check sends no image `Content-Type`; the weak JWT secret list has 20 entries | see `git log` |
+| 8 to 10 | Not started. All need a design approved first | |
 
 ### Item 4: what the OWASP Benchmark misses (253 of the injection cases, from the 2026-12-22 full run)
 

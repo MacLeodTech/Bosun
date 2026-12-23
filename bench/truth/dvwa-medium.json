@@ -43,6 +43,21 @@
       "class": "redirect",
       "path": "/vulnerabilities/open_redirect/",
       "note": "Open HTTP Redirect: http:// and https:// are refused, // is not"
+    },
+    {
+      "class": "upload",
+      "path": "/vulnerabilities/upload/",
+      "note": "File Upload: trusts the client's content type"
+    },
+    {
+      "class": "securecookie",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "Weak Session IDs: source/medium.php calls setcookie without the Secure flag"
+    },
+    {
+      "class": "session",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "Weak Session IDs: the session cookie has no HttpOnly or SameSite"
     }
   ],
   "safe": []

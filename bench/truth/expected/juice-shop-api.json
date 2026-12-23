@@ -1,0 +1,10 @@
+{
+ "target": "juice-shop-api",
+ "source": "item 7 run, 2026-12-23",
+ "expected": [
+  {
+   "class": "jwt",
+   "path": "/rest/order-history"
+  }
+ ]
+}

@@ -296,6 +296,12 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// In a flow's `error` when only the start of the request body was recorded.
+pub const REQUEST_CUT: &str = "the request body was not recorded in full";
+
+/// The flow's `error` when no body was recorded at all.
+pub const BODIES_NOT_RECORDED: &str = "bodies not recorded: the recorder was behind or memory was short";
+
 #[cfg(test)]
 mod tests {
     use super::b64::base64_impl::{decode, encode};

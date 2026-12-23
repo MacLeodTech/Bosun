@@ -181,3 +181,38 @@ async fn the_crawl_obeys_robots_txt_unless_ignore_robots_is_given() {
         );
     }
 }
+
+/// A form that posts to another host is never contacted, and the JSON report still names it.
+#[tokio::test(flavor = "multi_thread")]
+async fn out_of_scope_crawl_targets_are_listed_in_the_json_report() {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let body = "<form action=\"http://other.invalid/search\" method=\"get\"><input name=\"q\" value=\"x\"></form>";
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let json = dir.path().join("out.json");
+    let j = json.to_str().unwrap().to_string();
+    let o = tokio::task::spawn_blocking(move || {
+        run(base, vec!["--json".into(), j, "--fail-on".into(), "none".into()])
+    })
+    .await
+    .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    assert!(
+        v["refused"].to_string().contains("other.invalid"),
+        "{}",
+        v["refused"]
+    );
+}

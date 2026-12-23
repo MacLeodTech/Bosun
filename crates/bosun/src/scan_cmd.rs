@@ -440,10 +440,8 @@ async fn scan(
             Vec::new()
         }
     };
-    // The engine takes at most MAX_TARGETS_PER_SCAN targets in one scan, so a big crawl is scanned in batches
-    // (and never cut short without a word). `--max-requests` is the limit of each batch.
     // What each scan is asked to test: the crawl by its id (the engine builds the targets), or the listed
-    // targets in batches.
+    // targets in batches of at most MAX_TARGETS_PER_SCAN (`--max-requests` is then the limit of each batch).
     let sources: Vec<Value> = match &crawl {
         Some((id, _)) => vec![json!({
             "from_crawl": id, "post_forms": a.post_forms, "group": !a.no_group,
@@ -531,9 +529,6 @@ fn report_source(a: &ScanArgs, done: &Value, source: &Value) -> Result<()> {
                     largest[0].as_str().unwrap_or("")
                 );
             }
-        }
-        if let Some(out) = source["out_of_scope"].as_u64().filter(|n| *n > 0) {
-            eprintln!("{out} target(s) outside the scope were not contacted");
         }
         for t in targets.iter().take(200) {
             eprintln!(
@@ -834,6 +829,11 @@ async fn run_batch(
     let id = started["id"]
         .as_u64()
         .context("the engine did not return a scan id")?;
+    // What the engine left out when it built the targets belongs in the report with what the gate refused.
+    let left_out = started["source"]["refused"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let mut events = c.events(None).await.ok();
     let mut last_print = Instant::now() - Duration::from_secs(10);
     let mut timed_out = false;
@@ -893,6 +893,12 @@ async fn run_batch(
                     "scan {id}: {state} {}/{} units, {} requests, {} findings",
                     d["units_done"], d["units_total"], d["requests"], d["findings"]
                 );
+            }
+            let mut d = d;
+            if !left_out.is_empty() {
+                let mut refused = left_out.clone();
+                refused.extend(d["refused"].as_array().cloned().unwrap_or_default());
+                d["refused"] = Value::Array(refused);
             }
             break d;
         }

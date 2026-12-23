@@ -533,6 +533,10 @@ async fn the_field_kinds_a_target_carries_reach_the_scanner() {
 
 /// Records a request in the history as the proxy would have.
 fn record(s: &Stack, host: &str, port: u16, request: &[u8]) -> i64 {
+    record_with(s, host, port, request, None)
+}
+
+fn record_with(s: &Stack, host: &str, port: u16, request: &[u8], error: Option<&str>) -> i64 {
     use bosun_model::{FlowSource, Scheme};
     let project = s.state.project();
     let id = project.next_flow_id();
@@ -547,13 +551,14 @@ fn record(s: &Stack, host: &str, port: u16, request: &[u8]) -> i64 {
                 scheme: Scheme::Http,
                 host: host.into(),
                 port,
-                method: "GET".into(),
+                method: String::from_utf8_lossy(request.split(|b| *b == b' ').next().unwrap_or_default())
+                    .into_owned(),
                 path: "/".into(),
                 http_version: "HTTP/1.1".into(),
                 status: Some(200),
                 in_scope: true,
                 edited: false,
-                error: None,
+                error: error.map(str::to_string),
                 request: request.to_vec(),
                 original_request: None,
                 response: None,
@@ -789,4 +794,111 @@ async fn a_crawl_stopped_by_robots_says_so() {
     let (st, v) = post(&s, &c, &csrf, "/scan/scans", json!({ "from_crawl": crawl })).await;
     assert_eq!(st, StatusCode::CONFLICT, "{v}");
     assert!(v.to_string().contains("robots.txt"), "{v}");
+}
+
+/// The proxy records a chunked request's body already decoded, under the header the client sent. That is a whole
+/// request; one it could not record whole says so and is left out.
+#[tokio::test]
+async fn proxied_chunked_requests_are_usable_and_cut_off_ones_are_not() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let chunked = record(
+        &s,
+        "127.0.0.1",
+        9,
+        b"POST /c HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\na=1",
+    );
+    let cut = record_with(
+        &s,
+        "127.0.0.1",
+        9,
+        b"POST /cut HTTP/2\r\n\r\nabc",
+        Some(bosun_model::REQUEST_CUT),
+    );
+    let stripped = record_with(
+        &s,
+        "127.0.0.1",
+        9,
+        b"PUT /stripped HTTP/2\r\n\r\n",
+        Some(bosun_model::BODIES_NOT_RECORDED),
+    );
+    let page = record_with(
+        &s,
+        "127.0.0.1",
+        9,
+        b"GET /page HTTP/2\r\n\r\n",
+        Some(bosun_model::BODIES_NOT_RECORDED),
+    );
+    let (st, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({ "from_flows": [chunked, cut, stripped, page] }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["source"]["unusable"], 2, "{v}");
+    let urls: Vec<&str> = v["source"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["url"].as_str().unwrap())
+        .collect();
+    assert_eq!(urls, ["http://127.0.0.1:9/c", "http://127.0.0.1:9/page"], "{v}");
+}
+
+#[tokio::test]
+async fn a_crawl_with_more_than_2000_targets_is_one_scan_and_post_forms_are_audited() {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let page: String = (0..2100)
+        .map(|n| format!("<form method=\"post\" action=\"/f{n}\"><input name=\"q\" value=\"1\"></form>"))
+        .collect();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = l.accept().await {
+            let page = page.clone();
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                    page.len()
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let (_, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/crawl/crawls",
+        json!({ "start": [format!("http://127.0.0.1:{port}/")], "sitemap": false }),
+    )
+    .await;
+    let crawl = v["id"].as_u64().unwrap();
+    finished(&s, &c, &format!("/crawl/crawls/{crawl}")).await;
+    let (st, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({ "from_crawl": crawl, "post_forms": true, "group": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["targets"], 2101, "{}", v["targets"]);
+    let id = v["id"].as_u64().unwrap();
+    post(&s, &c, &csrf, &format!("/scan/scans/{id}/stop"), json!({})).await;
+    let log = get(&s, &c, "/audit?limit=50").await.to_string();
+    assert!(
+        log.contains(&format!("from crawl {crawl} with POST forms")),
+        "{log}"
+    );
 }

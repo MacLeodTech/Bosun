@@ -40,7 +40,7 @@ const MAX_RUNNING: usize = 2;
 const MAX_KEPT: usize = 8;
 pub(crate) const MAX_TARGETS: usize = 2_000;
 /// The most targets built from a crawl for one scan (a request may name at most [`MAX_TARGETS`] itself).
-const MAX_BUILT_TARGETS: usize = 50_000;
+pub(crate) const MAX_BUILT_TARGETS: usize = 50_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]

@@ -6061,6 +6061,8 @@ export interface components {
             out_of_scope: number;
             /** @description Requests left out because their host is a local or internal address and the scope rule does not allow that. */
             private_address: number;
+            /** @description The addresses counted in `out_of_scope` and `private_address`. */
+            refused: string[];
             targets: components["schemas"]["TargetRef"][];
             /** @description History requests that cannot be sent again as they were (binary body, a tunnel, unreadable). */
             unusable: number;

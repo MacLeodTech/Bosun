@@ -344,7 +344,29 @@ async fn a_schedule_made_from_a_crawl_keeps_the_built_targets() {
     .await;
     assert_eq!(st, StatusCode::OK, "{sch}");
     assert!(sch["targets"].as_u64().unwrap() > 0, "{sch}");
-    // It runs from the list it kept, not from the crawl.
+    // It runs from the list it kept, not from the crawl: newer crawls push that one out of memory first.
+    for _ in 0..8 {
+        let (_, v) = send(
+            &s,
+            &c,
+            &csrf,
+            reqwest::Method::POST,
+            "/crawl/crawls",
+            json!({ "start": ["http://127.0.0.1:1/"] }),
+        )
+        .await;
+        let other = v["id"].as_u64().unwrap();
+        for _ in 0..600 {
+            if get(&s, &c, &format!("/crawl/crawls/{other}")).await.1["state"] != "running" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    assert_eq!(
+        get(&s, &c, &format!("/crawl/crawls/{crawl}")).await.0,
+        StatusCode::NOT_FOUND
+    );
     let started = bosun_api::schedule::tick(&s.state, bosun_model::now_ms() + 301_000).await;
     assert_eq!(started.len(), 1);
     let (_, log) = get(&s, &c, "/audit?limit=50").await;

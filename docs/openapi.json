@@ -23511,6 +23511,7 @@
           "out_of_scope",
           "private_address",
           "unusable",
+          "refused",
           "can_change_data"
         ],
         "properties": {
@@ -23539,6 +23540,13 @@
             "type": "integer",
             "description": "Requests left out because their host is a local or internal address and the scope rule does not allow that.",
             "minimum": 0
+          },
+          "refused": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The addresses counted in `out_of_scope` and `private_address`."
           },
           "targets": {
             "type": "array",

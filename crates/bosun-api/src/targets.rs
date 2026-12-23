@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::AppState;
-use crate::scan::{MAX_TARGETS, ScanStartBody, ScanTarget};
+use crate::scan::{MAX_BUILT_TARGETS, MAX_TARGETS, ScanStartBody, ScanTarget};
 use crate::security::reject;
 use crate::shapes::body_names;
 
@@ -34,6 +34,8 @@ pub struct SourceSummary {
     pub private_address: usize,
     /// History requests that cannot be sent again as they were (binary body, a tunnel, unreadable).
     pub unusable: usize,
+    /// The addresses counted in `out_of_scope` and `private_address`.
+    pub refused: Vec<String>,
     /// Targets whose method is not `GET`, `HEAD` or `OPTIONS`.
     pub can_change_data: usize,
 }
@@ -49,6 +51,7 @@ fn size(t: &ScanTarget) -> usize {
 /// Where a request's targets come from, for the audit log; empty when it lists them itself.
 pub(crate) fn source_label(b: &ScanStartBody) -> String {
     match (b.from_crawl, b.from_flows.len()) {
+        (Some(id), _) if b.post_forms => format!(", from crawl {id} with POST forms"),
         (Some(id), _) => format!(", from crawl {id}"),
         (None, 0) => String::new(),
         (None, n) => format!(", from {n} history requests"),
@@ -105,12 +108,13 @@ pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Opti
         built
     };
     let gate = st.inner.gate.clone();
-    let (mut targets, out_of_scope, private_address) =
+    let (mut targets, out_of_scope, private_address, refused) =
         tokio::task::spawn_blocking(move || reachable(&gate, built))
             .await
             .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not check the scope"))?;
     summary.out_of_scope = out_of_scope;
     summary.private_address = private_address;
+    summary.refused = refused;
     if targets.is_empty() {
         return Err(bad(if private_address > 0 {
             "every request is to a local or internal address: add allow_private to its scope rule"
@@ -124,6 +128,9 @@ pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Opti
         let (kept, grouped) = crate::shapes::group(targets, b.samples_per_shape.unwrap_or(3));
         targets = kept;
         summary.grouped = Some(grouped);
+    }
+    if let Some(m) = too_many(targets.len()) {
+        return Err(bad(&m));
     }
     if targets.iter().map(size).sum::<usize>() > MAX_BUILT_BYTES {
         return Err(bad(TOO_LARGE));
@@ -146,6 +153,14 @@ pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Opti
     Ok(Some(summary))
 }
 
+fn too_many(n: usize) -> Option<String> {
+    (n > MAX_BUILT_TARGETS).then(|| {
+        format!(
+            "{n} requests were built: at most {MAX_BUILT_TARGETS} go in one scan. Group look-alike pages, or crawl less"
+        )
+    })
+}
+
 /// Why a crawl has no page to test, in words that say what to change.
 fn nothing_loaded(report: &Report) -> String {
     if let Some(e) = report.pages.iter().find_map(|p| p.error.as_deref()) {
@@ -161,8 +176,12 @@ fn nothing_loaded(report: &Report) -> String {
 
 /// The targets the gate would send, and how many it would refuse as outside the scope and as a private address. A name
 /// that does not resolve is kept: the scan reports it. Each host is asked about once per path.
-fn reachable(gate: &bosun_scope::Gate, built: Vec<ScanTarget>) -> (Vec<ScanTarget>, usize, usize) {
+fn reachable(
+    gate: &bosun_scope::Gate,
+    built: Vec<ScanTarget>,
+) -> (Vec<ScanTarget>, usize, usize, Vec<String>) {
     let (mut outside, mut private) = (0, 0);
+    let mut left_out = Vec::new();
     // Whether a host and port is refused as private, so that one host is resolved once.
     let mut hosts: BTreeMap<String, bool> = BTreeMap::new();
     let scope = gate.scope();
@@ -171,11 +190,13 @@ fn reachable(gate: &bosun_scope::Gate, built: Vec<ScanTarget>) -> (Vec<ScanTarge
         .filter(|t| {
             let Some(u) = bosun_crawl::parse_url(&t.url) else {
                 outside += 1;
+                left_out.push(t.url.clone());
                 return false;
             };
             let path = u.path.split('?').next().unwrap_or("");
             if !scope.contains(u.scheme, &u.host, u.port, path) {
                 outside += 1;
+                left_out.push(t.url.clone());
                 return false;
             }
             let refused = *hosts
@@ -186,11 +207,14 @@ fn reachable(gate: &bosun_scope::Gate, built: Vec<ScanTarget>) -> (Vec<ScanTarge
                         Err(bosun_scope::ScopeError::PrivateAddress { .. })
                     )
                 });
-            private += usize::from(refused);
+            if refused {
+                private += 1;
+                left_out.push(t.url.clone());
+            }
             !refused
         })
         .collect();
-    (kept, outside, private)
+    (kept, outside, private, left_out)
 }
 
 /// The chosen history requests as targets, each distinct one once, and how many could not be used. `None` when
@@ -271,16 +295,24 @@ fn is_page(p: &Page) -> bool {
                 .any(|k| ct.contains(k)))
 }
 
-const BOUNDARY: &str = "----bosunform";
-
 /// A form's fields as a `multipart/form-data` body. A file field gets a small text file. Field names come from the
 /// target's page, so what could end the part header is taken out of them.
-fn multipart(fields: &[bosun_crawl::Field]) -> String {
+fn multipart(fields: &[bosun_crawl::Field]) -> (String, String) {
+    // Values come from the target's page too: the boundary is one that none of them holds.
+    let mut boundary = "----bosunform".to_string();
+    let mut n = 0;
+    while fields
+        .iter()
+        .any(|f| f.value.contains(&boundary) || f.name.contains(&boundary))
+    {
+        n += 1;
+        boundary = format!("----bosunform{n}");
+    }
     let mut out = String::new();
     for f in fields.iter().filter(|f| !f.name.is_empty()) {
         let name = f.name.replace(['"', '\r', '\n'], "");
         out.push_str(&format!(
-            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\""
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\""
         ));
         if f.kind == "file" {
             out.push_str("; filename=\"bosun.txt\"\r\nContent-Type: text/plain\r\n\r\nbosun\r\n");
@@ -288,8 +320,8 @@ fn multipart(fields: &[bosun_crawl::Field]) -> String {
             out.push_str(&format!("\r\n\r\n{}\r\n", f.value));
         }
     }
-    out.push_str(&format!("--{BOUNDARY}--\r\n"));
-    out
+    out.push_str(&format!("--{boundary}--\r\n"));
+    (boundary, out)
 }
 
 /// Why a request in the history cannot be scanned.
@@ -316,10 +348,25 @@ const DROPPED: &[&str] = &[
 /// again as it was is refused, not repaired.
 pub fn from_flow(flow: &bosun_model::FlowDetail) -> Result<ScanTarget, Unusable> {
     let s = &flow.summary;
-    from_request_bytes(s.scheme.as_str(), &s.host, s.port, &flow.request)
+    let error = s.error.as_deref().unwrap_or("");
+    let bodiless = ["GET", "HEAD", "OPTIONS"].contains(&s.method.as_str());
+    if error.contains(bosun_model::REQUEST_CUT)
+        || (error.contains(bosun_model::BODIES_NOT_RECORDED) && !bodiless)
+    {
+        return Err(Unusable::Unparseable);
+    }
+    // The proxy records a body as it read it: chunk framing is already gone, the header that announced it is not.
+    let decoded = s.source == FlowSource::Proxy;
+    from_request_bytes(s.scheme.as_str(), &s.host, s.port, &flow.request, decoded)
 }
 
-fn from_request_bytes(scheme: &str, host: &str, port: u16, raw: &[u8]) -> Result<ScanTarget, Unusable> {
+fn from_request_bytes(
+    scheme: &str,
+    host: &str,
+    port: u16,
+    raw: &[u8],
+    decoded: bool,
+) -> Result<ScanTarget, Unusable> {
     let end = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
@@ -359,10 +406,11 @@ fn from_request_bytes(scheme: &str, host: &str, port: u16, raw: &[u8]) -> Result
     // The history keeps only the start of a very large body: a request that announces more than it holds is refused.
     let mut body = raw[end + 4..].to_vec();
     if chunked {
-        if !complete_chunked(&body) {
+        if complete_chunked(&body) {
+            body = bosun_crawl::dechunk(&body).ok_or(Unusable::Unparseable)?;
+        } else if !decoded {
             return Err(Unusable::Unparseable);
         }
-        body = bosun_crawl::dechunk(&body).ok_or(Unusable::Unparseable)?;
     } else if length.is_some_and(|n| n != Some(body.len())) {
         return Err(Unusable::Unparseable);
     }
@@ -422,7 +470,9 @@ fn complete_chunked(mut b: &[u8]) -> bool {
 /// For the `flow_target` fuzz target: whatever a recorded request holds, building a target from it must not panic.
 #[doc(hidden)]
 pub fn fuzz_from_request_bytes(raw: &[u8]) {
-    let _ = from_request_bytes("http", "a.test", 80, raw);
+    for decoded in [false, true] {
+        let _ = from_request_bytes("http", "a.test", 80, raw, decoded);
+    }
 }
 
 #[derive(Default)]
@@ -509,10 +559,8 @@ pub fn from_crawl(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
             );
         } else if method == "POST" && post_forms {
             let (content_type, body) = if f.enctype.contains("multipart") {
-                (
-                    format!("multipart/form-data; boundary={BOUNDARY}"),
-                    multipart(&f.fields),
-                )
+                let (boundary, body) = multipart(&f.fields);
+                (format!("multipart/form-data; boundary={boundary}"), body)
             } else {
                 let body = url::form_urlencoded::Serializer::new(String::new())
                     .extend_pairs(pairs.iter().copied())
@@ -814,7 +862,7 @@ mod tests {
     /// The proxy records only the start of a very large body. Sending that would test a different request.
     #[test]
     fn a_request_whose_body_was_cut_off_is_unusable() {
-        let take = |raw: &[u8]| from_request_bytes("http", "a.test", 80, raw).map(|t| t.body);
+        let take = |raw: &[u8]| from_request_bytes("http", "a.test", 80, raw, false).map(|t| t.body);
         assert_eq!(
             take(b"POST /a HTTP/1.1\r\nContent-Length: 100\r\n\r\na=1"),
             Err(Unusable::Unparseable)
@@ -834,6 +882,26 @@ mod tests {
         assert_eq!(
             take(b"POST /a HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\na=1\r\n0\r\n\r\n"),
             Ok(Some("a=1".into()))
+        );
+    }
+
+    /// A default value taken from the target's page cannot end its own part and start another.
+    #[test]
+    fn a_form_value_holding_the_boundary_cannot_add_a_part() {
+        let evil = "x\r\n------bosunform\r\nContent-Disposition: form-data; name=\"admin\"\r\n\r\n1";
+        let fields = [field("note", evil, "text"), field("up", "", "file")];
+        let (boundary, body) = multipart(&fields);
+        assert!(!evil.contains(&boundary), "{boundary}");
+        assert_eq!(body.matches(&format!("--{boundary}\r\n")).count(), 2, "{body}");
+    }
+
+    #[test]
+    fn too_many_built_requests_are_refused_with_advice() {
+        assert_eq!(too_many(50_000), None);
+        let m = too_many(50_001).unwrap();
+        assert!(
+            m.contains("50001") && m.contains("50000") && m.contains("crawl less"),
+            "{m}"
         );
     }
 }

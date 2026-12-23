@@ -1026,6 +1026,7 @@ fn the_client_covers_every_documented_operation() {
         ("get", "/scan/scans", "scan_list"),
         ("get", "/scan/checks", "scan_checks"),
         ("get", "/scan/scans/{id}", "scan_get"),
+        ("get", "/scan/scans/{id}/passive", "scan_passive"),
         ("post", "/scan/scans/{id}/stop", "scan_stop"),
         ("post", "/scan/scans/{id}/pause", "scan_pause"),
         ("post", "/scan/scans/{id}/resume", "scan_resume"),

@@ -2333,6 +2333,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scan/scans/{id}/passive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the passive scanner reported on the sites this scan tests, since its targets were seen. `pending` counts flows not read yet: ask again until it is 0. */
+        get: operations["scan_passive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan/scans/{id}/pause": {
         parameters: {
             query?: never;
@@ -4744,6 +4761,14 @@ export interface components {
              * @description The whole message in bytes.
              */
             total_len: number;
+        };
+        PassiveFindings: {
+            issues: components["schemas"]["Issue"][];
+            /**
+             * Format: int64
+             * @description Flows the passive scanner has not read yet: ask again until this is 0.
+             */
+            pending: number;
         };
         Passphrase: {
             /** @description At least 8 characters. */
@@ -15821,6 +15846,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScanDetail"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such scan */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    scan_passive: {
+        parameters: {
+            query?: {
+                /** @description tentative, firm or certain */
+                min_confidence?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Scan id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassiveFindings"];
                 };
             };
             /** @description Not signed in */

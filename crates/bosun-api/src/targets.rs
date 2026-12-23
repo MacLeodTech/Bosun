@@ -62,6 +62,7 @@ pub(crate) fn source_label(b: &ScanStartBody) -> String {
 /// `None` for a request that listed its own targets.
 pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Option<SourceSummary>, Response> {
     let bad = |m: &str| reject(StatusCode::BAD_REQUEST, m);
+    b.since_ms = None;
     let sources = [
         !b.targets.is_empty(),
         b.from_crawl.is_some(),
@@ -79,7 +80,8 @@ pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Opti
     let mut summary = SourceSummary::default();
     let (built, start) = match b.from_crawl {
         Some(id) => {
-            let (start, report) = crate::crawl::finished_report(st, id)?;
+            let (start, report, began) = crate::crawl::finished_report(st, id)?;
+            b.since_ms = Some(began);
             if !report.pages.iter().any(|p| p.error.is_none()) {
                 return Err(reject(
                     StatusCode::CONFLICT,

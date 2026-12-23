@@ -34,6 +34,11 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
 - `--strength low|medium|high`, `--check ID` (repeatable), `--max-requests N`, `--concurrency N` and
   `--timeout SECONDS` bound the work.
 
+**Passive findings.** What the passive scanner sees on the scanned sites (cookie flags, headers, secrets in pages,
+known-vulnerable components) is part of the result: printed, in `--json` under `passive`, in the SARIF report and
+counted for `--fail-on`. `--no-passive` leaves it out. A pipeline with `--fail-on low` or `medium` may newly fail on
+these.
+
 ## When the target pushes back or cannot answer
 
 The scan reads every answer's status, and the summary on stderr (and `--json`) says what it saw: responses by status,

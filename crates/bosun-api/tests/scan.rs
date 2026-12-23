@@ -536,6 +536,34 @@ fn record(s: &Stack, host: &str, port: u16, request: &[u8]) -> i64 {
     record_with(s, host, port, request, None)
 }
 
+fn record_response(s: &Stack, host: &str, port: u16, response: &[u8]) {
+    use bosun_model::{FlowSource, Scheme};
+    let project = s.state.project();
+    let flow = bosun_store::NewFlow {
+        id: project.next_flow_id(),
+        source: FlowSource::Proxy,
+        started_ms: 1,
+        duration_ms: Some(1),
+        ttfb_ms: None,
+        scheme: Scheme::Http,
+        host: host.into(),
+        port,
+        method: "GET".into(),
+        path: "/".into(),
+        http_version: "HTTP/1.1".into(),
+        status: Some(200),
+        in_scope: true,
+        edited: false,
+        error: None,
+        request: b"GET / HTTP/1.1\r\n\r\n".to_vec(),
+        original_request: None,
+        response: Some(response.to_vec()),
+        original_response: None,
+        response_truncated: false,
+    };
+    project.write_batch(&[flow], &[]).unwrap();
+}
+
 fn record_with(s: &Stack, host: &str, port: u16, request: &[u8], error: Option<&str>) -> i64 {
     use bosun_model::{FlowSource, Scheme};
     let project = s.state.project();
@@ -901,4 +929,73 @@ async fn a_crawl_with_more_than_2000_targets_is_one_scan_and_post_forms_are_audi
         log.contains(&format!("from crawl {crawl} with POST forms")),
         "{log}"
     );
+}
+
+/// What the passive scanner saw on the sites a scan tested belongs to that scan; what it saw elsewhere does not.
+#[tokio::test]
+async fn a_scan_has_the_passive_findings_of_its_own_sites() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    // A recorded page of some other site, with a header the passive scanner reports.
+    record_response(
+        &s,
+        "other.test",
+        80,
+        b"HTTP/1.1 200 OK\r\nServer: nginx/1.18.0\r\nContent-Length: 0\r\n\r\n",
+    );
+    let port = serve_cookie_page().await;
+    let (st, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({ "targets": [{ "url": format!("http://127.0.0.1:{port}/?q=1") }], "checks": ["active-xss-reflected"] }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let id = v["id"].as_u64().unwrap();
+    finished(&s, &c, &format!("/scan/scans/{id}")).await;
+    let mut passive = Value::Null;
+    for _ in 0..600 {
+        passive = get(&s, &c, &format!("/scan/scans/{id}/passive")).await;
+        if passive["pending"] == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let issues = passive["issues"].as_array().unwrap();
+    assert!(
+        issues.iter().any(|i| i["rule"] == "cookie-no-httponly"),
+        "{passive}"
+    );
+    for i in issues {
+        assert_eq!(i["host"], "127.0.0.1", "{i}");
+        assert!(!i["rule"].as_str().unwrap().starts_with("active-"), "{i}");
+    }
+    let report = |extra: &str| {
+        let url = s.url(&format!("/issues/report?format=sarif&scan={id}{extra}"));
+        let c = c.clone();
+        async move { c.get(url).send().await.unwrap().text().await.unwrap() }
+    };
+    assert!(report("&passive=1").await.contains("cookie-no-httponly"));
+    assert!(!report("").await.contains("cookie-no-httponly"));
+}
+
+async fn serve_cookie_page() -> u16 {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = l.accept().await {
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: sid=1\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                    .await;
+            });
+        }
+    });
+    port
 }

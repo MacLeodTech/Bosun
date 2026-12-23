@@ -11378,6 +11378,79 @@
         }
       }
     },
+    "/scan/scans/{id}/passive": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "description": "What the passive scanner reported on the sites this scan tests, since its targets were seen. `pending` counts flows not read yet: ask again until it is 0.",
+        "operationId": "scan_passive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Scan id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "min_confidence",
+            "in": "query",
+            "description": "tentative, firm or certain",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassiveFindings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such scan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/scan/scans/{id}/pause": {
       "post": {
         "tags": [
@@ -19462,6 +19535,26 @@
             "format": "int64",
             "description": "The whole message in bytes.",
             "minimum": 0
+          }
+        }
+      },
+      "PassiveFindings": {
+        "type": "object",
+        "required": [
+          "issues",
+          "pending"
+        ],
+        "properties": {
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            }
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Flows the passive scanner has not read yet: ask again until this is 0."
           }
         }
       },

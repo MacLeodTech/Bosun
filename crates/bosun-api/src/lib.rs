@@ -639,6 +639,7 @@ pub fn router(st: AppState) -> Router {
         .route("/scan/checks", get(scan::checks))
         .route("/scan/scans", get(scan::list).post(scan::start))
         .route("/scan/scans/{id}", get(scan::get))
+        .route("/scan/scans/{id}/passive", get(scan::passive))
         .route("/scan/scans/{id}/stop", post(scan::stop))
         .route("/scan/scans/{id}/pause", post(scan::pause))
         .route("/scan/scans/{id}/resume", post(scan::resume))

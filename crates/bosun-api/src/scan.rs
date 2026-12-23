@@ -16,7 +16,7 @@
 use std::sync::{Arc, Mutex};
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use bosun_active::{Control, Finding, Options, Report, Sink, Strength, Target};
@@ -82,8 +82,93 @@ pub(crate) struct Job {
     created_ms: i64,
     /// The schedule that started it (WP-84), if any.
     schedule: Option<i64>,
+    /// The sites it tests (scheme, host, port) and since when their passive findings are this scan's.
+    origins: Vec<Origin>,
+    since_ms: i64,
     ctl: Control,
     inner: Mutex<Inner>,
+}
+
+type Origin = (String, String, u16);
+
+fn origins(targets: &[ScanTarget]) -> Vec<Origin> {
+    let mut out: Vec<Origin> = targets
+        .iter()
+        .filter_map(|t| bosun_crawl::parse_url(&t.url))
+        .map(|u| (u.scheme.as_str().to_string(), bare(&u.host), u.port))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn bare(host: &str) -> String {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase()
+}
+
+fn sure(c: Confidence) -> u8 {
+    match c {
+        Confidence::Tentative => 0,
+        Confidence::Firm => 1,
+        Confidence::Certain => 2,
+    }
+}
+
+/// What the passive scanner reported on the sites scan `id` tests (404 when there is no such scan), at least as sure
+/// as `min`. Blocks on the project.
+pub(crate) fn passive_issues(
+    st: &AppState,
+    id: u64,
+    min: Option<&str>,
+) -> Result<Vec<bosun_store::Issue>, Response> {
+    let job = find(st, id)?;
+    let min = min.and_then(Confidence::parse).map_or(0, sure);
+    let filter = bosun_store::IssueFilter {
+        limit: Some(5000),
+        ..Default::default()
+    };
+    let issues = st
+        .project()
+        .issues(&filter)
+        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not read the issues"))?;
+    Ok(issues
+        .into_iter()
+        .filter(|i| !i.rule.starts_with("active-") && i.status != bosun_store::IssueStatus::FalsePositive)
+        .filter(|i| i.last_seen_ms >= job.since_ms && sure(i.confidence) >= min)
+        .filter(|i| job.origins.contains(&(i.scheme.clone(), bare(&i.host), i.port)))
+        .collect())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PassiveQuery {
+    min_confidence: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PassiveFindings {
+    pub issues: Vec<bosun_store::Issue>,
+    /// Flows the passive scanner has not read yet: ask again until this is 0.
+    pub pending: i64,
+}
+
+pub async fn passive(
+    State(st): State<AppState>,
+    caller: Caller,
+    Path(id): Path<u64>,
+    Query(q): Query<PassiveQuery>,
+) -> R {
+    caller.require(Role::Viewer)?;
+    let p = st.project();
+    let pending = p
+        .scan_backlog()
+        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not read the backlog"))?;
+    // The backlog is read first: what it still counted may be missing from the list, never the other way round.
+    let issues = tokio::task::spawn_blocking(move || passive_issues(&st, id, q.min_confidence.as_deref()))
+        .await
+        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not read the issues"))??;
+    Ok(Json(PassiveFindings { issues, pending }).into_response())
 }
 
 /// The scans of this run of the server.
@@ -182,6 +267,11 @@ pub struct SessionPollSpec {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ScanStartBody {
+    /// Set by the server: when the traffic this scan's targets came from began, so that what the passive scanner saw
+    /// then counts as the scan's. Whatever a client sends is replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(ignore)]
+    pub since_ms: Option<i64>,
     /// The requests to test (1 to 2000). Give exactly one of `targets`, `from_crawl` and `from_flows`.
     #[serde(default)]
     pub targets: Vec<ScanTarget>,
@@ -1136,6 +1226,8 @@ pub(crate) async fn enqueue(
         targets: n_targets,
         created_ms: now_ms(),
         schedule,
+        origins: origins(&b.targets),
+        since_ms: b.since_ms.unwrap_or_else(now_ms),
         ctl: Control::new(),
         spec: Mutex::new(Some(b)),
         inner: Mutex::new(Inner::default()),
@@ -1177,6 +1269,8 @@ pub async fn restore(st: &AppState) {
             targets: spec.as_ref().map_or(0, |b| b.targets.len()),
             created_ms: row.created_ms,
             schedule: None,
+            origins: spec.as_ref().map(|b| origins(&b.targets)).unwrap_or_default(),
+            since_ms: spec.as_ref().and_then(|b| b.since_ms).unwrap_or(row.created_ms),
             ctl: Control::new(),
             spec: Mutex::new(None),
             inner: Mutex::new(Inner::default()),

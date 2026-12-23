@@ -1182,6 +1182,15 @@ impl Client {
     }
 
     /// One scan with its progress and findings.
+    /// The passive findings of the sites a scan tested, and how many flows are still to be read.
+    pub async fn scan_passive(&self, id: u64, min_confidence: Option<&str>) -> Result<serde_json::Value> {
+        let mut rb = self.req(Method::GET, &format!("/scan/scans/{id}/passive"));
+        if let Some(m) = min_confidence {
+            rb = rb.query(&[("min_confidence", m)]);
+        }
+        self.json(rb).await
+    }
+
     pub async fn scan_get(&self, id: u64) -> Result<serde_json::Value> {
         self.json(self.req(Method::GET, &format!("/scan/scans/{id}")))
             .await

@@ -86,6 +86,9 @@ a passphrase. A project export or backup is a copy of the file and so holds ciph
 - `from_flows`: ids of history requests (at most 2000), sent with the method, headers, cookies and body they had.
   Binary bodies, tunnels and upgrades are counted in `unusable`, as are requests whose body was not recorded whole; `refused` lists the addresses left out; more than 64 MiB of requests is a 400.
 
+`GET /scan/scans/{id}/passive` lists what the passive scanner reported on the sites that scan tests (`pending` counts
+flows not read yet), and `GET /issues/report?scan={id}&passive=1` puts them in the report.
+
 For the last two the reply has `source`: the `targets` built, what grouping left out, how many were `out_of_scope` or
 `unusable`, and how many `can_change_data`. `bosun scan` and the Spider and History pages use these sources, so they
 test the same things. A schedule made from either keeps the list built when it was made.

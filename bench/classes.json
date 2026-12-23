@@ -10,7 +10,7 @@
   "deserial":     {"cwe": [502],       "bosun": ["^active-deserialization$"]},
   "ldapi":        {"cwe": [90],        "bosun": ["^active-ldap-injection$"]},
   "xpathi":       {"cwe": [643],       "bosun": ["^active-xpath-injection$"]},
-  "securecookie": {"cwe": [614],       "bosun": []},
+  "securecookie": {"cwe": [614],       "bosun": ["^cookie-no-secure$"]},
   "trustbound":   {"cwe": [501],       "bosun": []},
   "weakrand":     {"cwe": [330],       "bosun": []},
   "hash":         {"cwe": [328],       "bosun": []},

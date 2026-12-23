@@ -48,13 +48,15 @@ async fn a_ci_scan_of_the_testbed_fails_on_its_high_severity_issue_and_passes_a_
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&sarif).unwrap()).unwrap();
     assert_eq!(v["version"], "2.1.0");
     assert!(v.to_string().contains("active-sqli-error"), "{v}");
-    // ... and only the scan's: the passive scanner's findings on the scan traffic are not in it.
+    // ... and what the passive scanner saw on the scanned site.
     let results = v["runs"][0]["results"].as_array().unwrap();
     assert!(!results.is_empty());
-    for r in results {
-        let rule = r["ruleId"].as_str().unwrap();
-        assert!(rule.starts_with("active-"), "{rule} is not a finding of the scan");
-    }
+    assert!(
+        results
+            .iter()
+            .any(|r| !r["ruleId"].as_str().unwrap().starts_with("active-")),
+        "{v}"
+    );
 
     // Only the medium-severity reflected XSS: a high threshold passes, a medium one fails, `none` never fails.
     let xss = format!("{base}/search?q=boat");
@@ -215,4 +217,50 @@ async fn out_of_scope_crawl_targets_are_listed_in_the_json_report() {
         "{}",
         v["refused"]
     );
+}
+
+/// A private key in a page is only seen by the passive scanner: it is printed, reported and counted for
+/// `--fail-on` unless `--no-passive` is given.
+#[tokio::test(flavor = "multi_thread")]
+async fn passive_findings_are_part_of_the_scan_unless_no_passive_is_given() {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let body = "-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAK\n-----END RSA PRIVATE KEY-----\n";
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    for (extra, code, seen) in [(None, 2, true), (Some("--no-passive"), 0, false)] {
+        let (json, sarif) = (dir.path().join("o.json"), dir.path().join("o.sarif"));
+        let mut args: Vec<String> = [
+            "--fail-on",
+            "high",
+            "--json",
+            json.to_str().unwrap(),
+            "--sarif",
+            sarif.to_str().unwrap(),
+        ]
+        .map(String::from)
+        .to_vec();
+        args.extend(extra.map(String::from));
+        let b = base.clone();
+        let o = tokio::task::spawn_blocking(move || run(b, args)).await.unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(code), "{out}\n{err}");
+        assert_eq!(out.contains("private-key"), seen, "{out}");
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+        assert_eq!(v["passive"].to_string().contains("private-key"), seen, "{v}");
+        let text = std::fs::read_to_string(&sarif).unwrap();
+        assert_eq!(text.contains("private-key"), seen, "{text}");
+    }
 }

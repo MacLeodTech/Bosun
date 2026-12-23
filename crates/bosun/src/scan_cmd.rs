@@ -86,6 +86,10 @@ pub struct ScanArgs {
     /// Exit 2 when a finding is at or above this severity.
     #[arg(long, value_enum, default_value = "high")]
     pub fail_on: FailOn,
+    /// Leave out what the passive scanner saw on the scanned sites (missing cookie flags and headers, secrets in
+    /// pages). By default it is printed, reported and counted for `--fail-on`.
+    #[arg(long)]
+    pub no_passive: bool,
     /// Write the issues as a SARIF 2.1.0 file here.
     #[arg(long)]
     pub sarif: Option<PathBuf>,
@@ -807,6 +811,9 @@ fn merge_sarif(reports: &[Vec<u8>]) -> Result<Vec<u8>> {
             }
         }
     }
+    // One issue can be in two batches' reports (passive findings are per site): keep each once.
+    let mut seen = std::collections::HashSet::new();
+    results.retain(|r| r["properties"]["id"].as_i64().is_none_or(|id| seen.insert(id)));
     out["runs"][0]["results"] = Value::Array(results);
     if out["runs"][0]["tool"]["driver"]["rules"].is_array() {
         out["runs"][0]["tool"]["driver"]["rules"] = Value::Array(rules);
@@ -909,6 +916,52 @@ async fn run_batch(
     Ok((id, detail, timed_out))
 }
 
+/// The passive findings of these scans, each once, waiting up to a minute for the passive scanner to catch up.
+async fn passive_findings(a: &ScanArgs, c: &Client, scan_ids: &[u64]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    if a.no_passive {
+        return out;
+    }
+    for id in scan_ids {
+        let started = Instant::now();
+        let reply = loop {
+            match c.scan_passive(*id, a.min_confidence.as_deref()).await {
+                Ok(r) if r["pending"].as_i64().unwrap_or(0) == 0 => break r,
+                Ok(r) if started.elapsed() > Duration::from_secs(60) => {
+                    eprintln!(
+                        "warning: the passive scanner had not finished; some of its findings are missing"
+                    );
+                    break r;
+                }
+                Ok(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+                // An older engine has no such route: the scan's own result still stands.
+                Err(e) => {
+                    eprintln!("warning: no passive findings: {e}");
+                    return out;
+                }
+            }
+        };
+        for i in reply["issues"].as_array().into_iter().flatten() {
+            if out.iter().any(|x| x["id"] == i["id"]) {
+                continue;
+            }
+            // Only what names the finding: the detail can quote a secret, and reports redact it.
+            let url = format!(
+                "{}://{}:{}{}",
+                i["scheme"].as_str().unwrap_or(""),
+                i["host"].as_str().unwrap_or(""),
+                i["port"].as_u64().unwrap_or(0),
+                i["path"].as_str().unwrap_or("")
+            );
+            out.push(json!({
+                "id": i["id"], "rule": i["rule"], "title": i["title"], "severity": i["severity"],
+                "confidence": i["confidence"], "url": url,
+            }));
+        }
+    }
+    out
+}
+
 async fn finish(a: &ScanArgs, c: &Client, scan_ids: &[u64], d: &Value, timed_out: bool) -> Result<ExitCode> {
     let findings = d["results"].as_array().cloned().unwrap_or_default();
     for f in &findings {
@@ -918,6 +971,16 @@ async fn finish(a: &ScanArgs, c: &Client, scan_ids: &[u64], d: &Value, timed_out
             f["check"].as_str().unwrap_or("?"),
             f["url"].as_str().unwrap_or("?"),
             f["point"].as_str().unwrap_or("?"),
+            f["title"].as_str().unwrap_or("")
+        );
+    }
+    let passive = passive_findings(a, c, scan_ids).await;
+    for f in &passive {
+        println!(
+            "{:<6} {} {} {}",
+            f["severity"].as_str().unwrap_or("?").to_ascii_uppercase(),
+            f["rule"].as_str().unwrap_or("?"),
+            f["url"].as_str().unwrap_or("?"),
             f["title"].as_str().unwrap_or("")
         );
     }
@@ -934,7 +997,9 @@ async fn finish(a: &ScanArgs, c: &Client, scan_ids: &[u64], d: &Value, timed_out
         );
     }
     if let Some(p) = &a.json {
-        std::fs::write(p, serde_json::to_string_pretty(d)? + "\n")
+        let mut out = d.clone();
+        out["passive"] = Value::Array(passive.clone());
+        std::fs::write(p, serde_json::to_string_pretty(&out)? + "\n")
             .with_context(|| format!("could not write {}", p.display()))?;
     }
     if let Some(p) = &a.sarif {
@@ -945,6 +1010,8 @@ async fn finish(a: &ScanArgs, c: &Client, scan_ids: &[u64], d: &Value, timed_out
                 c.issues_report(
                     &bosun_client::IssueQuery {
                         scan: Some(*id),
+                        passive: (!a.no_passive).then_some(1),
+                        min_confidence: a.min_confidence.clone(),
                         ..Default::default()
                     },
                     "sarif",
@@ -957,9 +1024,15 @@ async fn finish(a: &ScanArgs, c: &Client, scan_ids: &[u64], d: &Value, timed_out
         let bytes = merge_sarif(&reports)?;
         std::fs::write(p, &bytes).with_context(|| format!("could not write {}", p.display()))?;
     }
-    let worst = worst_rank(&findings);
+    let worst = worst_rank(&findings).max(
+        passive
+            .iter()
+            .map(|f| severity_rank(f["severity"].as_str().unwrap_or("info")))
+            .max()
+            .unwrap_or(0),
+    );
     let state = d["state"].as_str().unwrap_or("?");
-    eprintln!("{} findings, scan {state}", findings.len());
+    eprintln!("{} findings, scan {state}", findings.len() + passive.len());
     // Findings that reach the threshold count even when the scan did not finish.
     if worst >= a.fail_on.rank() {
         return Ok(ExitCode::from(2));
@@ -989,6 +1062,16 @@ mod batch_tests {
             v["runs"][0]["tool"]["driver"]["rules"].as_array().unwrap().len(),
             2
         );
+    }
+
+    #[test]
+    fn an_issue_in_two_batches_reports_is_listed_once() {
+        let one = serde_json::to_vec(&json!({"runs":[{"tool":{"driver":{"rules":[]}},
+            "results":[{"ruleId":"cookie-no-secure","properties":{"id":7}}]}]}))
+        .unwrap();
+        let v: serde_json::Value =
+            serde_json::from_slice(&super::merge_sarif(&[one.clone(), one]).unwrap()).unwrap();
+        assert_eq!(v["runs"][0]["results"].as_array().unwrap().len(), 1);
     }
 
     use super::*;

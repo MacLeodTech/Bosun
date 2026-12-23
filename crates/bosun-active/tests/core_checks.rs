@@ -1082,3 +1082,90 @@ async fn command_injection_is_found_inside_quotes_after_a_new_line_and_as_the_co
     got.sort_unstable();
     assert_eq!(got, ["exec", "lines", "quoted"], "{:?}", r.findings);
 }
+
+/// Time-based injection where the two older shapes do nothing: each path delays only for the text its database and
+/// place in the query would run.
+#[tokio::test]
+async fn time_based_sqli_is_found_for_more_databases_and_places() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Whether the value `v`, put into the query of `path`, would make that database sleep.
+    fn sleeps(path: &str, v: &str) -> bool {
+        match path {
+            // PostgreSQL through a driver that runs one statement
+            "/pg-string" => v.starts_with("x' AND 1=(SELECT 1 FROM PG_SLEEP(2))--"),
+            "/pg-number" => v.starts_with("7 AND 1=(SELECT 1 FROM PG_SLEEP(2))--"),
+            "/mssql-number" => v.starts_with("7;WAITFOR DELAY '0:0:2'--"),
+            "/oracle-string" => v.starts_with("x' AND 1=DBMS_PIPE.RECEIVE_MESSAGE('a',2)--"),
+            "/oracle-number" => v.starts_with("7 AND 1=DBMS_PIPE.RECEIVE_MESSAGE('a',2)--"),
+            "/mysql-double" => v.starts_with("x\" AND SLEEP(2)--"),
+            _ => false,
+        }
+    }
+    fn decode(s: &str) -> String {
+        let b = s.as_bytes();
+        let (mut out, mut i) = (Vec::new(), 0);
+        while i < b.len() {
+            match b[i] {
+                b'%' if i + 2 < b.len() => {
+                    out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap_or(b'?'));
+                    i += 2;
+                }
+                b'+' => out.push(b' '),
+                c => out.push(c),
+            }
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let target = head.split(' ').nth(1).unwrap_or("");
+                let (path, query) = target.split_once('?').unwrap_or((target, ""));
+                if sleeps(path, &decode(query.strip_prefix("v=").unwrap_or(""))) {
+                    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+                }
+                let _ = s
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                    .await;
+            });
+        }
+    });
+    let cases = [
+        ("pg-string", "x"),
+        ("pg-number", "7"),
+        ("mssql-number", "7"),
+        ("oracle-string", "x"),
+        ("oracle-number", "7"),
+        ("mysql-double", "x"),
+        ("safe", "7"),
+    ];
+    let targets: Vec<Target> = cases
+        .iter()
+        .map(|(p, v)| get(format!("http://127.0.0.1:{port}/{p}?v={v}")))
+        .collect();
+    let opts = Options {
+        checks: vec!["active-sqli-time".into()],
+        concurrency: 8,
+        ..Options::default()
+    };
+    let r = scan(&engine(port), &opts, &targets, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let mut got: Vec<&str> = r
+        .findings
+        .iter()
+        .filter_map(|f| f.url.rsplit('/').next()?.split('?').next())
+        .collect();
+    got.sort_unstable();
+    let mut want: Vec<&str> = cases.iter().map(|(p, _)| *p).filter(|p| *p != "safe").collect();
+    want.sort_unstable();
+    assert_eq!(got, want, "{:?}", r.findings);
+}

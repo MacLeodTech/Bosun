@@ -25,7 +25,8 @@ real application behaviour, never one shaped to a benchmark page.
 | 2 | Done. Passive findings are part of `bosun scan` by default (`--no-passive`) | `5014427` |
 | 3 | Done. `session_ended` warning; a crawled form's page goes with its target. The exit code is unchanged | `dcab6bb` |
 | 4 | Mostly done: causes written down and measured (below); more command injection payloads | see `git log` |
-| 5 to 10 | Not started. 8, 9 and 10 need a design approved first | |
+| 5 | Done. PostgreSQL without a second statement, SQL Server on numbers, Oracle and double-quoted MySQL; six more requests per point that does not delay. PostgreSQL and MariaDB statements checked on real servers, SQL Server and Oracle not. SQLite has no sleep and is left to the other checks | see `git log` |
+| 6 to 10 | Not started. 8, 9 and 10 need a design approved first | |
 
 ### Item 4: what the OWASP Benchmark misses (253 of the injection cases, from the 2026-12-22 full run)
 
@@ -40,5 +41,5 @@ real application behaviour, never one shaped to a benchmark page.
 Parameter-name points cost about 15% more requests on four Benchmark form pages (466 to 540, 384 to 434, 526 to 606;
 a cookie-only page did not change). Not measured on a whole run.
 
-Found while measuring: the browser crawl always verifies certificates (it connects straight to the target), so
-`--browser` cannot crawl a site with a self-signed certificate, although scans skip verification unless `--verify-tls`.
+Found while measuring, and fixed: the browser crawl always verified certificates, so `--browser` could not crawl a
+site with a self-signed one. It now verifies only with `verify_tls`, as scans do.

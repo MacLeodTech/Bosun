@@ -268,6 +268,22 @@ test('scans: a queued scan shows live progress, ends in Done and its probes are 
   expect(hist).toContain('scanner');
 });
 
+test('scans: ticking "test system" asks the engine for the checks that change data, and only then', async () => {
+  await page.getByRole('navigation').getByRole('button', { name: 'Scans' }).click();
+  const sc = page.getByRole('tabpanel', { name: 'Scans', exact: true });
+  await sc.getByLabel('URLs to scan').fill(`${TARGET}/spider/a?q=boat`);
+  const sent = async () => {
+    const request = page.waitForRequest((r) => r.url().endsWith('/scan/scans') && r.method() === 'POST');
+    await sc.getByTestId('scans-start').click();
+    return (await request).postDataJSON();
+  };
+  expect((await sent()).test_system).toBe(false);
+  await sc.getByLabel('This is a test system').check();
+  await expect(sc.getByText('Checks (all, including those that save data)')).toBeVisible();
+  expect((await sent()).test_system).toBe(true);
+  await sc.getByLabel('This is a test system').uncheck();
+});
+
 test('scans: a sign-in may read a token from the login page first, and the form sends it as `prefetch`', async () => {
   await page.getByRole('navigation').getByRole('button', { name: 'Scans' }).click();
   const sc = page.getByRole('tabpanel', { name: 'Scans', exact: true });

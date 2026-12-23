@@ -310,7 +310,8 @@ pub enum Strength {
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Ids from [`CHECKS`]; empty runs all of them except the [`DESTRUCTIVE`] and [`OPT_IN`] ones, which run only when named.
+    /// Ids from [`CHECKS`]; empty runs all of them except the [`DESTRUCTIVE`] and [`OPT_IN`] ones, which run only when
+    /// named (or, for the destructive ones, with [`Options::test_system`]).
     pub checks: Vec<String>,
     pub strength: Strength,
     /// Units of work in flight at once (1 to 32).
@@ -356,6 +357,9 @@ pub struct Options {
     /// Check that the session is alive by asking this page now and then (ZAP's "poll the specified URL"). Needs a
     /// session login or [`Options::logged_out`] to judge the page's answer.
     pub session_poll: Option<SessionPoll>,
+    /// The target is a test system whose data may be changed: with no checks named, the [`DESTRUCTIVE`] ones run
+    /// too. Off by default.
+    pub test_system: bool,
     /// Put a fresh anti-CSRF token into form posts that carry one. On by default.
     pub csrf: bool,
     /// Report only findings at least this sure (ZAP's alert threshold). `None` reports all; the ones left out are
@@ -399,6 +403,7 @@ impl Default for Options {
             prune: true,
             logged_out: None,
             session_poll: None,
+            test_system: false,
             csrf: true,
             min_confidence: None,
             max_per_check: 0,
@@ -475,7 +480,7 @@ impl Options {
             return false;
         }
         if self.checks.is_empty() {
-            !is_destructive(id) && !is_opt_in(id)
+            (self.test_system || !is_destructive(id)) && !is_opt_in(id)
         } else {
             self.checks.iter().any(|c| c == id)
         }

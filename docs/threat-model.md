@@ -272,6 +272,9 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - *Throttle rules* only delay: latency of at most 60 s a rule, and a bandwidth limit on response bodies. They hold a
   connection open longer, so they count against the same connection caps and budgets as a slow upstream.
 
+- *Data-changing checks.* Checks that save data run only when named, or when a scan says the target is a test system
+  (`test_system`, `--test-system`, the Scans panel's checkbox), which also sends POST forms. It needs the tester role,
+  which could name those checks already, and the scan's audit entry says so. A schedule keeps the setting.
 - *Certificates in the crawling browser.* As the spider and the scanner do, the browser crawl and a scan's browser
   checks accept any certificate unless asked to verify (`verify_tls`). Someone between Bosun and the target could then
   answer as it and read what the crawl sends, including a session given in its headers. The browser still resolves only

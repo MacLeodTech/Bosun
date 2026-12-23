@@ -34,6 +34,10 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
 - `--strength low|medium|high`, `--check ID` (repeatable), `--max-requests N`, `--concurrency N` and
   `--timeout SECONDS` bound the work.
 
+**A test system.** By default no check saves data in the target. `--test-system` says it may: stored XSS, file upload,
+blind XSS (with `--oast`) and race conditions run too, and POST forms are sent. With `--check`, only the named checks
+run. Never use it against data you want to keep. The audit log records it.
+
 **Passive findings.** What the passive scanner sees on the scanned sites (cookie flags, headers, secrets in pages,
 known-vulnerable components) is part of the result: printed, in `--json` under `passive`, in the SARIF report and
 counted for `--fail-on`. `--no-passive` leaves it out. A pipeline with `--fail-on low` or `medium` may newly fail on

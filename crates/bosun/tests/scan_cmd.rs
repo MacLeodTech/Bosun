@@ -264,3 +264,63 @@ async fn passive_findings_are_part_of_the_scan_unless_no_passive_is_given() {
         assert_eq!(text.contains("private-key"), seen, "{text}");
     }
 }
+
+/// A guest book behind a POST form that prints what it was sent: stored XSS is only tried with `--test-system`,
+/// which also sends the form.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_system_sends_post_forms_and_runs_the_checks_that_save_data() {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}/", l.local_addr().unwrap().port());
+    let posts = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let kept = posts.clone();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let kept = kept.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                if let Some(m) = head
+                    .starts_with("POST")
+                    .then(|| head.split_once("msg="))
+                    .flatten()
+                {
+                    let m = m.1.split('&').next().unwrap_or("");
+                    let m = m.replace('+', " ").replace("%27", "'").replace("%22", "\"");
+                    kept.lock()
+                        .unwrap()
+                        .push(m.replace("%3C", "<").replace("%3E", ">"));
+                }
+                let body = format!(
+                    "<html><body><form method=post action=/><input name=msg value=hi></form>{}</body></html>",
+                    kept.lock().unwrap().join("<br>")
+                );
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+        }
+    });
+    // Without the switch nothing is sent to the form.
+    let b = base.clone();
+    let o = tokio::task::spawn_blocking(move || run(b, vec!["--fail-on".into(), "none".into()]))
+        .await
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("active-xss-stored"));
+    assert!(posts.lock().unwrap().is_empty());
+    let b = base.clone();
+    let o = tokio::task::spawn_blocking(move || {
+        run(b, vec!["--test-system".into(), "--fail-on".into(), "none".into()])
+    })
+    .await
+    .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains("active-xss-stored"),
+        "{out}\n{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}

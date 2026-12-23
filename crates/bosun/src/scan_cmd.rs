@@ -142,6 +142,11 @@ pub struct ScanArgs {
     /// Also scan POST forms found by the crawl (and let the crawl submit them). They can change data on the target.
     #[arg(long)]
     pub post_forms: bool,
+    /// The target is a test system whose data may be changed: also run the checks that save data (stored XSS, file
+    /// upload, blind XSS with --oast, race condition) and send POST forms, as --post-forms does. With --check, only
+    /// the named checks run.
+    #[arg(long)]
+    pub test_system: bool,
     /// Crawl pages that `robots.txt` disallows. A scan is of a site you are allowed to test, and a blanket
     /// `Disallow: /` (DVWA ships one) would otherwise leave nothing to scan.
     #[arg(long)]
@@ -416,14 +421,14 @@ async fn scan(
                 c.crawl_browser_start(&json!({
                     "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
                     "concurrency": a.crawl_concurrency, "submit_get_forms": false,
-                    "submit_forms": a.post_forms, "headers": a.headers, "exclude": a.exclude,
+                    "submit_forms": (a.post_forms || a.test_system), "headers": a.headers, "exclude": a.exclude,
                     "verify_tls": a.verify_tls,
                 }))
                 .await?
             } else {
                 c.crawl_start(&json!({
                     "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
-                    "submit_post_forms": a.post_forms, "respect_robots": !a.ignore_robots, "exclude": a.exclude, "headers": a.headers, "rate": a.rate,
+                    "submit_post_forms": (a.post_forms || a.test_system), "respect_robots": !a.ignore_robots, "exclude": a.exclude, "headers": a.headers, "rate": a.rate,
                     "verify_tls": a.verify_tls,
                 }))
                 .await?
@@ -449,7 +454,7 @@ async fn scan(
     // targets in batches of at most MAX_TARGETS_PER_SCAN (`--max-requests` is then the limit of each batch).
     let sources: Vec<Value> = match &crawl {
         Some((id, _)) => vec![json!({
-            "from_crawl": id, "post_forms": a.post_forms, "group": !a.no_group,
+            "from_crawl": id, "post_forms": (a.post_forms || a.test_system), "group": !a.no_group,
             "samples_per_shape": a.samples_per_shape,
         })],
         None => batches(targets)
@@ -470,7 +475,7 @@ async fn scan(
         let mut body = json!({
             "checks": a.checks, "strength": a.strength,
             "concurrency": a.concurrency, "max_requests": a.max_requests, "rate": a.rate,
-            "headers": a.headers, "verify_tls": a.verify_tls, "prune": !a.no_prune,
+            "headers": a.headers, "verify_tls": a.verify_tls, "prune": !a.no_prune, "test_system": a.test_system,
         });
         if let (Some(body), Some(source)) = (body.as_object_mut(), source.as_object()) {
             body.extend(source.clone());

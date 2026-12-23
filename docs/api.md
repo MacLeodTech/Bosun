@@ -89,6 +89,9 @@ a passphrase. A project export or backup is a copy of the file and so holds ciph
 `GET /scan/scans/{id}/passive` lists what the passive scanner reported on the sites that scan tests (`pending` counts
 flows not read yet), and `GET /issues/report?scan={id}&passive=1` puts them in the report.
 
+`"test_system": true` says the target may be changed: with no `checks` named, those that save data run too, and a
+crawl's POST forms are included.
+
 For the last two the reply has `source`: the `targets` built, what grouping left out, how many were `out_of_scope` or
 `unusable`, and how many `can_change_data`. `bosun scan` and the Spider and History pages use these sources, so they
 test the same things. A schedule made from either keeps the list built when it was made.

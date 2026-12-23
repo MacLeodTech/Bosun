@@ -999,3 +999,30 @@ async fn serve_cookie_page() -> u16 {
     });
     port
 }
+
+#[tokio::test]
+async fn a_scan_of_a_test_system_saves_data_and_says_so_in_the_audit_log() {
+    let s = stack(true).await;
+    let (c, csrf) = s.admin().await;
+    in_scope(&s, &c, &csrf).await;
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let (st, v) = post(
+        &s,
+        &c,
+        &csrf,
+        "/scan/scans",
+        json!({
+            "targets": [{ "url": format!("http://127.0.0.1:{}/guestbook", tb.addr.port()), "method": "POST", "body": "msg=hi" }],
+            "test_system": true,
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let done = finished(&s, &c, &format!("/scan/scans/{}", v["id"].as_u64().unwrap())).await;
+    assert!(
+        done["results"].to_string().contains("active-xss-stored"),
+        "{done}"
+    );
+    let audit = get(&s, &c, "/audit").await.to_string();
+    assert!(audit.contains("test system: checks that change data"), "{audit}");
+}

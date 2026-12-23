@@ -5831,6 +5831,11 @@ export interface components {
             strength?: string | null;
             /** @description The requests to test (1 to 2000). Give exactly one of `targets`, `from_crawl` and `from_flows`. */
             targets?: components["schemas"]["ScanTarget"][];
+            /**
+             * @description The target is a test system whose data may be changed (default false): with no checks named, the checks that
+             *     save data run too, and with `from_crawl` the POST forms are included.
+             */
+            test_system?: boolean;
             verify_tls?: boolean;
         };
         /** @enum {string} */

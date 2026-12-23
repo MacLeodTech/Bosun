@@ -1169,3 +1169,42 @@ async fn time_based_sqli_is_found_for_more_databases_and_places() {
     want.sort_unstable();
     assert_eq!(got, want, "{:?}", r.findings);
 }
+
+/// `test_system` says the target may be changed: the checks that save data join the default ones. Naming checks
+/// still runs only those.
+#[tokio::test]
+async fn a_test_system_also_gets_the_checks_that_save_data_unless_checks_are_named() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    let t = Target {
+        method: Some("POST".into()),
+        body: Some("msg=hi".into()),
+        ..get(format!("http://127.0.0.1:{port}/guestbook"))
+    };
+    for (test_system, checks, stored) in [
+        (true, vec![], true),
+        (false, vec![], false),
+        (true, vec!["active-sqli-error".to_string()], false),
+    ] {
+        let opts = Options {
+            checks: checks.clone(),
+            test_system,
+            ..Options::default()
+        };
+        let r = scan(
+            &engine(port),
+            &opts,
+            std::slice::from_ref(&t),
+            Arc::new(()),
+            &Control::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            r.findings.iter().any(|f| f.check == "active-xss-stored"),
+            stored,
+            "test_system {test_system}, checks {checks:?}: {:?}",
+            r.findings
+        );
+    }
+}

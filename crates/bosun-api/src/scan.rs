@@ -267,6 +267,10 @@ pub struct SessionPollSpec {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ScanStartBody {
+    /// The target is a test system whose data may be changed (default false): with no checks named, the checks that
+    /// save data run too, and with `from_crawl` the POST forms are included.
+    #[serde(default)]
+    pub test_system: bool,
     /// Set by the server: when the traffic this scan's targets came from began, so that what the passive scanner saw
     /// then counts as the scan's. Whatever a client sends is replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -454,6 +458,7 @@ pub(crate) fn build(
             .map(|h| header_pair(h))
             .collect::<Result<_, _>>()?,
         verify_tls: b.verify_tls,
+        test_system: b.test_system,
         custom: custom.to_vec(),
         fingerprint_confirmed: b
             .confirm_fingerprint
@@ -1115,6 +1120,11 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(mut b): Json
     } else {
         String::new()
     };
+    let test_system = if opts.test_system {
+        ", test system: checks that change data and POST forms allowed"
+    } else {
+        ""
+    };
     let b_oast = apply_oast(&st, &caller, &b).await?;
     if b.checks.iter().any(|c| bosun_active::is_browser_check(c)) {
         let found = st
@@ -1137,7 +1147,7 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(mut b): Json
             &st,
             "scan.start",
             &format!(
-                "scan {}: {} targets{from}, strength {:?}, {}{}{}{}",
+                "scan {}: {} targets{from}{test_system}, strength {:?}, {}{}{}{}",
                 id,
                 n_targets,
                 opts.strength,

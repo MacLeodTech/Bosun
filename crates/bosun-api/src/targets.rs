@@ -51,7 +51,7 @@ fn size(t: &ScanTarget) -> usize {
 /// Where a request's targets come from, for the audit log; empty when it lists them itself.
 pub(crate) fn source_label(b: &ScanStartBody) -> String {
     match (b.from_crawl, b.from_flows.len()) {
-        (Some(id), _) if b.post_forms => format!(", from crawl {id} with POST forms"),
+        (Some(id), _) if b.post_forms || b.test_system => format!(", from crawl {id} with POST forms"),
         (Some(id), _) => format!(", from crawl {id}"),
         (None, 0) => String::new(),
         (None, n) => format!(", from {n} history requests"),
@@ -88,7 +88,7 @@ pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Opti
                     &format!("the crawl could not load any page: {}", nothing_loaded(&report)),
                 ));
             }
-            (from_crawl(&report, b.post_forms), start)
+            (from_crawl(&report, b.post_forms || b.test_system), start)
         }
         None => {
             let (p, ids) = (st.project(), b.from_flows.clone());

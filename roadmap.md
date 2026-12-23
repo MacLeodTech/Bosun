@@ -71,7 +71,9 @@ sign-in backoff tests, and `plugin_hooks::...without_its_framing_headers...`.
   was taken (binding is now retried), and `a_proxy_nobody_listens_on_is_refused` used a port freed a moment earlier (it
   now uses `127.0.0.1:1`). Also fixed in #111: a late gRPC decode in the message editor overwrote text typed meanwhile
   (the `04-viewer` e2e failure).
-- **Next:** WP-74 (HTTP/3) brief, then WP-30 and WP-64. A first release that carries the update feed is also what proves
+- **Next:** WP-30 (per-user proxy auth), slices 1 to 4 in the order of its brief, one commit per slice and one PR after the
+  fourth, on a branch of its own (WP-74 is merged as #115; the owner's real-browser check of HTTP/3 is still open).
+  Then WP-64. A first release that carries the update feed is also what proves
   the bundler's file names and version binding.
 
 **Released:** v0.5.0 (2026-12-10), v0.4.0 (2026-12-08), v0.3.0 (2026-12-03) and v0.2.0 (2026-11-28), with signed binaries for six targets, multi-arch images,
@@ -135,6 +137,26 @@ landed in #78 (it replaced #73, #74 and #76); the open PRs are routine Dependabo
   `bosun-dast` (the binary stays `bosun`), any npm package is under `@macleodtech`. No Burp, Collaborator or ZAP
   branding anywhere.
 
+### Start here: scanner gaps (track 1 of the road to 1.0)
+
+Design: `docs/superpowers/specs/2026-12-21-road-to-1.0-design.md`. Plan:
+`docs/superpowers/plans/2026-12-21-scanner-gaps-research-and-build.md`. Research: `docs/scanner-research.md`. OWASP
+Top 10:2025 coverage: `docs/owasp-top10.md`.
+
+To start (after PR #125 is merged), tell Claude: *"/superpowers:executing-plans
+docs/superpowers/plans/2026-12-21-scanner-gaps-research-and-build.md. Do Task 0 and Phase 1 (research), then stop and
+report before any Phase 2 build."* To run one step, name it: *"Execute Task 2 (R2, the WebGoat flapping) only."*
+
+- **Phase 1, research:** Task 1 reach trace plus ZAP, Task 2 WebGoat flapping, Task 3 crAPI and the Benchmark with ZAP,
+  Task 4 technique reading, Task 5 clean-app false positives and the OWASP page, Task 6 this roadmap.
+- **Phase 2, build** (written when Phase 1 reports): WP-107, WP-108, stability fix, WP-100, 95, 98, then WP-92, 109, 93,
+  96, 94, 97, 111, then WP-110. Each step behind `bench/run.py gate`.
+- **Checkpoints:** CP1 WebGoat 4 of 4 SQL cases stable over five runs, Juice Shop at least 2 of 4; CP2 equal to or better
+  than ZAP on all four targets, the Benchmark and crAPI, with fewer false positives.
+- **Owner decisions the plan waits on:** pin target images by digest; run ZAP on the Benchmark first; whether a
+  model-guided crawl step is wanted.
+- **Not for 1.0:** WP-30, WP-64, WP-65 to WP-67 (teams and multi-user are out; individual use only).
+
 ### Next: one ordered list
 
 Unblocked engineering first, in this order. Items name the work package or doc that holds the detail.
@@ -164,7 +186,7 @@ Unblocked engineering first, in this order. Items name the work package or doc t
 8. **WP-22:** the desktop updater (`tauri-plugin-updater`, design in `docs/desktop-updates.md`, dependency approved;
    needs an update signing key as a release secret). Signing, notarisation, MSIX, Flatpak and the winget submission wait
    for the owner's accounts.
-9. **Later, in this order:** WP-74 (HTTP/3), WP-30 then WP-64 (multi-user, then teams), WP-65 (in-container browser),
+9. **Later, in this order:** WP-30 then WP-64 (multi-user, then teams), WP-65 (in-container browser),
    WP-66 (Lightpanda; a note on Servo), WP-67 (`bosun-tui`).
 10. **Candidates not yet scheduled** (each needs a work package before it is started):
     - From the UI plan, section 9: back and forward through "places"; custom History columns from any header or query
@@ -320,7 +342,7 @@ what is left.
 | [~] | WP-73 | Accessibility. Left: a screen-reader pass (owner) | 5 | S | WP-44 |
 | [~] | WP-88 to WP-90 | Portable mode, `bosun run`, docs. Left: the `bosun run` step on macOS and Windows runners, the owner's Windows install-script test, then the README line | 7 | S | WP-14, WP-32, WP-78 |
 | [~] | WP-58 | Lookout, the OAST server. Built, ACME done. Left (deferred, needs a VPS): a real-CA run, publishing the image from `release.yml`, a real-host run, NS/SOA answers at the apex, a footprint budget entry | 7 | M | WP-23, WP-24 |
-| [ ] | WP-74 | HTTP/3 | 9 | L | WP-40 |
+| [~] | WP-74 | HTTP/3. All four slices merged (#115). Left: the owner's real-browser check | 9 | L | WP-40 |
 | [ ] | WP-30 | Multi-user server semantics | 9 | L | WP-23 |
 | [ ] | WP-64 | Teams: OIDC, per-project permissions, collaboration | 9 | L | WP-30, WP-16, WP-17 |
 | [ ] | WP-65 | In-container browser over CDP screencast | 9 | L | WP-53, WP-24 |

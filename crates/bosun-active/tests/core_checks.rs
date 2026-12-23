@@ -931,12 +931,22 @@ async fn command_injection_is_found_in_a_cookie_that_must_be_percent_encoded() {
                     .filter(|v| !v.contains(' '))
                     .unwrap_or("none");
                 let value = raw.replace("%20", " ").replace("%3B", ";");
-                let out = value
-                    .split_once(";echo $((")
-                    .and_then(|(_, r)| r.split_once("))"))
-                    .and_then(|(sum, _)| sum.split_once('*'))
-                    .and_then(|(a, b)| Some(a.parse::<u64>().ok()? * b.parse::<u64>().ok()?))
-                    .map_or_else(String::new, |p| p.to_string());
+                // With `/exec`, the value is the whole command, run without a shell.
+                let out = if head.starts_with("GET /exec") {
+                    match value.split(' ').collect::<Vec<_>>().as_slice() {
+                        ["expr", a, "-", b] => {
+                            Some(a.parse::<u64>().unwrap_or(0) - b.parse::<u64>().unwrap_or(0))
+                        }
+                        _ => None,
+                    }
+                } else {
+                    value
+                        .split_once(";echo $((")
+                        .and_then(|(_, r)| r.split_once("))"))
+                        .and_then(|(sum, _)| sum.split_once('*'))
+                        .and_then(|(a, b)| Some(a.parse::<u64>().ok()? * b.parse::<u64>().ok()?))
+                }
+                .map_or_else(String::new, |p| p.to_string());
                 let body = format!("done {out}");
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -946,18 +956,129 @@ async fn command_injection_is_found_in_a_cookie_that_must_be_percent_encoded() {
             });
         }
     });
-    let t = Target {
-        headers: vec![("Cookie".into(), "c=x".into())],
-        ..get(format!("http://127.0.0.1:{port}/run"))
-    };
+    let targets: Vec<Target> = ["run", "exec"]
+        .iter()
+        .map(|p| Target {
+            headers: vec![("Cookie".into(), "c=x".into())],
+            ..get(format!("http://127.0.0.1:{port}/{p}"))
+        })
+        .collect();
     let opts = Options {
         checks: vec!["active-cmd-injection".into()],
         concurrency: 2,
         ..Options::default()
     };
-    let r = scan(&engine(port), &opts, &[t], Arc::new(()), &Control::new())
+    let r = scan(&engine(port), &opts, &targets, Arc::new(()), &Control::new())
         .await
         .unwrap();
-    let points: Vec<&str> = r.findings.iter().map(|f| f.point.as_str()).collect();
-    assert_eq!(points, ["cookie:c"], "{:?}", r.findings);
+    let mut got: Vec<(&str, &str)> = r
+        .findings
+        .iter()
+        .filter_map(|f| Some((f.url.rsplit('/').next()?, f.point.as_str())))
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [("exec", "cookie:c"), ("run", "cookie:c")],
+        "{:?}",
+        r.findings
+    );
+}
+
+/// Three places a value reaches a shell or a process where `;` after it does nothing: inside single quotes, behind a
+/// filter that lets a new line through, and as the whole command with no shell at all.
+#[tokio::test]
+async fn command_injection_is_found_inside_quotes_after_a_new_line_and_as_the_command_itself() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn decode(s: &str) -> String {
+        let mut out = s.replace('+', " ");
+        for (code, c) in [
+            ("%20", " "),
+            ("%0A", "\n"),
+            ("%22", "\""),
+            ("%24", "$"),
+            ("%26", "&"),
+            ("%27", "'"),
+            ("%28", "("),
+            ("%29", ")"),
+            ("%2A", "*"),
+            ("%2B", "+"),
+            ("%2D", "-"),
+            ("%3B", ";"),
+            ("%7C", "|"),
+        ] {
+            out = out.replace(code, c);
+        }
+        out
+    }
+    fn product(cmd: &str) -> Option<String> {
+        let (a, b) = cmd
+            .strip_prefix("echo $((")?
+            .split_once("))")?
+            .0
+            .split_once('*')?;
+        Some((a.parse::<u64>().ok()? * b.parse::<u64>().ok()?).to_string())
+    }
+    fn run(path: &str, v: &str) -> Option<String> {
+        match path {
+            // sh -c "ping '$v'"
+            "/quoted" => product(v.split_once("';")?.1),
+            // sh -c "ping $v", with ; | & refused
+            "/lines" if !v.contains([';', '|', '&']) && !v.contains("$(echo") => {
+                product(v.split_once('\n')?.1)
+            }
+            // exec(v): split on spaces, no shell
+            "/exec" => {
+                let w: Vec<&str> = v.split(' ').collect();
+                match w.as_slice() {
+                    ["expr", a, "-", b] => {
+                        Some((a.parse::<u64>().ok()? - b.parse::<u64>().ok()?).to_string())
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let target = head.split(' ').nth(1).unwrap_or("");
+                let (path, query) = target.split_once('?').unwrap_or((target, ""));
+                let value = decode(query.strip_prefix("c=").unwrap_or(""));
+                let body = format!("done {}", run(path, &value).unwrap_or_default());
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    let targets: Vec<Target> = ["quoted", "lines", "exec"]
+        .iter()
+        .map(|p| get(format!("http://127.0.0.1:{port}/{p}?c=x")))
+        .collect();
+    let opts = Options {
+        checks: vec!["active-cmd-injection".into()],
+        concurrency: 2,
+        ..Options::default()
+    };
+    let r = scan(&engine(port), &opts, &targets, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let mut got: Vec<&str> = r
+        .findings
+        .iter()
+        .filter_map(|f| f.url.rsplit('/').next())
+        .collect();
+    got.sort_unstable();
+    assert_eq!(got, ["exec", "lines", "quoted"], "{:?}", r.findings);
 }

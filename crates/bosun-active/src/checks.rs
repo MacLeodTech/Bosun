@@ -999,12 +999,24 @@ async fn cmd_injection(sh: &Shared, req: &Req, point: &Point) {
     if sh.strength() != Strength::Low {
         echoes.push(format!("{orig}$(echo $(({a}*{b})))"));
         echoes.push(format!("{orig}&& echo $(({a}*{b}))"));
+        // Out of single quotes, and on a line of its own for a filter that only knows `;`, `|` and `&`.
+        echoes.push(format!("{orig}';echo $(({a}*{b}));'"));
+        echoes.push(format!("{orig}\necho $(({a}*{b}))"));
     }
     if sh.strength() == Strength::High {
         echoes.push(format!("{orig}&set /a {a}*{b}"));
     }
     encode_for_cookie(point, &mut echoes);
-    for payload in echoes {
+    let mut probes: Vec<(String, String)> = echoes.into_iter().map(|p| (p, product.clone())).collect();
+    if sh.strength() != Strength::Low {
+        // The value run as the command itself, with no shell: nothing can be appended, but it can be a command.
+        // `expr` subtracts, so the number it prints is not in the request.
+        let number = a * 1_000_000 + b;
+        let mut command = vec![format!("expr {} - 7", number + 7)];
+        encode_for_cookie(point, &mut command);
+        probes.extend(command.into_iter().map(|p| (p, number.to_string())));
+    }
+    for (payload, product) in probes {
         let Some(r) = sh.send(req, req.bytes(Some((point, &payload)))).await else {
             return;
         };

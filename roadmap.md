@@ -20,7 +20,42 @@ Guiding goals, which apply to every milestone:
 Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs/releases.md`.
 
 ---
-## Where we are (2026-12-17): resume here
+## Where we are (2026-12-23, end of day): resume here
+
+**Start here next session:** build **phase 1** of closing the scanner's gaps:
+`docs/superpowers/plans/2026-12-23-phase1-bug-fixes.md` on branch `scanner-improvements` (worktree
+`~/projects/bosun-scan-targets`; six tasks, ready to build:
+SQL injection on `<select>` fields, browser checks signed out, DOM XSS in hash routes, upload content type, the weak
+JWT secret list, then measure). Recommended: one session, one independent review at the end.
+
+**Then phase 2**, access control in a normal scan. The design was **approved 2026-12-23** (optional second login;
+signed-out and second-user crawls): `docs/superpowers/specs/2026-12-23-scanner-gaps-design.md` and
+`plans/2026-12-23-phase2-access-control.md` (same branch). Phases 3 to 5 are planned in less detail beside them.
+
+**Still to settle, before the tasks that need them:** the CSRF finding rule and the limits on login attempts (phase 3,
+tasks 1 and 6); licences of the public wordlists (not yet checked); a design for phase 5.
+
+The gap list behind the plans: `docs/scanner-gaps-frameworks-2026-12-23.md`. Committed with the plans.
+
+**Done so far:** items 1 to 7 of `docs/scanner-improvements.md` (branch `scanner-improvements`, tip `655086f`).
+Items 8 to 10 are now phases 2 and 5.
+
+**Branches, stacked, all pushed 2026-12-23:**
+1. `wp-72-dvwa-gaps` (`~/projects/bosun-wp72`): PR #125 open; its last commit is `58639f3` (XPath/LDAP probes to
+   checkboxes and dropdowns).
+2. `scan-target-building` (`~/projects/bosun-scan-targets`, tip `82a85eb`): the engine builds scan targets from a
+   crawl or history, so the web UI and CLI scan the same way. Reviewed. **Undecided:** merge into `wp-72-dvwa-gaps`,
+   open its own PR, or keep.
+3. `scanner-improvements` (same worktree, checked out). No PR yet.
+
+`scanner-research-plan` (the main folder, based on `main`) holds this roadmap copy and the research notes.
+
+**Before a PR:** a full OWASP Benchmark run (not done since these changes; last 554/1415, 0 false positives), the
+bench gate including VAmPI, and `scripts/preflight.sh --full`.
+**Known flaky under load** (pass when rerun): the recorder load test (fails on unchanged `main` too), the two API
+sign-in backoff tests, and `plugin_hooks::...without_its_framing_headers...`.
+
+## Where we were (2026-12-17)
 
 **Where we left off (2026-12-17, late):**
 - **Order now:** the non-scanner roadmap first; scanner work (WP-72/99/101/102) is parked on purpose and comes back

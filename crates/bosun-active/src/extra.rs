@@ -314,8 +314,8 @@ async fn xxe_switch(sh: &Shared, req: &Req) {
 
 // ---- file upload -----------------------------------------------------------------------------------------------
 
-/// A multipart body with the first file's name and content replaced.
-fn with_upload(body: &str, name: &str, content: &str) -> Option<String> {
+/// A multipart body with the first file's name and content replaced, and its part's `Content-Type` when one is given.
+fn with_upload(body: &str, name: &str, content: &str, part_type: Option<&str>) -> Option<String> {
     const KEY: &str = "filename=\"";
     let at = body.find(KEY)? + KEY.len();
     let name_end = body[at..].find('"')? + at;
@@ -323,10 +323,25 @@ fn with_upload(body: &str, name: &str, content: &str) -> Option<String> {
     let head = out[at..].find("\r\n\r\n")? + at + 4;
     let tail = out[head..].find("\r\n--")? + head;
     out.replace_range(head..tail, content);
+    if let Some(kind) = part_type {
+        // The part's headers run from the boundary before the name to the blank line.
+        let start = out[..at].rfind("\r\n--").unwrap_or(0);
+        let headers = out[start..head - 4].to_ascii_lowercase();
+        let line = format!("Content-Type: {kind}");
+        match headers.find("\r\ncontent-type:") {
+            Some(i) => {
+                let from = start + i + 2;
+                let to = out[from..].find("\r\n").map_or(head - 4, |e| from + e);
+                out.replace_range(from..to, &line);
+            }
+            None => out.insert_str(head - 4, &format!("\r\n{line}")),
+        }
+    }
     Some(out)
 }
 
-/// A file with a script extension is accepted and the application confirms the name. Destructive: it uploads.
+/// A file with a script extension is accepted and the application confirms the name. A refused one is sent once more
+/// claiming to be an image, for a handler that trusts what the client says. Destructive: it uploads.
 async fn file_upload(sh: &Shared, req: &Req) {
     let ct = req.content_type();
     if !ct.to_ascii_lowercase().starts_with("multipart/form-data") || req.method() != "POST" {
@@ -339,14 +354,23 @@ async fn file_upload(sh: &Shared, req: &Req) {
     }
     for ext in exts {
         let name = format!("{}.{ext}", sh.marker());
-        let Some(doc) = with_upload(&body, &name, &format!("bosun upload test {name}")) else {
-            return;
-        };
-        let r = req.with_body("POST", &ct, &doc);
-        let Some(a) = sh.send(&r, r.bytes(None)).await else {
-            return;
-        };
-        if (200..300).contains(&a.status) && a.body.contains(&name) {
+        for claimed in [None, Some("image/png")] {
+            let content = format!("bosun upload test {name}");
+            let Some(doc) = with_upload(&body, &name, &content, claimed) else {
+                return;
+            };
+            let r = req.with_body("POST", &ct, &doc);
+            let Some(a) = sh.send(&r, r.bytes(None)).await else {
+                return;
+            };
+            if !(200..300).contains(&a.status) || !a.body.contains(&name) {
+                continue;
+            }
+            let how = claimed.map_or_else(String::new, |t| {
+                format!(
+                    " when its part claimed to be `{t}`, so the content type the client states is trusted,"
+                )
+            });
             report_at(
                 sh,
                 req,
@@ -359,12 +383,12 @@ async fn file_upload(sh: &Shared, req: &Req) {
                     confidence: Confidence::Firm,
                     payload: name.clone(),
                     detail: format!(
-                        "A file named {name} was accepted (status {}) and the answer names it: the application \
-                         does not restrict the extension of uploads. The file holds only a line of text.",
+                        "A file named {name} was accepted{how} (status {}) and the answer names it: the \
+                         application does not restrict the extension of uploads. The file holds only a line of text.",
                         a.status
                     ),
-                    remediation: "Allow only the extensions you need, rename files on save, store uploads outside \
-                                  the web root and never run them.",
+                    remediation: "Allow only the extensions you need, check the content and not the stated type, \
+                                  rename files on save, store uploads outside the web root and never run them.",
                     cwe: 434,
                 },
             );
@@ -1406,11 +1430,26 @@ mod tests {
     #[test]
     fn upload_name_and_content_are_replaced() {
         let b = "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nhello\r\n--B--\r\n";
-        let r = with_upload(b, "x.php", "marker").unwrap();
+        let r = with_upload(b, "x.php", "marker", None).unwrap();
         assert!(
             r.contains("filename=\"x.php\"") && r.contains("\r\n\r\nmarker\r\n--B--"),
             "{r}"
         );
+    }
+
+    #[test]
+    fn the_uploaded_part_can_claim_a_content_type() {
+        let body = |header: &str| {
+            format!(
+                "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"{header}\r\n\r\nhello\r\n--B--\r\n"
+            )
+        };
+        let part = "\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x.php\"\r\nContent-Type: image/png\r\n\r\nm\r\n--B--\r\n";
+        // Replaced where the part had one, added where it had none.
+        for given in ["\r\nContent-Type: text/plain", ""] {
+            let r = with_upload(&body(given), "x.php", "m", Some("image/png")).unwrap();
+            assert_eq!(r, format!("--B{part}"), "{given:?}");
+        }
     }
 
     #[test]

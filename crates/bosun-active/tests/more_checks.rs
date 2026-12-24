@@ -217,6 +217,24 @@ async fn upload_is_destructive_off_by_default_and_found_when_named() {
 }
 
 #[tokio::test]
+async fn an_upload_that_trusts_the_claimed_content_type_is_found() {
+    let ct = "multipart/form-data; boundary=BOUND";
+    let (got, r, _) = run(&["active-file-upload"], Strength::Medium, |b| {
+        vec![post(format!("{b}/upload-typecheck"), ct, &upload_body("a.txt"))]
+    })
+    .await;
+    assert_eq!(
+        got,
+        want(&[("active-file-upload", "/upload-typecheck", "upload:php")])
+    );
+    assert!(
+        r.findings[0].detail.contains("image/png"),
+        "{}",
+        r.findings[0].detail
+    );
+}
+
+#[tokio::test]
 async fn jwt_weak_secret_none_and_unverified_signature_are_found_and_not_in_the_twin() {
     let claims = r#"{"sub":"alice"}"#;
     let weak = jwt_hs256("secret", claims);

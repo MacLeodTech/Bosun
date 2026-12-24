@@ -645,6 +645,11 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
         ("GET", "/api/jwt-kid") => jwt_kid(rq, true),
         ("GET", "/api/jwt-kid-safe") => jwt_kid(rq, false),
         ("POST", "/upload") => upload(rq, &[]),
+        // Takes any file whose part says it is an image, as a handler that trusts the client's word does.
+        ("POST", "/upload-typecheck") if !rq.body.contains("\r\nContent-Type: image/") => {
+            Reply::new(415, "text/plain", "only images")
+        }
+        ("POST", "/upload-typecheck") => upload(rq, &[]),
         ("POST", "/upload-safe") => upload(rq, &["png", "jpg", "txt"]),
         ("GET", "/api/jwt") => jwt(rq, "secret", true, true),
         ("GET", "/api/jwt-unsigned") => jwt(rq, STRONG_SECRET, false, false),

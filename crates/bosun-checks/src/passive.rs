@@ -581,6 +581,10 @@ pub fn jwt_secrets() -> &'static [&'static str] {
 /// The most tokens whose verdict is remembered; the memory is emptied when it is full.
 const REMEMBERED_TOKENS: usize = 1024;
 
+/// A signing input longer than this is tried against the short list only. The target chooses the length, and every
+/// secret costs a pass over all of it.
+const LONG_TOKEN: usize = 8 * 1024;
+
 /// The secret of [`jwt_secrets`] that `sig` is the HMAC of `signing_input` with, for an `HS256`, `HS384` or `HS512`
 /// algorithm name. A session's token comes with every request and trying the whole list takes milliseconds, so the
 /// answer for a token is remembered.
@@ -611,9 +615,14 @@ pub fn weak_jwt_secret(alg: &str, signing_input: &str, sig: &[u8]) -> Option<&'s
 fn search_secrets(alg: &str, signing_input: &str, sig: &[u8]) -> Option<&'static str> {
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::{Sha256, Sha384, Sha512};
+    let secrets = if signing_input.len() > LONG_TOKEN {
+        COMMON_SECRETS
+    } else {
+        jwt_secrets()
+    };
     macro_rules! find {
         ($h:ty) => {
-            jwt_secrets().iter().copied().find(|s| {
+            secrets.iter().copied().find(|s| {
                 <Hmac<$h> as KeyInit>::new_from_slice(s.as_bytes()).is_ok_and(|mut m| {
                     m.update(signing_input.as_bytes());
                     m.verify_slice(sig).is_ok()
@@ -621,10 +630,11 @@ fn search_secrets(alg: &str, signing_input: &str, sig: &[u8]) -> Option<&'static
             })
         };
     }
-    match alg {
-        "HS256" => find!(Sha256),
-        "HS384" => find!(Sha384),
-        "HS512" => find!(Sha512),
+    // A signature of the wrong length verifies with no secret.
+    match (alg, sig.len()) {
+        ("HS256", 32) => find!(Sha256),
+        ("HS384", 48) => find!(Sha384),
+        ("HS512", 64) => find!(Sha512),
         _ => None,
     }
 }
@@ -976,6 +986,19 @@ mod tests {
             // What was remembered for one algorithm is not the answer for another.
             assert_eq!(weak("HS384", "random"), None);
         }
+    }
+
+    #[test]
+    fn an_oversized_token_is_tried_against_the_short_list_only() {
+        let weak = |secret: &str| {
+            let claims = format!(r#"{{"pad":"{}"}}"#, "a".repeat(9 * 1024));
+            let token = signed_jwt(secret, &claims);
+            let (input, sig) = token.rsplit_once('.').unwrap();
+            weak_jwt_secret("HS256", input, &URL_SAFE_NO_PAD.decode(sig).unwrap())
+        };
+        // A target chooses how long its token is, and every secret costs a pass over all of it.
+        assert_eq!(weak("secret"), Some("secret"));
+        assert_eq!(weak("random"), None);
     }
 
     /// One positive and one negative fixture for every check. `positive` must give at least the id; `negative`

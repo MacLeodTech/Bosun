@@ -5640,7 +5640,7 @@ export interface components {
             };
             /**
              * Format: int64
-             * @description Fields that were one of a fixed set (checkbox, radio, select): the boolean, time, XPath and LDAP checks left them out.
+             * @description Fields that were one of a fixed set (checkbox, radio, select): the XPath and LDAP comparisons left them out.
              */
             choice_points: number;
             /**
@@ -5850,7 +5850,7 @@ export interface components {
             /**
              * @description What the form this request came from says each field is (`text`, `hidden`, `submit`, `checkbox`, `radio`,
              *     `select`...), by field name. Buttons and anti-forgery tokens get no injection check, and a field that is one
-             *     of a fixed set gets only the cheap ones. Leave it out for a request that did not come from a form.
+             *     of a fixed set gets no XPath or LDAP comparison. Leave it out for a request that did not come from a form.
              */
             fields?: {
                 [key: string]: string;

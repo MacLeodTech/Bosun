@@ -126,7 +126,11 @@ fn item(at: usize, t: &ScanTarget) -> Option<Item> {
         && !names.is_empty()
     {
         route_path.push("#".to_string());
-        route_path.extend(path.split('/').skip(1).map(str::to_string));
+        route_path.extend(
+            path.split('/')
+                .skip(1)
+                .map(|s| if is_id(s) { "{id}" } else { s }.to_string()),
+        );
         query.extend(names.iter().map(|n| format!("#{n}")));
     }
     Some(Item {

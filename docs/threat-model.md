@@ -471,8 +471,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   (current browsers and OSes do, some embedded TLS stacks do not).
 - *The DOM XSS scan.* `active-dom-xss` loads target pages, with payloads in the URL, in the crawler's browser, so
   the page's scripts run there. That browser holds one thing of value, the scan's own login: the scan's headers and the
-  session login's cookie and `Authorization` are set on each page (as the desync scan does), so the target's scripts
-  act as that user, and a header that is not a cookie goes with every request the page makes to any host in scope.
+  session login's cookie and `Authorization` are set on each page, so the target's scripts act as that user, and a header that is not a cookie goes with every request the page makes to any host in scope.
   Otherwise it holds nothing (own profile, clean environment, sandbox, only gate-approved addresses resolvable,
   WebSockets blocked), every request it makes goes through the gate as source `scanner`, and a payload only sets a
   global. The instrumentation record is written by the page, so it is capped and
@@ -483,7 +482,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
   connection is the browser's own, in a profile used for nothing else, so no other user's request can be hit (that
   is the difference from the server-side smuggling checks). The browser for this check runs with Chromium's Local
   Network Access check off so internal targets can be probed; the gate and the pinned names still decide what can
-  be reached. Opt-in.
+  be reached. It is given the scan's headers too, but its requests are cross-site fetches, which leave out a cookie
+  without `SameSite=None`, as a real victim's browser would. Opt-in.
 - *YAML checks with requests.* A stored check's `requests:` section runs only when a scan names it: opt-in, by `active-custom-yaml` (all
   enabled ones) or by the check's own id. With nothing named it stays quiet. The check is text a user (or an import) wrote, so it is bounded and cannot choose a host:
   the connection and `Host` header come from the scan target, a path must start with `{{BaseURL}}`, `{{RootURL}}`

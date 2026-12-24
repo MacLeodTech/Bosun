@@ -261,9 +261,14 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
                     if n.is_empty() {
                         continue;
                     }
-                    self.s
-                        .call("Network.setCookie", json!({"name": n, "value": val, "url": url}))
-                        .await?;
+                    let mut cookie = json!({"name": n, "value": val, "url": url, "path": "/"});
+                    if url.starts_with("https:") {
+                        // Required of a `__Host-` or `__Secure-` cookie.
+                        cookie["secure"] = json!(true);
+                    }
+                    // A cookie the browser will not take costs that cookie, not the page. A lost connection shows
+                    // at the next call.
+                    let _ = self.s.call("Network.setCookie", cookie).await;
                 }
             } else {
                 extra.insert(k.clone(), Value::String(v.clone()));
@@ -719,6 +724,48 @@ mod tests {
             .find(|x| x["method"] == "Network.setExtraHTTPHeaders")
             .unwrap();
         assert_eq!(extra["params"]["headers"], json!({"X-Test": "1"}));
+    }
+
+    #[tokio::test]
+    async fn a_cookie_the_browser_refuses_costs_only_itself() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let conn = ScriptedConnector::new({
+            let log = log.clone();
+            move || {
+                let mut inner = browser(log.clone());
+                let log = log.clone();
+                ScriptedTransport::new(move |m| {
+                    if m["method"] == "Network.setCookie" && m["params"]["name"] == "bad" {
+                        log.lock().unwrap().push(m.clone());
+                        let error = json!({"code": -32602, "message": "Sanitizing cookie failed"});
+                        return vec![
+                            json!({"id": m["id"], "sessionId": m["sessionId"], "error": error}).to_string(),
+                        ];
+                    }
+                    inner(m)
+                })
+            }
+        });
+        let mut cfg = CdpConfig::new("ws://127.0.0.1:1/devtools/browser/x");
+        cfg.settle = Duration::ZERO;
+        let engine = CdpEngine::new(conn, cfg);
+        let b = engine.launch().await.unwrap();
+        let mut p = b.new_page(Arc::new(Allow("https://ok.test"))).await.unwrap();
+        p.set_headers(
+            "https://ok.test/app",
+            &[
+                ("Cookie".into(), "bad=1; __Host-sid=abc".into()),
+                ("X-Test".into(), "1".into()),
+            ],
+        )
+        .await
+        .unwrap();
+        let sent = log.lock().unwrap().clone();
+        // A `__Host-` cookie is only taken marked secure and for the whole host.
+        let host = sent.iter().find(|x| x["params"]["name"] == "__Host-sid").unwrap();
+        assert_eq!(host["params"]["secure"], json!(true));
+        assert_eq!(host["params"]["path"], json!("/"));
+        assert!(sent.iter().any(|x| x["method"] == "Network.setExtraHTTPHeaders"));
     }
 
     #[tokio::test]

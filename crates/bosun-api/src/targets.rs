@@ -679,6 +679,17 @@ mod tests {
     }
 
     #[test]
+    fn routes_that_differ_by_an_id_are_samples_of_one_page() {
+        let r = Report {
+            pages: (1..=10)
+                .map(|n| page(&format!("http://x/#/product/{n}?ref=a"), "text/html"))
+                .collect(),
+            ..Default::default()
+        };
+        assert_eq!(crate::shapes::group(from_crawl(&r, false), 3).0.len(), 3);
+    }
+
+    #[test]
     fn requests_a_page_script_made_become_targets() {
         let r = Report {
             calls: vec![

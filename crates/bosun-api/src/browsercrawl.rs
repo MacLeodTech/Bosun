@@ -191,6 +191,15 @@ fn browser_urls(targets: &[bosun_active::Target]) -> Vec<String> {
     urls
 }
 
+/// For each URL, whether an earlier one is the same page: its query, fragment and `window.name` are probed once, and
+/// a later route of it only for its own parameters.
+fn probed_before(urls: &[String]) -> Vec<bool> {
+    let mut seen = std::collections::HashSet::new();
+    urls.iter()
+        .map(|u| !seen.insert(u.split('#').next().unwrap_or("")))
+        .collect()
+}
+
 /// Browser-driven checks for a scan (DOM XSS, client-side desync): each GET target is loaded in the browser with canaries in its sources, every request
 /// through the gate as source `scanner`. Needs a browser; an `Err` says why there is none. Findings use the
 /// active scanner's type so they show in the Scans panel, in diffs and as issues.
@@ -249,6 +258,7 @@ pub(crate) async fn browser_checks(
             }
         }
     }
+    let again = probed_before(&urls);
     for (i, url) in urls.iter().enumerate() {
         if ctl.is_stopped() || !want(bosun_active::DOM_XSS) {
             break;
@@ -259,7 +269,10 @@ pub(crate) async fn browser_checks(
             url,
             headers,
             seed.wrapping_add(i as u64 * 1_000),
-            bosun_browser::domxss::Limits::default(),
+            bosun_browser::domxss::Limits {
+                routes_only: again[i],
+                ..Default::default()
+            },
             &|| ctl.is_stopped(),
         )
         .await;
@@ -460,6 +473,18 @@ mod tests {
         );
         let many: Vec<_> = (0..80).map(|n| target(&format!("http://a/p{n}"))).collect();
         assert_eq!(browser_urls(&many).len(), 50);
+    }
+
+    #[test]
+    fn only_the_first_url_of_a_page_has_the_whole_page_probed() {
+        let urls = [
+            "http://a/#/search?q=1",
+            "http://a/#/find?q=1",
+            "http://a/",
+            "http://a/p?x=1",
+        ]
+        .map(String::from);
+        assert_eq!(probed_before(&urls), [false, true, true, false]);
     }
 
     #[test]

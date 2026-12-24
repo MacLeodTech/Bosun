@@ -233,7 +233,7 @@ pub struct ScanTarget {
     pub content_type: Option<String>,
     /// What the form this request came from says each field is (`text`, `hidden`, `submit`, `checkbox`, `radio`,
     /// `select`...), by field name. Buttons and anti-forgery tokens get no injection check, and a field that is one
-    /// of a fixed set gets only the cheap ones. Leave it out for a request that did not come from a form.
+    /// of a fixed set gets no XPath or LDAP comparison. Leave it out for a request that did not come from a form.
     #[serde(default)]
     pub fields: std::collections::BTreeMap<String, String>,
 }
@@ -567,7 +567,7 @@ pub struct ScanDetail {
     pub inert_points: u64,
     /// Fields that were a button's label or an anti-forgery token, per their form: no injection check was sent.
     pub fixed_points: u64,
-    /// Fields that were one of a fixed set (checkbox, radio, select): the boolean, time, XPath and LDAP checks left them out.
+    /// Fields that were one of a fixed set (checkbox, radio, select): the XPath and LDAP comparisons left them out.
     pub choice_points: u64,
     /// Answers that meant the session had ended; they reached no check and their units were run again.
     pub session_lost: u64,
@@ -1022,8 +1022,9 @@ async fn browser_headers(
 /// The targets the request checks are sent to: two that differ only in their fragment are one request to the server,
 /// so a single-page app's routes are not each tested again.
 fn without_route_twins(targets: &[Target]) -> Vec<Target> {
-    let mut seen = std::collections::HashMap::new();
-    let mut out = Vec::new();
+    // By what is sent: whether the first one had a fragment, and where it is in `out`.
+    let mut seen = std::collections::HashMap::<_, (bool, usize)>::new();
+    let mut out: Vec<Target> = Vec::new();
     for t in targets {
         let address = t.url.split('#').next().unwrap_or("");
         let fragment = address.len() != t.url.len();
@@ -1035,9 +1036,14 @@ fn without_route_twins(targets: &[Target]) -> Vec<Target> {
             t.content_type.clone(),
         );
         match seen.get(&key) {
-            Some(&first_had_one) if fragment || first_had_one => {}
+            Some(&(first_had_one, at)) if fragment || first_had_one => {
+                // What a form says about the fields is kept, whichever twin came from it.
+                if out[at].fields.is_empty() {
+                    out[at].fields.clone_from(&t.fields);
+                }
+            }
             _ => {
-                seen.insert(key, fragment);
+                seen.insert(key, (fragment, out.len()));
                 out.push(t.clone());
             }
         }
@@ -1580,5 +1586,21 @@ mod route_twin_tests {
         ];
         let sent: Vec<String> = without_route_twins(&targets).into_iter().map(|t| t.url).collect();
         assert_eq!(sent, ["http://a/#/search?q=1", "http://a/x?y=1"]);
+    }
+
+    #[test]
+    fn what_a_form_says_about_the_fields_is_kept_from_the_twin_that_has_it() {
+        let plain = Target {
+            url: "http://a/?a=1#/r?x=1".into(),
+            ..Default::default()
+        };
+        let form = Target {
+            url: "http://a/?a=1".into(),
+            fields: [("a".to_string(), "submit".to_string())].into_iter().collect(),
+            ..Default::default()
+        };
+        let sent = without_route_twins(&[plain, form.clone()]);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].fields, form.fields);
     }
 }

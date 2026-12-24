@@ -298,6 +298,8 @@ pub struct Limits {
     pub max_loads: u32,
     /// Query parameters tried (each is a source).
     pub max_params: usize,
+    /// Probe only the parameters of the URL's hash route: the rest of the page was probed under another route.
+    pub routes_only: bool,
 }
 
 impl Default for Limits {
@@ -305,6 +307,7 @@ impl Default for Limits {
         Self {
             max_loads: 40,
             max_params: 12,
+            routes_only: false,
         }
     }
 }
@@ -343,9 +346,10 @@ pub async fn scan_url<E: BrowserEngine>(
     limits: Limits,
     stop: &(dyn Fn() -> bool + Sync),
 ) -> Vec<DomXss> {
+    let whole = !limits.routes_only;
     let mut sources: Vec<Source> = query_names(url)
         .into_iter()
-        .take(limits.max_params)
+        .take(if whole { limits.max_params } else { 0 })
         .map(Source::Query)
         .collect();
     sources.extend(
@@ -354,8 +358,10 @@ pub async fn scan_url<E: BrowserEngine>(
             .take(limits.max_params)
             .map(Source::HashQuery),
     );
-    sources.push(Source::Fragment);
-    sources.push(Source::WindowName);
+    if whole {
+        sources.push(Source::Fragment);
+        sources.push(Source::WindowName);
+    }
 
     let mut out = Vec::new();
     let mut loads = 0u32;
@@ -544,6 +550,23 @@ mod tests {
     }
 
     #[test]
+    fn a_route_of_a_page_already_probed_has_only_its_own_parameters_probed() {
+        let limits = Limits {
+            routes_only: true,
+            ..Limits::default()
+        };
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let found = rt.block_on(async {
+            let pool = Pool::new(hash_page(false), 2);
+            let url = "http://a.test/?s=1#/r?q=1";
+            scan_url(&pool, Arc::new(Open), url, &[], 7, limits, &|| false).await
+        });
+        // The page writes its whole fragment, so only the route's parameter is left to find it through.
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].source, Source::HashQuery("q".into()));
+    }
+
+    #[test]
     fn the_trace_keeps_only_hits_that_hold_the_canary() {
         let t = parse_trace(
             r#"{"hits":[{"sink":"innerHTML","value":"a bsn1x1 b"},{"sink":"eval","value":"nothing"},{"sink":"","value":"bsn1x1"},3],"ran":"bsn1x1"}"#,
@@ -679,6 +702,7 @@ mod tests {
         rt.block_on(async {
             let pool = Pool::new(engine, 1);
             let l = Limits {
+                routes_only: false,
                 max_loads: 5,
                 max_params: 12,
             };

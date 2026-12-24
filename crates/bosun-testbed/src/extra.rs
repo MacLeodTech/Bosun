@@ -650,6 +650,18 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
             Reply::new(415, "text/plain", "only images")
         }
         ("POST", "/upload-typecheck") => upload(rq, &[]),
+        // Refuses everything with a `200`: first by the stated type, then by the name, which it repeats.
+        ("POST", "/upload-polite") if !rq.body.contains("\r\nContent-Type: image/") => {
+            Reply::new(200, "text/plain", "Only images are allowed")
+        }
+        ("POST", "/upload-polite") => {
+            let name = rq
+                .body
+                .split_once("filename=\"")
+                .and_then(|(_, r)| r.split_once('"'))
+                .map_or("", |(n, _)| n);
+            Reply::new(200, "text/plain", format!("{name} is not an allowed file type"))
+        }
         ("POST", "/upload-safe") => upload(rq, &["png", "jpg", "txt"]),
         ("GET", "/api/jwt") => jwt(rq, "secret", true, true),
         ("GET", "/api/jwt-unsigned") => jwt(rq, STRONG_SECRET, false, false),

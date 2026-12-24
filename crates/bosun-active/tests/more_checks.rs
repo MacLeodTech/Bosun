@@ -235,6 +235,17 @@ async fn an_upload_that_trusts_the_claimed_content_type_is_found() {
 }
 
 #[tokio::test]
+async fn a_refusal_that_names_the_file_is_not_an_upload() {
+    let ct = "multipart/form-data; boundary=BOUND";
+    let (got, _, tb) = run(&["active-file-upload"], Strength::Medium, |b| {
+        vec![post(format!("{b}/upload-polite"), ct, &upload_body("a.txt"))]
+    })
+    .await;
+    assert!(got.is_empty(), "{got:?}");
+    assert!(tb.hits().iter().any(|h| h.starts_with("POST /upload-polite")));
+}
+
+#[tokio::test]
 async fn jwt_weak_secret_none_and_unverified_signature_are_found_and_not_in_the_twin() {
     let claims = r#"{"sub":"alice"}"#;
     let weak = jwt_hs256("secret", claims);

@@ -340,6 +340,30 @@ fn with_upload(body: &str, name: &str, content: &str, part_type: Option<&str>) -
     Some(out)
 }
 
+/// Whether `body` says next to `name` that the file was not taken: a `200` that refuses often repeats the name. Only
+/// the words around the name are read, as an upload page may state its limits elsewhere.
+fn refuses(body: &str, name: &str) -> bool {
+    const NO: &[&str] = &[
+        "not allowed",
+        "not an allowed",
+        "not permitted",
+        "not accepted",
+        "not supported",
+        "not uploaded",
+        "disallowed",
+        "invalid file",
+        "forbidden",
+        "only accept",
+    ];
+    let body = body.to_ascii_lowercase();
+    body.match_indices(&name.to_ascii_lowercase()).any(|(at, _)| {
+        let from = at.saturating_sub(100);
+        let to = (at + name.len() + 100).min(body.len());
+        let near = String::from_utf8_lossy(&body.as_bytes()[from..to]);
+        NO.iter().any(|no| near.contains(no))
+    })
+}
+
 /// A file with a script extension is accepted and the application confirms the name. A refused one is sent once more
 /// claiming to be an image, for a handler that trusts what the client says. Destructive: it uploads.
 async fn file_upload(sh: &Shared, req: &Req) {
@@ -363,7 +387,7 @@ async fn file_upload(sh: &Shared, req: &Req) {
             let Some(a) = sh.send(&r, r.bytes(None)).await else {
                 return;
             };
-            if !(200..300).contains(&a.status) || !a.body.contains(&name) {
+            if !(200..300).contains(&a.status) || !a.body.contains(&name) || refuses(&a.body, &name) {
                 continue;
             }
             let how = claimed.map_or_else(String::new, |t| {

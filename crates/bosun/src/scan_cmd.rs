@@ -209,6 +209,18 @@ pub struct ScanArgs {
     /// Extra header for every request, `Name: value` (repeatable), such as an Authorization header.
     #[arg(short = 'H', long = "header")]
     pub headers: Vec<String>,
+    /// A second account's header, `Name: value` (repeatable), preferably one with fewer rights than `--header`'s. The
+    /// scan then also reports what that account can reach of what only the first was shown.
+    #[arg(long = "other-header", value_name = "HEADER")]
+    pub other_headers: Vec<String>,
+    /// Text that belongs to the `--header` account (its user name or e-mail address): an access finding whose answer
+    /// holds it is `firm`, and an answer without it is not reported.
+    #[arg(long, value_name = "TEXT")]
+    pub owner_marker: Option<String>,
+    /// Do not crawl as a visitor or compare access. With `--header` a crawled site is otherwise also tested for
+    /// pages that need no login.
+    #[arg(long)]
+    pub no_access_checks: bool,
     /// Let the scope reach loopback and private addresses (needed for a service on localhost or in a CI network).
     #[arg(long)]
     pub allow_private: bool,
@@ -375,6 +387,14 @@ pub async fn run(a: ScanArgs, cfg: Config, data_dir: Option<PathBuf>) -> Result<
             allow_private: a.allow_private,
         });
     }
+    if !a.other_headers.is_empty() {
+        if a.headers.is_empty() {
+            bail!("--other-header needs --header: it is the second account");
+        }
+        if a.import.is_some() || a.no_crawl || a.no_access_checks {
+            bail!("--other-header compares crawls: not with --import, --no-crawl or --no-access-checks");
+        }
+    }
     let imported = match &a.import {
         Some(p) => {
             let (t, notes) = import_targets(&a, p)?;
@@ -417,35 +437,10 @@ async fn scan(
         Some(t) => t,
         None if a.no_crawl => vec![target_json("GET", base.as_str(), &[], None)],
         None => {
-            let started = if a.browser {
-                c.crawl_browser_start(&json!({
-                    "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
-                    "concurrency": a.crawl_concurrency, "submit_get_forms": false,
-                    "submit_forms": (a.post_forms || a.test_system), "headers": a.headers, "exclude": a.exclude,
-                    "verify_tls": a.verify_tls,
-                }))
-                .await?
-            } else {
-                c.crawl_start(&json!({
-                    "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
-                    "submit_post_forms": (a.post_forms || a.test_system), "respect_robots": !a.ignore_robots, "exclude": a.exclude, "headers": a.headers, "rate": a.rate,
-                    "verify_tls": a.verify_tls,
-                }))
-                .await?
-            };
-            let id = started["id"]
-                .as_u64()
-                .context("the engine did not return a crawl id")?;
             if !a.quiet {
                 eprintln!("crawling {base}");
             }
-            let done = wait_crawl(c, id, limit).await?;
-            if done["state"].as_str() == Some("failed") {
-                bail!(
-                    "the crawl failed: {}",
-                    done["error"].as_str().unwrap_or("unknown error")
-                );
-            }
+            let (id, done) = run_crawl(a, c, base, &a.headers, &a.exclude, limit).await?;
             crawl = Some((id, done));
             Vec::new()
         }
@@ -468,6 +463,29 @@ async fn scan(
             sources.len()
         );
     }
+    // The other identities crawl now, before the scan's attacks have changed anything.
+    let access = match &crawl {
+        Some(_) if tests_access(a) => {
+            if !a.quiet {
+                eprintln!("crawling again as a visitor, to see what needs no login");
+            }
+            let (visitor, _) = run_crawl(a, c, base, &[], &a.exclude, limit).await?;
+            let mut access = json!({ "visitor_crawl": visitor, "owner_marker": a.owner_marker });
+            if !a.other_headers.is_empty() {
+                if !a.quiet {
+                    eprintln!("crawling again as the second account");
+                }
+                // Following a sign-out link would end the session the comparison needs.
+                let mut exclude = a.exclude.clone();
+                exclude.extend(["logout", "signout", "logoff"].map(String::from));
+                let (other, _) = run_crawl(a, c, base, &a.other_headers, &exclude, limit).await?;
+                access["other_crawl"] = json!(other);
+                access["other_headers"] = json!(a.other_headers);
+            }
+            Some(access)
+        }
+        _ => None,
+    };
     let mut details = Vec::new();
     let mut ids = Vec::new();
     let mut timed_out = false;
@@ -495,6 +513,9 @@ async fn scan(
         if let Some(url) = &a.session_poll_url {
             body["session_poll"] = json!({ "url": url, "every_secs": a.session_poll_secs });
         }
+        if let Some(access) = &access {
+            body["access"] = access.clone();
+        }
         body["csrf"] = json!(!a.no_csrf_refresh);
         body["min_confidence"] = json!(a.min_confidence);
         body["max_per_check"] = json!(a.max_per_check);
@@ -512,6 +533,54 @@ async fn scan(
     }
     let detail = merge_details(details);
     finish(a, c, &ids, &detail, timed_out).await
+}
+
+/// One crawl of `base` with `headers`, to its end.
+async fn run_crawl(
+    a: &ScanArgs,
+    c: &Client,
+    base: &url::Url,
+    headers: &[String],
+    exclude: &[String],
+    limit: Option<Instant>,
+) -> Result<(u64, Value)> {
+    let started = if a.browser {
+        c.crawl_browser_start(&json!({
+            "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
+            "concurrency": a.crawl_concurrency, "submit_get_forms": false,
+            "submit_forms": (a.post_forms || a.test_system), "headers": headers, "exclude": exclude,
+            "verify_tls": a.verify_tls,
+        }))
+        .await?
+    } else {
+        c.crawl_start(&json!({
+            "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
+            "submit_post_forms": (a.post_forms || a.test_system), "respect_robots": !a.ignore_robots, "exclude": exclude, "headers": headers, "rate": a.rate,
+            "verify_tls": a.verify_tls,
+        }))
+        .await?
+    };
+    let id = started["id"]
+        .as_u64()
+        .context("the engine did not return a crawl id")?;
+    let done = wait_crawl(c, id, limit).await?;
+    if done["state"].as_str() == Some("failed") {
+        bail!(
+            "the crawl failed: {}",
+            done["error"].as_str().unwrap_or("unknown error")
+        );
+    }
+    Ok((id, done))
+}
+
+/// Whether this scan also compares what other identities can reach.
+fn tests_access(a: &ScanArgs) -> bool {
+    !a.no_access_checks
+        && !a.headers.is_empty()
+        && (a.checks.is_empty()
+            || a.checks
+                .iter()
+                .any(|c| c == "active-missing-auth" || c == "active-broken-access"))
 }
 
 /// Says what the engine built from the crawl, and writes `--trace`.
@@ -598,6 +667,16 @@ fn status_line(d: &Value) -> Option<String> {
 fn summary_lines(d: &Value) -> Vec<String> {
     let mut out: Vec<String> = status_line(d).into_iter().collect();
     let n = |k: &str| d[k].as_u64().unwrap_or(0);
+    if d["access"].is_object() {
+        out.push(format!(
+            "access checks: {} request(s) replayed without a login, {} as a second account",
+            d["access"]["without_login"].as_u64().unwrap_or(0),
+            d["access"]["as_second_account"].as_u64().unwrap_or(0),
+        ));
+        for w in d["access"]["warnings"].as_array().into_iter().flatten() {
+            out.push(format!("  warning: {}", w.as_str().unwrap_or("?")));
+        }
+    }
     if n("retries") + n("backoffs") + n("gave_up") > 0 {
         out.push(format!(
             "the host pushed back: {} request(s) sent again after a refusal, {} gave up, in-flight requests cut {}              time(s) (lowest {})",

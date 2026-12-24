@@ -324,3 +324,91 @@ async fn test_system_sends_post_forms_and_runs_the_checks_that_save_data() {
         String::from_utf8_lossy(&o.stderr)
     );
 }
+
+/// A `Cookie:` header for one of the testbed's accounts.
+async fn sign_in(base: &str, user: &str) -> String {
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let r = http
+        .post(format!("{base}/login"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(format!("user={user}&pass={user}pw"))
+        .send()
+        .await
+        .unwrap();
+    let cookie = r.headers()["set-cookie"].to_str().unwrap();
+    format!("Cookie: {}", cookie.split(';').next().unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signed_in_scan_tests_access_as_a_visitor_and_as_a_second_account() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let (a, b) = (sign_in(&base, "alice").await, sign_in(&base, "bob").await);
+    let checks = [
+        "--check",
+        "active-missing-auth",
+        "--check",
+        "active-broken-access",
+    ];
+    let scan_with = |extra: Vec<String>| {
+        let url = format!("{base}/app");
+        let mut args: Vec<String> = ["--fail-on", "none"]
+            .into_iter()
+            .chain(checks)
+            .map(String::from)
+            .collect();
+        args.extend(extra);
+        tokio::task::spawn_blocking(move || {
+            let o = run(url, args);
+            (
+                String::from_utf8_lossy(&o.stdout).into_owned(),
+                String::from_utf8_lossy(&o.stderr).into_owned(),
+            )
+        })
+    };
+    let s = String::from;
+
+    let (out, err) = scan_with(vec![s("-H"), a.clone()]).await.unwrap();
+    assert!(
+        out.contains("active-missing-auth") && out.contains("/app/report "),
+        "{out}\n{err}"
+    );
+    assert!(
+        !out.contains("active-broken-access") && !out.contains("report-safe"),
+        "{out}"
+    );
+    assert!(
+        err.contains("access checks:") && err.contains("0 as a second account"),
+        "{err}"
+    );
+
+    let (out, err) = scan_with(vec![
+        s("-H"),
+        a.clone(),
+        s("--other-header"),
+        b.clone(),
+        s("--owner-marker"),
+        s("alice"),
+    ])
+    .await
+    .unwrap();
+    assert!(out.contains("active-missing-auth"), "{out}\n{err}");
+    assert!(
+        out.contains("active-broken-access") && out.contains("/app/orders/1 "),
+        "{out}\n{err}"
+    );
+
+    for extra in [vec![], vec![s("-H"), a.clone(), s("--no-access-checks")]] {
+        let (out, err) = scan_with(extra).await.unwrap();
+        assert!(
+            !out.contains("active-missing-auth") && !err.contains("access checks:"),
+            "{out}\n{err}"
+        );
+    }
+
+    let (_, err) = scan_with(vec![s("--other-header"), b]).await.unwrap();
+    assert!(err.contains("--other-header needs"), "{err}");
+}

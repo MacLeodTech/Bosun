@@ -113,6 +113,27 @@ The scan reads every answer's status, and the summary on stderr (and `--json`) s
   false-positive storm cannot bury a report. Both are off by default.
 - `requests by check` in the summary shows which checks cost the most requests.
 
+## Access control
+
+With `--header` (the scan is signed in) a crawled site is crawled once more with no credentials. Requests only the
+signed-in crawl was answered are replayed without a login, and `active-missing-auth` reports those answered the same.
+`--other-header` adds a second account, preferably one with fewer rights: what neither it nor a visitor was shown is
+replayed as it, for `active-broken-access`.
+
+```bash
+bosun scan https://app.example/ -H 'Cookie: sid=ADMIN' --other-header 'Cookie: sid=USER' \
+  --owner-marker admin@example.com --exclude logout
+```
+
+- `--owner-marker` is text belonging to the first account. A finding whose answer holds it is `firm`; an answer
+  without it is someone else's own page and is not reported. Without it findings are `tentative`.
+- Only `GET` and `HEAD` are replayed (`POST`, `PUT`, `PATCH` with `--test-system`; `DELETE` never).
+- Not reported: pages with a password field, pages that answer the same for a made-up identifier, static files.
+- Not tested: a page linked from nowhere the first account's crawl went; anything, when the visitor's crawl stops at
+  `--max-pages` (raise it); the second account, when its crawl does or its session does not work. Each is said.
+- `--no-access-checks` turns it off. A login macro (`session`) can be used through the API; the command line takes
+  headers.
+
 ## Exit codes
 
 | Code | Meaning |

@@ -525,9 +525,8 @@ fn vulnerable_js(c: &mut Ctx<'_>, html: bool) {
     }
 }
 
-/// Secrets that tokens are commonly signed with in examples, tutorials and defaults. Small on purpose: this is a
-/// check for the worst case, not a cracker.
-const WEAK_SECRETS: &[&str] = &[
+/// Secrets common enough to try before the public list, some of which it lacks.
+const COMMON_SECRETS: &[&str] = &[
     "",
     "secret",
     "Secret",
@@ -560,15 +559,61 @@ const WEAK_SECRETS: &[&str] = &[
     "s3cr3t",
     "shhhhh",
     "HS256-secret",
+    "jwtSecret",
+    "qwerty",
+    "letmein",
+    "token",
 ];
 
-/// Whether `token`'s HMAC signature (HS256, HS384 or HS512) verifies with one of [`WEAK_SECRETS`].
-fn weak_secret(alg: &str, signing_input: &str, sig: &[u8]) -> bool {
+/// The secrets a token's HMAC signature is tried against: the common ones, then a public list
+/// (`builtin/jwt-secrets.LICENSE`). A weak key is found offline, nothing is sent.
+pub fn jwt_secrets() -> &'static [&'static str] {
+    static ALL: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+        COMMON_SECRETS
+            .iter()
+            .copied()
+            .chain(include_str!("builtin/jwt-secrets.txt").lines())
+            .collect()
+    });
+    &ALL
+}
+
+/// The most tokens whose verdict is remembered; the memory is emptied when it is full.
+const REMEMBERED_TOKENS: usize = 1024;
+
+/// The secret of [`jwt_secrets`] that `sig` is the HMAC of `signing_input` with, for an `HS256`, `HS384` or `HS512`
+/// algorithm name. A session's token comes with every request and trying the whole list takes milliseconds, so the
+/// answer for a token is remembered.
+pub fn weak_jwt_secret(alg: &str, signing_input: &str, sig: &[u8]) -> Option<&'static str> {
+    use sha2::{Digest, Sha256};
+    type Verdicts = std::collections::HashMap<[u8; 32], Option<&'static str>>;
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<Verdicts>> = std::sync::LazyLock::new(Default::default);
+    let mut id = Sha256::new();
+    // Neither an algorithm name nor a token holds a NUL, so the three parts cannot run into each other.
+    for part in [alg.as_bytes(), signing_input.as_bytes(), sig] {
+        id.update(part);
+        id.update([0]);
+    }
+    let id: [u8; 32] = id.finalize().into();
+    let seen = || SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(known) = seen().get(&id) {
+        return *known;
+    }
+    let found = search_secrets(alg, signing_input, sig);
+    let mut seen = seen();
+    if seen.len() >= REMEMBERED_TOKENS {
+        seen.clear();
+    }
+    seen.insert(id, found);
+    found
+}
+
+fn search_secrets(alg: &str, signing_input: &str, sig: &[u8]) -> Option<&'static str> {
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::{Sha256, Sha384, Sha512};
-    macro_rules! check {
+    macro_rules! find {
         ($h:ty) => {
-            WEAK_SECRETS.iter().any(|s| {
+            jwt_secrets().iter().copied().find(|s| {
                 <Hmac<$h> as KeyInit>::new_from_slice(s.as_bytes()).is_ok_and(|mut m| {
                     m.update(signing_input.as_bytes());
                     m.verify_slice(sig).is_ok()
@@ -577,10 +622,10 @@ fn weak_secret(alg: &str, signing_input: &str, sig: &[u8]) -> bool {
         };
     }
     match alg {
-        "HS256" => check!(Sha256),
-        "HS384" => check!(Sha384),
-        "HS512" => check!(Sha512),
-        _ => false,
+        "HS256" => find!(Sha256),
+        "HS384" => find!(Sha384),
+        "HS512" => find!(Sha512),
+        _ => None,
     }
 }
 
@@ -619,7 +664,7 @@ fn jwt(c: &mut Ctx<'_>) {
         if let Some((signing, sig)) = text.rsplit_once('.')
             && let Ok(sig) = URL_SAFE_NO_PAD.decode(sig)
             && !sig.is_empty()
-            && weak_secret(alg, signing, &sig)
+            && weak_jwt_secret(alg, signing, &sig).is_some()
         {
             c.emit(
                 &JWT_WEAK,
@@ -913,6 +958,24 @@ mod tests {
         let mut m = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).unwrap();
         m.update(input.as_bytes());
         format!("{input}.{}", URL_SAFE_NO_PAD.encode(m.finalize().into_bytes()))
+    }
+
+    #[test]
+    fn a_secret_from_the_public_list_is_reported_and_a_random_key_is_not() {
+        let weak = |alg: &str, secret: &str| {
+            let token = signed_jwt(secret, r#"{"sub":"a","exp":9999999999}"#);
+            let (input, sig) = token.rsplit_once('.').unwrap();
+            weak_jwt_secret(alg, input, &URL_SAFE_NO_PAD.decode(sig).unwrap())
+        };
+        // Asked twice: the second answer is the remembered one.
+        for _ in 0..2 {
+            // VAmPI's documented key, and one of the short list's own that the public list may lack.
+            assert_eq!(weak("HS256", "random"), Some("random"));
+            assert_eq!(weak("HS256", "HS256-secret"), Some("HS256-secret"));
+            assert_eq!(weak("HS256", "q8Zr2vLw0xN5mT1hYb7uKc4sPd9eJg3A"), None);
+            // What was remembered for one algorithm is not the answer for another.
+            assert_eq!(weak("HS384", "random"), None);
+        }
     }
 
     /// One positive and one negative fixture for every check. `positive` must give at least the id; `negative`

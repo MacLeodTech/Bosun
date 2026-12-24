@@ -19,3 +19,5 @@ Third-party material
 - Retire.js (https://retirejs.github.io/retire.js/), Apache License 2.0: the library table in
   `bosun-checks` follows its approach (recognise a library and version, compare with a vulnerable range). The entries
   are Bosun's own.
+- jwt-secrets (https://github.com/wallarm/jwt-secrets), Copyright (c) 2020 Wallarm, MIT License: the weak JWT secret
+  list in `bosun-checks` (`src/builtin/jwt-secrets.txt`, licence text beside it).

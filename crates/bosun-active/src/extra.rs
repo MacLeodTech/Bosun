@@ -399,53 +399,6 @@ async fn file_upload(sh: &Shared, req: &Req) {
 
 // ---- JWT -------------------------------------------------------------------------------------------------------
 
-/// Secrets people really use, as the passive check does (a small list: a weak key is found offline, nothing is
-/// sent).
-const WEAK_SECRETS: &[&str] = &[
-    "secret",
-    "password",
-    "123456",
-    "changeme",
-    "jwt",
-    "jwt_secret",
-    "jwtsecret",
-    "key",
-    "admin",
-    "test",
-    "default",
-    "your-256-bit-secret",
-    "supersecret",
-    "s3cr3t",
-    "qwerty",
-    "letmein",
-    "mysecret",
-    "secretkey",
-    "token",
-    "",
-];
-
-/// Whether a token's HMAC signature verifies with a weak secret, and which.
-fn weak_secret(alg: &str, signing_input: &str, sig: &[u8]) -> Option<&'static str> {
-    use hmac::{Hmac, KeyInit, Mac};
-    use sha2::{Sha256, Sha384, Sha512};
-    macro_rules! find {
-        ($h:ty) => {
-            WEAK_SECRETS.iter().copied().find(|s| {
-                <Hmac<$h> as KeyInit>::new_from_slice(s.as_bytes()).is_ok_and(|mut m| {
-                    m.update(signing_input.as_bytes());
-                    m.verify_slice(sig).is_ok()
-                })
-            })
-        };
-    }
-    match alg {
-        "HS256" => find!(Sha256),
-        "HS384" => find!(Sha384),
-        "HS512" => find!(Sha512),
-        _ => None,
-    }
-}
-
 /// How many probe documents and tokens `text` yields (for the fuzz target, which only needs it not to panic).
 pub(crate) fn probe_documents(text: &str) -> usize {
     let docs = [
@@ -526,7 +479,7 @@ async fn jwt(sh: &Shared, req: &Req) {
         };
         let alg = head["alg"].as_str().unwrap_or("").to_string();
         if let Some(sig) = B64.decode(s).ok().filter(|s| !s.is_empty())
-            && let Some(secret) = weak_secret(&alg, &format!("{h}.{p}"), &sig)
+            && let Some(secret) = bosun_checks::weak_jwt_secret(&alg, &format!("{h}.{p}"), &sig)
         {
             report_at(
                 sh,
@@ -1425,6 +1378,16 @@ mod tests {
         let sig = hmac_sign("HS256", "what do ya want for nothing?", b"Jefe").unwrap();
         assert_eq!(&sig[..4], &[0x5b, 0xdc, 0xc1, 0x46]);
         assert!(hmac_sign("RS256", "x", b"").is_none());
+    }
+
+    #[test]
+    fn a_secret_from_the_public_list_verifies_and_a_random_key_does_not() {
+        let found = |secret: &[u8]| {
+            let sig = hmac_sign("HS256", "h.p", secret).unwrap();
+            bosun_checks::weak_jwt_secret("HS256", "h.p", &sig)
+        };
+        assert_eq!(found(b"random"), Some("random"));
+        assert_eq!(found(b"q8Zr2vLw0xN5mT1hYb7uKc4sPd9eJg3A"), None);
     }
 
     #[test]

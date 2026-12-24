@@ -74,6 +74,28 @@ and `/encryption` stay open. `POST /encryption/lock` forgets the key. `POST /enc
 `project.unlock_failed`, `project.lock`, `project.passphrase`, `project.rotate_key`, and the `_failed` forms), never with
 a passphrase. A project export or backup is a copy of the file and so holds ciphertext only.
 
+## What a scan tests
+
+`POST /scan/scans` takes exactly one source:
+
+- `targets`: the requests listed (1 to 2000).
+- `from_crawl`: the id of a crawl that is done or stopped. The engine tests its pages, script requests and forms.
+  `post_forms` (default false) also sends POST forms and script requests with a body, which can change data; upload
+  forms are then sent with a small text file. Look-alike pages are grouped and `samples_per_shape` (default 3) of each
+  shape are tested; `group: false` tests them all. A crawl that loaded no page is a 409.
+- `from_flows`: ids of history requests (at most 2000), sent with the method, headers, cookies and body they had.
+  Binary bodies, tunnels and upgrades are counted in `unusable`, as are requests whose body was not recorded whole; `refused` lists the addresses left out; more than 64 MiB of requests is a 400.
+
+`GET /scan/scans/{id}/passive` lists what the passive scanner reported on the sites that scan tests (`pending` counts
+flows not read yet), and `GET /issues/report?scan={id}&passive=1` puts them in the report.
+
+`"test_system": true` says the target may be changed: with no `checks` named, those that save data run too, and a
+crawl's POST forms are included.
+
+For the last two the reply has `source`: the `targets` built, what grouping left out, how many were `out_of_scope` or
+`unusable`, and how many `can_change_data`. `bosun scan` and the Spider and History pages use these sources, so they
+test the same things. A schedule made from either keeps the list built when it was made.
+
 ## Scheduled scans and run comparison
 
 `POST /scan/schedules` (tester) takes `name`, `every_secs` (300 to 2592000) and `scan` (the body of `POST /scan/scans`) and

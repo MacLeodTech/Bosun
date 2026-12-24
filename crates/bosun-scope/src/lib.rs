@@ -433,6 +433,31 @@ impl Gate {
         if self.is_stopped() {
             return Err(ScopeError::Stopped);
         }
+        let ips = self.permitted(source, scheme, host, port, path)?;
+        let lower = bare.to_ascii_lowercase();
+        self.take_rate_token(&lower)?;
+        Ok(Pinned {
+            scheme,
+            host: bare.to_string(),
+            port,
+            addrs: ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect(),
+        })
+    }
+
+    /// The scope and address rules of [`Gate::check`] for a tool's request, without counting it as one: the addresses
+    /// it may connect to. The kill switch and the rate limit are not consulted. Resolves the name, so it can block.
+    pub fn permitted(
+        &self,
+        source: FlowSource,
+        scheme: Scheme,
+        host: &str,
+        port: u16,
+        path: &str,
+    ) -> Result<Vec<IpAddr>, ScopeError> {
+        let bare = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .trim_end_matches('.');
         let scope = self.scope();
         let hits = scope.matching(scheme, host, port, path);
         if hits.is_none() {
@@ -490,13 +515,7 @@ impl Gate {
                 });
             }
         }
-        self.take_rate_token(&lower)?;
-        Ok(Pinned {
-            scheme,
-            host: bare.to_string(),
-            port,
-            addrs: ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect(),
-        })
+        Ok(ips)
     }
 
     fn take_rate_token(&self, host: &str) -> Result<(), ScopeError> {

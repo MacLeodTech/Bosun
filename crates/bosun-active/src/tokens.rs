@@ -110,6 +110,7 @@ async fn published_key(sh: &Shared, req: &Req, kid: Option<&str>) -> Option<(Vec
             headers: vec![],
             body: None,
             content_type: None,
+            fields: Default::default(),
         };
         let Ok(r) = Req::from_target(&t, &sh.opts.headers) else {
             continue;

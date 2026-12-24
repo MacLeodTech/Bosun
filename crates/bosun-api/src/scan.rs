@@ -16,7 +16,7 @@
 use std::sync::{Arc, Mutex};
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use bosun_active::{Control, Finding, Options, Report, Sink, Strength, Target};
@@ -38,8 +38,9 @@ type R = Result<Response, Response>;
 /// Scans that may run at once, and scans kept (finished ones; waiting and running ones are never dropped).
 const MAX_RUNNING: usize = 2;
 const MAX_KEPT: usize = 8;
-const MAX_TARGETS: usize = 2_000;
-const MAX_REQUESTS: u64 = 200_000;
+pub(crate) const MAX_TARGETS: usize = 2_000;
+/// The most targets built from a crawl for one scan (a request may name at most [`MAX_TARGETS`] itself).
+pub(crate) const MAX_BUILT_TARGETS: usize = 50_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -81,8 +82,93 @@ pub(crate) struct Job {
     created_ms: i64,
     /// The schedule that started it (WP-84), if any.
     schedule: Option<i64>,
+    /// The sites it tests (scheme, host, port) and since when their passive findings are this scan's.
+    origins: Vec<Origin>,
+    since_ms: i64,
     ctl: Control,
     inner: Mutex<Inner>,
+}
+
+type Origin = (String, String, u16);
+
+fn origins(targets: &[ScanTarget]) -> Vec<Origin> {
+    let mut out: Vec<Origin> = targets
+        .iter()
+        .filter_map(|t| bosun_crawl::parse_url(&t.url))
+        .map(|u| (u.scheme.as_str().to_string(), bare(&u.host), u.port))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn bare(host: &str) -> String {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase()
+}
+
+fn sure(c: Confidence) -> u8 {
+    match c {
+        Confidence::Tentative => 0,
+        Confidence::Firm => 1,
+        Confidence::Certain => 2,
+    }
+}
+
+/// What the passive scanner reported on the sites scan `id` tests (404 when there is no such scan), at least as sure
+/// as `min`. Blocks on the project.
+pub(crate) fn passive_issues(
+    st: &AppState,
+    id: u64,
+    min: Option<&str>,
+) -> Result<Vec<bosun_store::Issue>, Response> {
+    let job = find(st, id)?;
+    let min = min.and_then(Confidence::parse).map_or(0, sure);
+    let filter = bosun_store::IssueFilter {
+        limit: Some(5000),
+        ..Default::default()
+    };
+    let issues = st
+        .project()
+        .issues(&filter)
+        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not read the issues"))?;
+    Ok(issues
+        .into_iter()
+        .filter(|i| !i.rule.starts_with("active-") && i.status != bosun_store::IssueStatus::FalsePositive)
+        .filter(|i| i.last_seen_ms >= job.since_ms && sure(i.confidence) >= min)
+        .filter(|i| job.origins.contains(&(i.scheme.clone(), bare(&i.host), i.port)))
+        .collect())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PassiveQuery {
+    min_confidence: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PassiveFindings {
+    pub issues: Vec<bosun_store::Issue>,
+    /// Flows the passive scanner has not read yet: ask again until this is 0.
+    pub pending: i64,
+}
+
+pub async fn passive(
+    State(st): State<AppState>,
+    caller: Caller,
+    Path(id): Path<u64>,
+    Query(q): Query<PassiveQuery>,
+) -> R {
+    caller.require(Role::Viewer)?;
+    let p = st.project();
+    let pending = p
+        .scan_backlog()
+        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not read the backlog"))?;
+    // The backlog is read first: what it still counted may be missing from the list, never the other way round.
+    let issues = tokio::task::spawn_blocking(move || passive_issues(&st, id, q.min_confidence.as_deref()))
+        .await
+        .map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR, "could not read the issues"))??;
+    Ok(Json(PassiveFindings { issues, pending }).into_response())
 }
 
 /// The scans of this run of the server.
@@ -129,7 +215,7 @@ fn purpose(id: u64) -> String {
     format!("scan-queue:{id}")
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ScanTarget {
     /// Absolute `http` or `https` URL; its query values are insertion points.
     pub url: String,
@@ -145,12 +231,69 @@ pub struct ScanTarget {
     /// insertion points.
     #[serde(default)]
     pub content_type: Option<String>,
+    /// What the form this request came from says each field is (`text`, `hidden`, `submit`, `checkbox`, `radio`,
+    /// `select`...), by field name. Buttons and anti-forgery tokens get no injection check, and a field that is one
+    /// of a fixed set gets only the cheap ones. Leave it out for a request that did not come from a form.
+    #[serde(default)]
+    pub fields: std::collections::BTreeMap<String, String>,
+}
+
+impl ScanTarget {
+    /// The target as the engine takes it; an error when a header is not `Name: value`.
+    pub(crate) fn to_target(&self) -> Result<Target, Box<Response>> {
+        Ok(Target {
+            method: self.method.clone(),
+            url: self.url.clone(),
+            headers: self
+                .headers
+                .iter()
+                .map(|h| header_pair(h).map_err(Box::new))
+                .collect::<Result<_, _>>()?,
+            body: self.body.clone(),
+            content_type: self.content_type.clone(),
+            fields: self.fields.clone(),
+        })
+    }
+}
+
+/// A page that shows whether the session is alive.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+pub struct SessionPollSpec {
+    pub url: String,
+    /// The least seconds between two polls. Default 15.
+    #[serde(default)]
+    pub every_secs: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ScanStartBody {
-    /// The requests to test (1 to 2000).
+    /// The target is a test system whose data may be changed (default false): with no checks named, the checks that
+    /// save data run too, and with `from_crawl` the POST forms are included.
+    #[serde(default)]
+    pub test_system: bool,
+    /// Set by the server: when the traffic this scan's targets came from began, so that what the passive scanner saw
+    /// then counts as the scan's. Whatever a client sends is replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(ignore)]
+    pub since_ms: Option<i64>,
+    /// The requests to test (1 to 2000). Give exactly one of `targets`, `from_crawl` and `from_flows`.
+    #[serde(default)]
     pub targets: Vec<ScanTarget>,
+    /// Test what a finished crawl found: its pages, forms and script requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_crawl: Option<u64>,
+    /// Test these requests from the history (at most 2000), with the headers and bodies they were sent with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from_flows: Vec<i64>,
+    /// With `from_crawl`: also send POST forms and script requests with a body. They can change data. Default false.
+    #[serde(default)]
+    pub post_forms: bool,
+    /// With `from_crawl`: test a few pages of each shape (`/product/{id}`), not every one. Default true.
+    #[serde(default)]
+    pub group: Option<bool>,
+    /// With `from_crawl` and grouping: how many pages of each shape to test. Default 3.
+    #[serde(default)]
+    pub samples_per_shape: Option<usize>,
     /// Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target), the opt-in prototype pollution and the intrusive SQL injection fingerprint run only when named.
     #[serde(default)]
     pub checks: Vec<String>,
@@ -163,9 +306,40 @@ pub struct ScanStartBody {
     /// The least time between two request starts in one unit, milliseconds (at most 60000).
     #[serde(default)]
     pub delay_ms: Option<u64>,
-    /// The most requests the scan may send (1 to 200000, default 5000).
+    /// The most requests the scan may send. Omitted or 0 means no limit.
     #[serde(default)]
     pub max_requests: Option<u64>,
+    /// Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` (or
+    /// rate-limit headers) slows the scan further. Omitted: no pace beyond the gate's own limit.
+    #[serde(default)]
+    pub rate: Option<String>,
+    /// Leave out the points of a target that has answered everything alike (all 404, all 403) or that rejects the
+    /// probes while serving the plain request (a WAF), keeping a spot check; each skip is listed in the result.
+    /// Default true.
+    #[serde(default)]
+    pub prune: Option<bool>,
+    /// What an answer looks like when the session your `headers` carry has ended (a status, a redirect to the login
+    /// page, a phrase in the body). Such answers are never judged: their units are run again at the end and listed
+    /// as unverified, and the scan stops when they keep coming. Not needed with `session`, which brings its own.
+    #[serde(default)]
+    pub logged_out: Option<crate::sessionspec::ExpirySpec>,
+    /// A page to ask now and then, with the scan's credentials, to see whether the session is still alive; its answer
+    /// is judged by `logged_out` or the session's own expiry rule. Needs one of them.
+    #[serde(default)]
+    pub session_poll: Option<SessionPollSpec>,
+    /// Put a fresh anti-CSRF token into form posts that carry one (read from the page the form is on). Default true.
+    #[serde(default)]
+    pub csrf: Option<bool>,
+    /// Report only findings at least this sure: `tentative` (everything), `firm` or `certain`. The rest are counted.
+    #[serde(default)]
+    pub min_confidence: Option<String>,
+    /// The most findings one check may report (0, the default, sets no limit). The rest are counted by check.
+    #[serde(default)]
+    pub max_per_check: Option<usize>,
+    /// Run a check that found something once more before reporting it, and drop the finding if the second run does
+    /// not find it again (findings a callback or fingerprint proved are not run again). Default true.
+    #[serde(default)]
+    pub reverify: Option<bool>,
     /// Extra headers for every request, each `Name: value`.
     #[serde(default)]
     pub headers: Vec<String>,
@@ -236,8 +410,8 @@ pub(crate) fn build(
     custom: &[Arc<bosun_checks::Compiled>],
 ) -> Result<(Options, Vec<Target>), Response> {
     let bad = |m: &str| reject(StatusCode::BAD_REQUEST, m);
-    if b.targets.is_empty() || b.targets.len() > MAX_TARGETS {
-        return Err(bad("give 1 to 2000 targets"));
+    if b.targets.is_empty() || b.targets.len() > MAX_BUILT_TARGETS {
+        return Err(bad("give 1 to 50000 targets"));
     }
     let strength = match b.strength.as_deref() {
         None | Some("medium") => Strength::Medium,
@@ -251,13 +425,40 @@ pub(crate) fn build(
         strength,
         concurrency: b.concurrency.unwrap_or(d.concurrency),
         delay_ms: b.delay_ms.unwrap_or(0).min(60_000),
+        pace: b
+            .rate
+            .as_deref()
+            .map(bosun_http::Pace::parse)
+            .transpose()
+            .map_err(|e| bad(&e))?,
         max_requests: b.max_requests.unwrap_or(d.max_requests),
+        prune: b.prune.unwrap_or(d.prune),
+        session_poll: b.session_poll.as_ref().map(|p| bosun_active::SessionPoll {
+            url: p.url.clone(),
+            every_secs: p.every_secs.unwrap_or(15),
+        }),
+        csrf: b.csrf.unwrap_or(d.csrf),
+        min_confidence: match b.min_confidence.as_deref() {
+            None | Some("tentative") => None,
+            Some("firm") => Some(bosun_active::Confidence::Firm),
+            Some("certain") => Some(bosun_active::Confidence::Certain),
+            Some(_) => return Err(bad("min_confidence is tentative, firm or certain")),
+        },
+        max_per_check: b.max_per_check.unwrap_or(d.max_per_check),
+        reverify: b.reverify.unwrap_or(d.reverify),
+        logged_out: b.logged_out.as_ref().map(|e| bosun_auth::Expiry {
+            statuses: e.statuses.clone(),
+            redirect_contains: e.redirect_contains.clone(),
+            body_contains: e.body_contains.clone(),
+            logged_in_contains: e.logged_in_contains.clone(),
+        }),
         headers: b
             .headers
             .iter()
             .map(|h| header_pair(h))
             .collect::<Result<_, _>>()?,
         verify_tls: b.verify_tls,
+        test_system: b.test_system,
         custom: custom.to_vec(),
         fingerprint_confirmed: b
             .confirm_fingerprint
@@ -266,9 +467,6 @@ pub(crate) fn build(
             .collect(),
         ..d
     };
-    if o.max_requests > MAX_REQUESTS {
-        return Err(bad("max_requests is at most 200000"));
-    }
     // The OAST session is connected when the scan starts; here it only has to be asked for.
     let mut checked = o.clone();
     if let Some(s) = &b.oast {
@@ -288,17 +486,7 @@ pub(crate) fn build(
     checked.validate().map_err(|e| bad(&e.to_string()))?;
     let mut targets = Vec::new();
     for t in &b.targets {
-        targets.push(Target {
-            method: t.method.clone(),
-            url: t.url.clone(),
-            headers: t
-                .headers
-                .iter()
-                .map(|h| header_pair(h))
-                .collect::<Result<_, _>>()?,
-            body: t.body.clone(),
-            content_type: t.content_type.clone(),
-        });
+        targets.push(t.to_target().map_err(|r| *r)?);
     }
     // Every target must parse now, so a typo is a 400 and not a failed scan.
     for t in &targets {
@@ -333,6 +521,9 @@ pub struct ScanInfo {
     pub requests: u64,
     pub findings: usize,
     pub error: Option<String>,
+    /// What the targets were built from. Only in the reply that starts a `from_crawl` or `from_flows` scan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::targets::SourceSummary>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -352,6 +543,59 @@ pub struct ScanDetail {
     /// Polling the OAST server failed, so callbacks may have been missed (the findings so far stand).
     #[serde(default)]
     pub oast_error: Option<String>,
+    /// Responses by status code (`"200": 1234`), so a run can show rate limiting or overload.
+    pub statuses: std::collections::BTreeMap<u16, u64>,
+    /// Requests that got no response (connect failure, reset or timeout).
+    pub no_answer: u64,
+    /// Responses that carried a `Retry-After` header.
+    pub retry_after: u64,
+    /// Requests sent again because the host throttled the first try (a throttled answer never reaches a check).
+    pub retries: u64,
+    /// Requests still throttled after every try; they gave no answer.
+    pub gave_up: u64,
+    /// Times the scan cut the requests it keeps in flight to a host, and the lowest it went (0: never).
+    pub backoffs: u64,
+    pub lowest_concurrency: usize,
+    /// Units that were throttled and run again at the end.
+    pub retried_units: usize,
+    /// Units still not verified after that: what they found rests on throttled answers. The first 100 as `url [point]`.
+    pub unverified_units: usize,
+    pub unverified: Vec<String>,
+    /// Targets whose points were left out because they could not answer, and why.
+    pub skipped: Vec<ScanSkipped>,
+    /// Points whose value never changed the answer, so the boolean SQL injection, XPath and LDAP checks left them out.
+    pub inert_points: u64,
+    /// Fields that were a button's label or an anti-forgery token, per their form: no injection check was sent.
+    pub fixed_points: u64,
+    /// Fields that were one of a fixed set (checkbox, radio, select): the boolean, time, XPath and LDAP checks left them out.
+    pub choice_points: u64,
+    /// Answers that meant the session had ended; they reached no check and their units were run again.
+    pub session_lost: u64,
+    /// Fresh anti-CSRF tokens put into form posts.
+    pub csrf_refreshes: u64,
+    /// Requests to the session poll page.
+    pub session_polls: u64,
+    /// The page that showed, at the end, that the scan's own cookie or token had stopped working (see
+    /// `logged_out`): what was tested after that was tested signed out.
+    pub session_ended: Option<String>,
+    /// Pages visited again after a sign-in, for the posts that came from them.
+    pub state_restores: u64,
+    /// Findings dropped because a second run of their check did not find them again, as `check url [point]`.
+    pub not_reproduced: Vec<String>,
+    /// Findings left out because their check had reported the most it may (`max_per_check`), by check.
+    pub capped: std::collections::BTreeMap<String, u64>,
+    /// Findings left out because they were less sure than `min_confidence`.
+    pub below_threshold: u64,
+    /// Requests sent, by check.
+    pub by_check: std::collections::BTreeMap<String, u64>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScanSkipped {
+    pub url: String,
+    pub reason: String,
+    /// Points not tested.
+    pub units: usize,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -390,6 +634,7 @@ fn info(j: &Job) -> ScanInfo {
         requests: g.requests,
         findings: g.findings.len(),
         error: g.error.clone(),
+        source: None,
     }
 }
 
@@ -403,6 +648,37 @@ fn detail(j: &Job) -> ScanDetail {
         refused: r.refused,
         truncated: r.truncated,
         oast_error: r.oast_error,
+        statuses: r.answers.by_status,
+        no_answer: r.answers.no_answer,
+        retry_after: r.answers.retry_after,
+        retries: r.answers.retries,
+        gave_up: r.answers.gave_up,
+        backoffs: r.answers.backoffs,
+        lowest_concurrency: r.answers.lowest_concurrency,
+        retried_units: r.retried_units,
+        unverified_units: r.unverified_units,
+        unverified: r.unverified,
+        skipped: r
+            .skipped
+            .into_iter()
+            .map(|k| ScanSkipped {
+                url: k.url,
+                reason: k.reason,
+                units: k.units,
+            })
+            .collect(),
+        inert_points: r.answers.inert_points,
+        fixed_points: r.answers.fixed_points,
+        choice_points: r.answers.choice_points,
+        session_lost: r.answers.session_lost,
+        csrf_refreshes: r.answers.csrf_refreshes,
+        session_polls: r.answers.session_polls,
+        session_ended: r.session_ended,
+        state_restores: r.answers.state_restores,
+        not_reproduced: r.not_reproduced,
+        capped: r.capped,
+        below_threshold: r.below_threshold,
+        by_check: r.answers.by_check,
     }
 }
 
@@ -740,7 +1016,9 @@ async fn run(
     .await;
     // DOM XSS goes through the browser, after the checks that send requests, and only when named.
     if opts.checks.iter().any(|c| bosun_active::is_browser_check(c)) && !job.ctl.is_stopped() {
-        match crate::browsercrawl::browser_checks(&st, &targets, &job.ctl, &opts.checks).await {
+        match crate::browsercrawl::browser_checks(&st, &targets, &job.ctl, &opts.checks, opts.verify_tls)
+            .await
+        {
             Ok(found) => {
                 for f in &found {
                     sink.finding(f);
@@ -823,8 +1101,10 @@ fn evict(jobs: &mut Vec<Arc<Job>>) {
     }
 }
 
-pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<ScanStartBody>) -> R {
+pub async fn start(State(st): State<AppState>, caller: Caller, Json(mut b): Json<ScanStartBody>) -> R {
     caller.require(Role::Tester)?;
+    let from = crate::targets::source_label(&b);
+    let source = crate::targets::resolve(&st, &mut b).await?;
     // Everything is checked now, so a mistake is a 400 and not a failure later in the queue.
     let custom = custom_active(&st).await;
     let (opts, targets) = build(&b, &custom)?;
@@ -839,6 +1119,11 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
         )
     } else {
         String::new()
+    };
+    let test_system = if opts.test_system {
+        ", test system: checks that change data and POST forms allowed"
+    } else {
+        ""
     };
     let b_oast = apply_oast(&st, &caller, &b).await?;
     if b.checks.iter().any(|c| bosun_active::is_browser_check(c)) {
@@ -862,11 +1147,15 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
             &st,
             "scan.start",
             &format!(
-                "scan {}: {} targets, strength {:?}, up to {} requests{}{}{}",
+                "scan {}: {} targets{from}{test_system}, strength {:?}, {}{}{}{}",
                 id,
                 n_targets,
                 opts.strength,
-                opts.max_requests,
+                if opts.max_requests == 0 {
+                    "no request limit".to_string()
+                } else {
+                    format!("up to {} requests", opts.max_requests)
+                },
                 if with_session {
                     ", signed in by a login macro"
                 } else {
@@ -877,7 +1166,9 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Sca
             ),
         )
         .await;
-    Ok(Json(info(&job)).into_response())
+    let mut out = info(&job);
+    out.source = source;
+    Ok(Json(out).into_response())
 }
 
 /// A scan that asks for out-of-band checks: sets the project's OAST server when the request names one. Returns the
@@ -951,6 +1242,8 @@ pub(crate) async fn enqueue(
         targets: n_targets,
         created_ms: now_ms(),
         schedule,
+        origins: origins(&b.targets),
+        since_ms: b.since_ms.unwrap_or_else(now_ms),
         ctl: Control::new(),
         spec: Mutex::new(Some(b)),
         inner: Mutex::new(Inner::default()),
@@ -992,6 +1285,8 @@ pub async fn restore(st: &AppState) {
             targets: spec.as_ref().map_or(0, |b| b.targets.len()),
             created_ms: row.created_ms,
             schedule: None,
+            origins: spec.as_ref().map(|b| origins(&b.targets)).unwrap_or_default(),
+            since_ms: spec.as_ref().and_then(|b| b.since_ms).unwrap_or(row.created_ms),
             ctl: Control::new(),
             spec: Mutex::new(None),
             inner: Mutex::new(Inner::default()),

@@ -4,6 +4,7 @@
     bench/run.py run   [--targets a,b] [--tools bosun,zap] [--out DIR]   start targets, scan, score, report
     bench/run.py score [--out DIR]                                        re-score saved scanner output
     bench/run.py report [--out DIR]                                       rewrite results.md from results.json
+    bench/run.py baseline [--targets a,b] [--out DIR]                     write truth/expected/ from a run's findings
     bench/run.py down                                                     stop and remove every target
 
 Everything runs in local containers on the `bosun-bench` compose network; targets are published on 127.0.0.1 only.
@@ -15,6 +16,7 @@ import json
 import os
 import pathlib
 import re
+import ssl
 import subprocess
 import sys
 import time
@@ -29,9 +31,11 @@ HERE = pathlib.Path(__file__).resolve().parent
 COMPOSE = ["docker", "compose", "-f", str(HERE / "compose.yaml")]
 NETWORK = "bosun-bench_default"
 BOSUN_IMAGE = os.environ.get("BOSUN_IMAGE", "bosun:local")
+BROWSER_IMAGE = os.environ.get("BOSUN_BROWSER_IMAGE", "bosun-bench-browser:local")
 ZAP_IMAGE = os.environ.get("ZAP_IMAGE", "ghcr.io/zaproxy/zaproxy:stable")
-MAX_REQUESTS = os.environ.get("BENCH_MAX_REQUESTS", "20000")
+MAX_REQUESTS = os.environ.get("BENCH_MAX_REQUESTS", "0")
 SCAN_TIMEOUT = int(os.environ.get("BENCH_SCAN_TIMEOUT", "3600"))
+MAX_PAGES = os.environ.get("BENCH_MAX_PAGES", "5000")  # the Benchmark has ~2,700 pages; 200 stops the crawl at a tenth of it
 TOOLS = ("bosun", "zap")
 
 
@@ -49,25 +53,41 @@ def parse_mem(s):
     return float(m.group(1)) * UNITS.get(m.group(2).lower(), 1) if m else 0.0
 
 
-def run_container(name, image, args, mounts, user=None):
-    """Run one scanner container to the end. Returns (seconds, peak_rss_mib, exit_code, log tail)."""
+def anon_bytes(stat):
+    """The `anon` line of a cgroup v2 `memory.stat`: the memory the processes themselves hold (heap, stacks), without
+    the page cache and other file-backed memory the kernel can drop. 0 when there is no such line."""
+    m = re.search(r"^anon (\d+)$", stat, re.M)
+    return float(m.group(1)) if m else 0.0
+
+
+def run_container(name, image, args, mounts, user=None, opts=()):
+    """Run one scanner container to the end.
+    Returns (seconds, peak_cgroup_mib, peak_anon_mib, exit_code, log tail). The cgroup peak includes page cache
+    (a scan's own database written to the container's disk counts); the anon peak is what the processes hold."""
     cmd = ["docker", "run", "-d", "--name", name, "--network", NETWORK]
     if user:
         cmd += ["--user", user]
+    cmd += list(opts)
     for host, ctr in mounts:
         cmd += ["-v", f"{host}:{ctr}"]
     sh(cmd + [image] + args)
-    start, peak = time.monotonic(), 0.0
+    start, peak, anon = time.monotonic(), 0.0, 0.0
     # cgroup v2 keeps the container's high-water mark in memory.peak, which catches short spikes and scans that
     # end within a second (a `docker stats` call takes about that long); `docker stats` is the fallback.
     cid = sh(["docker", "inspect", "-f", "{{.Id}}", name]).stdout.strip()
     peak_files = glob.glob(f"/sys/fs/cgroup/**/docker-{cid}.scope/memory.peak", recursive=True)
+    stat_files = glob.glob(f"/sys/fs/cgroup/**/docker-{cid}.scope/memory.stat", recursive=True)
     try:
         while True:
             if peak_files:
                 try:
                     peak = max(peak, float(pathlib.Path(peak_files[0]).read_text()))
                 except (OSError, ValueError):
+                    pass
+            if stat_files:  # anon has no high-water mark of its own: the highest of the polls
+                try:
+                    anon = max(anon, anon_bytes(pathlib.Path(stat_files[0]).read_text()))
+                except OSError:
                     pass
             if time.monotonic() - start > SCAN_TIMEOUT:
                 sh(["docker", "kill", name], check=False)
@@ -82,7 +102,7 @@ def run_container(name, image, args, mounts, user=None):
         secs = time.monotonic() - start
         code = int(sh(["docker", "inspect", "-f", "{{.State.ExitCode}}", name]).stdout.strip())
         tail = sh(["docker", "logs", "--tail", "20", name], check=False)
-        return secs, peak / 2**20, code, (tail.stdout + tail.stderr)[-2000:]
+        return secs, peak / 2**20, anon / 2**20, code, (tail.stdout + tail.stderr)[-2000:]
     finally:
         sh(["docker", "rm", "-f", name], check=False)
 
@@ -95,11 +115,22 @@ def image_digest(image):
 # ---- running the scanners ----------------------------------------------------------------------------------------
 
 
-def wait_port(port, timeout=600):
+def probe_url(port, tls=False):
+    return f"{'https' if tls else 'http'}://127.0.0.1:{port}/"
+
+
+def wait_port(port, timeout=600, tls=False):
+    """Wait until the target answers. A TLS target (the Benchmark) is probed over https without verifying its
+    self-signed certificate; plain http to it never counts as an answer."""
+    ctx = None
+    if tls:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         try:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3)
+            urllib.request.urlopen(probe_url(port, tls), timeout=3, context=ctx)
             return
         except urllib.error.HTTPError:
             return  # it answered
@@ -140,8 +171,9 @@ def _retry(what, attempt, tries=40):
     raise SystemExit(f"{what} login failed")
 
 
-def login_dvwa(port):
-    """Create DVWA's database, sign in as admin and set the security level to low. Returns a Cookie header value."""
+def login_dvwa(port, level="low"):
+    """Create DVWA's database, sign in as admin and set the security level (the `security` cookie). Returns a Cookie
+    header value."""
     def token(html):
         m = re.search(r"user_token' value='([0-9a-f]+)", html)
         return m.group(1) if m else ""
@@ -153,7 +185,7 @@ def login_dvwa(port):
                             "user_token": token(call("/login.php"))})
         sid = {c.name: c.value for c in jar}.get("PHPSESSID")
         # Signed in only if a page behind the login answers (it redirects to login.php otherwise).
-        return sid and "Logout" in call("/index.php") and f"PHPSESSID={sid};security=low"  # no space: ZAP splits on it
+        return sid and "Logout" in call("/index.php") and f"PHPSESSID={sid};security={level}"  # no space: ZAP splits on it
     return _retry("DVWA", attempt)
 
 
@@ -169,14 +201,30 @@ def login_webgoat(port):
     return _retry("WebGoat", attempt)
 
 
-LOGINS = {"dvwa": login_dvwa, "webgoat": login_webgoat}
+def login_juice_shop(port):
+    """Sign in as Juice Shop's documented administrator. Returns an Authorization header."""
+    def attempt():
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/rest/user/login", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"email": "admin@juice-sh.op", "password": "admin123"}).encode())
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return "Authorization: Bearer " + json.loads(r.read())["authentication"]["token"]
+    return _retry("Juice Shop", attempt)
+
+
+LOGINS = {"dvwa": login_dvwa, "webgoat": login_webgoat, "juice-shop": login_juice_shop}
 
 
 def scan_bosun(name, t, out, cookie=None):
     args = ["scan", "--allow-private", "--fail-on", "none", "--quiet", "--max-requests", MAX_REQUESTS,
-            "--timeout", str(SCAN_TIMEOUT), "--post-forms", "--ignore-robots", "--sarif", "/out/bosun.sarif", "--json", "/out/bosun.json"]
-    if cookie:
-        args += ["-H", f"Cookie: {cookie}"]
+            "--max-pages", MAX_PAGES,
+            "--timeout", str(SCAN_TIMEOUT), "--post-forms", "--ignore-robots", "--sarif", "/out/bosun.sarif", "--json", "/out/bosun.json",
+            "--trace", "/out/trace.json"]
+    if t.get("test_system"):  # a throwaway container: the checks that save data may run on it
+        args.insert(1, "--test-system")
+    if t.get("browser"):  # crawl with headless Chromium: single-page apps show nothing to a link crawler
+        args.insert(1, "--browser")
+    if cookie:  # a login gives a cookie, or a whole Authorization header
+        args += ["-H", cookie if cookie.startswith("Authorization:") else f"Cookie: {cookie}"]
     for x in t.get("exclude", []):  # URLs that would end the session or reset the target
         args += ["--exclude", x]
     # TLS certificates of the target are not verified unless --verify-tls is given (the Benchmark is self-signed).
@@ -186,7 +234,18 @@ def scan_bosun(name, t, out, cookie=None):
         args += ["--import", "/out/spec.json", "--import-format", t["import_format"], "--base-url", t["url"]]
     else:
         args += [t["url"]]
+    if t.get("browser"):
+        build_browser_image()
+        seccomp = HERE.parent / "deploy" / "seccomp" / "bosun-browser.json"
+        return run_container(f"bench-bosun-{name}", BROWSER_IMAGE, args, [(out, "/out")],
+                             user=f"{os.getuid()}:{os.getgid()}", opts=["--security-opt", f"seccomp={seccomp}"])
     return run_container(f"bench-bosun-{name}", BOSUN_IMAGE, args, [(out, "/out")], user="0:0")
+
+
+def build_browser_image():
+    """The scanner image plus Chromium, built from the current bosun image (cheap when nothing changed)."""
+    sh(["docker", "build", "-q", "-f", str(HERE / "browser.Dockerfile"), "--build-arg", f"BOSUN_IMAGE={BOSUN_IMAGE}",
+        "-t", BROWSER_IMAGE, str(HERE)])
 
 
 def scan_zap(name, t, out, cookie=None):
@@ -200,9 +259,10 @@ def scan_zap(name, t, out, cookie=None):
         spec.write_text(json.dumps(d))
         args = ["zap-api-scan.py", "-t", "/zap/wrk/spec-zap.json", "-f", t["import_format"], "-J", "zap.json", "-I"]
     if cookie:  # every request, spider and scanner alike, carries the session
+        header, value = ("Authorization", cookie.split(" ", 1)[1].replace(" ", "\\ ")) if cookie.startswith("Authorization:") else ("Cookie", cookie)
         r = "replacer.full_list(0)"
         args += ["-z", f"-config {r}.description=bench -config {r}.enabled=true -config {r}.matchtype=REQ_HEADER "
-                       f"-config {r}.matchstr=Cookie -config {r}.regex=false -config {r}.replacement={cookie}"]
+                       f"-config {r}.matchstr={header} -config {r}.regex=false -config {r}.replacement={value}"]
     zc = " ".join(f"-config globalexcludeurl.url_list.url({i}).regex=.*{re.escape(x)}.* "
                   f"-config globalexcludeurl.url_list.url({i}).enabled=true"
                   for i, x in enumerate(t.get("exclude", [])))
@@ -250,6 +310,56 @@ def findings_zap(path, classes):
     return res
 
 
+def load_expected(name):
+    """The findings a target's scan is expected to keep making (`truth/expected/<name>.json`), or None. Each is a real
+    case of the truth that an earlier measured run found: a scan that stops finding one has lost recall."""
+    f = HERE / "truth" / "expected" / f"{name}.json"
+    return json.loads(f.read_text()) if f.exists() else None
+
+
+def recall(findings, truth, expected):
+    """Found, missed and new against the expected file. `found` and `missed` split the expected cases by whether a
+    finding of the same class lands on the case's path; `new` is a real case of the truth found now that the file
+    does not list (a gain to add to it with `baseline`); `unlisted` counts classified findings that land on no case of
+    the truth at all (a false positive or something the truth does not measure). An expected case marked `flaky` that is
+    not found goes to `unstable` and not to `missed`."""
+    hit = lambda c, path: any(fc == c and path in p for fc, _r, p in findings)
+    key = lambda e: (e["class"], e["path"])
+    want = {key(e) for e in expected["expected"]}
+    flaky = {key(e) for e in expected["expected"] if e.get("flaky")}
+    found = sorted(k for k in want if hit(*k))
+    missed = sorted(want - set(found) - flaky)
+    unstable = sorted(flaky - set(found))  # a case that three runs of one build disagreed on: not a lost recall
+    new = sorted(key(e) for e in truth.get("vulns", []) if key(e) not in want and hit(*key(e)))
+    cases = truth.get("vulns", []) + truth.get("safe", [])
+    unlisted = {(c, p) for c, _r, p in findings if c and not any(c == e["class"] and e["path"] in p for e in cases)}
+    return {"expected": len(want), "found": len(found), "missed": [list(k) for k in missed],
+            "unstable": [list(k) for k in unstable], "new": [list(k) for k in new], "unlisted": len(unlisted)}
+
+
+def reach(truth, trace, findings):
+    """Per truth case, how far the scan got, from the crawl's trace (`bosun scan --trace`). One of:
+    `tested` (a target on the case's path went to the scan), `reached` (a page or a form's action was seen there but
+    no target was made of it), `called` (only a script's request was seen there, and it was not made a target: a
+    POST without --post-forms, say), `missed` (nothing). `found` says whether a finding of the case's class came.
+    Matching is by path, as `score` does. Returns None without a trace."""
+    if not trace:
+        return None
+    path = lambda u: urlparse(u).path
+    seen = {
+        "tested": [path(t["url"]) for t in trace.get("targets", [])],
+        "reached": [path(x["url"]) for x in trace.get("pages", []) + trace.get("forms", [])],
+        "called": [path(x["url"]) for x in trace.get("calls", [])],
+    }
+    rows = []
+    for e in truth.get("vulns", []):
+        level = next((lv for lv in ("tested", "reached", "called") if any(e["path"] in p for p in seen[lv])), "missed")
+        rows.append({"class": e["class"], "path": e["path"], "reach": level,
+                     "found": any(c == e["class"] and e["path"] in p for c, _r, p in findings)})
+    counts = {lv: sum(1 for r in rows if r["reach"] == lv) for lv in ("tested", "reached", "called", "missed")}
+    return {"counts": counts, "cases": rows}
+
+
 def truth_from_csv(text):
     """OWASP Benchmark expectedresults: `# header` then `test name, category, real vulnerability, cwe`."""
     t = {"vulns": [], "safe": []}
@@ -262,24 +372,99 @@ def truth_from_csv(text):
 
 
 def score(findings, truth):
-    """Detection rate over real issues and false positives over safe cases; null when there is no truth."""
+    """Detection rate over real issues and false positives over safe cases; null when there is no truth. A real issue
+    marked `reachable: false` (client-side, or a second-order flow) counts against the rate, as it would for a user,
+    and is also left out of `detection_rate_reachable`, so a gap in the scanner shows apart from one in the method."""
     vulns, safe = truth.get("vulns", []), truth.get("safe", [])
     hit = lambda e: any(c == e["class"] and e["path"] in p for c, _r, p in findings)
     tp = sum(1 for e in vulns if hit(e))
     fp = sum(1 for e in safe if hit(e))
+    reach = [e for e in vulns if e.get("reachable", True)]
+    tp_reach = sum(1 for e in reach if hit(e))
     return {
         "findings": len(findings),
         "classified": sum(1 for f in findings if f[0]),
         "true_positives": tp if vulns else None,
         "detection_rate": tp / len(vulns) if vulns else None,
+        "detection_rate_reachable": tp_reach / len(reach) if reach else None,
         "false_positives": fp if safe else None,
         "false_positive_rate": fp / len(safe) if safe else None,
         "truth_vulns": len(vulns),
+        "truth_unreachable": len(vulns) - len(reach),
         "truth_safe": len(safe),
     }
 
 
+# Checks no truth can measure, and why.
+NO_TRUTH = {
+    "active-custom-yaml": "runs the project's own YAML checks",
+    "active-timing-hint": "a hint that steers other checks, never a finding",
+}
+
+
+def coverage(truths, classes, checks):
+    """What the truth files measure. `truths` maps a target to its truth, `classes` is classes.json, `checks` the
+    registered check ids. Returns the real and safe cases per class and target, the classes with no real cases and
+    no safe cases anywhere, and the checks that map to no class (so no truth can measure them)."""
+    per = {c: {} for c in classes}
+    for target, truth in truths.items():
+        for kind in ("vulns", "safe"):
+            for e in truth.get(kind, []):
+                if e["class"] in per:
+                    cell = per[e["class"]].setdefault(target, {"vulns": 0, "safe": 0})
+                    cell[kind] += 1
+    mapped = [re.compile(rx) for c in classes.values() for rx in c.get("bosun", [])]
+    return {
+        "per_class": per,
+        "no_real": sorted(c for c, t in per.items() if not any(v["vulns"] for v in t.values())),
+        "no_safe": sorted(c for c, t in per.items() if not any(v["safe"] for v in t.values())),
+        "unmapped_checks": sorted(c for c in checks if c not in NO_TRUTH and not any(m.search(c) for m in mapped)),
+    }
+
+
 # ---- commands ----------------------------------------------------------------------------------------------------
+
+
+def extras(name, tool, out, findings, truth):
+    """What a Bosun run adds to its score: request counters, recall against the expected file, and the reach trace.
+    The reach cases go to `reach.json` beside the scan's output; the results keep the counts."""
+    if tool != "bosun":
+        return {}
+    x = {}
+    if (out / "bosun.json").exists():
+        d = json.loads((out / "bosun.json").read_text())
+        x.update({k: d[k] for k in ("requests", "fixed_points", "choice_points", "inert_points") if k in d})
+    expected = load_expected(name)
+    if expected:
+        x["recall"] = recall(findings, truth, expected)
+    trace = out / "trace.json"
+    r = reach(truth, json.loads(trace.read_text()) if trace.exists() else None, findings)
+    if r:
+        (out / "reach.json").write_text(json.dumps(r, indent=2) + "\n")
+        x["reach"] = r["counts"]
+    return x
+
+
+def cmd_baseline(a):
+    """Write the expected file of each target in a run from what that run found: `bench/run.py baseline --out DIR`.
+    Review the diff before keeping it: it says what the scan is expected to keep finding."""
+    out_root = pathlib.Path(a.out).resolve()
+    classes = load_classes()
+    targets = json.loads((HERE / "targets.json").read_text())
+    names = a.targets.split(",") if a.targets else [n for n in targets if (out_root / n / "bosun.sarif").exists()]
+    for name in names:
+        t = targets[name]
+        out = out_root / name
+        truth = (truth_from_csv((out / "expected.csv").read_text()) if "truth_from_container" in t
+                 else json.loads((HERE / t["truth"]).read_text()))
+        f = findings_bosun(out / "bosun.sarif", classes)
+        exp = [{"class": e["class"], "path": e["path"]} for e in truth.get("vulns", [])
+               if any(c == e["class"] and e["path"] in p for c, _r, p in f)]
+        dest = HERE / "truth" / "expected" / f"{name}.json"
+        dest.parent.mkdir(exist_ok=True)
+        dest.write_text(json.dumps({"target": name, "source": f"{out_root.name}, {time.strftime('%Y-%m-%d')}",
+                                    "expected": exp}, indent=1) + "\n")
+        print(f"{name}: {len(exp)} of {len(truth.get('vulns', []))} cases expected -> {dest}")
 
 
 def cmd_run(a):
@@ -301,33 +486,66 @@ def cmd_run(a):
         out = out_root / name
         out.mkdir(exist_ok=True)
         out.chmod(0o777)
-        sh(COMPOSE + ["--profile", name, "up", "-d", "--build"])
+        service = t.get("service", name)  # several targets (DVWA's levels) can be one container
+        sh(COMPOSE + ["--profile", service, "up", "-d", "--build"])
         try:
-            wait_port(t["port"])
+            wait_port(t["port"], tls=bool(t.get("tls")))
             if "truth_from_container" in t:
-                cid = sh(COMPOSE + ["--profile", name, "ps", "-q", name]).stdout.strip()
+                cid = sh(COMPOSE + ["--profile", service, "ps", "-q", service]).stdout.strip()
                 sh(["docker", "cp", f"{cid}:{t['truth_from_container']}", str(out / "expected.csv")])
                 truth = truth_from_csv((out / "expected.csv").read_text())
             else:
                 truth = json.loads((HERE / t["truth"]).read_text())
-            cookie = LOGINS[t["login"]](t["port"]) if "login" in t else None
+            cookie = (LOGINS[t["login"]](t["port"], **({"level": t["level"]} if "level" in t else {}))
+                      if "login" in t else None)
             res = {"truth_status": truth.get("status", "populated"), "tools": {}}
             for tool in tools:
                 for stale in ("bosun.sarif", "bosun.json", "zap.json"):  # never score an earlier run's output
                     if stale.startswith(tool):
                         (out / stale).unlink(missing_ok=True)
-                secs, rss, code, log = (scan_bosun if tool == "bosun" else scan_zap)(name, t, out, cookie)
+                secs, rss, heap, code, log = (scan_bosun if tool == "bosun" else scan_zap)(name, t, out, cookie)
                 (out / f"{tool}.log").write_text(log)
                 f = (findings_bosun(out / "bosun.sarif", classes) if tool == "bosun"
                      else findings_zap(out / "zap.json", classes))
                 res["tools"][tool] = {"seconds": round(secs, 1), "peak_memory_mib": round(rss, 1),
-                                      "exit_code": code, "timed_out": secs >= SCAN_TIMEOUT, **score(f, truth)}
+                                      "peak_anon_mib": round(heap, 1),
+                                      "exit_code": code, "timed_out": secs >= SCAN_TIMEOUT, **score(f, truth),
+                                      **extras(name, tool, out, f, truth)}
             results["targets"][name] = res
         except SystemExit as e:  # one target that will not start or sign in must not lose the others' results
             results["targets"][name] = {"error": str(e)}
         finally:
-            sh(COMPOSE + ["--profile", name, "down", "-v"], check=False)
+            sh(COMPOSE + ["--profile", service, "down", "-v"], check=False)
         write_results(out_root, results)
+
+
+def gate(results):
+    """Judge saved results: (problems, notes). A target that did not run, or an expected case Bosun no longer finds,
+    is a problem; a target with no expected file is only a note; unstable (flaky) cases never count."""
+    problems, notes = [], []
+    for name, res in results["targets"].items():
+        if "error" in res:
+            problems.append(f"{name}: did not run ({res['error']})")
+            continue
+        r = res.get("tools", {}).get("bosun", {}).get("recall")
+        if r is None:
+            notes.append(f"{name}: no baseline (no expected file), nothing to gate on")
+            continue
+        for cls, path in r["missed"]:
+            problems.append(f"{name}: expected {cls} at {path} was not found")
+        notes.append(f"{name}: {r['found']} of {r['expected']} expected cases found"
+                     + (f", {len(r['unstable'])} unstable" if r["unstable"] else ""))
+    return problems, notes
+
+
+def cmd_gate(a):
+    problems, notes = gate(json.loads((pathlib.Path(a.out).resolve() / "results.json").read_text()))
+    for n in notes:
+        print(n)
+    for p in problems:
+        print("FAIL:", p)
+    if problems:
+        sys.exit(1)
 
 
 def cmd_score(a):
@@ -346,12 +564,35 @@ def cmd_score(a):
             f = (findings_bosun(out / "bosun.sarif", classes) if tool == "bosun"
                  else findings_zap(out / "zap.json", classes))
             m.update(score(f, truth))
+            m.update(extras(name, tool, out, f, truth))
     write_results(out_root, results)
 
 
 def cmd_report(a):
     out_root = pathlib.Path(a.out).resolve()
     write_results(out_root, json.loads((out_root / "results.json").read_text()))
+
+
+def cmd_coverage(_a):
+    """Print what the truth files measure and what they do not: `python3 bench/run.py coverage`."""
+    classes = load_classes()
+    targets = json.loads((HERE / "targets.json").read_text())
+    truths = {}
+    for name, t in targets.items():
+        if "truth_from_container" not in t:  # the Benchmark's truth is its own file, read at run time
+            truths[name] = json.loads((HERE / t["truth"]).read_text())
+    src = HERE.parent / "crates" / "bosun-active" / "src"
+    checks = sorted({m for f in src.glob("*.rs") for m in re.findall(r'"(active-[a-z0-9-]+)"', f.read_text())})
+    c = coverage(truths, classes, checks)
+    print("Cases in the truth files, per class (real/safe), without the OWASP Benchmark (its truth is read from the image):")
+    for cls, per in c["per_class"].items():
+        cells = ", ".join(f"{t} {v['vulns']}/{v['safe']}" for t, v in per.items()) or "none"
+        print(f"  {cls}: {cells}")
+    print("Classes with no real case in any truth file:", ", ".join(c["no_real"]) or "none")
+    print("Classes with no safe case in any truth file:", ", ".join(c["no_safe"]) or "none")
+    print(f"Checks no class maps to, so no truth measures them ({len(c['unmapped_checks'])}):")
+    print("  " + ", ".join(c["unmapped_checks"]))
+    print("Checks no truth can measure:", "; ".join(f"{k} ({v})" for k, v in NO_TRUTH.items()))
 
 
 def cmd_down(_a):
@@ -366,11 +607,11 @@ def write_results(out_root, results):
     (out_root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     lines = [f"# Scanner benchmark results ({results['date']})", "",
              "Images: " + ", ".join(f"{k} `{v}`" for k, v in results["images"].items()), "",
-             "| Target | Tool | Detection rate | False positives | Findings | Time (s) | Peak memory (MiB) |",
-             "|---|---|---|---|---|---|---|"]
+             "| Target | Tool | Detection rate | False positives | Findings | Time (s) | Peak memory (MiB) | Peak process memory (MiB) |",
+             "|---|---|---|---|---|---|---|---|"]
     for name, res in results["targets"].items():
         if "error" in res:
-            lines.append(f"| {name} | both | not run: {res['error']} | | | | |")
+            lines.append(f"| {name} | both | not run: {res['error']} | | | | | |")
             continue
         for tool, m in res["tools"].items():
             fp = "n/a" if m["false_positives"] is None else f"{m['false_positives']} ({pct(m['false_positive_rate'])})"
@@ -378,7 +619,24 @@ def write_results(out_root, results):
             if m.get("timed_out"):
                 det += " (stopped at the time limit: findings so far may be lost)"
             lines.append(f"| {name} | {tool} | {det} | {fp} | {m['findings']} "
-                         f"| {m['seconds']} | {m['peak_memory_mib']} |")
+                         f"| {m['seconds']} | {m['peak_memory_mib']} | {m.get('peak_anon_mib', 'n/a')} |")
+    for name, res in results["targets"].items():
+        m = res.get("tools", {}).get("bosun") if "error" not in res else None
+        if not m or not any(k in m for k in ("recall", "reach", "requests")):
+            continue
+        lines += ["", f"### {name}: Bosun"]
+        if "requests" in m:
+            lines.append(f"- requests {m['requests']}, fixed points {m.get('fixed_points', 0)}, "
+                         f"choice points {m.get('choice_points', 0)}, inert points {m.get('inert_points', 0)}")
+        if "recall" in m:
+            r = m["recall"]
+            lines.append(f"- recall: {r['found']}/{r['expected']} expected found, {len(r['missed'])} missed, "
+                         f"{len(r.get('unstable', []))} unstable, {len(r['new'])} new, {r['unlisted']} findings on no truth case")
+            lines += [f"  - missed: {c} {p}" for c, p in r["missed"][:20]]
+            lines += [f"  - new: {c} {p}" for c, p in r["new"][:20]]
+        if "reach" in m:
+            lines.append("- reach of the truth cases: " + ", ".join(f"{k} {v}" for k, v in m["reach"].items())
+                         + " (cases in `reach.json`)")
     lines += ["", "n/a: no figure: the truth has no real or no safe cases of this kind (see `bench/truth/`).", ""]
     (out_root / "results.md").write_text("\n".join(lines))
     print("\n".join(lines))
@@ -387,13 +645,15 @@ def write_results(out_root, results):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for n, fn in (("run", cmd_run), ("score", cmd_score), ("report", cmd_report), ("down", cmd_down)):
+    for n, fn in (("run", cmd_run), ("score", cmd_score), ("report", cmd_report), ("baseline", cmd_baseline), ("gate", cmd_gate), ("down", cmd_down),
+                    ("coverage", cmd_coverage)):
         s = sub.add_parser(n)
         s.set_defaults(fn=fn)
-        if n != "down":
+        if n not in ("down", "coverage"):
             s.add_argument("--out", default=str(HERE / "results"))
-        if n == "run":
+        if n in ("run", "baseline"):
             s.add_argument("--targets")
+        if n == "run":
             s.add_argument("--tools", default=",".join(TOOLS))
     a = p.parse_args()
     a.fn(a)

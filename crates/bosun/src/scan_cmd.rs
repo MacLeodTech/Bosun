@@ -43,6 +43,17 @@ impl FailOn {
     }
 }
 
+/// The worst severity among findings, as a rank. A response-time hint is a note about where to look, not a finding:
+/// it never counts, so `--fail-on info` does not fail a run on one.
+fn worst_rank(findings: &[Value]) -> u8 {
+    findings
+        .iter()
+        .filter(|f| f["check"].as_str() != Some("active-timing-hint"))
+        .map(|f| severity_rank(f["severity"].as_str().unwrap_or("info")))
+        .max()
+        .unwrap_or(0)
+}
+
 fn severity_rank(s: &str) -> u8 {
     match s {
         "high" => 4,
@@ -75,12 +86,20 @@ pub struct ScanArgs {
     /// Exit 2 when a finding is at or above this severity.
     #[arg(long, value_enum, default_value = "high")]
     pub fail_on: FailOn,
+    /// Leave out what the passive scanner saw on the scanned sites (missing cookie flags and headers, secrets in
+    /// pages). By default it is printed, reported and counted for `--fail-on`.
+    #[arg(long)]
+    pub no_passive: bool,
     /// Write the issues as a SARIF 2.1.0 file here.
     #[arg(long)]
     pub sarif: Option<PathBuf>,
     /// Write the scan result (findings and counts) as JSON here.
     #[arg(long)]
     pub json: Option<PathBuf>,
+    /// Write what the crawl saw (pages, script calls, forms) and which targets were handed to the scan as JSON
+    /// here, so a benchmark can say whether an endpoint was reached, only called by a script, or tested.
+    #[arg(long)]
+    pub trace: Option<PathBuf>,
     /// low, medium or high: more insertion points and probes.
     #[arg(long, value_parser = ["low", "medium", "high"], default_value = "medium")]
     pub strength: String,
@@ -96,11 +115,16 @@ pub struct ScanArgs {
     /// Seconds to wait for callbacks after the last probe.
     #[arg(long, default_value_t = 20, requires = "oast_url")]
     pub oast_wait: u32,
-    /// The most requests the scan may send.
-    #[arg(long, default_value_t = 5000)]
+    /// The most requests the scan may send: the whole scan of a crawled site, or each batch of 2000 targets of an
+    /// `--import`. 0, the default, sets no limit.
+    #[arg(long, default_value_t = 0)]
     pub max_requests: u64,
     #[arg(long, default_value_t = 4)]
     pub concurrency: u32,
+    /// Pages the `--browser` crawl keeps open at once (1 to 8). Separate from `--concurrency`, which sets the
+    /// requests of the attack phase, so the two can be tuned apart.
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..=8))]
+    pub crawl_concurrency: u32,
     /// Crawl depth.
     #[arg(long, default_value_t = 3)]
     pub max_depth: u32,
@@ -110,9 +134,19 @@ pub struct ScanArgs {
     /// Do not crawl: scan only the URL itself.
     #[arg(long)]
     pub no_crawl: bool,
+    /// Crawl with a real browser (headless Chromium, started and sandboxed by Bosun), so links, forms and API calls that
+    /// scripts build are found: single-page apps need it. Needs a browser (`bosun install-browser`, `browser.path`,
+    /// `BOSUN_BROWSER` or on PATH). `--ignore-robots` does not apply to this crawl.
+    #[arg(long)]
+    pub browser: bool,
     /// Also scan POST forms found by the crawl (and let the crawl submit them). They can change data on the target.
     #[arg(long)]
     pub post_forms: bool,
+    /// The target is a test system whose data may be changed: also run the checks that save data (stored XSS, file
+    /// upload, blind XSS with --oast, race condition) and send POST forms, as --post-forms does. With --check, only
+    /// the named checks run.
+    #[arg(long)]
+    pub test_system: bool,
     /// Crawl pages that `robots.txt` disallows. A scan is of a site you are allowed to test, and a blanket
     /// `Disallow: /` (DVWA ships one) would otherwise leave nothing to scan.
     #[arg(long)]
@@ -121,6 +155,57 @@ pub struct ScanArgs {
     /// scan's session.
     #[arg(long)]
     pub exclude: Vec<String>,
+    /// Stay under the site's rate limit: `5/s`, `100/min`, `30/10s` (requests per host). Every request waits for its
+    /// slot; a `429` or a rate-limit header slows the scan further. Applies to the crawl and the tests, but not to
+    /// the pages a `--browser` crawl loads (the browser makes those requests).
+    #[arg(long, value_name = "N/PERIOD")]
+    pub rate: Option<String>,
+    /// Pages of one shape (`/product/{id}`, the same parameters) tested per shape; the rest are left out and counted.
+    /// A catalog of a million products is tested through a few of them.
+    #[arg(long, default_value_t = 3)]
+    pub samples_per_shape: usize,
+    /// Test every page the crawl found, not a few of each shape.
+    #[arg(long)]
+    pub no_group: bool,
+    /// Test every point of every target, even one that has answered everything alike (all 404, all 403) or that
+    /// rejects the probes while serving the plain request (a WAF). Without this the scan skips such points, keeps a
+    /// spot check, and lists what it skipped and why.
+    #[arg(long)]
+    pub no_prune: bool,
+    /// For a scan that carries its own session (`--header 'Cookie: ...'`): an answer with this status means the
+    /// session has ended (repeatable, for example `--logged-out-status 401`). Such answers are never judged, their
+    /// units run again at the end, and the scan stops if they keep coming.
+    #[arg(long = "logged-out-status", value_name = "STATUS")]
+    pub logged_out_status: Vec<u16>,
+    /// An answer that redirects to a `Location` containing this text means the session has ended (for example `/login`).
+    #[arg(long = "logged-out-redirect", value_name = "TEXT")]
+    pub logged_out_redirect: Option<String>,
+    /// An answer whose body contains this text means the session has ended (for example `Please sign in`).
+    #[arg(long = "logged-out-body", value_name = "TEXT")]
+    pub logged_out_body: Option<String>,
+    /// Text every page has while signed in (a logout link). A successful HTML page without it counts as logged out.
+    /// Choose text that error pages have too, or they will be read as a lost session.
+    #[arg(long = "logged-in-body", value_name = "TEXT")]
+    pub logged_in_body: Option<String>,
+    /// A page to ask now and then, with the scan's credentials, to see whether the session is alive. Its answer is
+    /// judged by the `--logged-out-*` and `--logged-in-body` rules, so give at least one.
+    #[arg(long = "session-poll-url", value_name = "URL")]
+    pub session_poll_url: Option<String>,
+    /// The least seconds between two session polls.
+    #[arg(long = "session-poll-secs", value_name = "SECS", default_value_t = 15)]
+    pub session_poll_secs: u64,
+    /// Do not put a fresh anti-CSRF token into form posts that carry one.
+    #[arg(long)]
+    pub no_csrf_refresh: bool,
+    /// Report only findings at least this sure: tentative (all, the default), firm or certain. The rest are counted.
+    #[arg(long, value_name = "LEVEL", value_parser = ["tentative", "firm", "certain"])]
+    pub min_confidence: Option<String>,
+    /// The most findings one check may report (0, the default, is no limit). The rest are counted by check.
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    pub max_per_check: usize,
+    /// Report findings as the first run found them, without running their check a second time to confirm.
+    #[arg(long)]
+    pub no_reverify: bool,
     /// Extra header for every request, `Name: value` (repeatable), such as an Authorization header.
     #[arg(short = 'H', long = "header")]
     pub headers: Vec<String>,
@@ -208,103 +293,31 @@ fn rule_for(u: &url::Url, allow_private: bool) -> Result<RuleSpec> {
     })
 }
 
+/// A request as the engine takes a target.
 fn target_json(method: &str, url: &str, headers: &[(String, String)], body: Option<String>) -> Value {
-    let ct = headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-        .map(|(_, v)| v.split(';').next().unwrap_or("").trim().to_string());
-    // The engine finds insertion points in form and JSON bodies only.
-    let ct = ct.filter(|c| c == "application/json" || c == "application/x-www-form-urlencoded");
-    let hs: Vec<String> = headers
-        .iter()
-        .filter(|(k, _)| !k.eq_ignore_ascii_case("content-type") && !k.eq_ignore_ascii_case("content-length"))
-        .map(|(k, v)| format!("{k}: {v}"))
-        .collect();
-    json!({ "method": method, "url": url, "headers": hs, "body": body, "content_type": ct })
+    serde_json::to_value(bosun_api::targets::from_request(method, url, headers, body, &[]))
+        .unwrap_or_default()
 }
 
-/// A key for targets that would test the same thing: method, path and parameter names.
-fn shape(method: &str, u: &url::Url) -> String {
-    let mut names: Vec<String> = u.query_pairs().map(|(k, _)| k.into_owned()).collect();
-    names.sort();
-    format!(
-        "{method} {}://{}:{}{}?{}",
-        u.scheme(),
-        u.host_str().unwrap_or(""),
-        u.port_or_known_default().unwrap_or(0),
-        u.path(),
-        names.join("&")
-    )
-}
-
-fn is_page(p: &Value) -> bool {
-    let ok = p["status"].as_u64().is_some_and(|s| (200..400).contains(&s));
-    let ct = p["content_type"].as_str().unwrap_or("").to_ascii_lowercase();
-    ok && p["method"].as_str().unwrap_or("GET") == "GET"
-        && (ct.is_empty()
-            || ["html", "json", "xml", "text/plain"]
-                .iter()
-                .any(|k| ct.contains(k)))
-}
-
-/// What to scan after a crawl: its pages, its GET forms filled with their default values, and (on request) its
-/// POST forms.
-fn crawl_targets(done: &Value, post_forms: bool) -> Vec<Value> {
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut add = |method: &str, u: &str, body: Option<String>, ct: Option<&str>| {
-        let Ok(parsed) = url::Url::parse(u) else { return };
-        if !seen.insert(shape(method, &parsed)) {
-            return;
-        }
-        let headers: Vec<(String, String)> = ct
-            .map(|c| vec![("Content-Type".to_string(), c.to_string())])
-            .unwrap_or_default();
-        out.push(target_json(method, u, &headers, body));
-    };
-    for p in done["results"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|p| is_page(p))
-    {
-        if let Some(u) = p["url"].as_str() {
-            add("GET", u, None, None);
-        }
-    }
-    for f in done["forms"].as_array().into_iter().flatten() {
-        let Some(action) = f["action"].as_str() else {
-            continue;
-        };
-        let method = f["method"].as_str().unwrap_or("GET").to_ascii_uppercase();
-        let pairs: Vec<(&str, &str)> = f["fields"]
+/// What a crawl saw and what the scan was given, for `--trace`: the pages that loaded, the requests the pages'
+/// scripts made, the forms' actions, and the targets after grouping. Addresses only (no bodies or headers).
+fn crawl_trace(done: &Value, targets: &[Value]) -> Value {
+    let list = |key: &str, mk: &dyn Fn(&Value) -> Option<Value>| -> Vec<Value> {
+        done[key]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|x| Some((x["name"].as_str()?, x["value"].as_str().unwrap_or(""))))
-            .filter(|(n, _)| !n.is_empty())
-            .collect();
-        let enc = f["enctype"].as_str().unwrap_or("");
-        if method == "GET" {
-            let Ok(mut u) = url::Url::parse(action) else {
-                continue;
-            };
-            u.set_query(None);
-            u.query_pairs_mut().extend_pairs(pairs.iter().copied());
-            add("GET", u.as_str(), None, None);
-        } else if method == "POST" && post_forms && !enc.contains("multipart") {
-            let body = url::form_urlencoded::Serializer::new(String::new())
-                .extend_pairs(pairs.iter().copied())
-                .finish();
-            add(
-                "POST",
-                action,
-                Some(body),
-                Some("application/x-www-form-urlencoded"),
-            );
-        }
-    }
-    out
+            .filter_map(mk)
+            .collect()
+    };
+    json!({
+        "pages": list("results", &|p| Some(json!({"url": p["url"].as_str()?, "status": p["status"]}))),
+        "calls": list("calls", &|c| Some(json!({"method": c["method"].as_str()?, "url": c["url"].as_str()?}))),
+        "forms": list("forms", &|f| Some(json!({
+            "method": f["method"].as_str().unwrap_or("GET").to_ascii_uppercase(), "url": f["action"].as_str()?,
+        }))),
+        "targets": targets.iter().filter_map(|t| Some(json!({"method": t["method"].as_str()?, "url": t["url"].as_str()?}))).collect::<Vec<_>>(),
+    })
 }
 
 fn import_targets(a: &ScanArgs, path: &PathBuf) -> Result<(Vec<Value>, Vec<String>)> {
@@ -399,17 +412,27 @@ async fn scan(
     }
     c.put_scope(&spec).await?;
 
-    let mut targets = match imported {
+    let mut crawl = None;
+    let targets = match imported {
         Some(t) => t,
         None if a.no_crawl => vec![target_json("GET", base.as_str(), &[], None)],
         None => {
-            let started = c
-                .crawl_start(&json!({
+            let started = if a.browser {
+                c.crawl_browser_start(&json!({
                     "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
-                    "submit_post_forms": a.post_forms, "respect_robots": !a.ignore_robots, "exclude": a.exclude, "headers": a.headers,
+                    "concurrency": a.crawl_concurrency, "submit_get_forms": false,
+                    "submit_forms": (a.post_forms || a.test_system), "headers": a.headers, "exclude": a.exclude,
                     "verify_tls": a.verify_tls,
                 }))
-                .await?;
+                .await?
+            } else {
+                c.crawl_start(&json!({
+                    "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
+                    "submit_post_forms": (a.post_forms || a.test_system), "respect_robots": !a.ignore_robots, "exclude": a.exclude, "headers": a.headers, "rate": a.rate,
+                    "verify_tls": a.verify_tls,
+                }))
+                .await?
+            };
             let id = started["id"]
                 .as_u64()
                 .context("the engine did not return a crawl id")?;
@@ -423,35 +446,412 @@ async fn scan(
                     done["error"].as_str().unwrap_or("unknown error")
                 );
             }
-            let mut found = crawl_targets(&done, a.post_forms);
-            if !a.quiet {
-                eprintln!(
-                    "crawled {} pages, {} to scan",
-                    done["results"].as_array().map_or(0, Vec::len),
-                    found.len()
-                );
-            }
-            // The start page is always tested, even when the crawl could not read it.
-            if found.is_empty() {
-                found.push(target_json("GET", base.as_str(), &[], None));
-            }
-            found
+            crawl = Some((id, done));
+            Vec::new()
         }
     };
-    targets.truncate(2000);
-
-    let mut body = json!({
-        "targets": targets, "checks": a.checks, "strength": a.strength,
-        "concurrency": a.concurrency, "max_requests": a.max_requests,
-        "headers": a.headers, "verify_tls": a.verify_tls,
-    });
-    if let (Some(url), Some(key)) = (&a.oast_url, a.oast_key) {
-        body["oast"] = json!({ "api_url": url, "vault_key": key, "wait_secs": a.oast_wait });
+    // What each scan is asked to test: the crawl by its id (the engine builds the targets), or the listed
+    // targets in batches of at most MAX_TARGETS_PER_SCAN (`--max-requests` is then the limit of each batch).
+    let sources: Vec<Value> = match &crawl {
+        Some((id, _)) => vec![json!({
+            "from_crawl": id, "post_forms": (a.post_forms || a.test_system), "group": !a.no_group,
+            "samples_per_shape": a.samples_per_shape,
+        })],
+        None => batches(targets)
+            .into_iter()
+            .map(|b| json!({ "targets": b }))
+            .collect(),
+    };
+    if sources.len() > 1 && !a.quiet {
+        eprintln!(
+            "{} batches of up to {MAX_TARGETS_PER_SCAN} targets",
+            sources.len()
+        );
     }
-    let started = c.scan_start(&body).await?;
+    let mut details = Vec::new();
+    let mut ids = Vec::new();
+    let mut timed_out = false;
+    for source in sources {
+        let mut body = json!({
+            "checks": a.checks, "strength": a.strength,
+            "concurrency": a.concurrency, "max_requests": a.max_requests, "rate": a.rate,
+            "headers": a.headers, "verify_tls": a.verify_tls, "prune": !a.no_prune, "test_system": a.test_system,
+        });
+        if let (Some(body), Some(source)) = (body.as_object_mut(), source.as_object()) {
+            body.extend(source.clone());
+        }
+        if !a.logged_out_status.is_empty()
+            || a.logged_out_redirect.is_some()
+            || a.logged_out_body.is_some()
+            || a.logged_in_body.is_some()
+        {
+            body["logged_out"] = json!({
+                "statuses": a.logged_out_status,
+                "redirect_contains": a.logged_out_redirect,
+                "body_contains": a.logged_out_body,
+                "logged_in_contains": a.logged_in_body,
+            });
+        }
+        if let Some(url) = &a.session_poll_url {
+            body["session_poll"] = json!({ "url": url, "every_secs": a.session_poll_secs });
+        }
+        body["csrf"] = json!(!a.no_csrf_refresh);
+        body["min_confidence"] = json!(a.min_confidence);
+        body["max_per_check"] = json!(a.max_per_check);
+        body["reverify"] = json!(!a.no_reverify);
+        if let (Some(url), Some(key)) = (&a.oast_url, a.oast_key) {
+            body["oast"] = json!({ "api_url": url, "vault_key": key, "wait_secs": a.oast_wait });
+        }
+        let (id, d, t) = run_batch(a, c, &body, crawl.as_ref().map(|(_, d)| d), limit).await?;
+        ids.push(id);
+        timed_out = t;
+        details.push(d);
+        if timed_out {
+            break;
+        }
+    }
+    let detail = merge_details(details);
+    finish(a, c, &ids, &detail, timed_out).await
+}
+
+/// Says what the engine built from the crawl, and writes `--trace`.
+fn report_source(a: &ScanArgs, done: &Value, source: &Value) -> Result<()> {
+    let targets = source["targets"].as_array().cloned().unwrap_or_default();
+    if !a.quiet {
+        eprintln!(
+            "crawled {} pages, {} to scan",
+            done["results"].as_array().map_or(0, Vec::len),
+            targets.len()
+        );
+        let n = |key: &str| source["grouped"][key].as_u64().unwrap_or(0);
+        if n("kept") < n("seen") {
+            eprintln!(
+                "{} targets in {} shapes; testing {} (up to {} each; --no-group tests all)",
+                n("seen"),
+                n("shapes"),
+                n("kept"),
+                a.samples_per_shape
+            );
+            for largest in source["grouped"]["largest"].as_array().into_iter().flatten() {
+                eprintln!(
+                    "  {:>6} x {}",
+                    largest[1].as_u64().unwrap_or(0),
+                    largest[0].as_str().unwrap_or("")
+                );
+            }
+        }
+        for t in targets.iter().take(200) {
+            eprintln!(
+                "  {} {}",
+                t["method"].as_str().unwrap_or("GET"),
+                t["url"].as_str().unwrap_or("")
+            );
+        }
+    }
+    if let Some(p) = &a.trace {
+        std::fs::write(
+            p,
+            serde_json::to_string_pretty(&crawl_trace(done, &targets))? + "\n",
+        )
+        .with_context(|| format!("could not write {}", p.display()))?;
+    }
+    Ok(())
+}
+
+/// The most targets the engine takes in one scan.
+const MAX_TARGETS_PER_SCAN: usize = 2000;
+
+/// The targets in scans of at most [`MAX_TARGETS_PER_SCAN`], in order. At least one batch.
+/// The responses by status class and the signs of throttling, as one line; `None` when nothing was answered.
+fn status_line(d: &Value) -> Option<String> {
+    let by = d["statuses"].as_object()?;
+    let count = |f: &dyn Fn(u16) -> bool| -> u64 {
+        by.iter()
+            .filter(|(k, _)| k.parse::<u16>().is_ok_and(f))
+            .map(|(_, n)| n.as_u64().unwrap_or(0))
+            .sum()
+    };
+    let total = count(&|_| true);
+    if total == 0 {
+        return None;
+    }
+    let of = |c: u16| by.get(&c.to_string()).and_then(Value::as_u64).unwrap_or(0);
+    let mut line = format!(
+        "responses: {total} (2xx {}, 3xx {}, 4xx {}, 5xx {}); 429 {}, 503 {}, Retry-After {}, no answer {}",
+        count(&|c| (200..300).contains(&c)),
+        count(&|c| (300..400).contains(&c)),
+        count(&|c| (400..500).contains(&c)),
+        count(&|c| (500..600).contains(&c)),
+        of(429),
+        of(503),
+        d["retry_after"].as_u64().unwrap_or(0),
+        d["no_answer"].as_u64().unwrap_or(0),
+    );
+    if of(429) + of(503) > 0 {
+        line.push_str(" (the target may be rate limiting or overloaded)");
+    }
+    Some(line)
+}
+
+/// What the scan learned about the host and about its own work, beyond the findings: the responses, throttling, the
+/// units it could not verify, the targets it skipped and the checks that cost the most requests.
+fn summary_lines(d: &Value) -> Vec<String> {
+    let mut out: Vec<String> = status_line(d).into_iter().collect();
+    let n = |k: &str| d[k].as_u64().unwrap_or(0);
+    if n("retries") + n("backoffs") + n("gave_up") > 0 {
+        out.push(format!(
+            "the host pushed back: {} request(s) sent again after a refusal, {} gave up, in-flight requests cut {}              time(s) (lowest {})",
+            n("retries"),
+            n("gave_up"),
+            n("backoffs"),
+            n("lowest_concurrency")
+        ));
+    }
+    if n("retried_units") > 0 {
+        out.push(format!(
+            "{} unit(s) were throttled and run again at the end; {} could not be verified (what they found, or did              not find, rests on refused requests)",
+            n("retried_units"),
+            n("unverified_units")
+        ));
+        for u in d["unverified"].as_array().into_iter().flatten().take(5) {
+            out.push(format!("  not verified: {}", u.as_str().unwrap_or("?")));
+        }
+    }
+    if n("session_lost") > 0 {
+        out.push(format!(
+            "{} answer(s) looked like a logged-out session; none reached a check, and their units were run again at the end",
+            n("session_lost")
+        ));
+    }
+    if let Some(page) = d["session_ended"].as_str() {
+        out.push(format!(
+            "WARNING: the session ended during the scan ({page} now refuses it), so part of the scan ran signed out. Use a longer-lived token, or give a login or a --logged-out-* rule"
+        ));
+    }
+    if n("csrf_refreshes") > 0 {
+        out.push(format!(
+            "{} form post(s) were sent with a fresh anti-CSRF token (--no-csrf-refresh turns this off)",
+            n("csrf_refreshes")
+        ));
+    }
+    for u in d["not_reproduced"].as_array().into_iter().flatten().take(5) {
+        out.push(format!(
+            "  dropped, not found again on a second run: {}",
+            u.as_str().unwrap_or("?")
+        ));
+    }
+    if let Some(k) = d["not_reproduced"].as_array().map(Vec::len).filter(|k| *k > 5) {
+        out.push(format!("  ... and {} more dropped", k - 5));
+    }
+    for (check, k) in d["capped"].as_object().into_iter().flatten() {
+        out.push(format!(
+            "{} more finding(s) of {check} were left out: the check had reached --max-per-check",
+            k.as_u64().unwrap_or(0)
+        ));
+    }
+    if n("below_threshold") > 0 {
+        out.push(format!(
+            "{} finding(s) were less sure than --min-confidence and left out",
+            n("below_threshold")
+        ));
+    }
+    if n("state_restores") > 0 {
+        out.push(format!(
+            "after signing in again, {} page(s) were visited once more so posts found the app in the state they expect",
+            n("state_restores")
+        ));
+    }
+    if n("session_polls") > 0 {
+        out.push(format!(
+            "the session poll page was asked {} time(s)",
+            n("session_polls")
+        ));
+    }
+    if n("inert_points") > 0 {
+        out.push(format!(
+            "{} point(s) never changed the page, so the boolean SQL injection, XPath and LDAP checks left them out \
+             (--no-prune tests them anyway)",
+            n("inert_points")
+        ));
+    }
+    if n("fixed_points") > 0 {
+        out.push(format!(
+            "{} point(s) were a button's label or an anti-forgery token, per their form, and got no injection check",
+            n("fixed_points")
+        ));
+    }
+    if n("choice_points") > 0 {
+        out.push(format!(
+            "{} point(s) were one of a fixed set (checkbox, radio, select), so the boolean, time, XPath and LDAP checks \
+             left them out (--no-prune tests them anyway)",
+            n("choice_points")
+        ));
+    }
+    let skipped = d["skipped"].as_array().cloned().unwrap_or_default();
+    if !skipped.is_empty() {
+        let units: u64 = skipped.iter().map(|k| k["units"].as_u64().unwrap_or(0)).sum();
+        out.push(format!(
+            "{units} point(s) of {} target(s) were skipped because the target could not answer them (--no-prune tests              them anyway):",
+            skipped.len()
+        ));
+        for k in skipped.iter().take(10) {
+            out.push(format!(
+                "  {} ({} points): {}",
+                k["url"].as_str().unwrap_or("?"),
+                k["units"],
+                k["reason"].as_str().unwrap_or("?")
+            ));
+        }
+    }
+    if let Some(by) = d["by_check"].as_object() {
+        let mut v: Vec<(&String, u64)> = by.iter().map(|(k, n)| (k, n.as_u64().unwrap_or(0))).collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let total: u64 = v.iter().map(|(_, n)| n).sum();
+        if total > 0 {
+            let top: Vec<String> = v
+                .iter()
+                .take(5)
+                .map(|(k, n)| format!("{k} {}%", n * 100 / total))
+                .collect();
+            out.push(format!("requests by check: {}", top.join(", ")));
+        }
+    }
+    out
+}
+
+fn batches(targets: Vec<Value>) -> Vec<Vec<Value>> {
+    if targets.is_empty() {
+        return vec![targets];
+    }
+    targets
+        .chunks(MAX_TARGETS_PER_SCAN)
+        .map(<[Value]>::to_vec)
+        .collect()
+}
+
+/// One scan's details from those of its batches: findings joined, counts added, and the first state that is not
+/// `done` (and its error) kept.
+fn merge_details(mut details: Vec<Value>) -> Value {
+    if details.len() == 1 {
+        return details.remove(0);
+    }
+    let mut out = details.first().cloned().unwrap_or(Value::Null);
+    let join = |key: &str| -> Vec<Value> {
+        details
+            .iter()
+            .flat_map(|d| d[key].as_array().cloned().unwrap_or_default())
+            .collect()
+    };
+    let sum = |key: &str| -> u64 { details.iter().map(|d| d[key].as_u64().unwrap_or(0)).sum() };
+    out["results"] = Value::Array(join("results"));
+    out["refused"] = Value::Array(join("refused"));
+    for k in ["requests", "targets", "units_done", "units_total"] {
+        out[k] = json!(sum(k));
+    }
+    for k in [
+        "no_answer",
+        "retry_after",
+        "retries",
+        "gave_up",
+        "backoffs",
+        "retried_units",
+        "unverified_units",
+        "inert_points",
+        "fixed_points",
+        "choice_points",
+        "session_lost",
+        "csrf_refreshes",
+        "session_polls",
+        "state_restores",
+        "below_threshold",
+    ] {
+        out[k] = json!(sum(k));
+    }
+    out["lowest_concurrency"] = json!(
+        details
+            .iter()
+            .filter_map(|d| d["lowest_concurrency"].as_u64().filter(|n| *n > 0))
+            .min()
+            .unwrap_or(0)
+    );
+    for key in ["statuses", "by_check", "capped"] {
+        let mut counts = serde_json::Map::new();
+        for d in &details {
+            for (name, n) in d[key].as_object().into_iter().flatten() {
+                let total = counts.get(name).and_then(Value::as_u64).unwrap_or(0) + n.as_u64().unwrap_or(0);
+                counts.insert(name.clone(), json!(total));
+            }
+        }
+        out[key] = Value::Object(counts);
+    }
+    out["unverified"] = Value::Array(join("unverified"));
+    out["not_reproduced"] = Value::Array(join("not_reproduced"));
+    out["skipped"] = Value::Array(join("skipped"));
+    out["truncated"] = json!(details.iter().any(|d| d["truncated"] == true));
+    if let Some(bad) = details.iter().find(|d| d["state"].as_str() != Some("done")) {
+        out["state"] = bad["state"].clone();
+        out["error"] = bad["error"].clone();
+    }
+    out
+}
+
+/// One SARIF document from the reports of several batches: the results and rules of all of them.
+/// A single report is returned as it is.
+fn merge_sarif(reports: &[Vec<u8>]) -> Result<Vec<u8>> {
+    if reports.len() == 1 {
+        return Ok(reports[0].clone());
+    }
+    let mut docs = Vec::new();
+    for r in reports {
+        docs.push(serde_json::from_slice::<Value>(r).context("a batch's SARIF report is not JSON")?);
+    }
+    let Some(mut out) = docs.first().cloned() else {
+        return Ok(Vec::new());
+    };
+    let mut results = Vec::new();
+    let mut rules: Vec<Value> = Vec::new();
+    for d in &docs {
+        results.extend(d["runs"][0]["results"].as_array().cloned().unwrap_or_default());
+        for r in d["runs"][0]["tool"]["driver"]["rules"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if !rules.iter().any(|x| x["id"] == r["id"]) {
+                rules.push(r.clone());
+            }
+        }
+    }
+    // One issue can be in two batches' reports (passive findings are per site): keep each once.
+    let mut seen = std::collections::HashSet::new();
+    results.retain(|r| r["properties"]["id"].as_i64().is_none_or(|id| seen.insert(id)));
+    out["runs"][0]["results"] = Value::Array(results);
+    if out["runs"][0]["tool"]["driver"]["rules"].is_array() {
+        out["runs"][0]["tool"]["driver"]["rules"] = Value::Array(rules);
+    }
+    Ok(serde_json::to_vec_pretty(&out)?)
+}
+
+/// Starts one scan and waits for it. Returns its id, its details and whether the time limit stopped it.
+async fn run_batch(
+    a: &ScanArgs,
+    c: &Client,
+    body: &Value,
+    crawl: Option<&Value>,
+    limit: Option<Instant>,
+) -> Result<(u64, Value, bool)> {
+    let started = c.scan_start(body).await?;
+    if let Some(done) = crawl {
+        report_source(a, done, &started["source"])?;
+    }
     let id = started["id"]
         .as_u64()
         .context("the engine did not return a scan id")?;
+    // What the engine left out when it built the targets belongs in the report with what the gate refused.
+    let left_out = started["source"]["refused"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let mut events = c.events(None).await.ok();
     let mut last_print = Instant::now() - Duration::from_secs(10);
     let mut timed_out = false;
@@ -512,16 +912,68 @@ async fn scan(
                     d["units_done"], d["units_total"], d["requests"], d["findings"]
                 );
             }
+            let mut d = d;
+            if !left_out.is_empty() {
+                let mut refused = left_out.clone();
+                refused.extend(d["refused"].as_array().cloned().unwrap_or_default());
+                d["refused"] = Value::Array(refused);
+            }
             break d;
         }
     };
     if let Some(s) = events {
         s.close().await;
     }
-    finish(a, c, id, &detail, timed_out).await
+    Ok((id, detail, timed_out))
 }
 
-async fn finish(a: &ScanArgs, c: &Client, scan_id: u64, d: &Value, timed_out: bool) -> Result<ExitCode> {
+/// The passive findings of these scans, each once, waiting up to a minute for the passive scanner to catch up.
+async fn passive_findings(a: &ScanArgs, c: &Client, scan_ids: &[u64]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    if a.no_passive {
+        return out;
+    }
+    for id in scan_ids {
+        let started = Instant::now();
+        let reply = loop {
+            match c.scan_passive(*id, a.min_confidence.as_deref()).await {
+                Ok(r) if r["pending"].as_i64().unwrap_or(0) == 0 => break r,
+                Ok(r) if started.elapsed() > Duration::from_secs(60) => {
+                    eprintln!(
+                        "warning: the passive scanner had not finished; some of its findings are missing"
+                    );
+                    break r;
+                }
+                Ok(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+                // An older engine has no such route: the scan's own result still stands.
+                Err(e) => {
+                    eprintln!("warning: no passive findings: {e}");
+                    return out;
+                }
+            }
+        };
+        for i in reply["issues"].as_array().into_iter().flatten() {
+            if out.iter().any(|x| x["id"] == i["id"]) {
+                continue;
+            }
+            // Only what names the finding: the detail can quote a secret, and reports redact it.
+            let url = format!(
+                "{}://{}:{}{}",
+                i["scheme"].as_str().unwrap_or(""),
+                i["host"].as_str().unwrap_or(""),
+                i["port"].as_u64().unwrap_or(0),
+                i["path"].as_str().unwrap_or("")
+            );
+            out.push(json!({
+                "id": i["id"], "rule": i["rule"], "title": i["title"], "severity": i["severity"],
+                "confidence": i["confidence"], "url": url,
+            }));
+        }
+    }
+    out
+}
+
+async fn finish(a: &ScanArgs, c: &Client, scan_ids: &[u64], d: &Value, timed_out: bool) -> Result<ExitCode> {
     let findings = d["results"].as_array().cloned().unwrap_or_default();
     for f in &findings {
         println!(
@@ -533,37 +985,65 @@ async fn finish(a: &ScanArgs, c: &Client, scan_id: u64, d: &Value, timed_out: bo
             f["title"].as_str().unwrap_or("")
         );
     }
+    let passive = passive_findings(a, c, scan_ids).await;
+    for f in &passive {
+        println!(
+            "{:<6} {} {} {}",
+            f["severity"].as_str().unwrap_or("?").to_ascii_uppercase(),
+            f["rule"].as_str().unwrap_or("?"),
+            f["url"].as_str().unwrap_or("?"),
+            f["title"].as_str().unwrap_or("")
+        );
+    }
     let refused = d["refused"].as_array().map_or(0, Vec::len);
     if refused > 0 {
         eprintln!("{refused} target(s) outside the scope were not contacted");
     }
+    for line in summary_lines(d) {
+        eprintln!("{line}");
+    }
     if d["truncated"] == true {
-        eprintln!("the request limit ended the scan with work left; raise --max-requests");
+        eprintln!(
+            "the request limit ended the scan with work left; raise --max-requests or use 0 for no limit"
+        );
     }
     if let Some(p) = &a.json {
-        std::fs::write(p, serde_json::to_string_pretty(d)? + "\n")
+        let mut out = d.clone();
+        out["passive"] = Value::Array(passive.clone());
+        std::fs::write(p, serde_json::to_string_pretty(&out)? + "\n")
             .with_context(|| format!("could not write {}", p.display()))?;
     }
     if let Some(p) = &a.sarif {
-        let bytes = c
-            .issues_report(
-                &bosun_client::IssueQuery {
-                    scan: Some(scan_id),
-                    ..Default::default()
-                },
-                "sarif",
-                true,
-            )
-            .await?;
+        // One report per batch, joined: a report holds only the issues of the scan it is asked for.
+        let mut reports = Vec::new();
+        for id in scan_ids {
+            reports.push(
+                c.issues_report(
+                    &bosun_client::IssueQuery {
+                        scan: Some(*id),
+                        passive: (!a.no_passive).then_some(1),
+                        min_confidence: a.min_confidence.clone(),
+                        ..Default::default()
+                    },
+                    "sarif",
+                    true,
+                )
+                .await?,
+            );
+        }
+        let reports: Vec<Vec<u8>> = reports.iter().map(|b| b.to_vec()).collect();
+        let bytes = merge_sarif(&reports)?;
         std::fs::write(p, &bytes).with_context(|| format!("could not write {}", p.display()))?;
     }
-    let worst = findings
-        .iter()
-        .map(|f| severity_rank(f["severity"].as_str().unwrap_or("info")))
-        .max()
-        .unwrap_or(0);
+    let worst = worst_rank(&findings).max(
+        passive
+            .iter()
+            .map(|f| severity_rank(f["severity"].as_str().unwrap_or("info")))
+            .max()
+            .unwrap_or(0),
+    );
     let state = d["state"].as_str().unwrap_or("?");
-    eprintln!("{} findings, scan {state}", findings.len());
+    eprintln!("{} findings, scan {state}", findings.len() + passive.len());
     // Findings that reach the threshold count even when the scan did not finish.
     if worst >= a.fail_on.rank() {
         return Ok(ExitCode::from(2));
@@ -575,4 +1055,174 @@ async fn finish(a: &ScanArgs, c: &Client, scan_id: u64, d: &Value, timed_out: bo
         return Ok(ExitCode::from(4));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod batch_tests {
+    #[test]
+    fn batch_sarif_reports_are_joined_not_dropped() {
+        let one = |rule: &str, n: u32| {
+            serde_json::to_vec(&json!({"runs":[{"tool":{"driver":{"rules":[{"id":rule}]}},
+                "results":(0..n).map(|i| json!({"ruleId":rule,"i":i})).collect::<Vec<_>>()}]}))
+            .unwrap()
+        };
+        let m = super::merge_sarif(&[one("a", 2), one("b", 3), one("a", 1)]).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&m).unwrap();
+        assert_eq!(v["runs"][0]["results"].as_array().unwrap().len(), 6);
+        assert_eq!(
+            v["runs"][0]["tool"]["driver"]["rules"].as_array().unwrap().len(),
+            2
+        );
+    }
+
+    #[test]
+    fn an_issue_in_two_batches_reports_is_listed_once() {
+        let one = serde_json::to_vec(&json!({"runs":[{"tool":{"driver":{"rules":[]}},
+            "results":[{"ruleId":"cookie-no-secure","properties":{"id":7}}]}]}))
+        .unwrap();
+        let v: serde_json::Value =
+            serde_json::from_slice(&super::merge_sarif(&[one.clone(), one]).unwrap()).unwrap();
+        assert_eq!(v["runs"][0]["results"].as_array().unwrap().len(), 1);
+    }
+
+    use super::*;
+
+    #[test]
+    fn a_session_that_ended_is_a_warning_in_the_summary() {
+        let lines = super::summary_lines(&json!({ "session_ended": "http://x/account" }));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("WARNING") && l.contains("http://x/account")),
+            "{lines:?}"
+        );
+        assert!(
+            !super::summary_lines(&json!({}))
+                .iter()
+                .any(|l| l.starts_with("WARNING"))
+        );
+    }
+
+    #[test]
+    fn the_trace_separates_pages_script_calls_forms_and_scanned_targets() {
+        let done = json!({
+            "results": [{"url": "http://x/page", "status": 200}],
+            "calls": [{"method": "GET", "url": "http://x/api/a", "status": 200}, {"method": "POST", "url": "http://x/api/b"}],
+            "forms": [{"action": "http://x/f", "method": "post", "enctype": "", "fields": []}]});
+        let targets = vec![
+            json!({"method": "GET", "url": "http://x/page"}),
+            json!({"method": "GET", "url": "http://x/api/a"}),
+        ];
+        let t = crawl_trace(&done, &targets);
+        assert_eq!(t["pages"], json!([{"url": "http://x/page", "status": 200}]));
+        assert_eq!(t["calls"].as_array().unwrap().len(), 2);
+        assert_eq!(t["forms"], json!([{"method": "POST", "url": "http://x/f"}]));
+        // What the engine did not make a target of is seen, not tested.
+        let urls: Vec<_> = t["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["url"].as_str().unwrap())
+            .collect();
+        assert_eq!(urls, ["http://x/page", "http://x/api/a"]);
+    }
+
+    #[test]
+    fn batches_add_their_status_counts_and_the_summary_names_throttling() {
+        let a = json!({"state": "done", "requests": 10, "statuses": {"200": 6, "429": 3}, "no_answer": 1, "retry_after": 2});
+        let b = json!({"state": "done", "requests": 5, "statuses": {"200": 4, "500": 1}, "no_answer": 0, "retry_after": 0});
+        let m = merge_details(vec![a, b]);
+        assert_eq!(m["statuses"]["200"], 10);
+        assert_eq!(m["statuses"]["429"], 3);
+        assert_eq!(m["statuses"]["500"], 1);
+        assert_eq!(
+            (m["no_answer"].as_u64(), m["retry_after"].as_u64()),
+            (Some(1), Some(2))
+        );
+        let line = status_line(&m).unwrap();
+        assert!(
+            line.contains("responses: 14 (2xx 10, 3xx 0, 4xx 3, 5xx 1)"),
+            "{line}"
+        );
+        assert!(
+            line.contains("429 3") && line.contains("Retry-After 2") && line.contains("rate limiting"),
+            "{line}"
+        );
+        assert_eq!(status_line(&json!({"statuses": {}})), None);
+        let calm = status_line(&json!({"statuses": {"200": 1}})).unwrap();
+        assert!(!calm.contains("rate limiting"), "{calm}");
+    }
+
+    #[test]
+    fn a_big_crawl_is_scanned_in_batches_and_loses_no_target() {
+        let t: Vec<Value> = (0..4_500)
+            .map(|i| json!({ "url": format!("http://x/{i}") }))
+            .collect();
+        let b = batches(t.clone());
+        assert_eq!(b.iter().map(Vec::len).collect::<Vec<_>>(), [2000, 2000, 500]);
+        assert_eq!(b.concat(), t);
+        assert_eq!(batches(Vec::new()).len(), 1);
+    }
+
+    #[test]
+    fn a_timing_hint_never_counts_toward_the_fail_threshold() {
+        let hint = serde_json::json!({"check": "active-timing-hint", "severity": "info"});
+        let low = serde_json::json!({"check": "active-cors", "severity": "low"});
+        assert_eq!(super::worst_rank(std::slice::from_ref(&hint)), 0);
+        assert_eq!(super::worst_rank(&[hint, low]), 2);
+    }
+
+    #[test]
+    fn batch_details_add_up_and_keep_the_first_failure() {
+        let a = json!({ "state": "done", "results": [{ "n": 1 }], "requests": 10, "targets": 2, "units_done": 3,
+            "units_total": 3, "truncated": false, "refused": [], "error": null });
+        let b = json!({ "state": "failed", "results": [{ "n": 2 }], "requests": 5, "targets": 1, "units_done": 1,
+            "units_total": 2, "truncated": true, "refused": ["u"], "error": "boom" });
+        let m = merge_details(vec![a, b]);
+        assert_eq!(m["results"].as_array().unwrap().len(), 2);
+        assert_eq!(m["requests"], 15);
+        assert_eq!(m["units_total"], 5);
+        assert_eq!(m["truncated"], true);
+        assert_eq!(m["state"], "failed");
+        assert_eq!(m["error"], "boom");
+        assert_eq!(m["refused"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Line {
+        #[command(flatten)]
+        a: ScanArgs,
+    }
+
+    #[test]
+    fn an_imported_xml_request_keeps_its_content_type() {
+        let har = json!({"log": {"version": "1.2", "creator": {"name": "t", "version": "1"}, "entries": [{
+            "startedDateTime": "2026-12-22T00:00:00Z", "time": 1,
+            "request": {"method": "POST", "url": "http://x.test/api", "httpVersion": "HTTP/1.1",
+                "headers": [{"name": "Content-Type", "value": "application/xml"}], "queryString": [],
+                "cookies": [], "headersSize": -1, "bodySize": 8,
+                "postData": {"mimeType": "application/xml", "text": "<a>1</a>"}},
+            "response": {"status": 200, "statusText": "OK", "httpVersion": "HTTP/1.1", "headers": [], "cookies": [],
+                "content": {"size": 0, "mimeType": "text/plain"}, "redirectURL": "", "headersSize": -1, "bodySize": 0},
+            "cache": {}, "timings": {"send": 0, "wait": 1, "receive": 0}}]}});
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), har.to_string()).unwrap();
+        let line = Line::parse_from([
+            "scan",
+            "--import",
+            "x",
+            "--import-format",
+            "har",
+            "--base-url",
+            "http://x.test",
+        ]);
+        let (t, _) = import_targets(&line.a, &file.path().to_path_buf()).unwrap();
+        assert_eq!(t[0]["content_type"], "application/xml");
+    }
 }

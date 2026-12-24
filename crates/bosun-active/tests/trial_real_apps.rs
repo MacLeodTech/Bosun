@@ -44,6 +44,7 @@ fn target(method: Option<&str>, url: String, headers: Vec<(String, String)>, bod
         headers,
         body: body.map(Into::into),
         content_type: body.map(|_| "application/json".into()),
+        fields: Default::default(),
     }
 }
 

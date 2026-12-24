@@ -47,9 +47,38 @@ pub struct BrowserCrawlStartBody {
     /// Pages open at once (1 to 8, default 2).
     #[serde(default)]
     pub concurrency: Option<u32>,
-    /// Load `GET` forms with the values the page gives them (default false). `POST` forms are listed, never sent.
+    /// Load `GET` forms with the values the page gives them (default false). Classic `POST` forms are listed, never sent.
     #[serde(default)]
     pub submit_get_forms: bool,
+    /// Fill in and submit the forms that scripts handle (a `<form>` with no `action`, or loose inputs) with made-up
+    /// values, to learn the requests they make (default false). These are real `POST`s: the target sees them.
+    #[serde(default)]
+    pub submit_forms: bool,
+    /// Extra headers for every request, each `Name: value`. A `Cookie` header is set as cookies for the host of
+    /// each page, so the crawl can run signed in. Only requests the scope allows are made, so they go nowhere else.
+    #[serde(default)]
+    pub headers: Vec<String>,
+    /// Never follow a link whose path contains one of these strings (a `logout` link, say).
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    /// Refuse certificates the browser does not trust (default false, as for the spider and scans).
+    #[serde(default)]
+    pub verify_tls: bool,
+}
+
+fn parse_headers(raw: &[String]) -> Result<Vec<(String, String)>, Response> {
+    let mut out = Vec::new();
+    for h in raw {
+        let Some((k, v)) = h.split_once(':') else {
+            return Err(reject(StatusCode::BAD_REQUEST, "each header is `Name: value`"));
+        };
+        let (k, v) = (k.trim(), v.trim());
+        if k.is_empty() || k.contains(char::is_whitespace) || v.contains(['\r', '\n']) {
+            return Err(reject(StatusCode::BAD_REQUEST, "each header is `Name: value`"));
+        }
+        out.push((k.to_string(), v.to_string()));
+    }
+    Ok(out)
 }
 
 fn options(b: &BrowserCrawlStartBody) -> Result<Options, Response> {
@@ -60,6 +89,9 @@ fn options(b: &BrowserCrawlStartBody) -> Result<Options, Response> {
         max_pages: b.max_pages.unwrap_or(d.max_pages),
         concurrency: b.concurrency.unwrap_or(d.concurrency),
         submit_get_forms: b.submit_get_forms,
+        submit_forms: b.submit_forms,
+        headers: parse_headers(&b.headers)?,
+        exclude: b.exclude.clone(),
     };
     if o.max_pages > MAX_PAGES {
         return Err(reject(StatusCode::BAD_REQUEST, "max_pages is at most 5000"));
@@ -117,6 +149,7 @@ pub(crate) async fn browser_pool(
     no_sandbox: bool,
     pages: usize,
     local_network: bool,
+    verify_tls: bool,
 ) -> Pool<ProcessEngine> {
     let pins = {
         let (gate, urls) = (st.inner.gate.clone(), urls.to_vec());
@@ -127,6 +160,7 @@ pub(crate) async fn browser_pool(
     let mut cfg = LaunchConfig::new(bin, filter_env(std::env::vars_os()), pins);
     cfg.sandbox = !no_sandbox;
     cfg.local_network = local_network;
+    cfg.verify_tls = verify_tls;
     Pool::new(ProcessEngine::new(cfg), pages)
 }
 
@@ -141,6 +175,7 @@ pub(crate) async fn browser_checks(
     targets: &[bosun_active::Target],
     ctl: &bosun_active::Control,
     checks: &[String],
+    verify_tls: bool,
 ) -> Result<Vec<bosun_active::Finding>, String> {
     let want = |id: &str| checks.iter().any(|c| c == id);
     let Some(launcher) = st.inner.crawl_browser.as_ref() else {
@@ -165,6 +200,7 @@ pub(crate) async fn browser_checks(
         launcher.no_sandbox,
         2,
         want(bosun_active::CLIENT_SIDE_DESYNC),
+        verify_tls,
     )
     .await;
     let policy: Arc<dyn bosun_browser::engine::RequestPolicy> = Arc::new(GatePolicy::with_source(
@@ -280,7 +316,14 @@ fn dom_finding(d: &bosun_browser::domxss::DomXss) -> bosun_active::Finding {
     }
 }
 
-async fn run(st: AppState, job: Arc<Job>, opts: Options, bin: std::path::PathBuf, no_sandbox: bool) {
+async fn run(
+    st: AppState,
+    job: Arc<Job>,
+    opts: Options,
+    bin: std::path::PathBuf,
+    no_sandbox: bool,
+    verify_tls: bool,
+) {
     let gate = st.inner.gate.clone();
     let pool = browser_pool(
         &st,
@@ -289,6 +332,7 @@ async fn run(st: AppState, job: Arc<Job>, opts: Options, bin: std::path::PathBuf
         no_sandbox,
         opts.concurrency as usize,
         false,
+        verify_tls,
     )
     .await;
     let policy = Arc::new(GatePolicy::new(gate.clone()));
@@ -338,11 +382,21 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Bro
             &st,
             "crawl.browser.start",
             &format!(
-                "crawl {}: {} (browser, depth {}, up to {} pages{})",
+                "crawl {}: {} (browser, depth {}, up to {} pages{}{}{})",
                 job.id,
                 opts.start.join(", "),
                 opts.max_depth,
                 opts.max_pages,
+                if opts.submit_forms {
+                    ", forms submitted"
+                } else {
+                    ""
+                },
+                if opts.headers.is_empty() {
+                    ""
+                } else {
+                    ", with request headers"
+                },
                 if no_sandbox { ", browser sandbox off" } else { "" }
             ),
         )
@@ -352,7 +406,7 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Bro
         id: job.id,
         start: job.start.clone(),
     });
-    tokio::spawn(run(st.clone(), job, opts, bin, no_sandbox));
+    tokio::spawn(run(st.clone(), job, opts, bin, no_sandbox, b.verify_tls));
     Ok(Json(out).into_response())
 }
 

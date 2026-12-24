@@ -332,7 +332,7 @@ enum Cmd {
     ///
     /// Runs an engine inside this process unless --server (or $BOSUN_SERVER) names one. Exit codes: 0 clean,
     /// 1 error, 2 findings at or above the threshold, 4 the scan did not finish.
-    Scan(scan_cmd::ScanArgs),
+    Scan(Box<scan_cmd::ScanArgs>),
     /// Spider: crawl a site from start URLs, inside the scope.
     Crawl {
         #[command(subcommand)]
@@ -620,6 +620,13 @@ enum CrawlCmd {
         /// Also load GET forms with the values the page gives them.
         #[arg(long)]
         submit_get_forms: bool,
+        /// Fill in and submit forms that scripts handle, with made-up values, to learn the requests they make.
+        /// The target sees real POSTs.
+        #[arg(long)]
+        submit_forms: bool,
+        /// Refuse certificates the browser does not trust (they are accepted otherwise, as in scans).
+        #[arg(long)]
+        verify_tls: bool,
         #[arg(long, default_value = "csv", value_parser = ["csv", "json"])]
         format: String,
         /// Write the results here instead of stdout.
@@ -1114,7 +1121,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Scan(a) => {
             let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-            let r = rt.block_on(scan_cmd::run(a, cfg, explicit_data_dir));
+            let r = rt.block_on(scan_cmd::run(*a, cfg, explicit_data_dir));
             rt.shutdown_timeout(std::time::Duration::from_secs(2));
             return r;
         }
@@ -1547,13 +1554,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     max_pages,
                     concurrency,
                     submit_get_forms,
+                    submit_forms,
+                    verify_tls,
                     format,
                     out,
                 },
         } => {
             let body = serde_json::json!({
                 "start": start, "max_depth": max_depth, "max_pages": max_pages, "concurrency": concurrency,
-                "submit_get_forms": submit_get_forms,
+                "submit_get_forms": submit_get_forms, "submit_forms": submit_forms, "verify_tls": verify_tls,
             });
             return tokio::runtime::Runtime::new()?.block_on(client_cmd::crawl_run(
                 conn.server.as_deref(),

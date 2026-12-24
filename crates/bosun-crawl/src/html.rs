@@ -35,6 +35,85 @@ pub struct RawForm {
     pub method: String,
     pub enctype: String,
     pub fields: Vec<Field>,
+    /// Cookie names the form's own text says the page uses (`the cookie "name"`), at most three.
+    pub cookies: Vec<String>,
+}
+
+/// Most cookie names taken from one form's text.
+pub const MAX_COOKIE_HINTS: usize = 3;
+
+/// Cookie names a piece of page text points out: `cookie "name"` or `cookie 'name'` (any case, one space or none
+/// between). Only plain names (letters, digits, `-`, `_`, `.`; up to 64) count, so the text cannot smuggle a header.
+fn cookie_hints(text: &str) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    let mut at = 0;
+    while let Some(p) = lower[at..].find("cookie") {
+        let mut j = at + p + "cookie".len();
+        at = j;
+        let b = text.as_bytes();
+        while j < b.len() && b[j] == b' ' {
+            j += 1;
+        }
+        let Some(&q) = b.get(j).filter(|c| matches!(**c, b'"' | b'\'')) else {
+            continue;
+        };
+        let rest = &text[j + 1..];
+        let Some(end) = rest.find(q as char) else { continue };
+        let name = &rest[..end];
+        if !name.is_empty()
+            && name.len() <= 64
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+            && !out.iter().any(|n| n == name)
+        {
+            out.push(name.to_string());
+            if out.len() == MAX_COOKIE_HINTS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Most pages one click handler can point at.
+const MAX_SCRIPT_TARGETS: usize = 3;
+
+/// Pages a click handler opens: the quoted, URL-like strings of a handler that calls `window.open`, `popUp`
+/// (any case) or sets `location`. Nothing here runs the script; a string with a space, a `javascript:` URL or a
+/// bare `#` is not a page.
+fn script_targets(handler: &str) -> Vec<String> {
+    let lower = handler.to_ascii_lowercase();
+    if !["window.open", "popup", "location"]
+        .iter()
+        .any(|k| lower.contains(k))
+    {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = handler;
+    while let Some(p) = rest.find(['\'', '"']) {
+        let q = rest.as_bytes()[p] as char;
+        let after = &rest[p + 1..];
+        let Some(end) = after.find(q) else { break };
+        let s = after[..end].trim();
+        rest = &after[end + 1..];
+        let url_like = !s.is_empty()
+            && s.len() <= 512
+            && !s.contains(char::is_whitespace)
+            && !s.starts_with('#')
+            && !s.to_ascii_lowercase().starts_with("javascript:")
+            && (s.contains('/') || s.contains('.') || s.contains('?'))
+            && !s.contains(['(', ')', ';', '<', '>']);
+        if url_like && !out.iter().any(|o| o == s) {
+            out.push(s.to_string());
+            if out.len() == MAX_SCRIPT_TARGETS {
+                break;
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Default)]
@@ -52,6 +131,14 @@ pub fn scan(html: &str) -> Doc {
     let lower = html.to_ascii_lowercase();
     let mut i = 0;
     let mut form: Option<RawForm> = None;
+    // Where the open form's markup starts, so its text can be read for cookie names when it ends.
+    let mut form_from = 0;
+    let finish = |doc: &mut Doc, form: &mut Option<RawForm>, from: usize, to: usize| {
+        if let Some(mut f) = form.take() {
+            f.cookies = cookie_hints(&html[from..to.min(html.len())]);
+            doc.forms.push(f);
+        }
+    };
     let mut select: Option<usize> = None;
     while let Some(off) = html[i..].find('<') {
         i += off;
@@ -86,7 +173,7 @@ pub fn scan(html: &str) -> Doc {
         i = end;
         if closing {
             match name.as_str() {
-                "form" => doc.forms.extend(form.take()),
+                "form" => finish(&mut doc, &mut form, form_from, i),
                 "select" => select = None,
                 _ => {}
             }
@@ -101,6 +188,10 @@ pub fn scan(html: &str) -> Doc {
                 });
             }
         };
+        // A page a script opens when the element is clicked: `onclick="popUp('cookie-input.php')"`.
+        for target in attr("onclick").map(script_targets).unwrap_or_default() {
+            link(&mut doc, Some(&target), LinkKind::Link);
+        }
         match name.as_str() {
             "a" | "area" | "link" => link(&mut doc, attr("href"), LinkKind::Link),
             "iframe" | "frame" => link(&mut doc, attr("src"), LinkKind::Link),
@@ -123,7 +214,8 @@ pub fn scan(html: &str) -> Doc {
                 }
             }
             "form" => {
-                doc.forms.extend(form.take());
+                finish(&mut doc, &mut form, form_from, name_start);
+                form_from = i;
                 form = Some(RawForm {
                     action: attr("action").unwrap_or("").to_string(),
                     method: attr("method").unwrap_or("get").to_ascii_uppercase(),
@@ -131,6 +223,7 @@ pub fn scan(html: &str) -> Doc {
                         .unwrap_or("application/x-www-form-urlencoded")
                         .to_string(),
                     fields: Vec::new(),
+                    cookies: Vec::new(),
                 });
             }
             "input" | "textarea" | "select" | "button" => {
@@ -144,7 +237,10 @@ pub fn scan(html: &str) -> Doc {
                 if let (Some(f), Some(n)) = (form.as_mut(), attr("name").filter(|n| !n.is_empty())) {
                     let kind = match name.as_str() {
                         "input" => attr("type").unwrap_or("text").to_ascii_lowercase(),
-                        "button" => "submit".to_string(),
+                        "button" => match attr("type").map(str::to_ascii_lowercase) {
+                            Some(t) if t == "button" || t == "reset" => t,
+                            _ => "submit".to_string(),
+                        },
                         other => other.to_string(),
                     };
                     let submitted = match kind.as_str() {
@@ -183,7 +279,7 @@ pub fn scan(html: &str) -> Doc {
             i = lower[i..].find(&close).map_or(b.len(), |e| i + e);
         }
     }
-    doc.forms.extend(form.take());
+    finish(&mut doc, &mut form, form_from, b.len());
     doc
 }
 
@@ -327,6 +423,16 @@ mod tests {
     }
 
     #[test]
+    fn a_button_element_keeps_its_type() {
+        let d = scan(
+            "<form><button name=a>A</button><button name=b type=Button>B</button>\
+             <button name=c type=reset>C</button><button name=d type=nonsense>D</button></form>",
+        );
+        let kinds: Vec<_> = d.forms[0].fields.iter().map(|f| f.kind.as_str()).collect();
+        assert_eq!(kinds, ["submit", "button", "reset", "submit"]);
+    }
+
+    #[test]
     fn reads_forms() {
         let d = scan(
             "<form action=/s method=post><input name=q value=x><input type=hidden name=h value=1>\
@@ -345,6 +451,36 @@ mod tests {
             .collect();
         assert_eq!(sent, [("q", "x"), ("h", "1"), ("d", ""), ("t", ""), ("s", "a")]);
         assert_eq!(d.forms[1].method, "GET");
+    }
+
+    #[test]
+    fn reads_cookie_names_a_form_points_out() {
+        let d = scan(
+            "<form action=/a method=post><p>The server made the cookie \"T-1\" for this test.</p>\
+             <input type=submit></form><form><p>Set a cookie 'two' and the Cookie \"bad name\" or Cookie \"x\r\ny\"</p></form>\
+             <form>cookie \"outside\"</form> cookie \"after\"",
+        );
+        assert_eq!(d.forms[0].cookies, ["T-1"]);
+        assert_eq!(d.forms[1].cookies, ["two"]);
+        assert_eq!(d.forms[2].cookies, ["outside"]);
+    }
+
+    #[test]
+    fn finds_the_page_a_click_handler_opens() {
+        let d = scan(
+            r##"<a href="#" onclick="javascript:popUp('cookie-input.php');return false;">Set</a>
+            <button onclick="window.open('/help/page.html', 'help')">?</button>
+            <a href="/x" onclick="alert('not a page.')">no</a>
+            <a href="#" onclick="popUp('javascript:void(0)')">no</a>"##,
+        );
+        let t: Vec<&str> = d.links.iter().map(|l| l.target.as_str()).collect();
+        assert!(t.contains(&"cookie-input.php"), "{t:?}");
+        assert!(t.contains(&"/help/page.html"), "{t:?}");
+        assert!(
+            !t.iter()
+                .any(|x| x.contains("not a page") || x.contains("javascript")),
+            "{t:?}"
+        );
     }
 
     #[test]

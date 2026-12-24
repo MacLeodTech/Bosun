@@ -249,6 +249,57 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
         self.collect_bodies().await;
         Ok(self.s.rec.take())
     }
+
+    async fn set_headers(&mut self, url: &str, headers: &[(String, String)]) -> Result<(), BrowserError> {
+        let mut extra = serde_json::Map::new();
+        for (k, v) in headers {
+            if k.eq_ignore_ascii_case("cookie") {
+                for c in v.split(';') {
+                    let Some((n, val)) = c.trim().split_once('=') else {
+                        continue;
+                    };
+                    if n.is_empty() {
+                        continue;
+                    }
+                    self.s
+                        .call("Network.setCookie", json!({"name": n, "value": val, "url": url}))
+                        .await?;
+                }
+            } else {
+                extra.insert(k.clone(), Value::String(v.clone()));
+            }
+        }
+        if !extra.is_empty() {
+            self.s
+                .call("Network.setExtraHTTPHeaders", json!({"headers": extra}))
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn submit_forms(&mut self, url: &str) -> Result<Vec<Observed>, BrowserError> {
+        let mut seen = Vec::new();
+        for index in 0..login::MAX_SUBMITS {
+            // Loading `#/login` over a page already on the app only changes the fragment: no `load` event comes.
+            self.load("about:blank").await?;
+            self.load(url).await?;
+            let answer = self.evaluate(&login::submit_script(index)).await?;
+            if answer != login::SUBMITTED {
+                break;
+            }
+            self.s.loaded = false;
+            let end = Instant::now() + self.settle * 2;
+            while Instant::now() < end {
+                match timeout_at(end, self.s.pump()).await {
+                    Err(_) => break,
+                    Ok(r) => r?,
+                }
+            }
+            self.collect_bodies().await;
+            seen.extend(self.s.rec.take());
+        }
+        Ok(seen)
+    }
 }
 
 impl<T: Transport + 'static> CdpPage<T> {
@@ -266,6 +317,7 @@ impl<T: Transport + 'static> CdpPage<T> {
         self.s.loaded = false;
         self.s.blocked.clear();
         self.s.allowed = 0;
+        self.s.inflight.clear();
         self.s.rec.clear();
         let r = self.s.call("Page.navigate", json!({"url": url})).await?;
         if let Some(e) = r.get("errorText").and_then(Value::as_str) {
@@ -277,10 +329,28 @@ impl<T: Transport + 'static> CdpPage<T> {
                 .await
                 .map_err(|_| BrowserError::Timeout(format!("loading {url}")))??;
         }
-        // Keep answering requests while scripts run.
-        let settle_end = Instant::now() + self.settle;
-        while Instant::now() < settle_end {
-            if timeout_at(settle_end, self.s.pump()).await.is_err() {
+        // Keep answering requests while scripts run. A fixed wait loses pages that load their data late (a busy
+        // machine, several tabs), so the crawl would see different links from one run to the next: wait for
+        // requests still in flight too, up to a cap, then give the page one more quiet window to draw them.
+        let cap = Instant::now() + self.settle * 8;
+        loop {
+            let settle_end = Instant::now() + self.settle;
+            while Instant::now() < settle_end {
+                if timeout_at(settle_end, self.s.pump()).await.is_err() {
+                    break;
+                }
+            }
+            if self.s.inflight.is_empty() {
+                break;
+            }
+            while !self.s.inflight.is_empty() && Instant::now() < cap {
+                let step = (Instant::now() + Duration::from_millis(100)).min(cap);
+                // A timeout only means nothing arrived in this step.
+                if let Ok(r) = timeout_at(step, self.s.pump()).await {
+                    r?;
+                }
+            }
+            if Instant::now() >= cap {
                 break;
             }
         }
@@ -345,6 +415,8 @@ pub struct Session<T: Transport> {
     loaded: bool,
     blocked: Vec<String>,
     allowed: u64,
+    /// Requests the page has sent and not yet seen finish: a page that is still loading its data is not done.
+    inflight: std::collections::HashSet<String>,
     rec: Recorder,
 }
 
@@ -359,6 +431,7 @@ impl<T: Transport + 'static> Session<T> {
             loaded: false,
             blocked: Vec::new(),
             allowed: 0,
+            inflight: std::collections::HashSet::new(),
             rec: Recorder::default(),
         }
     }
@@ -418,7 +491,19 @@ impl<T: Transport + 'static> Session<T> {
         }
         match method.as_str() {
             "Page.loadEventFired" => self.loaded = true,
-            m if m.starts_with("Network.") => self.rec.event(m, &params),
+            m if m.starts_with("Network.") => {
+                let id = params.get("requestId").and_then(Value::as_str).unwrap_or("");
+                match m {
+                    "Network.requestWillBeSent" => {
+                        self.inflight.insert(id.to_string());
+                    }
+                    "Network.loadingFinished" | "Network.loadingFailed" => {
+                        self.inflight.remove(id);
+                    }
+                    _ => {}
+                }
+                self.rec.event(m, &params);
+            }
             "Fetch.requestPaused" => {
                 let Some((rid, url)) = cdp::paused_request(&params) else {
                     return Ok(());
@@ -542,6 +627,98 @@ mod tests {
         ] {
             assert!(methods.contains(&m), "{m}");
         }
+    }
+
+    /// The scripted browser, plus one request the page sends after `load` (finished or never answered).
+    fn with_late_request(
+        log: Arc<Mutex<Vec<Value>>>,
+        finish: bool,
+    ) -> impl FnMut(&Value) -> Vec<String> + Send + 'static {
+        let mut inner = browser(log);
+        move |m| {
+            let mut out = inner(m);
+            if m["method"] == "Page.navigate" {
+                let ev = |method: &str| {
+                    json!({"method": method, "params": {"requestId": "late"}, "sessionId": "S1"}).to_string()
+                };
+                out.push(ev("Network.requestWillBeSent"));
+                if finish {
+                    out.push(ev("Network.loadingFinished"));
+                }
+            }
+            out
+        }
+    }
+
+    async fn navigate_taking(finish: bool) -> Duration {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let conn = ScriptedConnector::new({
+            let log = log.clone();
+            move || ScriptedTransport::new(with_late_request(log.clone(), finish))
+        });
+        let mut cfg = CdpConfig::new("ws://127.0.0.1:1/devtools/browser/x");
+        cfg.settle = Duration::from_millis(50);
+        let engine = CdpEngine::new(conn, cfg);
+        let b = engine.launch().await.unwrap();
+        let mut p = b.new_page(Arc::new(Allow("http://ok.test"))).await.unwrap();
+        let t = std::time::Instant::now();
+        p.navigate("http://ok.test/").await.unwrap();
+        t.elapsed()
+    }
+
+    #[tokio::test]
+    async fn a_page_with_a_request_still_in_flight_is_given_longer_to_settle_than_one_without() {
+        let quiet = navigate_taking(true).await;
+        let busy = navigate_taking(false).await;
+        // Quiet: one settle window (50 ms). Busy: waits for the request up to the cap (8 windows).
+        assert!(quiet < Duration::from_millis(200), "{quiet:?}");
+        assert!(busy >= Duration::from_millis(350), "{busy:?}");
+    }
+
+    #[tokio::test]
+    async fn a_cookie_header_becomes_cookies_for_the_host_and_other_headers_go_out_as_extras() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let conn = ScriptedConnector::new({
+            let log = log.clone();
+            move || ScriptedTransport::new(browser(log.clone()))
+        });
+        let mut cfg = CdpConfig::new("ws://127.0.0.1:1/devtools/browser/x");
+        cfg.settle = Duration::ZERO;
+        let engine = CdpEngine::new(conn, cfg);
+        let b = engine.launch().await.unwrap();
+        let mut p = b.new_page(Arc::new(Allow("http://ok.test"))).await.unwrap();
+        p.set_headers(
+            "http://ok.test/app",
+            &[
+                ("Cookie".into(), "JSESSIONID=abc; theme=dark".into()),
+                ("X-Test".into(), "1".into()),
+            ],
+        )
+        .await
+        .unwrap();
+        let sent = log.lock().unwrap().clone();
+        let cookies: Vec<_> = sent
+            .iter()
+            .filter(|x| x["method"] == "Network.setCookie")
+            .map(|x| {
+                (
+                    x["params"]["name"].as_str().unwrap().to_string(),
+                    x["params"]["url"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            cookies,
+            vec![
+                ("JSESSIONID".to_string(), "http://ok.test/app".to_string()),
+                ("theme".to_string(), "http://ok.test/app".to_string())
+            ]
+        );
+        let extra = sent
+            .iter()
+            .find(|x| x["method"] == "Network.setExtraHTTPHeaders")
+            .unwrap();
+        assert_eq!(extra["params"]["headers"], json!({"X-Test": "1"}));
     }
 
     #[tokio::test]

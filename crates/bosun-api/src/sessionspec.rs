@@ -68,6 +68,9 @@ pub struct ExpirySpec {
     pub redirect_contains: Option<String>,
     #[serde(default)]
     pub body_contains: Option<String>,
+    /// Text every page has while signed in; a successful HTML page without it counts as logged out.
+    #[serde(default)]
+    pub logged_in_contains: Option<String>,
 }
 
 /// A token refresh call: renews the session without signing in again. It is sent with the session's current
@@ -351,6 +354,7 @@ pub async fn build(st: &AppState, spec: &SessionSpec) -> Result<Arc<Session>, Re
             statuses: e.statuses.clone(),
             redirect_contains: e.redirect_contains.clone(),
             body_contains: e.body_contains.clone(),
+            logged_in_contains: e.logged_in_contains.clone(),
         },
     };
     let login = LoginMacro {

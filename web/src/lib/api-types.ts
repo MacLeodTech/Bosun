@@ -682,7 +682,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Start a browser crawl (Deckhand): the pages are loaded in a real browser that Bosun starts for the crawl, so links and forms that scripts build are found. The browser runs from a clean environment with its own profile directory and its sandbox on (unless browser.no_sandbox is set), and can resolve only the host names the scope gate approved when the crawl started: a name that is not a start URL host or a literal host in the scope does not resolve. Every request the page makes goes through the scope gate (refused ones are listed in out_of_scope and never leave); WebSockets are blocked. POST forms are listed, never sent. Progress and results are read from the crawl list and detail endpoints like the spider's; the engine field says which crawler ran. Shares the limit of two running crawls. Needs the tester role or above; audited. */
+        /** @description Start a browser crawl (Deckhand): the pages are loaded in a real browser that Bosun starts for the crawl, so links and forms that scripts build are found. The browser runs from a clean environment with its own profile directory and its sandbox on (unless browser.no_sandbox is set), and can resolve only the host names the scope gate approved when the crawl started: a name that is not a start URL host or a literal host in the scope does not resolve. Every request the page makes goes through the scope gate (refused ones are listed in out_of_scope and never leave); WebSockets are blocked. POST forms are listed, never sent; forms that scripts handle are filled in and submitted with made-up values only when submit_forms is set. Progress and results are read from the crawl list and detail endpoints like the spider's; the engine field says which crawler ran. Shares the limit of two running crawls. Needs the tester role or above; audited. */
         post: operations["crawl_browser_start"];
         delete?: never;
         options?: never;
@@ -2333,6 +2333,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scan/scans/{id}/passive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the passive scanner reported on the sites this scan tests, since its targets were seen. `pending` counts flows not read yet: ask again until it is 0. */
+        get: operations["scan_passive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan/scans/{id}/pause": {
         parameters: {
             query?: never;
@@ -3158,6 +3175,13 @@ export interface components {
              * @description Pages open at once (1 to 8, default 2).
              */
             concurrency?: number | null;
+            /** @description Never follow a link whose path contains one of these strings (a `logout` link, say). */
+            exclude?: string[];
+            /**
+             * @description Extra headers for every request, each `Name: value`. A `Cookie` header is set as cookies for the host of
+             *     each page, so the crawl can run signed in. Only requests the scope allows are made, so they go nowhere else.
+             */
+            headers?: string[];
             /**
              * Format: int32
              * @description Links followed from a start URL (0 to 50, default 5).
@@ -3170,8 +3194,15 @@ export interface components {
             max_pages?: number | null;
             /** @description Where to begin: absolute `http` or `https` URLs (at least one), inside the scope. */
             start: string[];
-            /** @description Load `GET` forms with the values the page gives them (default false). `POST` forms are listed, never sent. */
+            /**
+             * @description Fill in and submit the forms that scripts handle (a `<form>` with no `action`, or loose inputs) with made-up
+             *     values, to learn the requests they make (default false). These are real `POST`s: the target sees them.
+             */
+            submit_forms?: boolean;
+            /** @description Load `GET` forms with the values the page gives them (default false). Classic `POST` forms are listed, never sent. */
             submit_get_forms?: boolean;
+            /** @description Refuse certificates the browser does not trust (default false, as for the spider and scans). */
+            verify_tls?: boolean;
         };
         /** @description What `GET /browser` returns: which browser would be used, and whether a newer one can be downloaded. */
         BrowserInfo: {
@@ -3425,7 +3456,17 @@ export interface components {
         };
         /** @enum {string} */
         Confidence: "tentative" | "firm" | "certain";
+        /** @description A request a page's script made, seen by the browser crawl. */
+        CrawlCall: {
+            body?: string | null;
+            content_type?: string | null;
+            method: string;
+            page: string;
+            url: string;
+        };
         CrawlDetail: components["schemas"]["CrawlInfo"] & {
+            /** @description Requests the pages' scripts made (a browser crawl): the API a single-page app talks to. */
+            calls: components["schemas"]["CrawlCall"][];
             /** @description The lists below are filled when the crawl has ended. */
             forms: components["schemas"]["CrawlForm"][];
             from: number;
@@ -3521,6 +3562,11 @@ export interface components {
              * @description Most page requests (1 to 20000, default 1000).
              */
             max_pages?: number | null;
+            /**
+             * @description Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` slows
+             *     the crawl further.
+             */
+            rate?: string | null;
             /** @description Do not fetch what `robots.txt` disallows (default true). */
             respect_robots?: boolean | null;
             session?: components["schemas"]["SessionSpec"] | null;
@@ -3945,6 +3991,8 @@ export interface components {
         /** @description When an answer means the session has ended (default: status 401, or a redirect to a `login` page). */
         ExpirySpec: {
             body_contains?: string | null;
+            /** @description Text every page has while signed in; a successful HTML page without it counts as logged out. */
+            logged_in_contains?: string | null;
             redirect_contains?: string | null;
             statuses?: number[];
         };
@@ -4715,6 +4763,14 @@ export interface components {
              * @description The whole message in bytes.
              */
             total_len: number;
+        };
+        PassiveFindings: {
+            issues: components["schemas"]["Issue"][];
+            /**
+             * Format: int64
+             * @description Flows the passive scanner has not read yet: ask again until this is 0.
+             */
+            pending: number;
         };
         Passphrase: {
             /** @description At least 8 characters. */
@@ -5564,13 +5620,105 @@ export interface components {
             changed: boolean;
         };
         ScanDetail: components["schemas"]["ScanInfo"] & {
+            /**
+             * Format: int64
+             * @description Times the scan cut the requests it keeps in flight to a host, and the lowest it went (0: never).
+             */
+            backoffs: number;
+            /**
+             * Format: int64
+             * @description Findings left out because they were less sure than `min_confidence`.
+             */
+            below_threshold: number;
+            /** @description Requests sent, by check. */
+            by_check: {
+                [key: string]: number;
+            };
+            /** @description Findings left out because their check had reported the most it may (`max_per_check`), by check. */
+            capped: {
+                [key: string]: number;
+            };
+            /**
+             * Format: int64
+             * @description Fields that were one of a fixed set (checkbox, radio, select): the boolean, time, XPath and LDAP checks left them out.
+             */
+            choice_points: number;
+            /**
+             * Format: int64
+             * @description Fresh anti-CSRF tokens put into form posts.
+             */
+            csrf_refreshes: number;
+            /**
+             * Format: int64
+             * @description Fields that were a button's label or an anti-forgery token, per their form: no injection check was sent.
+             */
+            fixed_points: number;
+            /**
+             * Format: int64
+             * @description Requests still throttled after every try; they gave no answer.
+             */
+            gave_up: number;
+            /**
+             * Format: int64
+             * @description Points whose value never changed the answer, so the boolean SQL injection, XPath and LDAP checks left them out.
+             */
+            inert_points: number;
+            lowest_concurrency: number;
+            /**
+             * Format: int64
+             * @description Requests that got no response (connect failure, reset or timeout).
+             */
+            no_answer: number;
+            /** @description Findings dropped because a second run of their check did not find them again, as `check url [point]`. */
+            not_reproduced: string[];
             /** @description Polling the OAST server failed, so callbacks may have been missed (the findings so far stand). */
             oast_error?: string | null;
             /** @description Targets the gate refused (outside the scope). Never contacted. Filled when the scan has ended. */
             refused: string[];
             results: components["schemas"]["ScanFinding"][];
+            /** @description Units that were throttled and run again at the end. */
+            retried_units: number;
+            /**
+             * Format: int64
+             * @description Requests sent again because the host throttled the first try (a throttled answer never reaches a check).
+             */
+            retries: number;
+            /**
+             * Format: int64
+             * @description Responses that carried a `Retry-After` header.
+             */
+            retry_after: number;
+            /**
+             * @description The page that showed, at the end, that the scan's own cookie or token had stopped working (see
+             *     `logged_out`): what was tested after that was tested signed out.
+             */
+            session_ended?: string | null;
+            /**
+             * Format: int64
+             * @description Answers that meant the session had ended; they reached no check and their units were run again.
+             */
+            session_lost: number;
+            /**
+             * Format: int64
+             * @description Requests to the session poll page.
+             */
+            session_polls: number;
+            /** @description Targets whose points were left out because they could not answer, and why. */
+            skipped: components["schemas"]["ScanSkipped"][];
+            /**
+             * Format: int64
+             * @description Pages visited again after a sign-in, for the posts that came from them.
+             */
+            state_restores: number;
+            /** @description Responses by status code (`"200": 1234`), so a run can show rate limiting or overload. */
+            statuses: {
+                [key: string]: number;
+            };
             /** @description The request cap ended the scan with work left. */
             truncated: boolean;
+            unverified: string[];
+            /** @description Units still not verified after that: what they found rests on throttled answers. The first 100 as `url [point]`. */
+            unverified_units: number;
         };
         ScanFinding: {
             check: string;
@@ -5596,6 +5744,7 @@ export interface components {
             id: number;
             /** Format: int64 */
             requests: number;
+            source?: components["schemas"]["SourceSummary"] | null;
             state: components["schemas"]["ScanState"];
             targets: number;
             /** @description Units of work (a target and one insertion point) finished, and planned. */
@@ -5604,6 +5753,12 @@ export interface components {
         };
         ScanList: {
             scans: components["schemas"]["ScanInfo"][];
+        };
+        ScanSkipped: {
+            reason: string;
+            /** @description Points not tested. */
+            units: number;
+            url: string;
         };
         ScanStartBody: {
             /** @description Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target), the opt-in prototype pollution and the intrusive SQL injection fingerprint run only when named. */
@@ -5619,26 +5774,68 @@ export interface components {
              *     that is not listed. It only proves the injection and reads the DBMS, version, database name and user.
              */
             confirm_fingerprint?: string[];
+            /** @description Put a fresh anti-CSRF token into form posts that carry one (read from the page the form is on). Default true. */
+            csrf?: boolean | null;
             /**
              * Format: int64
              * @description The least time between two request starts in one unit, milliseconds (at most 60000).
              */
             delay_ms?: number | null;
-            /** @description Extra headers for every request, each `Name: value`. */
-            headers?: string[];
             /**
              * Format: int64
-             * @description The most requests the scan may send (1 to 200000, default 5000).
+             * @description Test what a finished crawl found: its pages, forms and script requests.
+             */
+            from_crawl?: number | null;
+            /** @description Test these requests from the history (at most 2000), with the headers and bodies they were sent with. */
+            from_flows?: number[];
+            /** @description With `from_crawl`: test a few pages of each shape (`/product/{id}`), not every one. Default true. */
+            group?: boolean | null;
+            /** @description Extra headers for every request, each `Name: value`. */
+            headers?: string[];
+            logged_out?: components["schemas"]["ExpirySpec"] | null;
+            /** @description The most findings one check may report (0, the default, sets no limit). The rest are counted by check. */
+            max_per_check?: number | null;
+            /**
+             * Format: int64
+             * @description The most requests the scan may send. Omitted or 0 means no limit.
              */
             max_requests?: number | null;
+            /** @description Report only findings at least this sure: `tentative` (everything), `firm` or `certain`. The rest are counted. */
+            min_confidence?: string | null;
             oast?: components["schemas"]["OastSpec"] | null;
+            /** @description With `from_crawl`: also send POST forms and script requests with a body. They can change data. Default false. */
+            post_forms?: boolean;
+            /**
+             * @description Leave out the points of a target that has answered everything alike (all 404, all 403) or that rejects the
+             *     probes while serving the plain request (a WAF), keeping a spot check; each skip is listed in the result.
+             *     Default true.
+             */
+            prune?: boolean | null;
+            /**
+             * @description Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` (or
+             *     rate-limit headers) slows the scan further. Omitted: no pace beyond the gate's own limit.
+             */
+            rate?: string | null;
+            /**
+             * @description Run a check that found something once more before reporting it, and drop the finding if the second run does
+             *     not find it again (findings a callback or fingerprint proved are not run again). Default true.
+             */
+            reverify?: boolean | null;
+            /** @description With `from_crawl` and grouping: how many pages of each shape to test. Default 3. */
+            samples_per_shape?: number | null;
             session?: components["schemas"]["SessionSpec"] | null;
             /** @description The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`. */
             session_macro?: string | null;
+            session_poll?: components["schemas"]["SessionPollSpec"] | null;
             /** @description `low`, `medium` (default) or `high`: more insertion points and probes. */
             strength?: string | null;
-            /** @description The requests to test (1 to 2000). */
-            targets: components["schemas"]["ScanTarget"][];
+            /** @description The requests to test (1 to 2000). Give exactly one of `targets`, `from_crawl` and `from_flows`. */
+            targets?: components["schemas"]["ScanTarget"][];
+            /**
+             * @description The target is a test system whose data may be changed (default false): with no checks named, the checks that
+             *     save data run too, and with `from_crawl` the POST forms are included.
+             */
+            test_system?: boolean;
             verify_tls?: boolean;
         };
         /** @enum {string} */
@@ -5650,6 +5847,14 @@ export interface components {
              *     insertion points.
              */
             content_type?: string | null;
+            /**
+             * @description What the form this request came from says each field is (`text`, `hidden`, `submit`, `checkbox`, `radio`,
+             *     `select`...), by field name. Buttons and anti-forgery tokens get no injection check, and a field that is one
+             *     of a fixed set gets only the cheap ones. Leave it out for a request that did not come from a form.
+             */
+            fields?: {
+                [key: string]: string;
+            };
             /** @description Each `Name: value`. A `Cookie` header makes its cookies insertion points. */
             headers?: string[];
             /** @description Default `GET`. */
@@ -5843,6 +6048,15 @@ export interface components {
             /** Format: int64 */
             user_id: number;
         };
+        /** @description A page that shows whether the session is alive. */
+        SessionPollSpec: {
+            /**
+             * Format: int64
+             * @description The least seconds between two polls. Default 15.
+             */
+            every_secs?: number | null;
+            url: string;
+        };
         SessionSpec: {
             capture: components["schemas"]["CaptureSpec"];
             expiry?: components["schemas"]["ExpirySpec"] | null;
@@ -5874,6 +6088,21 @@ export interface components {
         SmartBody: {
             /** @description The input, base64. */
             input: string;
+        };
+        /** @description What was built from a crawl or from history requests. */
+        SourceSummary: {
+            /** @description Targets whose method is not `GET`, `HEAD` or `OPTIONS`. */
+            can_change_data: number;
+            grouped?: components["schemas"]["Summary"] | null;
+            /** @description Requests left out because they are outside the scope. */
+            out_of_scope: number;
+            /** @description Requests left out because their host is a local or internal address and the scope rule does not allow that. */
+            private_address: number;
+            /** @description The addresses counted in `out_of_scope` and `private_address`. */
+            refused: string[];
+            targets: components["schemas"]["TargetRef"][];
+            /** @description History requests that cannot be sent again as they were (binary body, a tunnel, unreadable). */
+            unusable: number;
         };
         SsoButton: {
             edge?: string | null;
@@ -5944,6 +6173,17 @@ export interface components {
             from: string;
             to: string;
         };
+        /** @description What grouping did, for the scan summary. */
+        Summary: {
+            kept: number;
+            /** @description The largest groups, most members first: the shape and how many were seen. */
+            largest: [
+                string,
+                number
+            ][];
+            seen: number;
+            shapes: number;
+        };
         /**
          * @description The Repeater's tabs as the page keeps them. The server stores them as the page wrote them and looks only at their
          *     count and shape, so the page can add a field without a server change.
@@ -5976,6 +6216,11 @@ export interface components {
         };
         /** @enum {string} */
         TargetOs: "linux" | "macos" | "windows";
+        /** @description One target as the start reply names it. */
+        TargetRef: {
+            method: string;
+            url: string;
+        };
         /** @description A recognised term, for showing as a chip: where it is in the query and what it says. */
         TermSpan: {
             end: number;
@@ -15613,6 +15858,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScanDetail"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such scan */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    scan_passive: {
+        parameters: {
+            query?: {
+                /** @description tentative, firm or certain */
+                min_confidence?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Scan id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassiveFindings"];
                 };
             };
             /** @description Not signed in */

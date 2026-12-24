@@ -41,6 +41,11 @@ pub struct Expiry {
     pub redirect_contains: Option<String>,
     /// A body that contains this.
     pub body_contains: Option<String>,
+    /// Text every page of the signed-in app has (a logout link, the user's name). A successful HTML answer without
+    /// it counts as logged out. Weaker than the rules above: an error page can lack the text without the session
+    /// having ended, so a scan that signs in again for such an answer takes the second answer as it comes
+    /// ([`Expiry::definite`]).
+    pub logged_in_contains: Option<String>,
 }
 
 impl Default for Expiry {
@@ -49,13 +54,15 @@ impl Default for Expiry {
             statuses: vec![401],
             redirect_contains: Some("login".into()),
             body_contains: None,
+            logged_in_contains: None,
         }
     }
 }
 
 impl Expiry {
-    /// `headers` are lowercased names and text values.
-    pub fn expired(&self, status: u16, headers: &[(String, String)], body: &str) -> bool {
+    /// An answer that says the session has ended by what it is (a status, a redirect to the login page, a phrase),
+    /// not by what it lacks. `headers` are lowercased names and text values.
+    pub fn definite(&self, status: u16, headers: &[(String, String)], body: &str) -> bool {
         if self.statuses.contains(&status) {
             return true;
         }
@@ -70,6 +77,21 @@ impl Expiry {
         self.body_contains
             .as_ref()
             .is_some_and(|b| body.contains(b.as_str()))
+    }
+
+    /// Whether the answer means the session has ended: [`Expiry::definite`], or a successful HTML page without the
+    /// logged-in text.
+    pub fn expired(&self, status: u16, headers: &[(String, String)], body: &str) -> bool {
+        if self.definite(status, headers, body) {
+            return true;
+        }
+        self.logged_in_contains.as_ref().is_some_and(|text| {
+            (200..300).contains(&status)
+                && headers
+                    .iter()
+                    .any(|(k, v)| k == "content-type" && v.to_ascii_lowercase().contains("html"))
+                && !body.contains(text.as_str())
+        })
     }
 }
 
@@ -454,6 +476,23 @@ mod tests {
             ..Expiry::default()
         };
         assert!(e.expired(200, &[], "error: session expired"));
+        // The logged-in text: a successful HTML page without it is logged out, but not by a definite sign.
+        let e = Expiry {
+            logged_in_contains: Some("Sign out".into()),
+            ..Expiry::default()
+        };
+        let html = [h("content-type", "text/html; charset=utf-8")];
+        assert!(e.expired(200, &html, "<p>Welcome</p>"));
+        assert!(!e.definite(200, &html, "<p>Welcome</p>"));
+        assert!(!e.expired(200, &html, "<a>Sign out</a>"));
+        assert!(
+            !e.expired(200, &[h("content-type", "application/json")], "{}"),
+            "only HTML pages are judged"
+        );
+        assert!(
+            !e.expired(500, &html, "<p>oops</p>"),
+            "an error status says nothing about the session"
+        );
     }
 
     #[test]

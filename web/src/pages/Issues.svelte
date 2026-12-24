@@ -51,6 +51,9 @@
   let status = $state<'all' | Status>('all');
   let severity = $state<'all' | Severity>('all');
   let rule = $state('all');
+  // At least this sure: tentative shows all, firm hides tentative, certain shows only proven ones.
+  let confidence = $state<'tentative' | 'firm' | 'certain'>('tentative');
+  const SURE: Record<string, number> = { tentative: 0, firm: 1, certain: 2 };
   let text = $state('');
   let group = $state<'none' | 'rule' | 'host' | 'severity'>('none');
   let selectedId = $state<number | null>(null);
@@ -66,6 +69,7 @@
           (status === 'all' || i.status === status) &&
           (severity === 'all' || i.severity === severity) &&
           (rule === 'all' || i.rule === rule) &&
+          (SURE[i.confidence] ?? 0) >= (SURE[confidence] ?? 0) &&
           (!text || `${i.title} ${i.host} ${i.path} ${i.detail}`.toLowerCase().includes(text.toLowerCase())),
       )
       .sort((a, b) => RANK[b.severity] - RANK[a.severity] || b.last_seen_ms - a.last_seen_ms),
@@ -212,6 +216,12 @@
   <select id="iss-sev" bind:value={severity}>
     <option value="all">All</option>
     {#each SEVERITIES as s (s)}<option value={s}>{s}</option>{/each}
+  </select>
+  <label class="small" for="iss-conf">Confidence</label>
+  <select id="iss-conf" bind:value={confidence}>
+    <option value="tentative">Any</option>
+    <option value="firm">Firm or certain</option>
+    <option value="certain">Certain only</option>
   </select>
   <label class="small" for="iss-rule">Check</label>
   <select id="iss-rule" bind:value={rule}>

@@ -5,7 +5,7 @@
   "vulns": [
     {
       "class": "sqli",
-      "path": "/WebGoat/SqlInjection/attack5a",
+      "path": "/WebGoat/SqlInjection/assignment5a",
       "note": "SQL Injection (intro): account parameter"
     },
     {

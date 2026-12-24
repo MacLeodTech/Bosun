@@ -2906,7 +2906,7 @@
         "tags": [
           "crawl"
         ],
-        "description": "Start a browser crawl (Deckhand): the pages are loaded in a real browser that Bosun starts for the crawl, so links and forms that scripts build are found. The browser runs from a clean environment with its own profile directory and its sandbox on (unless browser.no_sandbox is set), and can resolve only the host names the scope gate approved when the crawl started: a name that is not a start URL host or a literal host in the scope does not resolve. Every request the page makes goes through the scope gate (refused ones are listed in out_of_scope and never leave); WebSockets are blocked. POST forms are listed, never sent. Progress and results are read from the crawl list and detail endpoints like the spider's; the engine field says which crawler ran. Shares the limit of two running crawls. Needs the tester role or above; audited.",
+        "description": "Start a browser crawl (Deckhand): the pages are loaded in a real browser that Bosun starts for the crawl, so links and forms that scripts build are found. The browser runs from a clean environment with its own profile directory and its sandbox on (unless browser.no_sandbox is set), and can resolve only the host names the scope gate approved when the crawl started: a name that is not a start URL host or a literal host in the scope does not resolve. Every request the page makes goes through the scope gate (refused ones are listed in out_of_scope and never leave); WebSockets are blocked. POST forms are listed, never sent; forms that scripts handle are filled in and submitted with made-up values only when submit_forms is set. Progress and results are read from the crawl list and detail endpoints like the spider's; the engine field says which crawler ran. Shares the limit of two running crawls. Needs the tester role or above; audited.",
         "operationId": "crawl_browser_start",
         "requestBody": {
           "content": {
@@ -11378,6 +11378,79 @@
         }
       }
     },
+    "/scan/scans/{id}/passive": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "description": "What the passive scanner reported on the sites this scan tests, since its targets were seen. `pending` counts flows not read yet: ask again until it is 0.",
+        "operationId": "scan_passive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Scan id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "min_confidence",
+            "in": "query",
+            "description": "tentative, firm or certain",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassiveFindings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such scan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/scan/scans/{id}/pause": {
       "post": {
         "tags": [
@@ -14882,6 +14955,20 @@
             "description": "Pages open at once (1 to 8, default 2).",
             "minimum": 0
           },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Never follow a link whose path contains one of these strings (a `logout` link, say)."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra headers for every request, each `Name: value`. A `Cookie` header is set as cookies for the host of\neach page, so the crawl can run signed in. Only requests the scope allows are made, so they go nowhere else."
+          },
           "max_depth": {
             "type": [
               "integer",
@@ -14907,9 +14994,17 @@
             },
             "description": "Where to begin: absolute `http` or `https` URLs (at least one), inside the scope."
           },
+          "submit_forms": {
+            "type": "boolean",
+            "description": "Fill in and submit the forms that scripts handle (a `<form>` with no `action`, or loose inputs) with made-up\nvalues, to learn the requests they make (default false). These are real `POST`s: the target sees them."
+          },
           "submit_get_forms": {
             "type": "boolean",
-            "description": "Load `GET` forms with the values the page gives them (default false). `POST` forms are listed, never sent."
+            "description": "Load `GET` forms with the values the page gives them (default false). Classic `POST` forms are listed, never sent."
+          },
+          "verify_tls": {
+            "type": "boolean",
+            "description": "Refuse certificates the browser does not trust (default false, as for the spider and scans)."
           }
         }
       },
@@ -15674,6 +15769,38 @@
           "certain"
         ]
       },
+      "CrawlCall": {
+        "type": "object",
+        "description": "A request a page's script made, seen by the browser crawl.",
+        "required": [
+          "page",
+          "method",
+          "url"
+        ],
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "method": {
+            "type": "string"
+          },
+          "page": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "CrawlDetail": {
         "allOf": [
           {
@@ -15685,6 +15812,7 @@
               "results",
               "from",
               "forms",
+              "calls",
               "out_of_scope",
               "robots_blocked",
               "robots_paths",
@@ -15692,6 +15820,13 @@
               "truncated"
             ],
             "properties": {
+              "calls": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CrawlCall"
+                },
+                "description": "Requests the pages' scripts made (a browser crawl): the API a single-page app talks to."
+              },
               "forms": {
                 "type": "array",
                 "items": {
@@ -15999,6 +16134,13 @@
             "format": "int32",
             "description": "Most page requests (1 to 20000, default 1000).",
             "minimum": 0
+          },
+          "rate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` slows\nthe crawl further."
           },
           "respect_robots": {
             "type": [
@@ -17223,6 +17365,13 @@
               "string",
               "null"
             ]
+          },
+          "logged_in_contains": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Text every page has while signed in; a successful HTML page without it counts as logged out."
           },
           "redirect_contains": {
             "type": [
@@ -19390,6 +19539,26 @@
             "format": "int64",
             "description": "The whole message in bytes.",
             "minimum": 0
+          }
+        }
+      },
+      "PassiveFindings": {
+        "type": "object",
+        "required": [
+          "issues",
+          "pending"
+        ],
+        "properties": {
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            }
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Flows the passive scanner has not read yet: ask again until this is 0."
           }
         }
       },
@@ -22189,9 +22358,114 @@
             "required": [
               "results",
               "refused",
-              "truncated"
+              "truncated",
+              "statuses",
+              "no_answer",
+              "retry_after",
+              "retries",
+              "gave_up",
+              "backoffs",
+              "lowest_concurrency",
+              "retried_units",
+              "unverified_units",
+              "unverified",
+              "skipped",
+              "inert_points",
+              "fixed_points",
+              "choice_points",
+              "session_lost",
+              "csrf_refreshes",
+              "session_polls",
+              "state_restores",
+              "not_reproduced",
+              "capped",
+              "below_threshold",
+              "by_check"
             ],
             "properties": {
+              "backoffs": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Times the scan cut the requests it keeps in flight to a host, and the lowest it went (0: never).",
+                "minimum": 0
+              },
+              "below_threshold": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Findings left out because they were less sure than `min_confidence`.",
+                "minimum": 0
+              },
+              "by_check": {
+                "type": "object",
+                "description": "Requests sent, by check.",
+                "additionalProperties": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "capped": {
+                "type": "object",
+                "description": "Findings left out because their check had reported the most it may (`max_per_check`), by check.",
+                "additionalProperties": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "choice_points": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Fields that were one of a fixed set (checkbox, radio, select): the boolean, time, XPath and LDAP checks left them out.",
+                "minimum": 0
+              },
+              "csrf_refreshes": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Fresh anti-CSRF tokens put into form posts.",
+                "minimum": 0
+              },
+              "fixed_points": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Fields that were a button's label or an anti-forgery token, per their form: no injection check was sent.",
+                "minimum": 0
+              },
+              "gave_up": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Requests still throttled after every try; they gave no answer.",
+                "minimum": 0
+              },
+              "inert_points": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Points whose value never changed the answer, so the boolean SQL injection, XPath and LDAP checks left them out.",
+                "minimum": 0
+              },
+              "lowest_concurrency": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "no_answer": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Requests that got no response (connect failure, reset or timeout).",
+                "minimum": 0
+              },
+              "not_reproduced": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Findings dropped because a second run of their check did not find them again, as `check url [point]`."
+              },
               "oast_error": {
                 "type": [
                   "string",
@@ -22212,9 +22486,83 @@
                   "$ref": "#/components/schemas/ScanFinding"
                 }
               },
+              "retried_units": {
+                "type": "integer",
+                "description": "Units that were throttled and run again at the end.",
+                "minimum": 0
+              },
+              "retries": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Requests sent again because the host throttled the first try (a throttled answer never reaches a check).",
+                "minimum": 0
+              },
+              "retry_after": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Responses that carried a `Retry-After` header.",
+                "minimum": 0
+              },
+              "session_ended": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The page that showed, at the end, that the scan's own cookie or token had stopped working (see\n`logged_out`): what was tested after that was tested signed out."
+              },
+              "session_lost": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Answers that meant the session had ended; they reached no check and their units were run again.",
+                "minimum": 0
+              },
+              "session_polls": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Requests to the session poll page.",
+                "minimum": 0
+              },
+              "skipped": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ScanSkipped"
+                },
+                "description": "Targets whose points were left out because they could not answer, and why."
+              },
+              "state_restores": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Pages visited again after a sign-in, for the posts that came from them.",
+                "minimum": 0
+              },
+              "statuses": {
+                "type": "object",
+                "description": "Responses by status code (`\"200\": 1234`), so a run can show rate limiting or overload.",
+                "additionalProperties": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "propertyNames": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              },
               "truncated": {
                 "type": "boolean",
                 "description": "The request cap ended the scan with work left."
+              },
+              "unverified": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "unverified_units": {
+                "type": "integer",
+                "description": "Units still not verified after that: what they found rests on throttled answers. The first 100 as `url [point]`.",
+                "minimum": 0
               }
             }
           }
@@ -22302,6 +22650,17 @@
             "format": "int64",
             "minimum": 0
           },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SourceSummary",
+                "description": "What the targets were built from. Only in the reply that starts a `from_crawl` or `from_flows` scan."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/ScanState"
           },
@@ -22334,11 +22693,29 @@
           }
         }
       },
-      "ScanStartBody": {
+      "ScanSkipped": {
         "type": "object",
         "required": [
-          "targets"
+          "url",
+          "reason",
+          "units"
         ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "units": {
+            "type": "integer",
+            "description": "Points not tested.",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ScanStartBody": {
+        "type": "object",
         "properties": {
           "checks": {
             "type": "array",
@@ -22363,6 +22740,13 @@
             },
             "description": "The targets (`host:port`) the user confirms for `active-sqli-fingerprint`, the intrusive SQL injection\nfingerprint (WP-83). The check is off unless named in `checks`, needs at least one, and never probes a target\nthat is not listed. It only proves the injection and reads the DBMS, version, database name and user."
           },
+          "csrf": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Put a fresh anti-CSRF token into form posts that carry one (read from the page the form is on). Default true."
+          },
           "delay_ms": {
             "type": [
               "integer",
@@ -22372,6 +22756,30 @@
             "description": "The least time between two request starts in one unit, milliseconds (at most 60000).",
             "minimum": 0
           },
+          "from_crawl": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Test what a finished crawl found: its pages, forms and script requests.",
+            "minimum": 0
+          },
+          "from_flows": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Test these requests from the history (at most 2000), with the headers and bodies they were sent with."
+          },
+          "group": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "With `from_crawl`: test a few pages of each shape (`/product/{id}`), not every one. Default true."
+          },
           "headers": {
             "type": "array",
             "items": {
@@ -22379,14 +22787,40 @@
             },
             "description": "Extra headers for every request, each `Name: value`."
           },
+          "logged_out": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExpirySpec",
+                "description": "What an answer looks like when the session your `headers` carry has ended (a status, a redirect to the login\npage, a phrase in the body). Such answers are never judged: their units are run again at the end and listed\nas unverified, and the scan stops when they keep coming. Not needed with `session`, which brings its own."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_per_check": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The most findings one check may report (0, the default, sets no limit). The rest are counted by check.",
+            "minimum": 0
+          },
           "max_requests": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int64",
-            "description": "The most requests the scan may send (1 to 200000, default 5000).",
+            "description": "The most requests the scan may send. Omitted or 0 means no limit.",
             "minimum": 0
+          },
+          "min_confidence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Report only findings at least this sure: `tentative` (everything), `firm` or `certain`. The rest are counted."
           },
           "oast": {
             "oneOf": [
@@ -22398,6 +22832,39 @@
                 "type": "null"
               }
             ]
+          },
+          "post_forms": {
+            "type": "boolean",
+            "description": "With `from_crawl`: also send POST forms and script requests with a body. They can change data. Default false."
+          },
+          "prune": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Leave out the points of a target that has answered everything alike (all 404, all 403) or that rejects the\nprobes while serving the plain request (a WAF), keeping a spot check; each skip is listed in the result.\nDefault true."
+          },
+          "rate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` (or\nrate-limit headers) slows the scan further. Omitted: no pace beyond the gate's own limit."
+          },
+          "reverify": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Run a check that found something once more before reporting it, and drop the finding if the second run does\nnot find it again (findings a callback or fingerprint proved are not run again). Default true."
+          },
+          "samples_per_shape": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "With `from_crawl` and grouping: how many pages of each shape to test. Default 3.",
+            "minimum": 0
           },
           "session": {
             "oneOf": [
@@ -22417,6 +22884,17 @@
             ],
             "description": "The name of a saved login macro (see `/login-macros`) to use as `session`. Not together with `session`."
           },
+          "session_poll": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionPollSpec",
+                "description": "A page to ask now and then, with the scan's credentials, to see whether the session is still alive; its answer\nis judged by `logged_out` or the session's own expiry rule. Needs one of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "strength": {
             "type": [
               "string",
@@ -22429,7 +22907,11 @@
             "items": {
               "$ref": "#/components/schemas/ScanTarget"
             },
-            "description": "The requests to test (1 to 2000)."
+            "description": "The requests to test (1 to 2000). Give exactly one of `targets`, `from_crawl` and `from_flows`."
+          },
+          "test_system": {
+            "type": "boolean",
+            "description": "The target is a test system whose data may be changed (default false): with no checks named, the checks that\nsave data run too, and with `from_crawl` the POST forms are included."
           },
           "verify_tls": {
             "type": "boolean"
@@ -22465,6 +22947,16 @@
               "null"
             ],
             "description": "`application/x-www-form-urlencoded` (default with a body) or `application/json`: their values are\ninsertion points."
+          },
+          "fields": {
+            "type": "object",
+            "description": "What the form this request came from says each field is (`text`, `hidden`, `submit`, `checkbox`, `radio`,\n`select`...), by field name. Buttons and anti-forgery tokens get no injection check, and a field that is one\nof a fixed set gets only the cheap ones. Leave it out for a request that did not come from a form.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "headers": {
             "type": "array",
@@ -22961,6 +23453,27 @@
           }
         }
       },
+      "SessionPollSpec": {
+        "type": "object",
+        "description": "A page that shows whether the session is alive.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "every_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The least seconds between two polls. Default 15.",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "SessionSpec": {
         "type": "object",
         "required": [
@@ -23095,6 +23608,64 @@
           "input": {
             "type": "string",
             "description": "The input, base64."
+          }
+        }
+      },
+      "SourceSummary": {
+        "type": "object",
+        "description": "What was built from a crawl or from history requests.",
+        "required": [
+          "targets",
+          "out_of_scope",
+          "private_address",
+          "unusable",
+          "refused",
+          "can_change_data"
+        ],
+        "properties": {
+          "can_change_data": {
+            "type": "integer",
+            "description": "Targets whose method is not `GET`, `HEAD` or `OPTIONS`.",
+            "minimum": 0
+          },
+          "grouped": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Summary",
+                "description": "What grouping look-alike pages left out; absent when nothing was grouped."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "out_of_scope": {
+            "type": "integer",
+            "description": "Requests left out because they are outside the scope.",
+            "minimum": 0
+          },
+          "private_address": {
+            "type": "integer",
+            "description": "Requests left out because their host is a local or internal address and the scope rule does not allow that.",
+            "minimum": 0
+          },
+          "refused": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The addresses counted in `out_of_scope` and `private_address`."
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TargetRef"
+            }
+          },
+          "unusable": {
+            "type": "integer",
+            "description": "History requests that cannot be sent again as they were (binary body, a tunnel, unreadable).",
+            "minimum": 0
           }
         }
       },
@@ -23328,6 +23899,47 @@
           }
         }
       },
+      "Summary": {
+        "type": "object",
+        "description": "What grouping did, for the scan summary.",
+        "required": [
+          "seen",
+          "shapes",
+          "kept",
+          "largest"
+        ],
+        "properties": {
+          "kept": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "largest": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            },
+            "description": "The largest groups, most members first: the shape and how many were seen."
+          },
+          "seen": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "shapes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "TabsDoc": {
         "type": "object",
         "description": "The Repeater's tabs as the page keeps them. The server stores them as the page wrote them and looks only at their\ncount and shape, so the page can add a field without a server change.",
@@ -23393,6 +24005,22 @@
           "macos",
           "windows"
         ]
+      },
+      "TargetRef": {
+        "type": "object",
+        "description": "One target as the start reply names it.",
+        "required": [
+          "method",
+          "url"
+        ],
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
       },
       "TermSpan": {
         "type": "object",

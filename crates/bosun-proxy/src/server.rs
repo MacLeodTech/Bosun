@@ -71,7 +71,7 @@ impl ReqState {
         let mut raw = std::mem::take(&mut self.raw);
         let mut original = self.original.take();
         let pending = match self.tail.take() {
-            Some(t) if t.is_done() => {
+            Some(t) if t.is_whole() => {
                 let d = t.take();
                 if let Some(o) = &mut original {
                     o.extend_from_slice(&d);
@@ -186,6 +186,8 @@ async fn edited_case_extensions(
 /// A streamed request body's captured bytes and whether the upload has ended.
 struct Tail {
     data: std::sync::Mutex<Vec<u8>>,
+    /// The recorded copy stopped before the upload did.
+    cut: std::sync::atomic::AtomicBool,
     done: tokio::sync::watch::Sender<bool>,
 }
 
@@ -193,6 +195,7 @@ impl Tail {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             data: Default::default(),
+            cut: Default::default(),
             done: tokio::sync::watch::channel(false).0,
         })
     }
@@ -202,7 +205,12 @@ impl Tail {
     fn take(&self) -> Vec<u8> {
         std::mem::take(&mut *self.data.lock().unwrap_or_else(|e| e.into_inner()))
     }
-    fn complete(&self, captured: Vec<u8>) {
+    /// Whether the upload has ended and all of it was kept.
+    fn is_whole(&self) -> bool {
+        self.is_done() && !self.cut.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn complete(&self, captured: Vec<u8>, cut: bool) {
+        self.cut.store(cut, std::sync::atomic::Ordering::SeqCst);
         *self.data.lock().unwrap_or_else(|e| e.into_inner()) = captured;
         self.done.send_replace(true);
     }
@@ -229,6 +237,9 @@ fn submit(active: &Arc<Active>, built: Built) {
     tokio::spawn(async move {
         let mut rx = tail.done.subscribe();
         let _ = tokio::time::timeout(UPLOAD_WAIT, rx.wait_for(|d| *d)).await;
+        if !tail.is_whole() {
+            crate::recorder::add_error(&mut flow, bosun_model::REQUEST_CUT);
+        }
         let d = tail.take();
         if let Some(o) = &mut flow.original_request {
             o.extend_from_slice(&d);
@@ -1477,8 +1488,8 @@ impl Shared {
                 let tee = TeeBody::new(
                     limited,
                     self.live().record_body_limit,
-                    Box::new(move |captured, _truncated, _error| {
-                        slot2.complete(captured);
+                    Box::new(move |captured, truncated, _error| {
+                        slot2.complete(captured, truncated);
                     }),
                 )
                 .with_reservation(&self.budget, admit);

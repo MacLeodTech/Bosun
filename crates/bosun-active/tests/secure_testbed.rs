@@ -83,6 +83,7 @@ async fn the_race_check_sends_its_copies_in_one_http2_write_and_the_atomic_twin_
         headers: vec![],
         body: Some("code=a1".into()),
         content_type: Some("application/x-www-form-urlencoded".into()),
+        fields: Default::default(),
     };
     let opts = Options {
         checks: vec!["active-race-condition".into()],
@@ -119,6 +120,7 @@ async fn downgrade(
         headers: vec![],
         body: None,
         content_type: None,
+        fields: Default::default(),
     };
     let opts = Options {
         checks: vec!["active-request-smuggling".into()],

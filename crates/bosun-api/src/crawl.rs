@@ -104,6 +104,10 @@ pub struct CrawlStartBody {
     /// The least time between two request starts, milliseconds (at most 60000).
     #[serde(default)]
     pub delay_ms: Option<u64>,
+    /// Stay under a site's rate limit: `5/s`, `100/min`, `30/10s`. Each request waits for its slot, and a `429` slows
+    /// the crawl further.
+    #[serde(default)]
+    pub rate: Option<String>,
     /// Do not fetch what `robots.txt` disallows (default true).
     #[serde(default)]
     pub respect_robots: Option<bool>,
@@ -159,6 +163,12 @@ fn options(b: &CrawlStartBody) -> Result<Options, Response> {
         headers,
         exclude: b.exclude.clone(),
         verify_tls: b.verify_tls,
+        pace: b
+            .rate
+            .as_deref()
+            .map(bosun_http::Pace::parse)
+            .transpose()
+            .map_err(|e| bad(&e))?,
         ..d
     };
     if o.max_pages > MAX_PAGES {
@@ -207,6 +217,18 @@ pub struct CrawlForm {
     pub fields: Vec<CrawlField>,
 }
 
+/// A request a page's script made, seen by the browser crawl.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct CrawlCall {
+    pub page: String,
+    pub method: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+}
+
 /// The engine's types and these mirror each other field for field.
 fn conv<A: Serialize, B: serde::de::DeserializeOwned>(a: &A) -> Option<B> {
     serde_json::from_value(serde_json::to_value(a).ok()?).ok()
@@ -240,6 +262,8 @@ pub struct CrawlDetail {
     pub from: usize,
     /// The lists below are filled when the crawl has ended.
     pub forms: Vec<CrawlForm>,
+    /// Requests the pages' scripts made (a browser crawl): the API a single-page app talks to.
+    pub calls: Vec<CrawlCall>,
     /// Links outside the scope, or that the gate refused. Never requested.
     pub out_of_scope: Vec<String>,
     pub robots_blocked: Vec<String>,
@@ -292,6 +316,7 @@ fn detail(j: &Job, from: usize) -> CrawlDetail {
         results: g.pages.iter().skip(from).filter_map(conv).collect(),
         from,
         forms: r.forms.iter().filter_map(conv).collect(),
+        calls: r.calls.iter().filter_map(conv).collect(),
         out_of_scope: r.out_of_scope,
         robots_blocked: r.robots_blocked,
         robots_paths: r.robots_paths,
@@ -475,6 +500,24 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Cra
     });
     tokio::spawn(run(st.clone(), job, opts, session));
     Ok(Json(out).into_response())
+}
+
+/// The start URLs and report of a crawl that has ended (done or stopped), for a scan of what it found.
+pub(crate) fn finished_report(st: &AppState, id: u64) -> Result<(Vec<String>, Report, i64), Response> {
+    let job = find(st, id)?;
+    let g = lock(&job.inner);
+    let why = match g.state {
+        None | Some(CrawlState::Running) => "the crawl is still running: wait for it or stop it".to_string(),
+        Some(CrawlState::Failed) => format!("the crawl failed: {}", g.error.as_deref().unwrap_or("unknown")),
+        Some(_) => {
+            return Ok((
+                job.start.clone(),
+                g.report.clone().unwrap_or_default(),
+                job.created_ms,
+            ));
+        }
+    };
+    Err(reject(StatusCode::CONFLICT, &why))
 }
 
 pub async fn list(State(st): State<AppState>, caller: Caller) -> R {

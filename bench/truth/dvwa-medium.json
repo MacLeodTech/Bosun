@@ -1,0 +1,64 @@
+{
+  "target": "dvwa-medium",
+  "status": "populated",
+  "source": "DVWA security level medium, from the source in the image (vulnerabilities/*/source/medium.php).",
+  "vulns": [
+    {
+      "class": "sqli",
+      "path": "/vulnerabilities/sqli/",
+      "note": "SQL Injection: the id is numeric, so mysqli_real_escape_string does not help"
+    },
+    {
+      "class": "sqli",
+      "path": "/vulnerabilities/sqli_blind/",
+      "note": "SQL Injection (Blind): numeric id, same"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_r/",
+      "note": "XSS (Reflected): only the literal <script> is removed"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_s/",
+      "note": "XSS (Stored): the name field only has <script> removed"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_d/",
+      "note": "XSS (DOM): client-side, a request-only scanner cannot see it",
+      "reachable": false
+    },
+    {
+      "class": "cmdi",
+      "path": "/vulnerabilities/exec/",
+      "note": "Command Injection: only && and ; are removed, | and & still work"
+    },
+    {
+      "class": "pathtraver",
+      "path": "/vulnerabilities/fi/",
+      "note": "File Inclusion: ../ is removed once, so ....// gets through"
+    },
+    {
+      "class": "redirect",
+      "path": "/vulnerabilities/open_redirect/",
+      "note": "Open HTTP Redirect: http:// and https:// are refused, // is not"
+    },
+    {
+      "class": "upload",
+      "path": "/vulnerabilities/upload/",
+      "note": "File Upload: trusts the client's content type"
+    },
+    {
+      "class": "securecookie",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "Weak Session IDs: source/medium.php calls setcookie without the Secure flag"
+    },
+    {
+      "class": "session",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "Weak Session IDs: the session cookie has no HttpOnly or SameSite"
+    }
+  ],
+  "safe": []
+}

@@ -58,6 +58,14 @@ fn head_only(raw: &mut Vec<u8>) {
     }
 }
 
+/// Adds to a flow's error without losing what it already says.
+pub(crate) fn add_error(f: &mut NewFlow, what: &str) {
+    f.error = Some(match f.error.take() {
+        Some(e) => format!("{e}; {what}"),
+        None => what.to_string(),
+    });
+}
+
 fn strip_bodies(f: &mut NewFlow) {
     head_only(&mut f.request);
     for r in [&mut f.original_request, &mut f.original_response, &mut f.response]
@@ -67,9 +75,7 @@ fn strip_bodies(f: &mut NewFlow) {
         head_only(r);
     }
     f.response_truncated = true;
-    if f.error.is_none() {
-        f.error = Some("bodies not recorded: the recorder was behind or memory was short".into());
-    }
+    add_error(f, bosun_model::BODIES_NOT_RECORDED);
 }
 
 fn flow_bytes(f: &NewFlow) -> usize {

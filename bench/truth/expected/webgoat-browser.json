@@ -1,0 +1,21 @@
+{
+  "target": "webgoat-browser",
+  "source": "eight runs: three on 2026-12-16, five on 2026-12-21 (the third case from the five); each case is found in some runs and not others",
+  "expected": [
+    {
+      "class": "sqli",
+      "path": "/WebGoat/SqlInjection/attack8",
+      "flaky": true
+    },
+    {
+      "class": "sqli",
+      "path": "/WebGoat/SqlInjectionAdvanced/attack6a",
+      "flaky": true
+    },
+    {
+      "class": "sqli",
+      "path": "/WebGoat/SqlInjection/assignment5a",
+      "flaky": true
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "target": "dvwa-impossible",
+  "status": "populated",
+  "source": "DVWA security level impossible: every module is fixed (prepared statements, htmlspecialchars, an allow list, a numeric redirect id), so any finding here is a false positive.",
+  "vulns": [],
+  "safe": [
+    {
+      "class": "sqli",
+      "path": "/vulnerabilities/sqli/",
+      "note": "SQL Injection at impossible: fixed"
+    },
+    {
+      "class": "sqli",
+      "path": "/vulnerabilities/sqli_blind/",
+      "note": "SQL Injection (Blind) at impossible: fixed"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_r/",
+      "note": "XSS (Reflected) at impossible: fixed"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_s/",
+      "note": "XSS (Stored) at impossible: fixed"
+    },
+    {
+      "class": "cmdi",
+      "path": "/vulnerabilities/exec/",
+      "note": "Command Injection at impossible: fixed"
+    },
+    {
+      "class": "pathtraver",
+      "path": "/vulnerabilities/fi/",
+      "note": "File Inclusion (the page parameter) at impossible: fixed"
+    },
+    {
+      "class": "redirect",
+      "path": "/vulnerabilities/open_redirect/",
+      "note": "Open HTTP Redirect at impossible: fixed"
+    },
+    {
+      "class": "upload",
+      "path": "/vulnerabilities/upload/",
+      "note": "extension, type and content checked, image re-encoded"
+    },
+    {
+      "class": "securecookie",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "setcookie with Secure and HttpOnly"
+    }
+  ]
+}

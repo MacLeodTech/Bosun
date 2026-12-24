@@ -24,55 +24,55 @@ pub const TLS: &str = "active-tls";
 pub(crate) async fn whole(sh: &Shared, req: &Req) {
     let o = &sh.opts;
     if o.enabled(XXE) {
-        xxe(sh, req).await;
+        crate::checks::boxed(|| xxe(sh, req)).await;
     }
     if o.enabled(crate::oast::XXE_OAST) {
-        crate::oast::xxe(sh, req).await;
+        crate::checks::boxed(|| crate::oast::xxe(sh, req)).await;
     }
     if o.enabled(crate::oast::JWT_JKU_OAST) {
-        crate::oast::jwt_jku(sh, req).await;
+        crate::checks::boxed(|| crate::oast::jwt_jku(sh, req)).await;
     }
     if o.enabled(crate::oast::DNS_REBINDING_OAST) {
-        crate::oast::dns_rebinding(sh, req).await;
+        crate::checks::boxed(|| crate::oast::dns_rebinding(sh, req)).await;
     }
     if o.enabled(FILE_UPLOAD) {
-        file_upload(sh, req).await;
+        crate::checks::boxed(|| file_upload(sh, req)).await;
     }
     if o.enabled(JWT) {
-        jwt(sh, req).await;
+        crate::checks::boxed(|| jwt(sh, req)).await;
     }
     if o.enabled(PROTOTYPE_POLLUTION) {
-        prototype_pollution(sh, req).await;
+        crate::checks::boxed(|| prototype_pollution(sh, req)).await;
     }
     if o.enabled(GRAPHQL) {
-        graphql(sh, req).await;
+        crate::checks::boxed(|| graphql(sh, req)).await;
     }
     if o.enabled(SESSION) {
-        session(sh, req).await;
+        crate::checks::boxed(|| session(sh, req)).await;
     }
     if o.enabled(crate::cache::CACHE_POISONING) {
-        crate::cache::poisoning(sh, req).await;
+        crate::checks::boxed(|| crate::cache::poisoning(sh, req)).await;
     }
     if o.enabled(crate::cache::CACHE_DECEPTION) {
-        crate::cache::deception(sh, req).await;
+        crate::checks::boxed(|| crate::cache::deception(sh, req)).await;
     }
     if o.enabled(crate::smuggle::REQUEST_SMUGGLING) {
-        crate::smuggle::smuggling(sh, req).await;
+        crate::checks::boxed(|| crate::smuggle::smuggling(sh, req)).await;
     }
     if o.enabled(crate::oauth::OAUTH_REDIRECT_URI) {
-        crate::oauth::redirect_uri(sh, req).await;
+        crate::checks::boxed(|| crate::oauth::redirect_uri(sh, req)).await;
     }
     if o.enabled(crate::oauth::OAUTH_AUTHORIZATION) {
-        crate::oauth::authorization(sh, req).await;
+        crate::checks::boxed(|| crate::oauth::authorization(sh, req)).await;
     }
     if o.enabled(crate::oauth::OIDC_CONFIG) {
-        crate::oauth::config(sh, req).await;
+        crate::checks::boxed(|| crate::oauth::config(sh, req)).await;
     }
     if o.enabled(crate::race::RACE_CONDITION) {
-        crate::race::race(sh, req).await;
+        crate::checks::boxed(|| crate::race::race(sh, req)).await;
     }
     if o.enabled(TLS) {
-        tls(sh, req).await;
+        crate::checks::boxed(|| tls(sh, req)).await;
     }
 }
 

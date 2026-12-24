@@ -1,0 +1,13 @@
+{
+  "target": "juice-shop-api",
+  "status": "populated",
+  "source": "Juice Shop's own challenge list (\"Unsigned JWT\"): the server accepts a token with alg none. Scored on one signed-in API call.",
+  "vulns": [
+    {
+      "class": "jwt",
+      "path": "/rest/order-history",
+      "note": "accepts an unsigned token"
+    }
+  ],
+  "safe": []
+}

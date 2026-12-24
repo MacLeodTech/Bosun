@@ -96,6 +96,11 @@ pub struct IssueQuery {
     /// Only the issues this active scan found (reports only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scan: Option<u64>,
+    /// With `scan`, in reports: `1` adds the passive findings of the sites it tested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passive: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_confidence: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
 }

@@ -147,6 +147,10 @@ pub struct ReportQuery {
     q: Option<String>,
     /// Only the issues this active scan found (its id from `POST /scan/scans`).
     scan: Option<u64>,
+    /// With `scan`: `1` adds what the passive scanner reported on the sites that scan tested.
+    passive: Option<String>,
+    /// The least confidence of those passive issues.
+    min_confidence: Option<String>,
 }
 
 /// How much of a flow's message one piece of evidence quotes.
@@ -238,9 +242,21 @@ pub async fn report(State(st): State<AppState>, caller: Caller, Query(q): Query<
         },
         limit: Some(5000),
     };
+    let passive = match q.scan {
+        Some(id) if q.passive.as_deref() == Some("1") => {
+            let (st, min) = (st.clone(), q.min_confidence.clone());
+            blocking(move || crate::scan::passive_issues(&st, id, min.as_deref())).await??
+        }
+        _ => Vec::new(),
+    };
     let p = st.project();
     let issues = blocking(move || {
-        let list = p.issues(&filter)?;
+        let mut list = p.issues(&filter)?;
+        for i in passive {
+            if !list.iter().any(|x| x.id == i.id) {
+                list.push(i);
+            }
+        }
         let mut out = Vec::with_capacity(list.len());
         for i in &list {
             let flow = match i.flow_id {

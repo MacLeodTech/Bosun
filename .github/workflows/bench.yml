@@ -1,8 +1,14 @@
-# Scanner benchmarks against local vulnerable containers (WP-72, docs/benchmarks.md). Manual only: it pulls large
-# images and runs for a long time. Everything scanned is a container on the runner; no public target is touched.
+# Scanner benchmarks against local vulnerable containers (WP-72, docs/benchmarks.md). Everything scanned is a
+# container on the runner; no public target is touched.
+# - `gate`: on pull requests that touch the scanner, a lost expected case on the quick targets fails. The OWASP
+#   Benchmark is too slow for this: run it by hand.
+# - `bench`: the full comparison with ZAP, manual only.
 name: bench
 
 on:
+  pull_request:
+    branches: [main]
+    paths: ["crates/**", "bench/**", "deploy/seccomp/**", "Cargo.lock", "Dockerfile", ".github/workflows/bench.yml"]
   workflow_dispatch:
     inputs:
       targets:
@@ -18,8 +24,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  gate:
+    name: Recall gate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GATE_TARGETS: vampi,dvwa,juice-shop-browser,juice-shop-api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - name: Build the Bosun image
+        run: docker build -t bosun:local .
+      - name: Scoring tests
+        run: python3 -m unittest bench/test_bench.py
+      - name: Run the targets and compare with the expected cases
+        run: |
+          set -euo pipefail
+          python3 bench/run.py run --out bench/results --tools bosun --targets "$GATE_TARGETS"
+          python3 bench/run.py gate --out bench/results
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f bench/results/results.md ]; then cat bench/results/results.md >> "$GITHUB_STEP_SUMMARY"; fi
+
   bench:
     name: Bosun vs ZAP
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:

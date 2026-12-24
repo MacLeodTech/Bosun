@@ -312,6 +312,11 @@ pub async fn add(State(st): State<AppState>, caller: Caller, Json(b): Json<Sched
         }
     };
     let mut scan = b.scan;
+    let from = crate::targets::source_label(&scan);
+    // A schedule keeps the list built now: a crawl lives only as long as this run of the server.
+    crate::targets::resolve(&st, &mut scan).await?;
+    // Each run's passive findings are those of that run, not of the crawl the list came from.
+    scan.since_ms = None;
     // An intrusive check needs a person to confirm the targets for this run; a schedule would repeat it unattended.
     if scan.checks.iter().any(|c| bosun_active::is_intrusive(c)) {
         return Err(reject(
@@ -360,7 +365,7 @@ pub async fn add(State(st): State<AppState>, caller: Caller, Json(b): Json<Sched
             &st,
             "scan.schedule.add",
             &format!(
-                "schedule {id} {name:?}: {} targets {}",
+                "schedule {id} {name:?}: {} targets{from} {}",
                 scan.targets.len(),
                 match &cron {
                     Some(c) => format!("at cron {c:?} (UTC)"),

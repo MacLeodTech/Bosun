@@ -1,0 +1,65 @@
+{
+  "target": "dvwa-high",
+  "status": "populated",
+  "source": "DVWA security level high, from the source in the image (vulnerabilities/*/source/high.php).",
+  "vulns": [
+    {
+      "class": "sqli",
+      "path": "/vulnerabilities/sqli/",
+      "note": "SQL Injection: the id is set in the session by session-input.php and used on this page, a second-order flow; quotes are not escaped",
+      "reachable": false
+    },
+    {
+      "class": "sqli",
+      "path": "/vulnerabilities/sqli_blind/",
+      "note": "SQL Injection (Blind): the id is read from the id cookie, quotes not escaped, 404 when missing; the cookie is set only by cookie-input.php, opened from a JavaScript popup link (the crawler follows the popup link, and the scan posts that form once to keep the cookie)"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_r/",
+      "note": "XSS (Reflected): a regex removes <script spelled with gaps, but <img onerror> passes"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_s/",
+      "note": "XSS (Stored): the name field has the same regex, <img onerror> passes"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_d/",
+      "note": "XSS (DOM): client-side, a request-only scanner cannot see it",
+      "reachable": false
+    },
+    {
+      "class": "cmdi",
+      "path": "/vulnerabilities/exec/",
+      "note": "Command Injection: || & ; \"| \" - $ ( ) and backtick are removed, a bare | still works"
+    },
+    {
+      "class": "pathtraver",
+      "path": "/vulnerabilities/fi/",
+      "note": "File Inclusion: the value must start with \"file\", so file:///etc/passwd gets through"
+    },
+    {
+      "class": "redirect",
+      "path": "/vulnerabilities/open_redirect/",
+      "note": "Open HTTP Redirect: the value must contain \"info.php\", so //host/?info.php gets through"
+    },
+    {
+      "class": "upload",
+      "path": "/vulnerabilities/upload/",
+      "note": "File Upload: an image header lets a script through"
+    },
+    {
+      "class": "securecookie",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "Weak Session IDs: source/high.php calls setcookie without the Secure flag"
+    },
+    {
+      "class": "session",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "Weak Session IDs: the session cookie has no HttpOnly or SameSite"
+    }
+  ],
+  "safe": []
+}

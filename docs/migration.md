@@ -222,7 +222,7 @@ Nothing probes a target until you start a scan (or run Intruder, the Spider, dis
 scan:
 
 - Most active checks run by default; `--check ID` (repeatable) limits it, `--strength low|medium|high` changes how
-  many insertion points and probes it uses, and `--max-requests` (default 5000) caps it.
+  many insertion points and probes it uses, and `--max-requests N` caps it (the default is no limit).
 - Checks that change state or can disturb the target (stored XSS, file upload, the race check, prototype pollution,
   request smuggling, DOM and client-side desync checks, SQL-injection fingerprinting) run **only when you name them**.
   `GET /scan/checks` lists every id and flags the destructive ones.

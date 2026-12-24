@@ -95,6 +95,10 @@ pub struct MockPage {
     pub redirect_to: Option<String>,
     /// What the browser would report having exchanged (the page's own request is added by the engine).
     pub exchanges: Vec<Observed>,
+    /// What the browser would report having exchanged when the forms a script handles are filled in and submitted.
+    pub submitted: Vec<Observed>,
+    /// Milliseconds the page takes to load, so a test can make one page finish after another.
+    pub delay_ms: u64,
 }
 
 #[derive(Debug, Default)]
@@ -104,6 +108,7 @@ struct Stats {
     open_pages: AtomicUsize,
     max_open_pages: AtomicUsize,
     navigations: Mutex<Vec<String>>,
+    headers: Mutex<Vec<(String, String)>>,
 }
 
 /// Plays a page's scripts for [`BrowserPage::trace`]: given the URL, the canary and the `window.name`, what the
@@ -198,6 +203,15 @@ impl MockEngine {
         self.stats.max_open_pages.load(Ordering::SeqCst)
     }
     /// URLs asked of the browser, in order.
+    /// The headers pages were told to send, in the order given.
+    pub fn headers(&self) -> Vec<(String, String)> {
+        self.stats
+            .headers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     pub fn navigations(&self) -> Vec<String> {
         self.stats
             .navigations
@@ -267,6 +281,32 @@ impl BrowserPage for MockBrowserPage {
             .collect())
     }
 
+    async fn set_headers(&mut self, url: &str, headers: &[(String, String)]) -> Result<(), BrowserError> {
+        self.policy.check(url).map_err(BrowserError::Navigation)?;
+        self.engine
+            .stats
+            .headers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(headers.iter().cloned());
+        Ok(())
+    }
+
+    async fn submit_forms(&mut self, url: &str) -> Result<Vec<Observed>, BrowserError> {
+        self.policy.check(url).map_err(BrowserError::Navigation)?;
+        let seen = self
+            .engine
+            .site
+            .get(url)
+            .map(|p| p.submitted.clone())
+            .unwrap_or_default();
+        // The browser would have been refused these requests, so they do not appear.
+        Ok(seen
+            .into_iter()
+            .filter(|o| self.policy.check(&o.url).is_ok())
+            .collect())
+    }
+
     async fn fetches(&mut self, target: &str, script: &str) -> Result<Vec<Observed>, BrowserError> {
         self.policy.check(target).map_err(BrowserError::Navigation)?;
         let f = self
@@ -319,6 +359,9 @@ impl BrowserPage for MockBrowserPage {
             page = self.engine.site.get(&at);
         }
         let page = page.ok_or_else(|| BrowserError::Navigation(format!("404 {at}")))?;
+        if page.delay_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(page.delay_ms)).await;
+        }
         let (mut blocked, mut requests) = (Vec::new(), 0);
         for r in &page.subresources {
             match self.policy.check(r) {

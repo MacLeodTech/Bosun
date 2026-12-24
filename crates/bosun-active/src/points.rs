@@ -26,6 +26,10 @@ pub enum Point {
     /// carries the encoded value; the layer says which part of it is changed.
     Nested(Box<Point>, Layer),
     Cookie(usize),
+    /// The name of query parameter number `n`, its value kept: some applications read the name itself.
+    QueryName(usize),
+    /// The name of form field number `n`, its value kept.
+    FormName(usize),
     Header(String),
     /// The last path segment.
     Path,
@@ -59,6 +63,50 @@ pub struct Req {
     headers: Vec<(String, String)>,
     cookies: Vec<(String, String)>,
     body: Body,
+    /// What the form this request came from says each field is, by name (see [`Target::fields`]).
+    kinds: std::collections::BTreeMap<String, String>,
+}
+
+/// What a field is worth to the injection checks, from what its form says it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldClass {
+    /// Free text, a number, or a field nothing is known about: every check applies.
+    Free,
+    /// One of a fixed set (a checkbox, a radio button, a `select`): the server usually compares the value to the
+    /// set, so the checks that need many requests per point are left out and the cheap ones still run (a sort
+    /// order or a category id from a `select` does end up in queries).
+    Choice,
+    /// A button's label or an anti-forgery token: the server reads it to decide what was pressed or whether the
+    /// request is genuine, and does not use it as data.
+    Fixed,
+}
+
+/// Most form fields that are also tried as request headers.
+const MAX_FIELD_HEADERS: usize = 4;
+
+/// Whether a form field name can be sent as a request header in a second try: a plain token that does not touch how
+/// the request is framed or routed.
+fn field_as_header(name: &str) -> bool {
+    const SKIP: [&str; 12] = [
+        "host",
+        "cookie",
+        "content-length",
+        "content-type",
+        "transfer-encoding",
+        "connection",
+        "expect",
+        "upgrade",
+        "te",
+        "trailer",
+        "proxy-authorization",
+        "authorization",
+    ];
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        && !SKIP.iter().any(|k| name.eq_ignore_ascii_case(k))
 }
 
 pub(crate) fn clean_header(k: &str, v: &str) -> bool {
@@ -87,7 +135,7 @@ pub(crate) fn enc(s: &str) -> String {
     out
 }
 
-fn dec(s: &str) -> String {
+pub(crate) fn dec(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -232,7 +280,135 @@ impl Req {
             headers,
             cookies,
             body,
+            kinds: t.fields.clone(),
         })
+    }
+
+    /// The name of the field a point carries: the query or form name, the last JSON key, a header or cookie name.
+    fn field_name(&self, p: &Point) -> Option<String> {
+        let label = self.label(p);
+        let (kind, name) = label.split_once(':')?;
+        match kind {
+            "query" | "form" | "multipart" | "header" | "cookie" => Some(name.to_string()),
+            "json" => name.rsplit('/').next().map(str::to_string),
+            _ => None,
+        }
+    }
+
+    /// What the form says the point's field is worth (see [`FieldClass`]). A request that did not come from a form
+    /// says nothing, and every point is free.
+    pub(crate) fn field_class(&self, p: &Point) -> FieldClass {
+        let Some(kind) = self.field_name(p).and_then(|n| self.kinds.get(&n)) else {
+            return FieldClass::Free;
+        };
+        let name = self.field_name(p).unwrap_or_default().to_ascii_lowercase();
+        match kind.to_ascii_lowercase().as_str() {
+            "submit" | "button" | "image" | "reset" => FieldClass::Fixed,
+            // A hidden anti-forgery token is checked before anything is read; any other hidden field is data.
+            "hidden"
+                if [
+                    "csrf",
+                    "xsrf",
+                    "authenticity",
+                    "antiforgery",
+                    "anti-forgery",
+                    "verificationtoken",
+                ]
+                .iter()
+                .any(|k| name.contains(k)) =>
+            {
+                FieldClass::Fixed
+            }
+            "checkbox" | "radio" | "select" => FieldClass::Choice,
+            _ => FieldClass::Free,
+        }
+    }
+
+    /// The `Referer` the request carries, if any.
+    pub(crate) fn referer(&self) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("referer"))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// This request as a plain GET of the same URL: no body, no content type. What a browser sends to read a page
+    /// before it submits a form on it.
+    pub(crate) fn as_page_get(&self) -> Self {
+        let mut r = self.clone();
+        r.method = "GET".into();
+        r.body = Body::None;
+        r.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
+        r
+    }
+
+    pub(crate) fn is_get(&self) -> bool {
+        self.method == "GET"
+    }
+
+    /// This request without its cookies and `Authorization`, or `None` when it carries neither.
+    pub(crate) fn signed_out(&self) -> Option<Self> {
+        let auth = |k: &str| k.eq_ignore_ascii_case("authorization") || k.eq_ignore_ascii_case("cookie");
+        if self.cookies.is_empty() && !self.headers.iter().any(|(k, _)| auth(k)) {
+            return None;
+        }
+        let mut r = self.clone();
+        r.cookies.clear();
+        r.headers.retain(|(k, _)| !auth(k));
+        Some(r)
+    }
+
+    /// A key for the page this request reads: scheme, authority and path, so one GET serves every target on it.
+    pub(crate) fn page_key(&self) -> String {
+        format!("{}://{}{}", self.scheme.as_str(), self.authority, self.path)
+    }
+
+    /// The folder this request's page is in: scheme, authority and path up to the last `/`.
+    pub(crate) fn dir_key(&self) -> String {
+        let dir = self.path.rfind('/').map_or("/", |i| &self.path[..=i]);
+        format!("{}://{}{}", self.scheme.as_str(), self.authority, dir)
+    }
+
+    /// A form post to send once to see which cookies it makes the server set: the same request with each empty
+    /// field filled in (a cookie with no value is not kept). `None` for anything but a form post.
+    pub(crate) fn as_posted_form(&self) -> Option<Self> {
+        let Body::Form(fields) = &self.body else {
+            return None;
+        };
+        if !self.method.eq_ignore_ascii_case("POST") {
+            return None;
+        }
+        let mut r = self.clone();
+        r.body = Body::Form(
+            fields
+                .iter()
+                .map(|(k, v)| (k.clone(), if v.is_empty() { "1".to_string() } else { v.clone() }))
+                .collect(),
+        );
+        Some(r)
+    }
+
+    /// Cookies a server set (`Set-Cookie` header values), kept as cookies of this request unless it already sends
+    /// one of that name. Each is then an insertion point and is sent with every request, as a browser would.
+    pub(crate) fn learn_cookies<'a>(&mut self, set_cookie: impl IntoIterator<Item = &'a str>) -> usize {
+        let mut n = 0;
+        for line in set_cookie {
+            let first = line.split(';').next().unwrap_or("");
+            let Some((name, value)) = first.trim().split_once('=') else {
+                continue;
+            };
+            let (name, value) = (name.trim(), value.trim());
+            if name.is_empty()
+                || value.is_empty()
+                || value.contains(['"', ' ', ',', '\r', '\n'])
+                || self.cookies.iter().any(|(k, _)| k == name)
+            {
+                continue;
+            }
+            self.cookies.push((name.to_string(), value.to_string()));
+            n += 1;
+        }
+        n
     }
 
     /// `scheme://authority`: where a YAML check's `{{BaseURL}}` and `{{RootURL}}` point.
@@ -246,6 +422,11 @@ impl Req {
     }
 
     /// The URL without a query, for reports and the refused list.
+    /// What the scan judges as one endpoint: the method and the URL without its query.
+    pub(crate) fn prune_key(&self) -> String {
+        format!("{} {}", self.method, self.base_url())
+    }
+
     pub fn base_url(&self) -> String {
         format!("{}://{}{}", self.scheme.as_str(), self.authority, self.path)
     }
@@ -313,9 +494,42 @@ impl Req {
                 out.push(Point::Path);
             }
         }
+        if s != Strength::Low
+            && let Body::Form(f) = &self.body
+        {
+            // Some applications read a value from a header or another place than the form says (the page's script
+            // sets it, or the framework merges the sources). Each form field is also tried as a header of that name,
+            // with the field's value as the starting point.
+            let mut names: Vec<&str> = Vec::new();
+            for (k, _) in f {
+                if names.len() < MAX_FIELD_HEADERS
+                    && field_as_header(k)
+                    && !names.iter().any(|n| n.eq_ignore_ascii_case(k))
+                    && !self.headers.iter().any(|(h, _)| h.eq_ignore_ascii_case(k))
+                {
+                    names.push(k);
+                }
+            }
+            out.extend(names.into_iter().map(|n| Point::Header(n.to_string())));
+        }
         if s == Strength::High {
             out.push(Point::Header("User-Agent".into()));
             out.push(Point::Header("Referer".into()));
+        }
+        if s != Strength::Low {
+            let form = match &self.body {
+                Body::Form(f) => f.len(),
+                _ => 0,
+            };
+            let query = self.query.as_ref().map_or(0, Vec::len);
+            // A button's label or an anti-forgery token has a name nothing reads.
+            let read = |p: Point| self.field_class(&p) != FieldClass::Fixed;
+            out.extend(
+                (0..query)
+                    .filter(|i| read(Point::Query(*i)))
+                    .map(Point::QueryName),
+            );
+            out.extend((0..form).filter(|i| read(Point::Form(*i))).map(Point::FormName));
         }
         out.truncate(MAX_POINTS);
         out
@@ -357,11 +571,24 @@ impl Req {
             },
             Point::Nested(outer, l) => bodies::inner(&self.value(outer), l),
             Point::Cookie(i) => self.cookies.get(*i).map(|x| x.1.clone()),
+            Point::QueryName(i) => self.query.as_ref().and_then(|q| q.get(*i)).map(|x| x.0.clone()),
+            Point::FormName(i) => match &self.body {
+                Body::Form(f) => f.get(*i).map(|x| x.0.clone()),
+                _ => None,
+            },
             Point::Header(h) => self
                 .headers
                 .iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case(h))
-                .map(|x| x.1.clone()),
+                .map(|x| x.1.clone())
+                .or_else(|| match &self.body {
+                    // A form field tried as a header starts from the field's own value.
+                    Body::Form(f) => f
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(h))
+                        .map(|x| x.1.clone()),
+                    _ => None,
+                }),
             Point::Path => self.path.rsplit('/').next().map(dec),
             Point::Whole => None,
         }
@@ -395,6 +622,8 @@ impl Req {
             Point::Nested(outer, l) => format!("{}>{}", self.label(outer), l.label()),
             Point::Cookie(i) => format!("cookie:{}", self.cookies.get(*i).map_or("", |x| &x.0)),
             Point::Header(h) => format!("header:{h}"),
+            Point::QueryName(i) => format!("query-name:{}", self.value(&Point::QueryName(*i))),
+            Point::FormName(i) => format!("form-name:{}", self.value(&Point::FormName(*i))),
             Point::Path => "path:last-segment".into(),
             Point::Whole => "request".into(),
         }
@@ -456,6 +685,18 @@ impl Req {
                     if let Some(x) = cookies.get_mut(*i) {
                         // A cookie value may not hold `;` or whitespace to stay one cookie.
                         x.1 = v.replace(';', "%3B");
+                    }
+                }
+                Point::QueryName(i) => {
+                    if let Some(x) = query.as_mut().and_then(|q| q.get_mut(*i)) {
+                        x.0 = v.into();
+                    }
+                }
+                Point::FormName(i) => {
+                    if let Body::Form(f) = &mut body
+                        && let Some(x) = f.get_mut(*i)
+                    {
+                        x.0 = v.into();
                     }
                 }
                 Point::Header(h) => {
@@ -715,5 +956,47 @@ impl Req {
         let mut res = out.into_bytes();
         res.extend_from_slice(&b[text_end..]);
         res
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post(body: &str, headers: Vec<(String, String)>) -> Req {
+        let t = Target {
+            method: Some("POST".into()),
+            url: "http://h/p".into(),
+            headers,
+            body: Some(body.into()),
+            content_type: None,
+            fields: Default::default(),
+        };
+        Req::from_target(&t, &[]).unwrap()
+    }
+
+    #[test]
+    fn form_fields_are_also_header_points_with_the_field_value() {
+        let r = post("X-File=a.txt&q=1&host=evil&Content-Type=x", vec![]);
+        let pts = r.points(Strength::Medium);
+        assert!(pts.contains(&Point::Header("X-File".into())));
+        assert!(pts.contains(&Point::Header("q".into())));
+        // Names that frame or route the request are never sent as headers.
+        assert!(!pts.contains(&Point::Header("host".into())));
+        assert!(!pts.contains(&Point::Header("Content-Type".into())));
+        assert_eq!(r.value(&Point::Header("X-File".into())), "a.txt");
+        let sent = String::from_utf8(r.bytes(Some((&Point::Header("X-File".into()), "../x")))).unwrap();
+        assert!(sent.contains("X-File: ../x\r\n"), "{sent}");
+        // Low strength keeps to the form values; a header the target already sends is not repeated.
+        assert!(
+            !r.points(Strength::Low)
+                .iter()
+                .any(|p| matches!(p, Point::Header(_)))
+        );
+        let r = post("X-File=a", vec![("x-file".into(), "own".into())]);
+        assert!(
+            !r.points(Strength::Medium)
+                .contains(&Point::Header("X-File".into()))
+        );
     }
 }

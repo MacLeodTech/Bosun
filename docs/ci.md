@@ -23,7 +23,8 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
 
 - A URL: it is crawled (`--max-depth`, `--max-pages`), and the pages, `GET` forms and (only with `--post-forms`)
   `POST` forms found become the targets. `--no-crawl` scans just the URL. The crawl obeys `robots.txt`; give
-  `--ignore-robots` when you own the site and it disallows everything (DVWA does). `--exclude TEXT` (repeatable) keeps the crawl away from URLs containing the text, such as a
+  `--ignore-robots` when you own the site and it disallows everything (DVWA does); if the start page cannot be loaded
+  at all the command fails and says why. `--exclude TEXT` (repeatable) keeps the crawl away from URLs containing the text, such as a
   `logout` link that would end the session of a signed-in scan (`-H 'Cookie: ...'`).
 - `--import FILE --import-format openapi|har|postman|burp|graphql|urls` scans the requests of an API definition or
   a recording instead; give `--base-url` when the file has no server. Imports are parsed by the same code as
@@ -32,6 +33,84 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
   through the environment, not on the command line of a shared runner.
 - `--strength low|medium|high`, `--check ID` (repeatable), `--max-requests N`, `--concurrency N` and
   `--timeout SECONDS` bound the work.
+
+**A test system.** By default no check saves data in the target. `--test-system` says it may: stored XSS, file upload,
+blind XSS (with `--oast`) and race conditions run too, and POST forms are sent. With `--check`, only the named checks
+run. Never use it against data you want to keep. The audit log records it.
+
+**Passive findings.** What the passive scanner sees on the scanned sites (cookie flags, headers, secrets in pages,
+known-vulnerable components) is part of the result: printed, in `--json` under `passive`, in the SARIF report and
+counted for `--fail-on`. `--no-passive` leaves it out. A pipeline with `--fail-on low` or `medium` may newly fail on
+these.
+
+## When the target pushes back or cannot answer
+
+The scan reads every answer's status, and the summary on stderr (and `--json`) says what it saw: responses by status,
+`429`, `503` and `Retry-After` counts, and the requests that got no answer.
+
+- **Throttling.** A `429` (or a `503` with `Retry-After`) is never taken as a result. The request is sent again after
+  a wait that follows `Retry-After`, and the scan halves the requests it keeps in flight to that host, then creeps
+  back up after a run of good answers. A `502`, `503` or `504` alone is an answer like any other; it counts as
+  overload only when a quarter of the host's recent answers are bad. A request still refused after four tries gives
+  no answer, its unit is run again at the end with fewer requests at a time, and a unit that still cannot be
+  verified is listed as `not verified`: its result, finding or not, rests on refused requests.
+- **Targets that cannot answer.** When a target has answered everything with one status that means nothing is
+  there (`404`, `403`, `405`...), or its plain request works but the probes are all rejected (an input filter or
+  WAF), the rest of its points are skipped, every eighth one still runs as a spot check (the skip lifts if the
+  target turns out to be alive), and the summary lists each skipped target with the reason. `--no-prune` tests
+  everything anyway.
+- **Points that ignore their value.** A point whose answer never changed, for the plain request, a quote, a double
+  quote and a marker, is not given the boolean SQL injection, XPath and LDAP checks, which can only conclude from a
+  page that changes. The summary counts them (`--no-prune` tests them anyway).
+- **A session that ends.** With a login (`session`), an answer that looks logged out (a `401`, a redirect to a login
+  page, or whatever the login's expiry rule says) makes the scan sign in again and send the request once more. A scan
+  that carries its own session (`--header 'Cookie: ...'`) has nothing to renew it with, so say what logged out looks
+  like: `--logged-out-redirect /login`, `--logged-out-status 401` or `--logged-out-body 'Please sign in'`. Such an
+  answer is never judged: it reaches no check and is not counted when deciding whether a target can answer. Its
+  unit is run again at the end, and is listed as `not verified` if it still gets the login page. If 25 answers in a
+  row look logged out, the scan stops and says the session ended. Without one of these flags nothing is judged,
+  because a `401` is often a normal answer to a probe.
+  Even without any of these, a scan given a `Cookie` or `Authorization` header asks one page that refuses strangers
+  again at the end, and warns (`session_ended`) when it now refuses the scan too. The warning does not change the
+  exit code, and pages with `logout` in their address are never used.
+- **Logged-in text and a poll page.** `--logged-in-body 'Sign out'` names text every signed-in page has; a successful
+  HTML page without it counts as logged out. That is a weaker sign than a login redirect, so a scan that signs in
+  again for it takes the second answer as it comes, and remembers the page: an error page that never has the text
+  does not cost a sign-in every time. When an answer lacks the text, the scan first asks the unmodified request: if
+  that still has it, the probe only changed the page (a file include, an error) and the answer is ordinary, with
+  no sign-in and nothing counted as lost. `--session-poll-url /account` (with `--session-poll-secs`, default 15) asks one
+  page now and then with the scan's credentials; its answer is judged by the `--logged-out-*` or `--logged-in-body`
+  rules, and a dead session found that way stops the probes at once, even when the probed pages look normal.
+- **Anti-CSRF tokens.** A request with a token in a urlencoded form field, a query parameter (DVWA's `user_token` at higher levels), a top-level string of a JSON
+  body, a multipart text part, or a header named like `X-CSRF-Token` / `X-XSRF-Token` (field names: `csrf`, `_token`,
+  `user_token`, `authenticity_token`, `__RequestVerificationToken`, and similar) is sent with a token read from the
+  page the request belongs to: an `<input>` of that name, else `<meta name="csrf-token">` (the request's
+  `Referer`, else its own address). The page is read twice the first time: a token that stays the same is reused
+  (and read again after a new sign-in); one that changes on every read is read before every post, and posts to that
+  form go one at a time, because the server remembers only the latest token. A probe in the token field itself keeps
+  its payload. A token the request also carries as a cookie (double submit: the same value in a `Cookie` and in the
+  field or header) is read from the page's `Set-Cookie` and put into both. `--no-csrf-refresh` turns this off. The reads show up as `csrf token refresh` in `requests by check`.
+- **After a new sign-in** the pages that lead to a post are visited, oldest first: the page it came from (its
+  `Referer`), the page that one came from when it is also a scan target, and so on up to four pages. So an app that
+  keeps "you have seen the form" or a wizard step in the session finds it there. It follows the targets' own
+  `Referer`s; it does not click through the crawl.
+- **A finding is run again before it counts.** A finding a check made only from what a page said (a bare `500` on a
+  quote, a boolean difference, a delay, a redirect) is held until the point's checks are done; then its check runs
+  once more with new payloads and markers, and the finding stands only if the second run finds it too. Findings
+  that are certain (an error message read back, a reflected script, a callback) are not run again. A second run the
+  host throttled, or that sent nothing, says nothing and the finding stands. Dropped ones are listed in the summary
+  (`dropped, not found again on a second run`); `--no-reverify` reports the first run as it was.
+- **What a form field is.** A target from a crawled form carries each field's input type. A button's label (`submit`,
+  `button`, `image`, `reset`) and a hidden anti-forgery token get no injection check (`fixed_points` in the summary);
+  a checkbox, radio or `select` gets only the cheap checks, without boolean and time SQL injection and without the
+  XPath and LDAP true/false conditions (their error probe is still sent) (`choice_points`; `--no-prune` turns this off). Any other hidden field, and anything the scan was given without a form, is tested in
+  full. The API takes the same as `fields` on a scan target.
+- **A failure with no message needs a control.** A bare `500` on an odd quote only counts when a value with characters
+  that mean nothing to SQL (`^~`) does not fail too; a handler that rejects every odd input is not an injection.
+- **Report limits.** `--min-confidence firm|certain` leaves out findings the checks are less sure of (counted in
+  the summary, never silently); `--max-per-check N` stops a check at N findings and counts the rest by check, so a
+  false-positive storm cannot bury a report. Both are off by default.
+- `requests by check` in the summary shows which checks cost the most requests.
 
 ## Exit codes
 

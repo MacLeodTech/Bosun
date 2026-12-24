@@ -33,6 +33,7 @@ fn get(url: String) -> Target {
         headers: vec![],
         body: None,
         content_type: None,
+        fields: Default::default(),
     }
 }
 
@@ -123,18 +124,11 @@ async fn stored_xss_is_destructive_off_by_default_and_found_when_named() {
     let (got, _, tb) = found(&["active-xss-stored"], Strength::Medium, &t).await;
     assert_eq!(got, want("active-xss-stored", "/guestbook", "form:msg"));
     assert!(tb.hits().iter().any(|h| h.starts_with("POST /guestbook")));
-    // Not named: the defaults never save data, so no request is sent to the guest book or the notes.
-    let (got, r, tb) = found(&[], Strength::Medium, &t).await;
+    // Not named: the defaults never save data. The guest book is vulnerable, so any stored-XSS probe would be found;
+    // nothing is. (Each page is still read once with a GET to learn the cookies it sets, which changes nothing.)
+    let (got, r, _) = found(&[], Strength::Medium, &t).await;
     assert!(got.is_empty(), "{got:?}");
     assert!(r.requests > 0);
-    assert!(
-        // The one GET is the provider document, read once per host; nothing is read back from the pages.
-        !tb.hits()
-            .iter()
-            .any(|h| h.starts_with("GET") && !h.starts_with("GET /.well-known/")),
-        "the defaults read the page back: {:?}",
-        tb.hits()
-    );
     assert!(bosun_active::is_destructive("active-xss-stored"));
     assert!(
         bosun_active::DESTRUCTIVE
@@ -198,6 +192,133 @@ async fn path_traversal_is_found_and_not_in_the_twins() {
     )
     .await;
     assert_eq!(got, want("active-path-traversal", "/download", "query:file"));
+}
+
+/// The OWASP Benchmark prints what it reads with every punctuation mark as a character reference, so the file's
+/// text is only there once the page is decoded.
+#[tokio::test]
+async fn path_traversal_is_found_in_a_page_that_encodes_what_it_prints() {
+    let (got, ..) = found(
+        &["active-path-traversal"],
+        Strength::Medium,
+        &[
+            "/download-enc?file=report.txt",
+            "/download-enc-safe?file=report.txt",
+        ],
+    )
+    .await;
+    assert_eq!(got, want("active-path-traversal", "/download-enc", "query:file"));
+}
+
+/// A page that opens the file it is given and prints only whether that worked shows the traversal only as a
+/// difference between a path that exists (`/dev/null`) and one below it. Pages that echo the input, or ignore it,
+/// are not read as that.
+#[tokio::test]
+async fn path_traversal_is_found_by_whether_a_file_opens_when_nothing_is_printed() {
+    let (got, ..) = found(
+        &["active-path-traversal"],
+        Strength::Medium,
+        &[
+            "/open?file=last.txt",
+            "/open-safe?file=last.txt",
+            "/search?q=last.txt",
+            "/download-safe?file=report.txt",
+            "/greet?name=last.txt",
+        ],
+    )
+    .await;
+    assert_eq!(got, want("active-path-traversal", "/open", "query:file"));
+}
+
+/// A form field the app reads as a request header, and a cookie it reads that the page only names in its text:
+/// both are insertion points, the safe twins give nothing.
+#[tokio::test]
+async fn path_traversal_is_found_in_a_header_and_a_cookie_the_app_reads() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let post = |path: &str, body: Option<&str>, cookie: Option<&str>| Target {
+        method: Some("POST".into()),
+        body: body.map(Into::into),
+        headers: cookie
+            .map(|c| vec![("Cookie".to_string(), c.to_string())])
+            .unwrap_or_default(),
+        ..get(format!("{base}{path}"))
+    };
+    let targets = vec![
+        post("/download-hdr", Some("X-File=report.txt"), None),
+        post("/download-hdr-safe", Some("X-File=report.txt"), None),
+        post("/download-cookie", None, Some("dlfile=report.txt")),
+        post("/download-cookie-safe", None, Some("dlfile=report.txt")),
+    ];
+    let opts = Options {
+        checks: vec!["active-path-traversal".into()],
+        strength: Strength::Medium,
+        concurrency: 8,
+        ..Options::default()
+    };
+    let r = scan(
+        &engine(tb.addr.port()),
+        &opts,
+        &targets,
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap();
+    let mut got: Found = r
+        .findings
+        .iter()
+        .map(|f| {
+            (
+                f.check.clone(),
+                f.url.strip_prefix(&base).unwrap().to_string(),
+                f.point.clone(),
+            )
+        })
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        vec![
+            (
+                "active-path-traversal".to_string(),
+                "/download-cookie".to_string(),
+                "cookie:dlfile".to_string()
+            ),
+            (
+                "active-path-traversal".to_string(),
+                "/download-hdr".to_string(),
+                "header:X-File".to_string()
+            ),
+        ]
+    );
+}
+
+/// A page that prints the query it ran: the boolean check blanks out its own input, and Java error pages (a
+/// Spring `BadSqlGrammarException`, encoded) count as database errors. The safe twin doubles the quotes.
+#[tokio::test]
+async fn sqli_is_found_in_a_page_that_echoes_the_query() {
+    let (got, ..) = found(
+        &["active-sqli-error", "active-sqli-boolean"],
+        Strength::Medium,
+        &["/sqlecho?name=foo", "/sqlecho-safe?name=foo"],
+    )
+    .await;
+    assert_eq!(
+        got,
+        vec![
+            (
+                "active-sqli-boolean".to_string(),
+                "/sqlecho".to_string(),
+                "query:name".to_string()
+            ),
+            (
+                "active-sqli-error".to_string(),
+                "/sqlecho".to_string(),
+                "query:name".to_string()
+            ),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -372,12 +493,22 @@ async fn cache_deception_is_found_for_a_signed_in_page_and_not_in_the_private_tw
 
 /// The smuggling check against servers that read a request body in different ways. Returns the findings.
 async fn smuggle(mode: bosun_testbed::Framing, strength: Strength) -> Vec<bosun_active::Finding> {
+    smuggle_signed_in(mode, strength, None).await
+}
+
+/// [`smuggle`] with a rule for what a lost session looks like, as a scan that signed in has.
+async fn smuggle_signed_in(
+    mode: bosun_testbed::Framing,
+    strength: Strength,
+    logged_out: Option<bosun_auth::Expiry>,
+) -> Vec<bosun_active::Finding> {
     let tb = bosun_testbed::start_framing(mode).await.unwrap();
     let t = vec![get(format!("http://127.0.0.1:{}/", tb.addr.port()))];
     let opts = Options {
         checks: vec!["active-request-smuggling".into()],
         strength,
         timeout_secs: 10,
+        logged_out,
         ..Options::default()
     };
     scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
@@ -400,6 +531,22 @@ async fn request_smuggling_is_found_when_front_and_back_end_disagree() {
     assert!(f[0].detail.contains("TE.CL"), "{}", f[0].detail);
     // Servers that agree with themselves are quiet.
     assert!(smuggle(Framing::Strict, Strength::High).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_signed_in_scan_still_chains_the_smuggling_confirmation() {
+    // Signing in turns on the session-loss judging in `send_core`; the confirmation must still go over the kept
+    // connection (`reuse`), or it never meets the prefix the first request left and stays "Possible".
+    let rule = bosun_auth::Expiry {
+        statuses: vec![],
+        redirect_contains: Some("login".into()),
+        body_contains: None,
+        logged_in_contains: None,
+    };
+    let f = smuggle_signed_in(bosun_testbed::Framing::ClTe, Strength::Medium, Some(rule)).await;
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].title, "HTTP request smuggling");
+    assert!(f[0].detail.contains("Confirmed"), "{}", f[0].detail);
 }
 
 #[tokio::test]
@@ -618,4 +765,446 @@ async fn a_race_on_a_counter_is_found_by_its_repeated_values_and_the_atomic_coun
         r.findings
     );
     assert!(r.findings[0].title.contains("counter"));
+}
+
+// --- How real pages differ from the plain testbed echo: partial escaping, hidden errors, other redirects. ---
+
+#[tokio::test]
+async fn reflected_xss_is_found_by_the_character_the_context_needs() {
+    let (got, ..) = found(
+        &["active-xss-reflected"],
+        Strength::Medium,
+        &[
+            "/xss-attr?v=a",
+            "/xss-attr-safe?v=a",
+            "/xss-text?v=a",
+            "/xss-text-safe?v=a",
+            "/xss-script?v=a",
+            "/xss-script-safe?v=a",
+        ],
+    )
+    .await;
+    let paths: Vec<&str> = got.iter().map(|(_, p, _)| p.as_str()).collect();
+    assert_eq!(paths, ["/xss-attr", "/xss-script", "/xss-text"], "{got:?}");
+}
+
+#[tokio::test]
+async fn sql_injection_is_found_when_the_page_hides_the_error_and_not_when_it_rejects_every_quote() {
+    let (got, ..) = found(
+        &["active-sqli-error"],
+        Strength::Medium,
+        &["/err-generic?id=1", "/err-validate?id=1"],
+    )
+    .await;
+    assert_eq!(got, want("active-sqli-error", "/err-generic", "query:id"));
+}
+
+#[tokio::test]
+async fn open_redirect_is_found_in_a_meta_refresh_and_a_refresh_header() {
+    let (got, ..) = found(
+        &["active-open-redirect"],
+        Strength::Medium,
+        &[
+            "/go-meta?url=/a",
+            "/go-refresh?url=/a",
+            "/go-meta-safe?url=/a",
+            "/go-safe?url=/a",
+        ],
+    )
+    .await;
+    let paths: Vec<&str> = got.iter().map(|(_, p, _)| p.as_str()).collect();
+    assert_eq!(paths, ["/go-meta", "/go-refresh"], "{got:?}");
+}
+
+#[tokio::test]
+async fn a_page_with_the_word_null_in_it_is_not_a_file_that_opens() {
+    // DVWA's pages carry `null` in their script; the open-or-not probe for /dev/null ends in the same word.
+    let (got, ..) = found(
+        &["active-path-traversal"],
+        Strength::Medium,
+        &["/open-noise?file=a", "/open?file=a"],
+    )
+    .await;
+    assert_eq!(got, want("active-path-traversal", "/open", "query:file"));
+}
+
+#[tokio::test]
+async fn a_field_that_only_checks_its_format_is_not_ldap_injection() {
+    // `*` is not a valid character, and neither is a bracket; a value of letters and digits is. The page tells the
+    // two kinds apart, as a session cookie's format check does, without any filter in it.
+    let (got, ..) = found(
+        &["active-ldap-injection"],
+        Strength::Medium,
+        &["/lookup-format?id=abc1"],
+    )
+    .await;
+    assert!(got.is_empty(), "{got:?}");
+}
+
+#[tokio::test]
+async fn path_traversal_is_found_through_a_file_url_when_the_name_must_start_with_file() {
+    let (got, ..) = found(
+        &["active-path-traversal"],
+        Strength::Medium,
+        &["/include?page=file1.php", "/include-safe?page=file1.php"],
+    )
+    .await;
+    assert_eq!(got, want("active-path-traversal", "/include", "query:page"));
+}
+
+#[tokio::test]
+async fn open_redirect_is_found_when_the_target_must_still_contain_the_apps_own_path() {
+    let (got, ..) = found(
+        &["active-open-redirect"],
+        Strength::Medium,
+        &["/go-contains?url=/app/home", "/go-safe?url=/app/home"],
+    )
+    .await;
+    assert_eq!(got, want("active-open-redirect", "/go-contains", "query:url"));
+}
+
+/// A cookie the application hands out only in answer to a form post, and reads on the page next to that form (DVWA's
+/// blind SQL injection reads an `id` cookie its popup sets): the scan posts the form once, keeps the cookie it
+/// gets, and tests it on the pages of the same folder. The safe twin keeps only the digits.
+#[tokio::test]
+async fn a_cookie_only_a_form_post_sets_is_tested_on_the_pages_beside_it() {
+    let (got, ..) = found(
+        &["active-sqli-boolean"],
+        Strength::Medium,
+        &[
+            "POST /lab/set id=",
+            "/lab/view",
+            "POST /lab-safe/set id=",
+            "/lab-safe/view",
+        ],
+    )
+    .await;
+    assert_eq!(got, want("active-sqli-boolean", "/lab/view", "cookie:id"));
+}
+
+/// An error page that prints the path it was sent, percent-encoded, differs between the two probes of the file-open
+/// check only in what they say: that is not a file opening.
+#[tokio::test]
+async fn an_error_page_that_prints_the_encoded_path_is_not_a_file_that_opens() {
+    let (got, ..) = found(&["active-path-traversal"], Strength::Medium, &["/echo404/thing"]).await;
+    assert!(got.is_empty(), "{got:?}");
+}
+
+/// An order tracker that answers with the id it was given cut down to its letters and digits repeats the probe in a
+/// form that is not the probe: the two answers differ only in what they say, which is not a file opening.
+#[tokio::test]
+async fn an_answer_that_repeats_only_the_letters_and_digits_of_the_path_is_not_a_file_that_opens() {
+    let (got, ..) = found(&["active-path-traversal"], Strength::Medium, &["/track/42"]).await;
+    assert!(got.is_empty(), "{got:?}");
+}
+
+/// A search whose query closes a quote and two brackets and needs a comment to end (Juice Shop's product search): the
+/// plain `AND 1=1` forms break its syntax and the page answers "no products" for them, so only a comment-terminated
+/// form shows the difference. The safe twin doubles the quotes.
+#[tokio::test]
+async fn boolean_sqli_is_found_in_a_query_that_needs_its_brackets_closed_and_a_comment() {
+    let (got, ..) = found(
+        &["active-sqli-boolean"],
+        Strength::Medium,
+        &["/products?q=", "/products-safe?q="],
+    )
+    .await;
+    assert_eq!(got, want("active-sqli-boolean", "/products", "query:q"));
+}
+
+/// A server that drops a cookie holding a raw space (as Java servers do) and percent-decodes the value before it
+/// hands it to a shell: the injected command only arrives encoded.
+#[tokio::test]
+async fn command_injection_is_found_in_a_cookie_that_must_be_percent_encoded() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let raw = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Cookie: c="))
+                    .filter(|v| !v.contains(' '))
+                    .unwrap_or("none");
+                let value = raw.replace("%20", " ").replace("%3B", ";");
+                // With `/exec`, the value is the whole command, run without a shell.
+                let out = if head.starts_with("GET /exec") {
+                    match value.split(' ').collect::<Vec<_>>().as_slice() {
+                        ["expr", a, "-", b] => {
+                            Some(a.parse::<u64>().unwrap_or(0) - b.parse::<u64>().unwrap_or(0))
+                        }
+                        _ => None,
+                    }
+                } else {
+                    value
+                        .split_once(";echo $((")
+                        .and_then(|(_, r)| r.split_once("))"))
+                        .and_then(|(sum, _)| sum.split_once('*'))
+                        .and_then(|(a, b)| Some(a.parse::<u64>().ok()? * b.parse::<u64>().ok()?))
+                }
+                .map_or_else(String::new, |p| p.to_string());
+                let body = format!("done {out}");
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    let targets: Vec<Target> = ["run", "exec"]
+        .iter()
+        .map(|p| Target {
+            headers: vec![("Cookie".into(), "c=x".into())],
+            ..get(format!("http://127.0.0.1:{port}/{p}"))
+        })
+        .collect();
+    let opts = Options {
+        checks: vec!["active-cmd-injection".into()],
+        concurrency: 2,
+        ..Options::default()
+    };
+    let r = scan(&engine(port), &opts, &targets, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let mut got: Vec<(&str, &str)> = r
+        .findings
+        .iter()
+        .filter_map(|f| Some((f.url.rsplit('/').next()?, f.point.as_str())))
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [("exec", "cookie:c"), ("run", "cookie:c")],
+        "{:?}",
+        r.findings
+    );
+}
+
+/// Three places a value reaches a shell or a process where `;` after it does nothing: inside single quotes, behind a
+/// filter that lets a new line through, and as the whole command with no shell at all.
+#[tokio::test]
+async fn command_injection_is_found_inside_quotes_after_a_new_line_and_as_the_command_itself() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn decode(s: &str) -> String {
+        let mut out = s.replace('+', " ");
+        for (code, c) in [
+            ("%20", " "),
+            ("%0A", "\n"),
+            ("%22", "\""),
+            ("%24", "$"),
+            ("%26", "&"),
+            ("%27", "'"),
+            ("%28", "("),
+            ("%29", ")"),
+            ("%2A", "*"),
+            ("%2B", "+"),
+            ("%2D", "-"),
+            ("%3B", ";"),
+            ("%7C", "|"),
+        ] {
+            out = out.replace(code, c);
+        }
+        out
+    }
+    fn product(cmd: &str) -> Option<String> {
+        let (a, b) = cmd
+            .strip_prefix("echo $((")?
+            .split_once("))")?
+            .0
+            .split_once('*')?;
+        Some((a.parse::<u64>().ok()? * b.parse::<u64>().ok()?).to_string())
+    }
+    fn run(path: &str, v: &str) -> Option<String> {
+        match path {
+            // sh -c "ping '$v'"
+            "/quoted" => product(v.split_once("';")?.1),
+            // sh -c "ping $v", with ; | & refused
+            "/lines" if !v.contains([';', '|', '&']) && !v.contains("$(echo") => {
+                product(v.split_once('\n')?.1)
+            }
+            // exec(v): split on spaces, no shell
+            "/exec" => {
+                let w: Vec<&str> = v.split(' ').collect();
+                match w.as_slice() {
+                    ["expr", a, "-", b] => {
+                        Some((a.parse::<u64>().ok()? - b.parse::<u64>().ok()?).to_string())
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let target = head.split(' ').nth(1).unwrap_or("");
+                let (path, query) = target.split_once('?').unwrap_or((target, ""));
+                let value = decode(query.strip_prefix("c=").unwrap_or(""));
+                let body = format!("done {}", run(path, &value).unwrap_or_default());
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    let targets: Vec<Target> = ["quoted", "lines", "exec"]
+        .iter()
+        .map(|p| get(format!("http://127.0.0.1:{port}/{p}?c=x")))
+        .collect();
+    let opts = Options {
+        checks: vec!["active-cmd-injection".into()],
+        concurrency: 2,
+        ..Options::default()
+    };
+    let r = scan(&engine(port), &opts, &targets, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let mut got: Vec<&str> = r
+        .findings
+        .iter()
+        .filter_map(|f| f.url.rsplit('/').next())
+        .collect();
+    got.sort_unstable();
+    assert_eq!(got, ["exec", "lines", "quoted"], "{:?}", r.findings);
+}
+
+/// Time-based injection where the two older shapes do nothing: each path delays only for the text its database and
+/// place in the query would run.
+#[tokio::test]
+async fn time_based_sqli_is_found_for_more_databases_and_places() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Whether the value `v`, put into the query of `path`, would make that database sleep.
+    fn sleeps(path: &str, v: &str) -> bool {
+        match path {
+            // PostgreSQL through a driver that runs one statement
+            "/pg-string" => v.starts_with("x' AND 1=(SELECT 1 FROM PG_SLEEP(2))--"),
+            "/pg-number" => v.starts_with("7 AND 1=(SELECT 1 FROM PG_SLEEP(2))--"),
+            "/mssql-number" => v.starts_with("7;WAITFOR DELAY '0:0:2'--"),
+            "/oracle-string" => v.starts_with("x' AND 1=DBMS_PIPE.RECEIVE_MESSAGE('a',2)--"),
+            "/oracle-number" => v.starts_with("7 AND 1=DBMS_PIPE.RECEIVE_MESSAGE('a',2)--"),
+            "/mysql-double" => v.starts_with("x\" AND SLEEP(2)--"),
+            _ => false,
+        }
+    }
+    fn decode(s: &str) -> String {
+        let b = s.as_bytes();
+        let (mut out, mut i) = (Vec::new(), 0);
+        while i < b.len() {
+            match b[i] {
+                b'%' if i + 2 < b.len() => {
+                    out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap_or(b'?'));
+                    i += 2;
+                }
+                b'+' => out.push(b' '),
+                c => out.push(c),
+            }
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let target = head.split(' ').nth(1).unwrap_or("");
+                let (path, query) = target.split_once('?').unwrap_or((target, ""));
+                if sleeps(path, &decode(query.strip_prefix("v=").unwrap_or(""))) {
+                    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+                }
+                let _ = s
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                    .await;
+            });
+        }
+    });
+    let cases = [
+        ("pg-string", "x"),
+        ("pg-number", "7"),
+        ("mssql-number", "7"),
+        ("oracle-string", "x"),
+        ("oracle-number", "7"),
+        ("mysql-double", "x"),
+        ("safe", "7"),
+    ];
+    let targets: Vec<Target> = cases
+        .iter()
+        .map(|(p, v)| get(format!("http://127.0.0.1:{port}/{p}?v={v}")))
+        .collect();
+    let opts = Options {
+        checks: vec!["active-sqli-time".into()],
+        concurrency: 8,
+        ..Options::default()
+    };
+    let r = scan(&engine(port), &opts, &targets, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let mut got: Vec<&str> = r
+        .findings
+        .iter()
+        .filter_map(|f| f.url.rsplit('/').next()?.split('?').next())
+        .collect();
+    got.sort_unstable();
+    let mut want: Vec<&str> = cases.iter().map(|(p, _)| *p).filter(|p| *p != "safe").collect();
+    want.sort_unstable();
+    assert_eq!(got, want, "{:?}", r.findings);
+}
+
+/// `test_system` says the target may be changed: the checks that save data join the default ones. Naming checks
+/// still runs only those.
+#[tokio::test]
+async fn a_test_system_also_gets_the_checks_that_save_data_unless_checks_are_named() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    let t = Target {
+        method: Some("POST".into()),
+        body: Some("msg=hi".into()),
+        ..get(format!("http://127.0.0.1:{port}/guestbook"))
+    };
+    for (test_system, checks, stored) in [
+        (true, vec![], true),
+        (false, vec![], false),
+        (true, vec!["active-sqli-error".to_string()], false),
+    ] {
+        let opts = Options {
+            checks: checks.clone(),
+            test_system,
+            ..Options::default()
+        };
+        let r = scan(
+            &engine(port),
+            &opts,
+            std::slice::from_ref(&t),
+            Arc::new(()),
+            &Control::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            r.findings.iter().any(|f| f.check == "active-xss-stored"),
+            stored,
+            "test_system {test_system}, checks {checks:?}: {:?}",
+            r.findings
+        );
+    }
 }

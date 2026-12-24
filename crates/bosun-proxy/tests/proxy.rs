@@ -1719,3 +1719,35 @@ async fn when_quic_does_not_answer_the_request_goes_over_tcp() {
         "recorded as what was really used: {resp}"
     );
 }
+
+/// A streamed upload larger than what is recorded must say so: sending the recorded part again (a scan) would be a
+/// different request, and nothing else tells them apart when there is no `Content-Length`.
+#[tokio::test]
+async fn a_request_body_cut_at_the_recording_limit_is_marked() {
+    let up = upstream_http().await;
+    let cfg = ProxyConfig {
+        record_body_limit: 4,
+        ..ProxyConfig::default()
+    };
+    let h = start(cfg, &["127.0.0.1"]).await;
+    let c = client(&h);
+    for body in ["abc", "abcdefgh"] {
+        let r = c
+            .post(format!("http://{up}/{body}"))
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert!(r.text().await.unwrap().ends_with(body), "the target got it whole");
+    }
+    h.proxy.flush();
+    let flows = h.project.list_flows(&FlowFilter::default()).unwrap();
+    for f in &flows {
+        let cut = f
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains(bosun_model::REQUEST_CUT));
+        assert_eq!(cut, f.path == "/abcdefgh", "{} {:?}", f.path, f.error);
+    }
+    assert_eq!(flows.len(), 2);
+}

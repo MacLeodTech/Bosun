@@ -1251,6 +1251,7 @@ mod tests {
             flow_id: 0,
             tls: None,
             raw: Vec::new(),
+            session_lost: false,
         }
     }
 

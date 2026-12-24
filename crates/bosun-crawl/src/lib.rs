@@ -13,6 +13,7 @@
 
 mod html;
 mod robots;
+pub mod shape;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -75,6 +76,9 @@ pub struct Options {
     pub timeout_secs: u64,
     /// Response bytes kept (and read for links).
     pub max_body: usize,
+    /// Wait for a slot before each request and slow down when the site pushes back (see [`bosun_http::pace`]).
+    #[serde(skip)]
+    pub pace: Option<bosun_http::Pace>,
 }
 
 impl Default for Options {
@@ -96,6 +100,7 @@ impl Default for Options {
             verify_tls: false,
             timeout_secs: 30,
             max_body: 2 * 1024 * 1024,
+            pace: None,
         }
     }
 }
@@ -158,12 +163,31 @@ pub struct FormFound {
     pub method: String,
     pub enctype: String,
     pub fields: Vec<Field>,
+    /// Cookie names the form's text says the page uses (`the cookie "name"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cookies: Vec<String>,
+}
+
+/// A request a page's script made (`XHR` or `fetch`) that the browser crawler saw: the API a single-page app talks to,
+/// which no link or form names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Call {
+    pub page: String,
+    pub method: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
     pub pages: Vec<Page>,
     pub forms: Vec<FormFound>,
+    /// Requests the pages' scripts made (browser crawl only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<Call>,
     /// Links that point outside the scope, or that the gate refused. Never requested.
     pub out_of_scope: Vec<String>,
     /// Links that `robots.txt` disallows. Not requested while `respect_robots` is on.
@@ -178,6 +202,12 @@ pub struct Report {
     pub truncated: bool,
     /// The crawl was stopped, or the gate's kill switch was on.
     pub stopped: bool,
+    /// Links left alone because their address looks like a loop (see [`shape::is_loop`]).
+    #[serde(default)]
+    pub skipped_loops: u64,
+    /// Links left alone because [`shape::MAX_PER_SHAPE`] pages of their shape were already fetched.
+    #[serde(default)]
+    pub skipped_same_shape: u64,
 }
 
 /// Told about every exchange as it happens, so the caller can store it as a flow with [`FlowSource::Crawler`].
@@ -404,6 +434,7 @@ async fn fetch_raw(
         max_response: o.max_body,
         reuse: false,
         legacy_tls: false,
+        pace: o.pace.clone(),
     };
     let target = Target::new(u.scheme, &u.host, u.port);
     let started = Instant::now();
@@ -455,6 +486,7 @@ struct Crawler<'a> {
     seen: HashSet<(Url, Option<Vec<u8>>)>,
     origins: HashMap<Origin, Robots>,
     out_of_scope: HashSet<String>,
+    shapes: HashMap<String, u32>,
     report: Report,
     planned: u32,
 }
@@ -488,6 +520,7 @@ pub async fn crawl_with_session(
         seen: HashSet::new(),
         origins: HashMap::new(),
         out_of_scope: HashSet::new(),
+        shapes: HashMap::new(),
         report: Report::default(),
         planned: 0,
     };
@@ -673,7 +706,8 @@ impl Crawler<'_> {
         let base = base.unwrap_or(&item.url);
         let mut sendable = Vec::new();
         for f in &doc.forms {
-            let action = if f.action.trim().is_empty() {
+            // An empty action, or one that is only a fragment (`#`), sends the form to the page it is on.
+            let action = if f.action.trim().is_empty() || f.action.trim().starts_with('#') {
                 Some(item.url.clone())
             } else {
                 join(base, &f.action)
@@ -695,6 +729,7 @@ impl Crawler<'_> {
                 method: f.method.clone(),
                 enctype: f.enctype.clone(),
                 fields: f.fields.clone(),
+                cookies: f.cookies.clone(),
             };
             if !self.report.forms.contains(&found) {
                 self.report.forms.push(found);
@@ -723,6 +758,11 @@ impl Crawler<'_> {
         if self.opts.exclude.iter().any(|x| url.path.contains(x.as_str())) {
             return;
         }
+        if shape::is_loop(&url.path) {
+            self.seen.insert(key);
+            self.report.skipped_loops += 1;
+            return;
+        }
         self.seen.insert(key);
         self.ensure_origin(&url).await;
         let robots_wanted = self.opts.respect_robots;
@@ -734,6 +774,15 @@ impl Crawler<'_> {
         {
             self.report.robots_blocked.push(name);
             return;
+        }
+        // A form posted is one request however often its page appears, so only fetches without a body count by shape.
+        if body.is_none() {
+            let n = self.shapes.entry(shape::shape_key(&url)).or_insert(0);
+            if *n >= shape::MAX_PER_SHAPE {
+                self.report.skipped_same_shape += 1;
+                return;
+            }
+            *n += 1;
         }
         if self.planned >= self.opts.max_pages {
             self.report.truncated = true;

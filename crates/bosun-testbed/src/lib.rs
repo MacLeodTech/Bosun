@@ -13,6 +13,11 @@
 //! - `GET /render?name=` evaluates `{{a*b}}` and `${a*b}` (template injection);
 //! - `GET /ping?host=` runs `;`, `|`, `&` and `$(..)` commands, `echo` and `sleep` (OS command injection); and `/ping-blind` runs them but prints nothing (only the delay shows);
 //! - `GET /download?file=` reads from a virtual file system without checking `..` (path traversal);
+//! - `GET /open?file=` opens the file it is given and says only whether that worked (path traversal found by the answer changing between a path that exists and one that does not); `/open-safe` opens its own file;
+//! - `GET /download-enc?file=` is `/download` printing the file with every punctuation mark as a character reference (`root&#x3a;x&#x3a;0`), like an ESAPI-encoded page; `/download-enc-safe` checks the name;
+//! - `POST /download-hdr` reads the file name from the `X-File` request header and `POST /download-cookie` from the `dlfile` cookie (printed as in `/download-enc`); `/download-cookie-form` is a form page that names that cookie in its text; each has a `-safe` twin that checks the name;
+//! - `POST /lab/set` (form field `id`) sets the cookie `id`, which `GET /lab/view` reads like `/user` reads its `id` (boolean blind SQL injection in a cookie the page never sets itself); `/lab-safe/*` keeps the digits;
+//! - `GET /sqlecho?name=` runs `SELECT .. WHERE name='<name>'`, prints the query (HTML-encoded) with the rows or "No results", and answers a 500 with a Spring-style `BadSqlGrammarException` when the quotes are unbalanced; `/sqlecho-safe` doubles the quotes;
 //! - `GET /fetch?url=` fetches the URL in the background and answers the same page either way (blind SSRF; `/fetch-safe`);
 //! - blind, out-of-band (see `oast.rs`): `GET /blind-cmd?addr=`, `GET /blind-sql?id=`, `POST /blind-xml` (entities), `POST /blind-xml-xinclude`, `POST /blind-xml-dtd` (external DTD), `POST /api/convert-blind` (XML chosen by the `Content-Type`) and `POST /blind-note` (form field `text`), each with a `-safe` twin;
 //! - `GET /go?url=` redirects anywhere (open redirect);
@@ -183,6 +188,20 @@ fn escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+/// Escape only the characters in `which`, as a sloppy or context-blind encoder does.
+fn escape_some(s: &str, which: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            _ if !which.contains(c) => c.to_string(),
+            '&' => "&amp;".into(),
+            '<' => "&lt;".into(),
+            '>' => "&gt;".into(),
+            '"' => "&quot;".into(),
+            _ => "&#39;".into(),
+        })
+        .collect()
+}
+
 /// Pull `"name":"value"` out of a flat JSON object (enough for the testbed; only `\"` and `\\` are unescaped).
 fn json_name(body: &str) -> String {
     let Some((_, r)) = body.split_once("\"name\"") else {
@@ -323,6 +342,56 @@ fn sql_true(id: &str) -> Option<bool> {
     Some(ok)
 }
 
+/// A product search like `WHERE ((name LIKE '%<q>%') AND deleted IS NULL)`: a query that closes the quote and the
+/// brackets and ends in a comment runs its own condition (`')) OR 1=1-- -` lists everything); one that does not parse
+/// is swallowed, and the page says "no products", never an error. `safe` doubles the quotes.
+fn product_search(q: &str, safe: bool) -> Reply {
+    const ALL: [&str; 3] = ["Apple Juice", "Banana Juice", "Sticker"];
+    let names = |hit: &dyn Fn(&str) -> bool| {
+        let list: Vec<String> = ALL
+            .iter()
+            .filter(|n| hit(n))
+            .map(|n| format!("{{\"name\":\"{n}\"}}"))
+            .collect();
+        Reply::new(
+            200,
+            "application/json",
+            format!("{{\"status\":\"success\",\"data\":[{}]}}", list.join(",")),
+        )
+    };
+    let has = |t: &str, n: &str| n.to_lowercase().contains(&t.to_lowercase());
+    let Some((term, rest)) = q.split_once('\'').filter(|_| !safe) else {
+        let t = q.replace('\'', "''");
+        return names(&|n| has(&t, n));
+    };
+    if rest.starts_with('\'') {
+        return names(&|_| false);
+    }
+    let Some(rest) = rest.strip_prefix("))") else {
+        return names(&|_| false);
+    };
+    let Some((cond, _comment)) = rest.split_once("-- ") else {
+        return names(&|_| false);
+    };
+    let cond = cond.trim();
+    let (and, c) = match (cond.strip_prefix("AND "), cond.strip_prefix("OR ")) {
+        (Some(c), _) => (true, c),
+        (_, Some(c)) => (false, c),
+        _ => return names(&|_| false),
+    };
+    let Some((l, r)) = c.split_once('=') else {
+        return names(&|_| false);
+    };
+    let truth = l.trim() == r.trim();
+    names(&|n| {
+        if and {
+            has(term, n) && truth
+        } else {
+            has(term, n) || truth
+        }
+    })
+}
+
 /// `a*b` of two whole numbers (empty when it is anything else).
 fn arith(e: &str) -> String {
     match e.split_once('*') {
@@ -405,7 +474,26 @@ fn run(cmd: &str, delay: &mut u64) -> String {
 }
 
 /// The virtual file system `/download` reads: the directory it serves, and a system file.
-fn read_file(base: &str, name: &str) -> Option<&'static str> {
+/// The value of cookie `name` in a `Cookie` header.
+fn cookie_value(header: &str, name: &str) -> String {
+    header
+        .split(';')
+        .filter_map(|c| c.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map_or_else(String::new, |(_, v)| v.to_string())
+}
+
+/// A file named by a header or a cookie, printed with character references; the safe form allows two names.
+fn source_download(name: &str, safe: bool) -> Reply {
+    let listed = ["report.txt", "notes.txt"].contains(&name);
+    match read_file("/var/www/docs", name).filter(|_| listed || !safe) {
+        Some(c) => html(&format!("The beginning of file is:<br>{}", entity_encode(c))),
+        None => html("Problem getting FileInputStream"),
+    }
+}
+
+/// `name` joined to `base` the way a file system resolves it: `..` and `.` folded away, no leading slash.
+fn resolve(base: &str, name: &str) -> String {
     let full = if name.starts_with('/') {
         name.to_string()
     } else {
@@ -421,7 +509,11 @@ fn read_file(base: &str, name: &str) -> Option<&'static str> {
             p => parts.push(p),
         }
     }
-    match parts.join("/").as_str() {
+    parts.join("/")
+}
+
+fn read_file(base: &str, name: &str) -> Option<&'static str> {
+    match resolve(base, name).as_str() {
         "var/www/docs/report.txt" => Some("Quarterly report\n"),
         "var/www/docs/notes.txt" => Some("Meeting notes\n"),
         "etc/passwd" => {
@@ -431,12 +523,78 @@ fn read_file(base: &str, name: &str) -> Option<&'static str> {
     }
 }
 
+/// A page that opens the file it is given (as an upload would) and says only whether that worked: it prints no file
+/// content, so only the difference between a path that exists and one that does not shows the traversal. `/dev/null`
+/// opens, as on a real system; a path below a file (`/dev/null/x`) does not. The safe form opens its own file.
+fn open_file(name: &str, safe: bool) -> Reply {
+    let path = if safe {
+        "uploads/last.txt".to_string()
+    } else {
+        resolve("/var/www/uploads", name)
+    };
+    let shown = entity_encode(if safe { "uploads/last.txt" } else { name });
+    if ["dev/null", "var/www/uploads/last.txt", "etc/passwd"].contains(&path.as_str()) {
+        html(&format!("Now ready to write to file: {shown}"))
+    } else {
+        html(&format!("Could not open: {shown}"))
+    }
+}
+
 fn user(id: &str, eval: fn(&str) -> Option<bool>) -> Reply {
     // The page never repeats the id, so it changes only with the condition.
     match eval(id) {
         Some(true) if id.trim_start().starts_with('1') => html("User: alice"),
         _ => html("No such user"),
     }
+}
+
+/// Every character but letters and digits as a numeric character reference, as a strict HTML encoder prints it.
+fn entity_encode(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_string()
+            } else {
+                format!("&#x{:x};", c as u32)
+            }
+        })
+        .collect()
+}
+
+/// A query built by concatenation that the page prints back: odd quotes are a syntax error (a 500 with the
+/// exception), an `OR` whose two sides are equal matches the row, anything else matches nothing.
+fn sqlecho(name: &str, safe: bool) -> Reply {
+    let name = if safe {
+        name.replace('\'', "''")
+    } else {
+        name.to_string()
+    };
+    let query = format!("SELECT userid FROM users WHERE name='{name}'");
+    let shown = entity_encode(&query);
+    if query.matches('\'').count() % 2 == 1 {
+        return Reply::new(
+            500,
+            "text/html",
+            format!(
+                "<html><body><h1>HTTP Status 500</h1><pre>org.springframework.jdbc.BadSqlGrammarException: bad SQL \
+                 grammar [{shown}]</pre></body></html>"
+            ),
+        );
+    }
+    // Only an `OR` after an odd number of quotes is outside the string literal.
+    let matched = name.split_once(" OR ").is_some_and(|(l, c)| {
+        l.matches('\'').count() % 2 == 1 && {
+            let c = c.trim().trim_end_matches('\'');
+            c.split_once('=')
+                .is_some_and(|(l, r)| l.trim().trim_matches('\'') == r.trim().trim_matches('\''))
+        }
+    });
+    let verdict = if matched {
+        "Your results are: [1]"
+    } else {
+        "No results returned for query:"
+    };
+    html(&format!("{verdict} {shown}"))
 }
 
 fn download(content: Option<&'static str>) -> Reply {
@@ -556,11 +714,49 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
                 .map_or("light", |(_, v)| v);
             html(&format!("Theme: {theme}"))
         }
+        // An unknown path under it answers an error page that prints the path as it was sent (percent-encoded), like
+        // an Express "Unexpected path" error: the page differs between two probes only in what they say.
+        ("GET", p) if p.starts_with("/echo404/") => Reply::new(
+            500,
+            "text/html",
+            format!("<html><title>Error: Unexpected path: {p}</title></html>"),
+        ),
+        // An order tracker that answers with the id it was given, cut down to its letters and digits (Juice Shop's
+        // `/rest/track-order/<id>` does): the answer repeats the probe, but not in a form that is the probe.
+        ("GET", p) if p.starts_with("/track/") => {
+            let id: String = decode(&p[7..])
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .collect();
+            Reply::new(
+                200,
+                "application/json",
+                format!(r#"{{"status":"success","data":[{{"orderId":"{id}"}}]}}"#),
+            )
+        }
         ("GET", p) if p.starts_with("/files/") => html(&format!("File {}", decode(&p[7..]))),
         ("POST", "/comment") => html(&format!("Thanks: {}", param(body, "text"))),
         ("POST", "/api/echo") => html(&format!("Hello {}", json_name(body))),
 
+        ("GET", "/products") => product_search(&param(query, "q"), false),
+        ("GET", "/products-safe") => product_search(&param(query, "q"), true),
         ("GET", "/user") => user(&param(query, "id"), sql_true),
+        // A cookie the app hands out only to a form post and reads on the page next to it (boolean blind SQL injection).
+        ("POST", "/lab/set" | "/lab-safe/set") => {
+            let id = param(body, "id");
+            html("Cookie ID set!").header(format!(
+                "Set-Cookie: id={}; Path=/",
+                if id.is_empty() { "1" } else { &id }
+            ))
+        }
+        ("GET", "/lab/view") => user(&cookie_value(cookie, "id"), sql_true),
+        ("GET", "/lab-safe/view") => {
+            let id: String = cookie_value(cookie, "id")
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            user(&id, |i| i.parse::<u32>().ok().map(|_| true))
+        }
         ("GET", "/user-safe") => {
             let id: String = param(query, "id")
                 .chars()
@@ -603,6 +799,87 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             let listed = ["report.txt", "notes.txt"].contains(&f.as_str());
             download(read_file("/var/www/docs", &f).filter(|_| listed))
         }
+        ("GET", "/download-enc") => match read_file("/var/www/docs", &param(query, "file")) {
+            Some(c) => html(&format!("The beginning of file is:<br>{}", entity_encode(c))),
+            None => html("Problem getting FileInputStream"),
+        },
+        ("GET", "/download-enc-safe") => {
+            let f = param(query, "file");
+            let listed = ["report.txt", "notes.txt"].contains(&f.as_str());
+            match read_file("/var/www/docs", &f).filter(|_| listed) {
+                Some(c) => html(&format!("The beginning of file is:<br>{}", entity_encode(c))),
+                None => html("Problem getting FileInputStream"),
+            }
+        }
+        // A page that has the word "null" in its script whatever it is sent: not a file that opens.
+        ("GET", "/open-noise") => html("<script>var user = null;</script>Done"),
+        // A value in a format the page accepts (letters and digits) is looked up and not found; anything with other
+        // characters is refused as malformed. The two answers differ by character class, not by what matches.
+        ("GET", "/lookup-format") => {
+            if param(query, "id").chars().all(|c| c.is_ascii_alphanumeric()) {
+                Reply::new(302, "text/html", "").header("Location: /login")
+            } else {
+                html("bad format")
+            }
+        }
+        // An include that only accepts names starting with "file" (a prefix filter) and takes a `file://` URL as a path.
+        ("GET", "/include") => {
+            let page = param(query, "page");
+            match page.strip_prefix("file://") {
+                _ if !page.starts_with("file") => html("ERROR: File not found!"),
+                Some(path) => match read_file("/var/www/pages", path) {
+                    Some(c) => Reply::new(200, "text/plain", c),
+                    None => html("ERROR: File not found!"),
+                },
+                None => html("Page one"),
+            }
+        }
+        ("GET", "/include-safe") => {
+            let page = param(query, "page");
+            if ["file1.php", "file2.php"].contains(&page.as_str()) {
+                html("Page one")
+            } else {
+                html("ERROR: File not found!")
+            }
+        }
+        // A redirect that only checks the target still names the app's own page.
+        ("GET", "/go-contains") => {
+            let u = param(query, "url");
+            if u.contains("/app/") && !u.contains(['\r', '\n']) {
+                Reply::new(302, "text/html", "").header(format!("Location: {u}"))
+            } else {
+                Reply::new(500, "text/html", "only the app's pages")
+            }
+        }
+        // Slower when the value has a quote in it: the application does more with it. Nothing on the page says so.
+        ("GET", "/quote-slow") => {
+            let mut r = html("Item 1");
+            if param(query, "id").contains('\'') {
+                r.delay = Duration::from_millis(200);
+            }
+            r
+        }
+        // The same time whatever the value is, but never the same twice: noise only.
+        ("GET", "/jitter") => {
+            static TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let t = TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut r = html("Item 1");
+            r.delay = Duration::from_millis((t.wrapping_mul(2_654_435_761) >> 7) % 120);
+            r
+        }
+        ("GET", "/open") => open_file(&param(query, "file"), false),
+        ("GET", "/open-safe") => open_file(&param(query, "file"), true),
+        ("POST", "/download-hdr") => source_download(rq.header("x-file"), false),
+        ("POST", "/download-hdr-safe") => source_download(rq.header("x-file"), true),
+        ("POST", "/download-cookie") => source_download(&cookie_value(cookie, "dlfile"), false),
+        ("POST", "/download-cookie-safe") => source_download(&cookie_value(cookie, "dlfile"), true),
+        ("GET", "/download-cookie-form") => html(
+            "<form action=\"/download-cookie\" method=\"POST\"><p>The server automatically generated the cookie \
+             \"dlfile\" for this test case. Press the button to send it back.</p>\
+             <input type=\"submit\" value=\"Test it!\"></form>",
+        ),
+        ("GET", "/sqlecho") => sqlecho(&param(query, "name"), false),
+        ("GET", "/sqlecho-safe") => sqlecho(&param(query, "name"), true),
         ("GET", "/go") => Reply::new(302, "text/html", "").header(format!(
             "Location: {}",
             param(query, "url").replace(['\r', '\n'], "")
@@ -611,6 +888,62 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             let u = param(query, "url");
             let ok = u.starts_with('/') && !u.starts_with("//") && !u.contains(['\\', '\r', '\n']);
             Reply::new(302, "text/html", "").header(format!("Location: {}", if ok { u } else { "/".into() }))
+        }
+        // Variants of how real pages escape what they print: only some characters, so the context decides.
+        ("GET", "/xss-attr") => html(&format!(
+            "<input value=\"{}\">",
+            escape_some(&param(query, "v"), "<>&")
+        )),
+        ("GET", "/xss-attr-safe") => html(&format!("<input value=\"{}\">", escape(&param(query, "v")))),
+        ("GET", "/xss-text") => html(&format!("<p>{}</p>", escape_some(&param(query, "v"), "\"'&"))),
+        ("GET", "/xss-text-safe") => html(&format!("<p>{}</p>", escape(&param(query, "v")))),
+        ("GET", "/xss-script") => html(&format!(
+            "<script>var q = \"{}\";</script>",
+            escape_some(&param(query, "v"), "<>&")
+        )),
+        ("GET", "/xss-script-safe") => html(&format!(
+            "<script>var q = \"{}\";</script>",
+            param(query, "v")
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\'', "\\'")
+                .replace('<', "\\x3c")
+                .replace('>', "\\x3e")
+        )),
+        // A page that hides its errors: a broken query is a bare 500.
+        ("GET", "/err-generic") => {
+            let id = param(query, "id");
+            if id.matches('\'').count() % 2 == 1 {
+                Reply::new(500, "text/html", "<html>Internal Server Error</html>")
+            } else {
+                html(&format!("Item {}", escape(&id)))
+            }
+        }
+        // Rejects any quote, doubled or not: input validation, not injection.
+        ("GET", "/err-validate") => {
+            let id = param(query, "id");
+            if id.contains(['\'', '"']) {
+                Reply::new(500, "text/html", "<html>Internal Server Error</html>")
+            } else {
+                html(&format!("Item {}", escape(&id)))
+            }
+        }
+        // Redirects that are not a Location header.
+        ("GET", "/go-meta") => html(&format!(
+            "<meta http-equiv=\"refresh\" content=\"0;url={}\">",
+            escape_some(&param(query, "url"), "<>\"")
+        )),
+        ("GET", "/go-refresh") => html("moved").header(format!(
+            "Refresh: 0; url={}",
+            param(query, "url").replace(['\r', '\n'], "")
+        )),
+        ("GET", "/go-meta-safe") => {
+            let u = param(query, "url");
+            let ok = u.starts_with('/') && !u.starts_with("//") && !u.contains(['\\', '\r', '\n']);
+            html(&format!(
+                "<meta http-equiv=\"refresh\" content=\"0;url={}\">",
+                escape(if ok { &u } else { "/" })
+            ))
         }
         ("GET", "/lang") => html("ok").header(format!("Set-Cookie: lang={}", param(query, "set"))),
         ("GET", "/lang-safe") => html("ok").header(format!(

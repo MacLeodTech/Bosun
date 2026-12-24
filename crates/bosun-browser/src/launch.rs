@@ -139,6 +139,9 @@ pub struct LaunchConfig {
     /// the local network. Chromium blocks that by default (Local Network Access), which would hide every internal
     /// target. The gate and the pinned names still decide which addresses can be reached at all.
     pub local_network: bool,
+    /// Refuse a certificate the browser does not trust (the default). A crawl or scan turns this off unless it was
+    /// asked to verify, as its other requests do. The browser can still reach only the pinned names.
+    pub verify_tls: bool,
     /// How long the browser has to start listening.
     pub startup: Duration,
     pub cdp: CdpConfig,
@@ -152,6 +155,7 @@ impl LaunchConfig {
             pins,
             sandbox: true,
             local_network: false,
+            verify_tls: true,
             startup: Duration::from_secs(20),
             // Replaced with the real endpoint once the browser is up.
             cdp: CdpConfig::new(String::new()),
@@ -184,6 +188,9 @@ pub fn browser_args(cfg: &LaunchConfig, profile: &Path) -> Vec<String> {
     ];
     if cfg.local_network {
         a.push("--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests".into());
+    }
+    if !cfg.verify_tls {
+        a.push("--ignore-certificate-errors".into());
     }
     if !cfg.sandbox {
         a.push("--no-sandbox".into());
@@ -392,6 +399,19 @@ mod tests {
         );
         cfg.sandbox = false;
         assert!(browser_args(&cfg, Path::new("/tmp/p")).contains(&"--no-sandbox".to_string()));
+    }
+
+    #[test]
+    fn certificates_are_verified_unless_the_caller_turns_it_off() {
+        let pins = Pins {
+            pins: Vec::new(),
+            refused: Vec::new(),
+        };
+        let mut cfg = LaunchConfig::new("/bin/chrome", Vec::new(), pins);
+        let flag = "--ignore-certificate-errors".to_string();
+        assert!(!browser_args(&cfg, Path::new("/tmp/p")).contains(&flag));
+        cfg.verify_tls = false;
+        assert!(browser_args(&cfg, Path::new("/tmp/p")).contains(&flag));
     }
 
     #[test]

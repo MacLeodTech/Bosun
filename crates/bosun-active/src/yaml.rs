@@ -166,6 +166,7 @@ async fn request(sh: &Shared, req: &Req, c: &Arc<Compiled>, index: usize) {
                 Some(content_type.unwrap_or_else(|| "text/plain".into()))
             },
             body: (!body.is_empty()).then_some(body),
+            fields: Default::default(),
         };
         let Ok(probe_req) = Req::from_target(&t, &sh.opts.headers) else {
             continue;

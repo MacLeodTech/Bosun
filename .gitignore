@@ -17,3 +17,4 @@
 /crates/bosun-desktop/binaries
 /sdk/rust/target
 /sdk/examples/target
+__pycache__/

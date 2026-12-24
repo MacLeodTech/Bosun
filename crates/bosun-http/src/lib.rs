@@ -20,6 +20,8 @@ pub mod h2;
 pub mod h3;
 mod legacy;
 pub mod mux;
+pub mod pace;
+pub use pace::{Pace, PaceStats};
 pub(crate) mod pool;
 pub mod redirect;
 mod tls;
@@ -82,6 +84,9 @@ pub struct SendOptions {
     /// a target too old for the default stack. HTTP/1.1 only. Needs the `legacy-tls` feature; a build without it
     /// fails the send with a TLS error. The connector's `legacy_tls_hosts` turns it on for chosen hosts.
     pub legacy_tls: bool,
+    /// Wait for a slot before each send, and learn from `429`s and rate-limit headers (see [`pace`]). `None`: send
+    /// at once, which is the gate's own per-host limit and nothing else.
+    pub pace: Option<Pace>,
 }
 
 impl Default for SendOptions {
@@ -96,6 +101,7 @@ impl Default for SendOptions {
             max_response: 16 * 1024 * 1024,
             reuse: false,
             legacy_tls: false,
+            pace: None,
         }
     }
 }
@@ -439,6 +445,9 @@ impl Engine {
         } else {
             raw.to_vec()
         };
+        if let Some(p) = &opts.pace {
+            p.wait(&target.host).await;
+        }
         let checked = self.check(target, &gate_path(&path), opts).await?;
         let wants_close = pool::request_closes(&request);
         let idempotent = matches!(
@@ -472,6 +481,9 @@ impl Engine {
                 continue;
             }
             let clean = r?;
+            if let (Some(p), Some(status)) = (&opts.pace, o.ex.status) {
+                p.observe(&target.host, status, &limit_headers(&o.ex.response));
+            }
             o.ex.timings.total_ms = checked.started.elapsed().as_millis() as u64;
             if opts.reuse && clean && !wants_close {
                 let ex = o.ex.clone();
@@ -774,6 +786,22 @@ fn parse_head(head: &[u8]) -> Result<Head, &'static str> {
 }
 
 /// The value of a response header, from raw response bytes (first match, lossy).
+/// The headers of a response that speak of rate limits, for [`Pace::observe`].
+pub fn limit_headers(raw: &[u8]) -> Vec<(String, String)> {
+    [
+        "retry-after",
+        "x-ratelimit-limit",
+        "x-ratelimit-remaining",
+        "x-ratelimit-reset",
+        "ratelimit-limit",
+        "ratelimit-remaining",
+        "ratelimit-reset",
+    ]
+    .iter()
+    .filter_map(|n| response_header(raw, n).map(|v| ((*n).to_string(), v)))
+    .collect()
+}
+
 pub fn response_header(raw: &[u8], name: &str) -> Option<String> {
     let end = wire::head_end(raw).unwrap_or(raw.len());
     let mut headers = [httparse::EMPTY_HEADER; bosun_model::raw::MAX_HEADERS];

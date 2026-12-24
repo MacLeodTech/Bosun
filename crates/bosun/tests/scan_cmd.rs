@@ -48,13 +48,15 @@ async fn a_ci_scan_of_the_testbed_fails_on_its_high_severity_issue_and_passes_a_
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&sarif).unwrap()).unwrap();
     assert_eq!(v["version"], "2.1.0");
     assert!(v.to_string().contains("active-sqli-error"), "{v}");
-    // ... and only the scan's: the passive scanner's findings on the scan traffic are not in it.
+    // ... and what the passive scanner saw on the scanned site.
     let results = v["runs"][0]["results"].as_array().unwrap();
     assert!(!results.is_empty());
-    for r in results {
-        let rule = r["ruleId"].as_str().unwrap();
-        assert!(rule.starts_with("active-"), "{rule} is not a finding of the scan");
-    }
+    assert!(
+        results
+            .iter()
+            .any(|r| !r["ruleId"].as_str().unwrap().starts_with("active-")),
+        "{v}"
+    );
 
     // Only the medium-severity reflected XSS: a high threshold passes, a medium one fails, `none` never fails.
     let xss = format!("{base}/search?q=boat");
@@ -180,4 +182,145 @@ async fn the_crawl_obeys_robots_txt_unless_ignore_robots_is_given() {
             String::from_utf8_lossy(&o.stderr)
         );
     }
+}
+
+/// A form that posts to another host is never contacted, and the JSON report still names it.
+#[tokio::test(flavor = "multi_thread")]
+async fn out_of_scope_crawl_targets_are_listed_in_the_json_report() {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let body = "<form action=\"http://other.invalid/search\" method=\"get\"><input name=\"q\" value=\"x\"></form>";
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let json = dir.path().join("out.json");
+    let j = json.to_str().unwrap().to_string();
+    let o = tokio::task::spawn_blocking(move || {
+        run(base, vec!["--json".into(), j, "--fail-on".into(), "none".into()])
+    })
+    .await
+    .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    assert!(
+        v["refused"].to_string().contains("other.invalid"),
+        "{}",
+        v["refused"]
+    );
+}
+
+/// A private key in a page is only seen by the passive scanner: it is printed, reported and counted for
+/// `--fail-on` unless `--no-passive` is given.
+#[tokio::test(flavor = "multi_thread")]
+async fn passive_findings_are_part_of_the_scan_unless_no_passive_is_given() {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let body = "-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAK\n-----END RSA PRIVATE KEY-----\n";
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    for (extra, code, seen) in [(None, 2, true), (Some("--no-passive"), 0, false)] {
+        let (json, sarif) = (dir.path().join("o.json"), dir.path().join("o.sarif"));
+        let mut args: Vec<String> = [
+            "--fail-on",
+            "high",
+            "--json",
+            json.to_str().unwrap(),
+            "--sarif",
+            sarif.to_str().unwrap(),
+        ]
+        .map(String::from)
+        .to_vec();
+        args.extend(extra.map(String::from));
+        let b = base.clone();
+        let o = tokio::task::spawn_blocking(move || run(b, args)).await.unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(code), "{out}\n{err}");
+        assert_eq!(out.contains("private-key"), seen, "{out}");
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+        assert_eq!(v["passive"].to_string().contains("private-key"), seen, "{v}");
+        let text = std::fs::read_to_string(&sarif).unwrap();
+        assert_eq!(text.contains("private-key"), seen, "{text}");
+    }
+}
+
+/// A guest book behind a POST form that prints what it was sent: stored XSS is only tried with `--test-system`,
+/// which also sends the form.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_system_sends_post_forms_and_runs_the_checks_that_save_data() {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}/", l.local_addr().unwrap().port());
+    let posts = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let kept = posts.clone();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let kept = kept.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                if let Some(m) = head
+                    .starts_with("POST")
+                    .then(|| head.split_once("msg="))
+                    .flatten()
+                {
+                    let m = m.1.split('&').next().unwrap_or("");
+                    let m = m.replace('+', " ").replace("%27", "'").replace("%22", "\"");
+                    kept.lock()
+                        .unwrap()
+                        .push(m.replace("%3C", "<").replace("%3E", ">"));
+                }
+                let body = format!(
+                    "<html><body><form method=post action=/><input name=msg value=hi></form>{}</body></html>",
+                    kept.lock().unwrap().join("<br>")
+                );
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+        }
+    });
+    // Without the switch nothing is sent to the form.
+    let b = base.clone();
+    let o = tokio::task::spawn_blocking(move || run(b, vec!["--fail-on".into(), "none".into()]))
+        .await
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("active-xss-stored"));
+    assert!(posts.lock().unwrap().is_empty());
+    let b = base.clone();
+    let o = tokio::task::spawn_blocking(move || {
+        run(b, vec!["--test-system".into(), "--fail-on".into(), "none".into()])
+    })
+    .await
+    .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains("active-xss-stored"),
+        "{out}\n{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
 }

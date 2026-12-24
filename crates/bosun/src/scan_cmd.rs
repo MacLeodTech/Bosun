@@ -1321,3 +1321,27 @@ mod import_tests {
         assert_eq!(t[0]["content_type"], "application/xml");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SIGN_OUT;
+
+    /// Review I3: the crawler's excludes are matched as written, so each spelling a site uses has to be listed.
+    #[test]
+    fn the_second_accounts_crawl_skips_every_spelling_of_sign_out() {
+        for path in [
+            "/logout",
+            "/Logout",
+            "/users/LogOut",
+            "/Account/LogOff",
+            "/log-out",
+            "/sign_out",
+            "/auth/SignOut",
+        ] {
+            assert!(
+                SIGN_OUT.iter().any(|x| path.contains(x)),
+                "{path} would be followed"
+            );
+        }
+    }
+}

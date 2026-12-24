@@ -288,3 +288,29 @@ async fn a_second_session_that_has_ended_is_said() {
         "{d}"
     );
 }
+
+/// Review I6: a run stopped during the access checks is shown as stopped, not as a finished one.
+#[tokio::test]
+async fn stopping_during_the_access_checks_is_shown_as_stopped() {
+    let x = Ctx::new().await;
+    let a = x.sign_in("alice").await;
+    let (ca, cv) = (x.crawl(&[&a], 30).await, x.crawl(&[], 30).await);
+    let (st, v) = x
+        .post(
+            "/scan/scans",
+            json!({ "from_crawl": ca, "checks": ACCESS, "headers": [a], "delay_ms": 1000,
+                    "access": { "visitor_crawl": cv } }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let id = v["id"].as_u64().unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let (st, v) = x.post(&format!("/scan/scans/{id}/stop"), json!({})).await;
+    assert!(st.is_success(), "{st} {v}");
+    let d = x.ended(&format!("/scan/scans/{id}")).await;
+    assert_eq!(d["state"], "stopped", "{d}");
+    assert!(
+        d["access"]["warnings"].to_string().contains("they were stopped"),
+        "{d}"
+    );
+}

@@ -51,6 +51,9 @@
   let otherMacro = $state('');
   let marker = $state('');
   let comparing = $state('');
+  // The crawl as another identity that is running now, and whether Stop was pressed while comparing.
+  let comparingId = $state<number | null>(null);
+  let cancelled = false;
   let pages = $state<Page[]>([]);
   let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -114,9 +117,13 @@
   async function crawlAs(options: Record<string, unknown>, login: Login, who: string): Promise<number> {
     comparing = `Crawling ${who}…`;
     const { id } = await api.post<{ id: number }>('/crawl/crawls', { ...options, ...login });
+    comparingId = id;
+    // Stop may have been pressed while the crawl was being started.
+    if (cancelled) await api.post(`/crawl/crawls/${id}/stop`);
     for (;;) {
       const d = await api.get<Detail>(`/crawl/crawls/${id}?from=1000000`);
       if (d.state === 'failed') throw new Error(`The crawl ${who} failed: ${d.error ?? 'unknown error'}`);
+      if (cancelled || d.state === 'stopped') throw new Error(`Stopped while crawling ${who}: no scan was started.`);
       if (d.state !== 'running') return id;
       await new Promise((r) => setTimeout(r, 500));
     }
@@ -136,16 +143,19 @@
   async function scanFound() {
     if (!status || comparing) return;
     error = '';
+    cancelled = false;
     const id = status.id;
     try {
       const spec = crawled && signedIn && testAccess ? await access(crawled) : undefined;
       await startScan({ from_crawl: id, post_forms: scanPost, ...crawled?.login, access: spec });
-    } catch (e) { fail(e); } finally { comparing = ''; }
+    } catch (e) { fail(e); } finally { comparing = ''; comparingId = null; }
   }
 
   async function stop() {
-    if (!status) return;
-    try { await api.post(`/crawl/crawls/${status.id}/stop`); } catch (e) { fail(e); }
+    if (comparing) cancelled = true;
+    const id = comparing ? comparingId : status?.id;
+    if (id == null) return;
+    try { await api.post(`/crawl/crawls/${id}/stop`); } catch (e) { fail(e); }
   }
 
   onMount(async () => {
@@ -160,7 +170,7 @@
   <label class="small">Depth <input class="num" type="number" min="0" max="100" aria-label="Depth" bind:value={depth} /></label>
   <label class="small">Pages <input class="num" type="number" min="1" max="20000" aria-label="Page limit" bind:value={maxPages} /></label>
   <button class="primary" data-testid="spider-start" disabled={!canSend || running || url.trim().length < 8} onclick={start}>Start</button>
-  <button data-testid="spider-stop" disabled={!running} onclick={stop}>Stop</button>
+  <button data-testid="spider-stop" disabled={!running && !comparing} onclick={stop}>Stop</button>
   <button data-testid="spider-scan" disabled={!canSend || !!comparing || !(status?.state === 'done' || status?.state === 'stopped')} onclick={scanFound}>Scan what was found</button>
   <label class="small"><input type="checkbox" aria-label="Include POST forms in the scan" bind:checked={scanPost} /> Include POST forms (can change data)</label>
 </div>

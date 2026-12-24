@@ -668,8 +668,7 @@ pub struct Answers {
     /// Fields that are a button's label or an anti-forgery token, per their form: no injection check was sent.
     #[serde(default)]
     pub fixed_points: u64,
-    /// Fields that are one of a fixed set (checkbox, radio, select): the boolean, time, XPath and LDAP checks were
-    /// left out.
+    /// Fields that are one of a fixed set (checkbox, radio, select): the XPath and LDAP comparisons were left out.
     #[serde(default)]
     pub choice_points: u64,
     /// Answers that meant the session had ended (a login page, a `401`); none of them reached a check.

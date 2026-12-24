@@ -205,7 +205,8 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
         sh.count(|a| a.fixed_points += 1);
         return;
     }
-    // One of a fixed set: the comparisons are not spent on it, the single probe that draws a parser error still is.
+    // One of a fixed set: the XPath and LDAP comparisons are not spent on it, the single probe that draws a parser error
+    // still is. SQL injection is tested in full: a server that never checks the list takes any value.
     let choice = o.prune && class == crate::points::FieldClass::Choice;
     if o.enabled(SQLI_ERROR) {
         step(SQLI_ERROR, || sqli_error(sh, req, point)).await;
@@ -213,10 +214,10 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     if o.enabled(XSS_REFLECTED) {
         step(XSS_REFLECTED, || xss_reflected(sh, req, point)).await;
     }
-    if !skip_differential(sh, class) && o.enabled(SQLI_BOOLEAN) {
+    if !skip_differential(sh, crate::points::FieldClass::Free) && o.enabled(SQLI_BOOLEAN) {
         step(SQLI_BOOLEAN, || sqli_boolean(sh, req, point)).await;
     }
-    if !(o.prune && class == crate::points::FieldClass::Choice) && o.enabled(SQLI_TIME) {
+    if o.enabled(SQLI_TIME) {
         step(SQLI_TIME, || sqli_time(sh, req, point)).await;
     }
     if o.enabled(crate::fingerprint::SQLI_FINGERPRINT) {
@@ -237,19 +238,23 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     if o.enabled(PATH_TRAVERSAL) {
         step(PATH_TRAVERSAL, || path_traversal(sh, req, point)).await;
     }
-    let compare = !skip_differential(sh, class);
-    if (compare || choice) && o.enabled(crate::injection::XPATH_INJECTION) {
-        step(crate::injection::XPATH_INJECTION, || {
-            crate::injection::xpath(sh, req, point, compare)
-        })
-        .await;
+    if o.enabled(crate::injection::XPATH_INJECTION) {
+        let compare = !skip_differential(sh, class);
+        if compare || choice {
+            step(crate::injection::XPATH_INJECTION, || {
+                crate::injection::xpath(sh, req, point, compare)
+            })
+            .await;
+        }
     }
-    let compare = !skip_differential(sh, class);
-    if (compare || choice) && o.enabled(crate::injection::LDAP_INJECTION) {
-        step(crate::injection::LDAP_INJECTION, || {
-            crate::injection::ldap(sh, req, point, compare)
-        })
-        .await;
+    if o.enabled(crate::injection::LDAP_INJECTION) {
+        let compare = !skip_differential(sh, class);
+        if compare || choice {
+            step(crate::injection::LDAP_INJECTION, || {
+                crate::injection::ldap(sh, req, point, compare)
+            })
+            .await;
+        }
     }
     if o.enabled(OPEN_REDIRECT) {
         step(OPEN_REDIRECT, || open_redirect(sh, req, point)).await;
@@ -274,8 +279,8 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     }
 }
 
-/// Whether the differential checks (boolean SQL injection, XPath, LDAP) leave this point alone: its value has not
-/// changed the page in any answer so far. Counted once per point.
+/// Whether a differential check (boolean SQL injection, XPath, LDAP) leaves this point alone: its value has not
+/// changed the page in any answer so far, or (XPath and LDAP only) it is one of a fixed set. Counted once per point.
 fn skip_differential(sh: &Shared, class: crate::points::FieldClass) -> bool {
     if sh.opts.prune && class == crate::points::FieldClass::Choice {
         // One of a fixed set: the cheap checks cover it. Counted once per point, like an inert one.

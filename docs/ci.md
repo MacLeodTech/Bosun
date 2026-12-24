@@ -102,8 +102,9 @@ The scan reads every answer's status, and the summary on stderr (and `--json`) s
   (`dropped, not found again on a second run`); `--no-reverify` reports the first run as it was.
 - **What a form field is.** A target from a crawled form carries each field's input type. A button's label (`submit`,
   `button`, `image`, `reset`) and a hidden anti-forgery token get no injection check (`fixed_points` in the summary);
-  a checkbox, radio or `select` gets only the cheap checks, without boolean and time SQL injection and without the
-  XPath and LDAP true/false conditions (their error probe is still sent) (`choice_points`; `--no-prune` turns this off). Any other hidden field, and anything the scan was given without a form, is tested in
+  a checkbox, radio or `select` is tested like any other field (a server need not check the value against the list)
+  except for the XPath and LDAP true/false conditions, where only the error probe is sent (`choice_points`;
+  `--no-prune` turns this off). Any other hidden field, and anything the scan was given without a form, is tested in
   full. The API takes the same as `fields` on a scan target.
 - **A failure with no message needs a control.** A bare `500` on an odd quote only counts when a value with characters
   that mean nothing to SQL (`^~`) does not fail too; a handler that rejects every odd input is not an injection.

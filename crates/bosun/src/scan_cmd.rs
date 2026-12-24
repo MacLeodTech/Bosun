@@ -682,7 +682,7 @@ fn summary_lines(d: &Value) -> Vec<String> {
     }
     if n("choice_points") > 0 {
         out.push(format!(
-            "{} point(s) were one of a fixed set (checkbox, radio, select), so the boolean, time, XPath and LDAP checks \
+            "{} point(s) were one of a fixed set (checkbox, radio, select), so the XPath and LDAP checks \
              left them out (--no-prune tests them anyway)",
             n("choice_points")
         ));

@@ -26,6 +26,23 @@ pub struct Candidates {
     pub other_user: Vec<ScanTarget>,
     /// What was left out, in words.
     pub skipped: Vec<String>,
+    /// A page only the second account was shown: asked for before and after, it says whether its session held.
+    pub other_canary: Option<ScanTarget>,
+}
+
+/// What an identity's crawl was shown.
+#[derive(Debug, Default)]
+pub(crate) struct Shown {
+    /// Requests by [`key`].
+    keys: HashSet<String>,
+    /// Script requests by method, path and parameter names: a browser crawl keeps one of each such.
+    by_name: HashSet<String>,
+}
+
+impl Shown {
+    fn has(&self, t: &ScanTarget) -> bool {
+        self.keys.contains(&key(t)) || self.by_name.contains(&names_key(t))
+    }
 }
 
 /// `name=value` pairs in a stable order, without the values of anti-forgery tokens: they differ per session.
@@ -34,7 +51,7 @@ fn pairs(raw: &str) -> String {
         .split('&')
         .filter(|p| !p.is_empty())
         .map(|p| match p.split_once('=') {
-            Some((n, _)) if bosun_active::is_token_name(n) => format!("{n}="),
+            Some((n, v)) if bosun_active::is_token_name(n) || is_session(n, v) => format!("{n}="),
             _ => p.to_string(),
         })
         .collect();
@@ -46,12 +63,63 @@ fn method(t: &ScanTarget) -> String {
     t.method.as_deref().unwrap_or("GET").to_ascii_uppercase()
 }
 
+/// A parameter that carries a session: a name sessions go by, with a value long enough to be one.
+fn is_session(name: &str, value: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    value.len() >= 16
+        && (n.starts_with("aspsessionid")
+            || [
+                "sid",
+                "sessionid",
+                "session_id",
+                "session",
+                "sess",
+                "phpsessid",
+                "jsessionid",
+                "cfid",
+                "cftoken",
+                "auth",
+                "auth_token",
+                "authtoken",
+                "token",
+                "access_token",
+                "api_key",
+                "apikey",
+            ]
+            .contains(&n.as_str()))
+}
+
+/// The address without its fragment and without a `;jsessionid=` in its path, split at the query.
+fn address(url: &str) -> (String, String) {
+    let a = url.split('#').next().unwrap_or("");
+    let (path, query) = a.split_once('?').unwrap_or((a, ""));
+    let path = path.split_once(";jsessionid=").map_or(path, |(before, _)| before);
+    (path.to_string(), query.to_string())
+}
+
+/// An address that carries its sender's session: replaying it would send one account's session as another.
+fn carries_a_session(url: &str) -> bool {
+    let a = url.split('#').next().unwrap_or("").to_ascii_lowercase();
+    a.contains(";jsessionid=")
+        || address(url)
+            .1
+            .split('&')
+            .filter_map(|p| p.split_once('='))
+            .any(|(n, v)| is_session(n, v))
+}
+
+fn names_key(t: &ScanTarget) -> String {
+    let (path, query) = address(&t.url);
+    let mut names: Vec<&str> = query.split('&').filter_map(|p| p.split('=').next()).collect();
+    names.sort_unstable();
+    format!("{} {path}?{}", method(t), names.join("&"))
+}
+
 /// What makes two requests the same one, whoever sent them.
 fn key(t: &ScanTarget) -> String {
-    let address = t.url.split('#').next().unwrap_or("");
-    let (path, query) = address.split_once('?').unwrap_or((address, ""));
+    let (path, query) = address(&t.url);
     let body = t.body.as_deref().map(pairs).unwrap_or_default();
-    format!("{} {path}?{} {body}", method(t), pairs(query))
+    format!("{} {path}?{} {body}", method(t), pairs(&query))
 }
 
 /// A link that ends the session of whoever follows it.
@@ -68,15 +136,13 @@ fn ends_a_session(url: &str) -> bool {
 /// only; `POST`, `PUT` and `PATCH` too on a test system; `DELETE` and anything else never.
 pub(crate) fn candidates(
     a: &[ScanTarget],
-    visitor: &[ScanTarget],
-    b: Option<&[ScanTarget]>,
+    visitor: &Shown,
+    b: Option<&Shown>,
     test_system: bool,
 ) -> Candidates {
-    let seen: HashSet<String> = visitor.iter().map(key).collect();
-    let seen_b: Option<HashSet<String>> = b.map(|b| b.iter().map(key).collect());
     let mut out = Candidates::default();
     let mut done = HashSet::new();
-    let mut over = 0;
+    let (mut over, mut sessions) = (0, 0);
     for t in a {
         let safe = match method(t).as_str() {
             "GET" | "HEAD" => true,
@@ -88,19 +154,28 @@ pub(crate) fn candidates(
         if !safe
             || crate::targets::is_static_file(path)
             || ends_a_session(&t.url)
-            || seen.contains(&k)
-            || !done.insert(k.clone())
+            || visitor.has(t)
+            || !done.insert(k)
         {
+            continue;
+        }
+        if carries_a_session(&t.url) {
+            sessions += 1;
             continue;
         }
         if out.no_login.len() == bosun_auth::MAX_PROBES {
             over += 1;
             continue;
         }
-        if seen_b.as_ref().is_some_and(|b| !b.contains(&k)) {
+        if b.is_some_and(|b| !b.has(t)) {
             out.other_user.push(t.clone());
         }
         out.no_login.push(t.clone());
+    }
+    if sessions > 0 {
+        out.skipped.push(format!(
+            "{sessions} request(s) carry a session in their address and were not replayed"
+        ));
     }
     if over > 0 {
         out.skipped.push(format!(
@@ -152,17 +227,51 @@ pub(crate) fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Option<Prepare
     }))
 }
 
-/// What an identity was shown: what its crawl would have a scan test, without the pages that refused it.
-fn reached(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
-    let refused: HashSet<&str> = report
-        .pages
-        .iter()
-        .filter(|p| !p.status.is_some_and(|s| (200..300).contains(&s)))
-        .map(|p| p.url.as_str())
-        .collect();
-    let mut out = crate::targets::from_crawl(report, post_forms);
-    out.retain(|t| !(method(t) == "GET" && refused.contains(t.url.as_str())));
-    out
+/// The answers that say a page was not for whoever asked. Anything else (a failure, a throttled or broken answer)
+/// says nothing, and is not taken as "not shown".
+fn refused(status: Option<u16>) -> bool {
+    status.is_some_and(|s| (300..400).contains(&s) || matches!(s, 401 | 403 | 404))
+}
+
+/// What an identity was shown: every page, form and script request of its crawl and every link it left unfetched,
+/// without the addresses that refused it. Each is kept: the targets of a scan are one per parameter set, so two
+/// crawls can keep different values of the same pages.
+fn reached(report: &Report, post_forms: bool) -> Shown {
+    let of = |r: Report| crate::targets::from_crawl(&r, post_forms);
+    let get = |url: &str| crate::targets::from_request("GET", url, &[], None, &[]);
+    let mut all = Vec::new();
+    let mut no = HashSet::new();
+    for p in &report.pages {
+        let t = crate::targets::from_request(&p.method, &p.url, &[], None, &[]);
+        if refused(p.status) {
+            no.insert(key(&t));
+        } else {
+            all.push(t);
+            all.extend(of(Report {
+                pages: vec![p.clone()],
+                ..Report::default()
+            }));
+        }
+    }
+    for f in &report.forms {
+        all.extend(of(Report {
+            forms: vec![f.clone()],
+            ..Report::default()
+        }));
+    }
+    let mut by_name = HashSet::new();
+    for c in &report.calls {
+        let one = of(Report {
+            calls: vec![c.clone()],
+            ..Report::default()
+        });
+        by_name.extend(one.iter().map(names_key));
+        all.extend(one);
+    }
+    all.extend(report.unfetched.iter().map(|u| get(u)));
+    let mut keys: HashSet<String> = all.iter().map(key).collect();
+    keys.retain(|k| !no.contains(k));
+    Shown { keys, by_name }
 }
 
 /// Why what a crawl did not reach cannot be taken as not shown to it.
@@ -188,23 +297,30 @@ impl Prepared {
         }
         let visitor = reached(&self.visitor, self.post_forms);
         let mut warning = None;
+        let mut canary = None;
         let other = self.other.as_ref().and_then(|r| {
             if let Some(why) = cut_short(r) {
                 warning = Some(format!("the second account's crawl {why}: it was not compared"));
                 return None;
             }
-            let b = reached(r, self.post_forms);
-            let public: HashSet<String> = visitor.iter().map(key).collect();
-            if b.iter().all(|t| public.contains(&key(t))) {
+            // A page it was answered and a visitor was not: proof that its session works.
+            canary = r
+                .pages
+                .iter()
+                .filter(|p| p.method == "GET" && p.status.is_some_and(|s| (200..300).contains(&s)))
+                .map(|p| crate::targets::from_request("GET", &p.url, &[], None, &[]))
+                .find(|t| !visitor.has(t) && !ends_a_session(&t.url) && !carries_a_session(&t.url));
+            if canary.is_none() {
                 warning = Some(
                     "the second account was shown nothing a visitor is not (did its session work?): it was not compared"
                         .into(),
                 );
                 return None;
             }
-            Some(b)
+            Some(reached(r, self.post_forms))
         });
-        let mut c = candidates(targets, &visitor, other.as_deref(), self.test_system);
+        let mut c = candidates(targets, &visitor, other.as_ref(), self.test_system);
+        c.other_canary = canary;
         c.skipped.extend(warning);
         c
     }
@@ -242,8 +358,9 @@ fn request(t: &ScanTarget, accounts: &Accounts) -> Option<(Target, Vec<u8>)> {
     ))
 }
 
-/// `url` asking for something that is not there: its parameter values replaced, or else its last path segment.
-fn made_up(url: &str) -> String {
+/// `url` asking for something that is not there, each way it can: its parameter values replaced, and its last path
+/// segment. A page is generic only when it answers the same for all of them: one that ignores a parameter does not.
+fn made_up_all(url: &str) -> Vec<String> {
     let n: u32 = rand::rng().random_range(100_000_000..999_999_999);
     let swap = |old: &str| {
         if !old.is_empty() && old.bytes().all(|b| b.is_ascii_digit()) {
@@ -253,21 +370,28 @@ fn made_up(url: &str) -> String {
         }
     };
     let address = url.split('#').next().unwrap_or("");
-    if let Some((path, query)) = address.split_once('?') {
-        let query: Vec<String> = query
-            .split('&')
-            .map(|p| match p.split_once('=') {
-                Some((k, v)) if !bosun_active::is_token_name(k) => format!("{k}={}", swap(v)),
-                _ => p.to_string(),
-            })
-            .collect();
-        return format!("{path}?{}", query.join("&"));
-    }
-    let slash = if address.ends_with('/') { "/" } else { "" };
-    match address.trim_end_matches('/').rsplit_once('/') {
+    let (path, query) = address
+        .split_once('?')
+        .map_or((address, None), |(p, q)| (p, Some(q)));
+    let slash = if path.ends_with('/') { "/" } else { "" };
+    let other_path = match path.trim_end_matches('/').rsplit_once('/') {
         Some((head, last)) if !head.ends_with('/') => format!("{head}/{}{slash}", swap(last)),
-        _ => format!("{}/bosun{n}", address.trim_end_matches('/')),
-    }
+        _ => format!("{}/bosun{n}", path.trim_end_matches('/')),
+    };
+    let Some(query) = query else {
+        return vec![other_path];
+    };
+    let values: Vec<String> = query
+        .split('&')
+        .map(|p| match p.split_once('=') {
+            Some((k, v)) if !bosun_active::is_token_name(k) => format!("{k}={}", swap(v)),
+            _ => p.to_string(),
+        })
+        .collect();
+    vec![
+        format!("{path}?{}", values.join("&")),
+        format!("{other_path}?{query}"),
+    ]
 }
 
 fn body_of(raw: &[u8]) -> &[u8] {
@@ -317,6 +441,27 @@ fn finding(check: &str, t: &ScanTarget, confidence: Confidence, flow: i64, own_f
     }
 }
 
+/// Sends one request as `headers` and says whether it was answered 2xx, with its body.
+async fn answer(
+    st: &AppState,
+    t: &ScanTarget,
+    accounts: &Accounts,
+    headers: &[(String, String)],
+    send: &bosun_http::SendOptions,
+    sink: &dyn Sink,
+) -> Option<(bool, Vec<u8>)> {
+    let (target, bytes) = request(t, accounts)?;
+    let ex = st
+        .inner
+        .repeater
+        .send(&target, &bosun_auth::with_identity(&bytes, headers), send)
+        .await
+        .ok()?;
+    sink.exchange(&ex);
+    let ok = ex.status.is_some_and(|s| (200..300).contains(&s));
+    Some((ok, body_of(&ex.response).to_vec()))
+}
+
 /// Replays `plan` and reports what another identity was answered like the scan's own. Every exchange goes to
 /// `sink` as it happens.
 pub(crate) async fn check(
@@ -344,20 +489,53 @@ pub(crate) async fn check(
     };
     let same = options.similarity_percent;
     let engine = &st.inner.repeater;
+    let send = bosun_http::SendOptions {
+        source: bosun_model::FlowSource::Scanner,
+        update_content_length: true,
+        verify_tls: opts.verify_tls,
+        pace: opts.pace.clone(),
+        ..bosun_http::SendOptions::default()
+    };
+    let limit = if opts.max_requests == 0 {
+        u64::MAX
+    } else {
+        opts.max_requests
+    };
     let marker = accounts.marker.as_deref().filter(|m| !m.is_empty());
     let holds = |b: &[u8]| marker.is_some_and(|m| String::from_utf8_lossy(b).contains(m));
-    let mut answered = 0;
+    let canary = plan
+        .other_canary
+        .as_ref()
+        .filter(|_| broken && !second.is_empty());
+    let mut other_held = true;
+    if let (Some(c), Some(headers)) = (canary, &accounts.other)
+        && summary.requests < limit
+    {
+        summary.requests += 1;
+        other_held = answer(st, c, accounts, headers, &send, sink)
+            .await
+            .is_some_and(|(ok, _)| ok);
+    }
+    // The first request the scan's account was answered, to ask again at the end.
+    let mut own_canary: Option<&ScanTarget> = None;
     let mut unbuilt = 0;
+    let mut cut = None;
     for t in &plan.no_login {
         while ctl.is_paused() && !ctl.is_stopped() {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
         if ctl.is_stopped() {
+            cut = Some("they were stopped");
             break;
         }
         let as_other = broken && accounts.other.is_some() && second.contains(&key(t));
         if !missing && !as_other {
             continue;
+        }
+        // A replay is up to three requests: the scan's account, the second and nobody.
+        if summary.requests.saturating_add(3) > limit {
+            cut = Some("they reached the request limit");
+            break;
         }
         let Some((target, bytes)) = request(t, accounts) else {
             unbuilt += 1;
@@ -380,19 +558,26 @@ pub(crate) async fn check(
             target,
             request: bytes,
         };
-        if let Some(p) = &opts.pace {
-            p.wait(&probe.target.host).await;
-        }
         tokio::time::sleep(std::time::Duration::from_millis(opts.delay_ms)).await;
         // Each identity's flow and body.
         let mut seen: HashMap<String, (i64, Vec<u8>)> = HashMap::new();
-        let rows = bosun_auth::run_observed(engine, &identities, &[probe], &options, &mut |who, ex| {
-            seen.insert(
-                who.to_string(),
-                (sink.exchange(ex), body_of(&ex.response).to_vec()),
-            );
-        })
+        let mut sent = 0;
+        let rows = bosun_auth::run_observed(
+            engine,
+            &identities,
+            &[probe],
+            &options,
+            opts.pace.as_ref(),
+            &mut |who, ex| {
+                sent += 1;
+                seen.insert(
+                    who.to_string(),
+                    (sink.exchange(ex), body_of(&ex.response).to_vec()),
+                );
+            },
+        )
         .await;
+        summary.requests += sent;
         let Some(row) = rows.ok().and_then(|r| r.into_iter().next()) else {
             continue;
         };
@@ -404,7 +589,7 @@ pub(crate) async fn check(
         if row.skipped.is_some() {
             continue;
         }
-        answered += 1;
+        own_canary.get_or_insert(t);
         if asks_for_a_password(&own) {
             continue;
         }
@@ -424,35 +609,31 @@ pub(crate) async fn check(
         let Some((flow, theirs)) = seen.get(who).map(|(f, b)| (*f, b.clone())) else {
             continue;
         };
-        if holds(&own) && !holds(&theirs) {
-            continue;
-        }
-        // A page that answers the same for something made up is generic: nothing of anyone's is in it.
-        let headers = identities
-            .iter()
-            .find(|i| i.name == who)
-            .map_or(&[][..], |i| &i.headers[..]);
-        let other_thing = ScanTarget {
-            url: made_up(&t.url),
-            ..t.clone()
-        };
-        if let Some((target, bytes)) = request(&other_thing, accounts) {
-            let send = bosun_http::SendOptions {
-                source: bosun_model::FlowSource::Scanner,
-                update_content_length: true,
-                verify_tls: opts.verify_tls,
-                ..bosun_http::SendOptions::default()
-            };
-            if let Ok(ex) = engine
-                .send(&target, &bosun_auth::with_identity(&bytes, headers), &send)
-                .await
-            {
-                sink.exchange(&ex);
-                if ex.status.is_some_and(|s| (200..300).contains(&s))
-                    && bosun_auth::similarity(&own, body_of(&ex.response)) >= same
-                {
-                    continue;
+        // A page that answers the same for something made up is generic: nothing of anyone's is in it. One that
+        // hands over the owner's own text is not, whatever else it answers.
+        if !holds(&theirs) {
+            let headers = identities
+                .iter()
+                .find(|i| i.name == who)
+                .map_or(&[][..], |i| &i.headers[..]);
+            let mut generic = true;
+            for url in made_up_all(&t.url) {
+                let other_thing = ScanTarget { url, ..t.clone() };
+                if summary.requests >= limit {
+                    generic = false;
+                    break;
                 }
+                summary.requests += 1;
+                generic &= answer(st, &other_thing, accounts, headers, &send, sink)
+                    .await
+                    .is_some_and(|(ok, body)| ok && bosun_auth::similarity(&own, &body) >= same);
+                if !generic {
+                    break;
+                }
+            }
+            if generic {
+                summary.generic += 1;
+                continue;
             }
         }
         let confidence = if holds(&theirs) {
@@ -470,11 +651,40 @@ pub(crate) async fn check(
         sink.finding(&f);
         out.push(f);
     }
-    if answered == 0 && summary.without_login + summary.as_second_account > 0 {
+    if let (Some(c), Some(headers)) = (canary, &accounts.other)
+        && summary.requests < limit
+    {
+        summary.requests += 1;
+        other_held &= answer(st, c, accounts, headers, &send, sink)
+            .await
+            .is_some_and(|(ok, _)| ok);
+    }
+    if !other_held {
         summary.warnings.push(
-            "the scan's account was not answered on any private request (has its session ended?): access was not tested"
+            "the second account's session did not hold (a page it was shown now refuses it): what it was refused proves nothing"
                 .into(),
         );
+    }
+    let own_held = match own_canary {
+        Some(c) if summary.requests < limit => {
+            summary.requests += 1;
+            answer(st, c, accounts, &accounts.own, &send, sink)
+                .await
+                .is_some_and(|(ok, _)| ok)
+        }
+        Some(_) => true,
+        None => summary.without_login + summary.as_second_account == 0,
+    };
+    if !own_held {
+        summary.warnings.push(
+            "the scan's account is not answered on private requests (has its session ended?): access was not fully tested"
+                .into(),
+        );
+    }
+    if let Some(why) = cut {
+        summary
+            .warnings
+            .push(format!("not every request was tested for access: {why}"));
     }
     if unbuilt > 0 {
         summary.warnings.push(format!(
@@ -492,30 +702,107 @@ mod tests {
         crate::targets::from_request(method, url, &[], None, &[])
     }
 
-    fn urls(x: &[ScanTarget]) -> Vec<&str> {
-        x.iter().map(|t| t.url.as_str()).collect()
+    fn shown(targets: &[ScanTarget]) -> Shown {
+        Shown {
+            keys: targets.iter().map(key).collect(),
+            ..Shown::default()
+        }
     }
 
+    fn report(pages: &[(&str, Option<u16>)]) -> Report {
+        Report {
+            pages: pages
+                .iter()
+                .map(|(url, status)| bosun_crawl::Page {
+                    url: (*url).into(),
+                    method: "GET".into(),
+                    status: *status,
+                    content_type: Some("text/html".into()),
+                    title: None,
+                    error: None,
+                    location: None,
+                    depth: 0,
+                    found_on: None,
+                    bytes: 0,
+                })
+                .collect(),
+            ..Report::default()
+        }
+    }
+
+    /// Review C1: two values of one parameter are two pages; both crawls saw both.
     #[test]
-    fn a_made_up_address_keeps_the_shape_and_asks_for_nothing_real() {
-        let u = made_up("http://h/app/orders/12");
-        assert!(
-            u.starts_with("http://h/app/orders/") && u != "http://h/app/orders/12",
-            "{u}"
+    fn every_value_a_crawl_saw_counts_as_shown() {
+        let v = reached(
+            &report(&[
+                ("http://h/item?id=1", Some(200)),
+                ("http://h/item?id=5", Some(200)),
+            ]),
+            false,
         );
-        assert!(
-            u.rsplit('/')
-                .next()
-                .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit()))
+        let a = [
+            t("GET", "http://h/item?id=5"),
+            t("GET", "http://h/item?id=1"),
+            t("GET", "http://h/item?id=9"),
+        ];
+        assert_eq!(
+            urls(&candidates(&a, &v, None, false).no_login),
+            ["http://h/item?id=9"]
         );
-        let u = made_up("http://h/v/sqli/?id=3&Submit=Go&user_token=abc#x");
-        assert!(
-            u.starts_with("http://h/v/sqli/?id=") && u.ends_with("&user_token=abc"),
-            "{u}"
+    }
+
+    /// Review I1: only a refusal says a page was not shown. A failure or a link left unfetched says nothing.
+    #[test]
+    fn only_a_refusal_means_a_page_was_not_shown() {
+        let mut r = report(&[
+            ("http://h/slow", None),
+            ("http://h/busy", Some(429)),
+            ("http://h/broken", Some(500)),
+            ("http://h/login-first", Some(302)),
+            ("http://h/forbidden", Some(403)),
+        ]);
+        r.unfetched = vec!["http://h/deep".into()];
+        let v = reached(&r, false);
+        let a: Vec<ScanTarget> = ["slow", "busy", "broken", "login-first", "forbidden", "deep"]
+            .iter()
+            .map(|p| t("GET", &format!("http://h/{p}")))
+            .collect();
+        assert_eq!(
+            urls(&candidates(&a, &v, None, false).no_login),
+            ["http://h/login-first", "http://h/forbidden"]
         );
-        assert!(!u.contains("id=3&") && !u.contains("=Go"), "{u}");
-        assert!(made_up("http://h/a/list/").ends_with('/'));
-        assert!(made_up("http://h/").starts_with("http://h/bosun"));
+    }
+
+    /// Review I4: a session in the address must not make every page look private, nor be replayed as someone else.
+    #[test]
+    fn a_session_in_the_address_is_ignored_and_never_replayed() {
+        let v = shown(&[t("GET", "http://h/a?sid=vvvvvvvvvvvvvvvvvvvv")]);
+        let a = [
+            t("GET", "http://h/a?sid=aaaaaaaaaaaaaaaaaaaa"),
+            t("GET", "http://h/b?PHPSESSID=aaaaaaaaaaaaaaaaaaaa"),
+            t("GET", "http://h/c;jsessionid=AAAAAAAAAAAAAAAAAAAA"),
+            t("GET", "http://h/d?sid=7"),
+        ];
+        let c = candidates(&a, &v, None, false);
+        assert_eq!(urls(&c.no_login), ["http://h/d?sid=7"]);
+        assert!(c.skipped.iter().any(|s| s.contains("2 ")), "{:?}", c.skipped);
+    }
+
+    /// Review I7: a parameter the page ignores must not make it look generic.
+    #[test]
+    fn a_made_up_path_is_asked_for_too_when_there_is_a_query() {
+        let all = made_up_all("http://h/admin/users?sort=name");
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert!(all[0].starts_with("http://h/admin/users?sort="), "{all:?}");
+        assert!(
+            all[1].starts_with("http://h/admin/bosun") && all[1].ends_with("?sort=name"),
+            "{all:?}"
+        );
+        assert_eq!(made_up_all("http://h/app/orders/1").len(), 1);
+    }
+
+    fn urls(x: &[ScanTarget]) -> Vec<&str> {
+        x.iter().map(|t| t.url.as_str()).collect()
     }
 
     #[test]
@@ -533,10 +820,10 @@ mod tests {
         ];
         let v = [t("GET", "http://h/public")];
         let b = [t("GET", "http://h/shared")];
-        let c = candidates(&a, &v, Some(&b), false);
+        let c = candidates(&a, &shown(&v), Some(&shown(&b)), false);
         assert_eq!(urls(&c.no_login), ["http://h/mine", "http://h/shared"]);
         assert_eq!(urls(&c.other_user), ["http://h/mine"]);
-        assert!(candidates(&a, &v, None, false).other_user.is_empty());
+        assert!(candidates(&a, &shown(&v), None, false).other_user.is_empty());
     }
 
     #[test]
@@ -547,7 +834,7 @@ mod tests {
         ];
         let v = [t("GET", "http://h/p?id=1&csrf_token=bbb")];
         assert_eq!(
-            urls(&candidates(&a, &v, None, false).no_login),
+            urls(&candidates(&a, &shown(&v), None, false).no_login),
             ["http://h/p?id=2"]
         );
     }
@@ -565,10 +852,10 @@ mod tests {
             t("HEAD", "http://h/head"),
         ];
         assert_eq!(
-            urls(&candidates(&a, &[], None, false).no_login),
+            urls(&candidates(&a, &Shown::default(), None, false).no_login),
             ["http://h/head"]
         );
-        let c = candidates(&a, &[], None, true);
+        let c = candidates(&a, &Shown::default(), None, true);
         assert_eq!(urls(&c.no_login), ["http://h/item/1", "http://h/head"]);
         assert_eq!(c.no_login[0].method.as_deref(), Some("POST"));
     }
@@ -578,7 +865,7 @@ mod tests {
         let a: Vec<ScanTarget> = (0..bosun_auth::MAX_PROBES + 5)
             .map(|i| t("GET", &format!("http://h/p/{i}")))
             .collect();
-        let c = candidates(&a, &[], None, false);
+        let c = candidates(&a, &Shown::default(), None, false);
         assert_eq!(c.no_login.len(), bosun_auth::MAX_PROBES);
         assert!(c.skipped.iter().any(|s| s.contains('5')), "{:?}", c.skipped);
     }

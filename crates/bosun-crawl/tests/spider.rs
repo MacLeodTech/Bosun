@@ -228,8 +228,15 @@ async fn depth_page_limit_and_robots_option() {
         use_sitemap: false,
         ..opts(addr.port())
     };
-    let got = urls(&crawl(&e, &o, &(), &Stop::new()).await.unwrap());
+    let r = crawl(&e, &o, &(), &Stop::new()).await.unwrap();
+    let got = urls(&r);
     assert!(got.contains(&"/a".to_string()) && !got.contains(&"/a/deep".to_string()));
+    // Seen as a link and left for the depth limit: recorded, so it is not taken as never shown.
+    assert!(
+        r.unfetched.iter().any(|u| u.ends_with("/a/deep")),
+        "{:?}",
+        r.unfetched
+    );
 
     let o = Options {
         max_depth: 0,

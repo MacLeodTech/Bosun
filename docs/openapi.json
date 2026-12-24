@@ -14281,12 +14281,25 @@
         "required": [
           "without_login",
           "as_second_account",
+          "requests",
+          "generic",
           "warnings"
         ],
         "properties": {
           "as_second_account": {
             "type": "integer",
             "description": "Of those, requests also replayed as the second account.",
+            "minimum": 0
+          },
+          "generic": {
+            "type": "integer",
+            "description": "Answers not reported because the same page answers for something made up.",
+            "minimum": 0
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Requests these checks sent; they are in the scan's total and count against its limit.",
             "minimum": 0
           },
           "warnings": {

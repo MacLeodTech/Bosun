@@ -225,7 +225,7 @@ pub async fn run(
     probes: &[Probe],
     options: &Options,
 ) -> Result<Vec<Row>, String> {
-    run_observed(engine, identities, probes, options, &mut |_, _| {}).await
+    run_observed(engine, identities, probes, options, None, &mut |_, _| {}).await
 }
 
 /// [`run`], telling `seen` about every exchange as it happens, with the name of the identity that sent it
@@ -235,6 +235,7 @@ pub async fn run_observed(
     identities: &[Identity],
     probes: &[Probe],
     options: &Options,
+    pace: Option<&bosun_http::Pace>,
     seen: &mut (dyn FnMut(&str, &bosun_http::Exchange) + Send),
 ) -> Result<Vec<Row>, String> {
     if identities.len() > MAX_IDENTITIES || probes.len() > MAX_PROBES {
@@ -256,6 +257,7 @@ pub async fn run_observed(
         source: FlowSource::Scanner,
         update_content_length: true,
         verify_tls: options.verify_tls,
+        pace: pace.cloned(),
         ..SendOptions::default()
     };
     let mut rows = Vec::new();

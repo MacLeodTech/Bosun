@@ -155,6 +155,7 @@ async fn a_signed_in_scan_reports_what_a_visitor_and_a_second_account_can_reach(
         found(&d, &x.base),
         [
             "active-broken-access /app/orders/1 firm",
+            "active-broken-access /app/staff tentative",
             "active-missing-auth /app/report firm",
         ],
         "{d}"
@@ -182,6 +183,7 @@ async fn a_signed_in_scan_reports_what_a_visitor_and_a_second_account_can_reach(
         found(&d, &x.base),
         [
             "active-broken-access /app/orders/1 tentative",
+            "active-broken-access /app/staff tentative",
             "active-missing-auth /app/report tentative",
         ]
     );
@@ -243,4 +245,46 @@ async fn access_needs_a_crawl_credentials_and_a_way_to_be_the_second_account() {
         .await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
     assert!(v["error"].as_str().unwrap().contains("access"), "{v}");
+}
+
+/// Review I5 and I2: access requests count against the limit and are reported.
+#[tokio::test]
+async fn access_checks_stay_within_the_request_limit_and_are_counted() {
+    let x = Ctx::new().await;
+    let a = x.sign_in("alice").await;
+    let (ca, cv) = (x.crawl(&[&a], 30).await, x.crawl(&[], 30).await);
+    let body = |max: u64| {
+        json!({ "from_crawl": ca, "checks": ACCESS, "headers": [a], "max_requests": max,
+                "access": { "visitor_crawl": cv } })
+    };
+    let d = x.scan(body(0)).await;
+    assert!(d["requests"].as_u64().unwrap() >= 4, "{d}");
+    let d = x.scan(body(3)).await;
+    assert!(d["requests"].as_u64().unwrap() <= 3, "{d}");
+    assert!(
+        d["access"]["warnings"].to_string().contains("request limit"),
+        "{d}"
+    );
+}
+
+/// Review I2: a second account whose session ends before the comparison is said, not reported as clean.
+#[tokio::test]
+async fn a_second_session_that_has_ended_is_said() {
+    let x = Ctx::new().await;
+    let (a, b) = (x.sign_in("alice").await, x.sign_in("bob").await);
+    let (ca, cv, cb) = (
+        x.crawl(&[&a], 30).await,
+        x.crawl(&[], 30).await,
+        x.crawl(&[&b], 30).await,
+    );
+    let d = x
+        .scan(json!({
+            "from_crawl": ca, "checks": ACCESS, "headers": [a],
+            "access": { "visitor_crawl": cv, "other_crawl": cb, "other_headers": ["Cookie: sid=ended"] },
+        }))
+        .await;
+    assert!(
+        d["access"]["warnings"].to_string().contains("second account"),
+        "{d}"
+    );
 }

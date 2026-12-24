@@ -465,25 +465,14 @@ async fn scan(
     }
     // The other identities crawl now, before the scan's attacks have changed anything.
     let access = match &crawl {
-        Some(_) if tests_access(a) => {
-            if !a.quiet {
-                eprintln!("crawling again as a visitor, to see what needs no login");
+        Some(_) if tests_access(a) => match compare_crawls(a, c, base, limit).await {
+            Ok(access) => Some(access),
+            // The scan itself still has its targets.
+            Err(e) => {
+                eprintln!("warning: access is not tested: {e:#}");
+                None
             }
-            let (visitor, _) = run_crawl(a, c, base, &[], &a.exclude, limit).await?;
-            let mut access = json!({ "visitor_crawl": visitor, "owner_marker": a.owner_marker });
-            if !a.other_headers.is_empty() {
-                if !a.quiet {
-                    eprintln!("crawling again as the second account");
-                }
-                // Following a sign-out link would end the session the comparison needs.
-                let mut exclude = a.exclude.clone();
-                exclude.extend(["logout", "signout", "logoff"].map(String::from));
-                let (other, _) = run_crawl(a, c, base, &a.other_headers, &exclude, limit).await?;
-                access["other_crawl"] = json!(other);
-                access["other_headers"] = json!(a.other_headers);
-            }
-            Some(access)
-        }
+        },
         _ => None,
     };
     let mut details = Vec::new();
@@ -571,6 +560,33 @@ async fn run_crawl(
         );
     }
     Ok((id, done))
+}
+
+/// The spellings of a sign-out link: the crawler's excludes are matched as written.
+const SIGN_OUT: [&str; 14] = [
+    "logout", "Logout", "LogOut", "log-out", "log_out", "logoff", "Logoff", "LogOff", "signout", "Signout",
+    "SignOut", "sign-out", "sign_out", "sign_off",
+];
+
+/// Crawls as the other identities and says how the scan is to compare them.
+async fn compare_crawls(a: &ScanArgs, c: &Client, base: &url::Url, limit: Option<Instant>) -> Result<Value> {
+    if !a.quiet {
+        eprintln!("crawling again as a visitor, to see what needs no login");
+    }
+    let (visitor, _) = run_crawl(a, c, base, &[], &a.exclude, limit).await?;
+    let mut access = json!({ "visitor_crawl": visitor, "owner_marker": a.owner_marker });
+    if !a.other_headers.is_empty() {
+        if !a.quiet {
+            eprintln!("crawling again as the second account");
+        }
+        // Following a sign-out link would end the session the comparison needs.
+        let mut exclude = a.exclude.clone();
+        exclude.extend(SIGN_OUT.map(String::from));
+        let (other, _) = run_crawl(a, c, base, &a.other_headers, &exclude, limit).await?;
+        access["other_crawl"] = json!(other);
+        access["other_headers"] = json!(a.other_headers);
+    }
+    Ok(access)
 }
 
 /// Whether this scan also compares what other identities can reach.

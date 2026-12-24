@@ -122,10 +122,18 @@ fn orders(rq: &Rq<'_>, st: &State, id: &str, check_owner: bool) -> Reply {
 
 const REPORT: &str = "Quarterly report for alice: 12 open invoices, 3 overdue, owed by the harbour office.";
 
+const STAFF: &str = "Staff list: harbour master Ines Calder, deck chief Tomas Verne, quartermaster Liv Aas, \
+    purser Noor Haddad, pilot Sam Okafor, rigger Petra Lind, cook Yusuf Demir, surgeon Mara Quint.";
+
 fn home(user: &str) -> Reply {
     let own = ORDERS.iter().find(|(_, o, _)| *o == user).map_or(1, |(i, ..)| *i);
+    let staff = if user == "alice" {
+        "<a href=\"/app/staff\">staff</a>"
+    } else {
+        ""
+    };
     html(&format!(
-        "Welcome {user} <a href=\"/app/orders/{own}\">order</a> <a href=\"/app/orders-safe/{own}\">safe order</a> \
+        "Welcome {user} {staff} <a href=\"/app/orders/{own}\">order</a> <a href=\"/app/orders-safe/{own}\">safe order</a> \
          <a href=\"/app/report\">report</a> <a href=\"/app/report-safe\">safe report</a> \
          <a href=\"/app/help\">help</a> <a href=\"/app/any/7\">any</a>"
     ))
@@ -193,6 +201,11 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
         ("GET", "/app/report") => html(REPORT),
         ("GET", "/app/report-safe") => match user_of(rq, st) {
             Some(_) => html(REPORT),
+            None => login_required(),
+        },
+        // Alice's home links it; any signed-in user can read it, under their own name.
+        ("GET", "/app/staff") => match user_of(rq, st) {
+            Some(u) => html(&format!("Signed in as {u}. {STAFF}")),
             None => login_required(),
         },
         ("GET", p) if p.starts_with("/app/any/") => {

@@ -6,8 +6,8 @@
 // Handlers return `Result<Response, Response>` (axum's idiom); the error side is a whole response by design.
 #![allow(clippy::result_large_err)]
 
-pub mod access;
-mod advisories;
+mod access;
+pub mod advisories;
 pub mod ai;
 pub mod auth;
 pub mod authmatrix;

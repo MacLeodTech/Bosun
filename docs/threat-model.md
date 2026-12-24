@@ -297,7 +297,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
 - *Access checks in a scan (WP-97).* A scan given `access` replays requests its own login made: with no credentials,
   and as a second account. Only `GET` and `HEAD` are replayed (`POST`, `PUT` and `PATCH` only on a test system,
   `DELETE` never), links that look like sign-out are left alone, and every request goes through the gate and is stored
-  as a flow. Every header the scan or the second account was given is stripped from the request before the other
+  as a flow. An address that carries a session (`?sid=`, `;jsessionid=`) is not replayed, so one account's session is
+  not sent as another's. The replays run before the attacks, within the scan's request limit and rate. Every header the scan or the second account was given is stripped from the request before the other
   identity's are put on, so one account's token is not sent as another's. The second account's headers and login are
   part of the queued request, sealed with the data key like the scan's own headers, and are in no log or audit entry
   (the audit entry says how many identities). `access` is refused on a schedule. What is replayed is worked out by the

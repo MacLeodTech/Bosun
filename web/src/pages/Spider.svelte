@@ -44,7 +44,7 @@
   let scanPost = $state(false);
   // What the last crawl was asked and how it signed in: a scan of it signs in the same way, whatever the form says now.
   type Login = { session?: ReturnType<typeof loginSession>; session_macro?: string };
-  let crawled = $state<{ options: Record<string, unknown>; login: Login } | null>(null);
+  let crawled = $state<{ options: Record<string, unknown>; login: Login; signInAs: (body: string) => ReturnType<typeof loginSession> } | null>(null);
   const signedIn = $derived(!!(crawled?.login.session || crawled?.login.session_macro));
   let testAccess = $state(true);
   let otherBody = $state('');
@@ -98,7 +98,9 @@
             start: [url.trim()], max_depth: depth, max_pages: Math.min(maxPages, 5000), submit_get_forms: getForms,
           })
         : await api.post<{ id: number }>('/crawl/crawls', { ...options, ...login });
-      crawled = { options, login };
+      // The second account signs in at the same address as the first did, whatever the form says later.
+      const [at, token, pattern] = [loginUrl, tokenUrl, tokenPattern];
+      crawled = { options, login, signInAs: (body) => loginSession(at, body, token, pattern) };
       // Until the first answer arrives the page reads these lists (`out_of_scope.length`), so they start empty.
       status = { id: i.id, state: 'running', pages: 0, requests: 0, out_of_scope: [], forms: [], truncated: false, results: [] } as unknown as Detail;
       timer = setInterval(() => void poll(i.id), 5000);
@@ -120,13 +122,14 @@
     }
   }
 
-  async function access(options: Record<string, unknown>) {
+  async function access({ options, signInAs }: NonNullable<typeof crawled>) {
     const visitor = await crawlAs(options, {}, 'as a visitor');
-    const other: Login = otherMacro ? { session_macro: otherMacro } : otherBody.trim() ? { session: loginSession(loginUrl, otherBody, tokenUrl, tokenPattern) } : {};
+    const other: Login = otherMacro ? { session_macro: otherMacro } : otherBody.trim() ? { session: signInAs(otherBody) } : {};
     const spec = { visitor_crawl: visitor, owner_marker: marker.trim() || undefined };
     if (!other.session && !other.session_macro) return spec;
     // Following a sign-out link would end the session the comparison needs.
-    const second = await crawlAs({ ...options, exclude: ['logout', 'signout', 'logoff'] }, other, 'as the second account');
+    const exclude = ['logout', 'Logout', 'LogOut', 'log-out', 'log_out', 'logoff', 'Logoff', 'LogOff', 'signout', 'Signout', 'SignOut', 'sign-out', 'sign_out', 'sign_off'];
+    const second = await crawlAs({ ...options, exclude }, other, 'as the second account');
     return { ...spec, other_crawl: second, other_session: other.session, other_session_macro: other.session_macro };
   }
 
@@ -135,7 +138,7 @@
     error = '';
     const id = status.id;
     try {
-      const spec = crawled && signedIn && testAccess ? await access(crawled.options) : undefined;
+      const spec = crawled && signedIn && testAccess ? await access(crawled) : undefined;
       await startScan({ from_crawl: id, post_forms: scanPost, ...crawled?.login, access: spec });
     } catch (e) { fail(e); } finally { comparing = ''; }
   }

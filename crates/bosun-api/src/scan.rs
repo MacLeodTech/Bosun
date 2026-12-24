@@ -400,6 +400,10 @@ pub struct AccessSummary {
     pub without_login: usize,
     /// Of those, requests also replayed as the second account.
     pub as_second_account: usize,
+    /// Requests these checks sent; they are in the scan's total and count against its limit.
+    pub requests: u64,
+    /// Answers not reported because the same page answers for something made up.
+    pub generic: usize,
     /// What could not be tested, and why.
     pub warnings: Vec<String>,
 }
@@ -1158,15 +1162,8 @@ async fn run(st: AppState, job: Arc<Job>, prepared: Prepared) {
         st: st.clone(),
         job: job.clone(),
     });
-    let mut result = bosun_active::scan_with_session(
-        &st.inner.repeater,
-        &opts,
-        &without_route_twins(&targets),
-        sink.clone(),
-        &job.ctl,
-        session,
-    )
-    .await;
+    // Access checks go first: the attacks change the target's data and can end the sessions they compare.
+    let (mut access_found, mut access_requests, mut access_error) = (Vec::new(), 0, None);
     if let Some(a) = access.filter(|_| !job.ctl.is_stopped()) {
         let (own, error) = browser_headers(&opts.headers, signed_in.as_deref()).await;
         let (other, other_error) = browser_headers(&a.other_headers, a.other_session.as_deref()).await;
@@ -1180,9 +1177,7 @@ async fn run(st: AppState, job: Arc<Job>, prepared: Prepared) {
             }
             None => second.then_some(other),
         };
-        if let (Some(e), Ok(r)) = (error, &mut result) {
-            r.session_error.get_or_insert(e);
-        }
+        access_error = error;
         let accounts = crate::access::Accounts {
             own,
             other,
@@ -1190,9 +1185,39 @@ async fn run(st: AppState, job: Arc<Job>, prepared: Prepared) {
         };
         let (found, summary) =
             crate::access::check(&st, &plan, &accounts, &opts, &job.ctl, sink.as_ref()).await;
+        access_requests = summary.requests;
+        access_found = found;
         lock(&job.inner).access = Some(summary);
-        if let Ok(r) = &mut result {
-            r.findings.extend(found);
+    }
+    // What the access checks left of the request limit. 0 means no limit, so a scan that used it all is given
+    // nothing to attack instead.
+    let mut limited = opts.clone();
+    let spent = opts.max_requests > 0 && access_requests >= opts.max_requests;
+    let mut result = if spent {
+        Ok(bosun_active::Report {
+            truncated: true,
+            ..bosun_active::Report::default()
+        })
+    } else {
+        if opts.max_requests > 0 {
+            limited.max_requests = opts.max_requests - access_requests;
+        }
+        bosun_active::scan_with_session(
+            &st.inner.repeater,
+            &limited,
+            &without_route_twins(&targets),
+            sink.clone(),
+            &job.ctl,
+            session,
+        )
+        .await
+    };
+    if let Ok(r) = &mut result {
+        r.requests += access_requests;
+        r.findings.append(&mut access_found);
+        r.stopped |= job.ctl.is_stopped();
+        if r.session_error.is_none() {
+            r.session_error = access_error;
         }
     }
     // DOM XSS goes through the browser, after the checks that send requests, and only when named.

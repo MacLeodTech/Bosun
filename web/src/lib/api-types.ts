@@ -2935,6 +2935,13 @@ export interface components {
         AccessSummary: {
             /** @description Of those, requests also replayed as the second account. */
             as_second_account: number;
+            /** @description Answers not reported because the same page answers for something made up. */
+            generic: number;
+            /**
+             * Format: int64
+             * @description Requests these checks sent; they are in the scan's total and count against its limit.
+             */
+            requests: number;
             /** @description What could not be tested, and why. */
             warnings: string[];
             /** @description Requests replayed with no credentials. */

@@ -208,7 +208,14 @@ pub struct Report {
     /// Links left alone because [`shape::MAX_PER_SHAPE`] pages of their shape were already fetched.
     #[serde(default)]
     pub skipped_same_shape: u64,
+    /// Links seen and left for the depth or shape limit (at most [`MAX_UNFETCHED`]): the pages showed them, so a
+    /// comparison of crawls must not take them as never shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unfetched: Vec<String>,
 }
+
+/// The most entries of [`Report::unfetched`].
+const MAX_UNFETCHED: usize = 50_000;
 
 /// Told about every exchange as it happens, so the caller can store it as a flow with [`FlowSource::Crawler`].
 pub trait Sink: Send + Sync {
@@ -653,6 +660,16 @@ impl Crawler<'_> {
 
     async fn follow(&mut self, item: &Item, from: &str, doc: Doc) {
         if item.depth >= self.opts.max_depth {
+            let base = doc
+                .base
+                .as_deref()
+                .and_then(|b| join(&item.url, b))
+                .unwrap_or_else(|| item.url.clone());
+            for l in &doc.links {
+                if let Some(u) = join(&base, &l.target) {
+                    self.leave(&u);
+                }
+            }
             // Forms are still worth listing at the last level.
             self.record_forms(item, from, &doc, None);
             return;
@@ -691,6 +708,12 @@ impl Crawler<'_> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn leave(&mut self, url: &Url) {
+        if self.report.unfetched.len() < MAX_UNFETCHED {
+            self.report.unfetched.push(show(url));
         }
     }
 
@@ -780,6 +803,7 @@ impl Crawler<'_> {
             let n = self.shapes.entry(shape::shape_key(&url)).or_insert(0);
             if *n >= shape::MAX_PER_SHAPE {
                 self.report.skipped_same_shape += 1;
+                self.leave(&url);
                 return;
             }
             *n += 1;

@@ -1208,3 +1208,67 @@ async fn a_test_system_also_gets_the_checks_that_save_data_unless_checks_are_nam
         );
     }
 }
+
+#[tokio::test]
+async fn nosql_operators_are_found_in_queries_and_json_and_not_in_the_twins() {
+    let (got, ..) = found(
+        &["active-nosqli"],
+        Strength::Medium,
+        &[
+            "/members?name=sam",
+            "/members-safe?name=sam",
+            "/search?q=boat",
+            "/about",
+        ],
+    )
+    .await;
+    assert_eq!(got, want("active-nosqli", "/members", "query:name"));
+}
+
+#[tokio::test]
+async fn code_injection_is_found_and_not_by_a_calculator() {
+    let (got, ..) = found(
+        &["active-code-injection"],
+        Strength::Medium,
+        &["/eval?x=1", "/eval-safe?x=1", "/calc?x=1", "/search?q=boat"],
+    )
+    .await;
+    assert_eq!(got, want("active-code-injection", "/eval", "query:x"));
+}
+
+#[tokio::test]
+async fn remote_file_inclusion_is_found_when_the_data_runs_and_not_in_the_twin() {
+    let (got, ..) = found(
+        &["active-rfi"],
+        Strength::Medium,
+        &["/plugin?page=home", "/plugin-safe?page=home", "/search?q=boat"],
+    )
+    .await;
+    assert_eq!(got, want("active-rfi", "/plugin", "query:page"));
+}
+
+#[tokio::test]
+async fn nosql_operators_are_put_in_place_of_json_values() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let json = |path: &str| Target {
+        method: Some("POST".into()),
+        body: Some(r#"{"name":"sam"}"#.into()),
+        content_type: Some("application/json".into()),
+        ..get(format!("{base}{path}"))
+    };
+    let opts = Options {
+        checks: vec!["active-nosqli".into()],
+        ..Options::default()
+    };
+    let t = [json("/api/members"), json("/api/members-safe")];
+    let r = scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let got: Vec<&str> = r
+        .findings
+        .iter()
+        .map(|f| f.url.strip_prefix(&base).unwrap())
+        .collect();
+    assert_eq!(got, ["/api/members"]);
+}

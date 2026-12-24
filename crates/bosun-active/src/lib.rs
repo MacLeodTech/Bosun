@@ -20,6 +20,7 @@ mod bodies;
 mod cache;
 mod canary;
 mod checks;
+mod code;
 mod csrf;
 pub use csrf::is_token_name;
 mod extra;
@@ -106,6 +107,18 @@ pub const CHECKS: &[(&str, &str)] = &[
     (
         checks::CMD_INJECTION,
         "OS command injection: an injected command's output (a computed number) comes back, or an injected sleep delays the answer",
+    ),
+    (
+        code::NOSQL_INJECTION,
+        "NoSQL injection: a value sent as an operator (`name[$ne]`, `{\"$ne\": ..}`) is acted on by the database, or an unknown operator draws its error",
+    ),
+    (
+        code::CODE_INJECTION,
+        "Code injection (PHP, Python, JavaScript): an expression is run by the language and prints products the request does not hold",
+    ),
+    (
+        code::RFI,
+        "Remote file inclusion: a data: address holding code is included and run",
     ),
     (
         checks::PATH_TRAVERSAL,
@@ -272,6 +285,7 @@ pub const OPT_IN: &[&str] = &[
 /// The project's YAML checks that have a `requests:` section (WP-54), supplied in [`Options::custom`]. Opt-in: a
 /// check is text a person wrote, and its requests can be any method with any body, so it runs only when named:
 /// either this id (every enabled YAML check) or a check's own id.
+pub use code::{CODE_INJECTION, NOSQL_INJECTION, RFI};
 pub use timing::TIMING_HINT;
 pub const CUSTOM_YAML: &str = "active-custom-yaml";
 
@@ -1968,6 +1982,9 @@ const POINT_CHECKS: &[&str] = &[
     checks::SSTI,
     checks::CMD_INJECTION,
     checks::PATH_TRAVERSAL,
+    code::NOSQL_INJECTION,
+    code::CODE_INJECTION,
+    code::RFI,
     checks::OPEN_REDIRECT,
     checks::CRLF_INJECTION,
     injection::XPATH_INJECTION,

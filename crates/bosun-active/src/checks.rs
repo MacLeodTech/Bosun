@@ -238,6 +238,21 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     if o.enabled(PATH_TRAVERSAL) {
         step(PATH_TRAVERSAL, || path_traversal(sh, req, point)).await;
     }
+    if o.enabled(crate::code::NOSQL_INJECTION) {
+        step(crate::code::NOSQL_INJECTION, || {
+            crate::code::nosql(sh, req, point)
+        })
+        .await;
+    }
+    if !choice && o.enabled(crate::code::CODE_INJECTION) {
+        step(crate::code::CODE_INJECTION, || {
+            crate::code::code_injection(sh, req, point)
+        })
+        .await;
+    }
+    if o.enabled(crate::code::RFI) {
+        step(crate::code::RFI, || crate::code::rfi(sh, req, point)).await;
+    }
     if o.enabled(crate::injection::XPATH_INJECTION) {
         let compare = !skip_differential(sh, class);
         if compare || choice {
@@ -626,7 +641,7 @@ const CMD_FIX: &str =
     "Do not pass request data to a shell; call the program with an argument list and validate the value.";
 
 /// Two numbers and their product, new for every probe, so the product cannot be on the page by chance.
-fn sum(sh: &Shared) -> (u64, u64, u64) {
+pub(crate) fn sum(sh: &Shared) -> (u64, u64, u64) {
     let n = u64::from_str_radix(sh.marker().trim_start_matches("bsn"), 16).unwrap_or(7);
     let (a, b) = (1000 + n % 9000, 1000 + (n / 9000) % 9000);
     (a, b, a * b)

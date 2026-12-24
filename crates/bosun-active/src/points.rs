@@ -630,6 +630,35 @@ impl Req {
     }
 
     /// The request as bytes with `value` at `p` (`None` is the request unchanged).
+    /// The request with the value at `point` sent as an operator object: `name[op]=value` in a query or form,
+    /// `{op: value}` in JSON. `None` for a point that cannot carry one.
+    pub(crate) fn bytes_operator(&self, point: &Point, op: &str, value: &str) -> Option<Vec<u8>> {
+        let mut changed = self.clone();
+        match point {
+            Point::Query(i) => {
+                let x = changed.query.as_mut()?.get_mut(*i)?;
+                *x = (format!("{}[{op}]", x.0), value.into());
+            }
+            Point::Form(i) => {
+                let Body::Form(f) = &mut changed.body else {
+                    return None;
+                };
+                let x = f.get_mut(*i)?;
+                *x = (format!("{}[{op}]", x.0), value.into());
+            }
+            Point::Json(ptr) => {
+                let Body::Json(j) = &mut changed.body else {
+                    return None;
+                };
+                let mut object = serde_json::Map::new();
+                object.insert(op.into(), Value::String(value.into()));
+                *j.pointer_mut(ptr)? = Value::Object(object);
+            }
+            _ => return None,
+        }
+        Some(changed.bytes(None))
+    }
+
     pub fn bytes(&self, at: Option<(&Point, &str)>) -> Vec<u8> {
         let mut path = self.path.clone();
         let mut query = self.query.clone();

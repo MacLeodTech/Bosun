@@ -59,6 +59,7 @@
 mod acme;
 mod auth;
 mod bodies;
+mod eval;
 mod extra;
 mod found;
 mod h2;
@@ -1007,6 +1008,7 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             .or_else(|| sqlsim::route(rq))
             .or_else(|| bodies::route(rq))
             .or_else(|| found::route(rq))
+            .or_else(|| eval::route(rq))
             .unwrap_or_else(|| Reply::new(404, "text/html", "not found")),
     }
 }

@@ -28,6 +28,21 @@ const FILES: &[(&str, &str)] = &[
 /// `(check, test that finds it, test that shows its twin quiet)`, each as `file::function`.
 const MATRIX: &[(&str, &str, &str)] = &[
     (
+        "active-code-injection",
+        "core_checks::code_injection_is_found_and_not_by_a_calculator",
+        "core_checks::code_injection_is_found_and_not_by_a_calculator",
+    ),
+    (
+        "active-nosqli",
+        "core_checks::nosql_operators_are_found_in_queries_and_json_and_not_in_the_twins",
+        "core_checks::nosql_operators_are_found_in_queries_and_json_and_not_in_the_twins",
+    ),
+    (
+        "active-rfi",
+        "core_checks::remote_file_inclusion_is_found_when_the_data_runs_and_not_in_the_twin",
+        "core_checks::remote_file_inclusion_is_found_when_the_data_runs_and_not_in_the_twin",
+    ),
+    (
         "active-broken-access",
         "access::a_signed_in_scan_reports_what_a_visitor_and_a_second_account_can_reach",
         "access::a_signed_in_scan_reports_what_a_visitor_and_a_second_account_can_reach",

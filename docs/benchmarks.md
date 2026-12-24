@@ -205,6 +205,15 @@ Outside the listed safe cases, `dvwa-impossible` still reports XPath injection i
 `/vulnerabilities/csp/`, before and after. That cookie selects DVWA's level, so this is a false positive. The
 "before" run also reported path traversal there.
 
+### DVWA with a real browser (2026-12-24)
+
+`dvwa-browser` is DVWA at low, signed in, crawled with `--browser`. It found 9 of the 11 cases with 16,370 requests
+in 280 s (the plain crawl of `dvwa`: 10 of 11, without the DOM XSS page in its count). The two misses:
+
+- **DOM XSS (`xss_d`)**: `active-dom-xss` is opt-in, so a scan that does not name it never runs it, browser crawl or not.
+- **Open redirect**: the browser crawl follows `source/low.php?redirect=...` and records only where it landed, so the
+  `redirect` parameter is never tested. The plain crawl keeps the link.
+
 ## WebGoat, five runs (2026-12-21, `webgoat-browser`, Bosun at the `wp-72-dvwa-gaps` merge)
 
 The truth path `SqlInjection/attack5a` was wrong (404 on the image); it is `assignment5a`. Five runs after the fix:

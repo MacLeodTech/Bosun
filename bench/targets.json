@@ -5,6 +5,8 @@
                      "note": "One signed-in API call, scanned as it is: measures the token checks, not the crawl."},
   "dvwa":       {"url": "http://dvwa", "port": 14280, "truth": "truth/dvwa.json", "login": "dvwa", "exclude": ["logout", "setup.php"], "test_system": true,
                  "note": "DVWA needs its database set up and a login; see docs/benchmarks.md (signed-in runs)."},
+  "dvwa-browser":    {"service": "dvwa", "url": "http://dvwa", "port": 14280, "truth": "truth/dvwa-browser.json", "login": "dvwa", "test_system": true, "browser": true, "exclude": ["logout", "setup.php"],
+                      "note": "DVWA crawled with a real browser: measures the DOM XSS page a link crawler cannot reach."},
   "dvwa-medium":     {"service": "dvwa", "url": "http://dvwa", "port": 14280, "truth": "truth/dvwa-medium.json", "login": "dvwa", "test_system": true, "level": "medium", "exclude": ["logout", "setup.php"]},
   "dvwa-high":       {"service": "dvwa", "url": "http://dvwa", "port": 14280, "truth": "truth/dvwa-high.json", "login": "dvwa", "test_system": true, "level": "high", "exclude": ["logout", "setup.php"]},
   "dvwa-impossible": {"service": "dvwa", "url": "http://dvwa", "port": 14280, "truth": "truth/dvwa-impossible.json", "login": "dvwa", "test_system": true, "level": "impossible", "exclude": ["logout", "setup.php"]},

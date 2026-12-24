@@ -1,0 +1,63 @@
+{
+  "target": "dvwa-browser",
+  "status": "populated",
+  "source": "truth/dvwa.json, for a scan that crawls with a real browser: the DOM XSS page is reachable.",
+  "vulns": [
+    {
+      "class": "sqli",
+      "path": "/vulnerabilities/sqli/",
+      "note": "SQL Injection"
+    },
+    {
+      "class": "sqli",
+      "path": "/vulnerabilities/sqli_blind/",
+      "note": "SQL Injection (Blind)"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_r/",
+      "note": "XSS (Reflected)"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_s/",
+      "note": "XSS (Stored)"
+    },
+    {
+      "class": "xss",
+      "path": "/vulnerabilities/xss_d/",
+      "note": "XSS (DOM): the page writes the `default` parameter into the document"
+    },
+    {
+      "class": "cmdi",
+      "path": "/vulnerabilities/exec/",
+      "note": "Command Injection"
+    },
+    {
+      "class": "pathtraver",
+      "path": "/vulnerabilities/fi/",
+      "note": "File Inclusion (the page parameter)"
+    },
+    {
+      "class": "redirect",
+      "path": "/vulnerabilities/open_redirect/",
+      "note": "Open HTTP Redirect"
+    },
+    {
+      "class": "upload",
+      "path": "/vulnerabilities/upload/",
+      "note": "File Upload: no check"
+    },
+    {
+      "class": "securecookie",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "Weak Session IDs: source/low.php calls setcookie without the Secure flag"
+    },
+    {
+      "class": "session",
+      "path": "/vulnerabilities/weak_id/",
+      "note": "Weak Session IDs: the session cookie has no HttpOnly or SameSite"
+    }
+  ],
+  "safe": []
+}

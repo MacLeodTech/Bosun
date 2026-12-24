@@ -1,0 +1,39 @@
+{
+ "target": "dvwa-high",
+ "source": "phase 1 run, 2026-12-24",
+ "expected": [
+  {
+   "class": "sqli",
+   "path": "/vulnerabilities/sqli_blind/"
+  },
+  {
+   "class": "xss",
+   "path": "/vulnerabilities/xss_r/"
+  },
+  {
+   "class": "xss",
+   "path": "/vulnerabilities/xss_s/"
+  },
+  {
+   "class": "cmdi",
+   "path": "/vulnerabilities/exec/",
+   "flaky": true
+  },
+  {
+   "class": "pathtraver",
+   "path": "/vulnerabilities/fi/"
+  },
+  {
+   "class": "redirect",
+   "path": "/vulnerabilities/open_redirect/"
+  },
+  {
+   "class": "securecookie",
+   "path": "/vulnerabilities/weak_id/"
+  },
+  {
+   "class": "session",
+   "path": "/vulnerabilities/weak_id/"
+  }
+ ]
+}

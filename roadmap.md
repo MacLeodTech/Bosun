@@ -20,12 +20,13 @@ Guiding goals, which apply to every milestone:
 Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs/releases.md`.
 
 ---
-## Where we are (2026-12-23, end of day): resume here
+## Where we are (2026-12-24): resume here
 
-**Start here next session:** build **phase 1** of closing the scanner's gaps:
-`docs/superpowers/plans/2026-12-23-phase1-bug-fixes.md`, on a new branch from `main` (six tasks, ready to build:
-SQL injection on `<select>` fields, browser checks signed out, DOM XSS in hash routes, upload content type, the weak
-JWT secret list, then measure). Recommended: one session, one independent review at the end.
+**Phase 1** of closing the scanner's gaps (`docs/superpowers/plans/2026-12-23-phase1-bug-fixes.md`) is built,
+reviewed and measured on the branch `phase1-bug-fixes`; it is not pushed or merged. DVWA medium went from 7 to 10 of
+11 expected cases (`docs/benchmarks.md`).
+
+**Start here next session:** add a browser-mode DVWA benchmark target, so its DOM XSS case can be measured.
 
 **Then phase 2**, access control in a normal scan. The design was **approved 2026-12-23** (optional second login;
 signed-out and second-user crawls): `docs/superpowers/specs/2026-12-23-scanner-gaps-design.md` and
@@ -129,8 +130,7 @@ landed in #78 (it replaced #73, #74 and #76); the open PRs are routine Dependabo
 
 ### Start here: scanner gaps (track 1 of the road to 1.0)
 
-See "Where we are" at the top. To start, tell Claude: *"resume where we left off"*, or
-*"/superpowers:executing-plans docs/superpowers/plans/2026-12-23-phase1-bug-fixes.md"*.
+See "Where we are" at the top. To start, tell Claude: *"resume where we left off"*.
 Background: `docs/superpowers/specs/2026-12-21-road-to-1.0-design.md`, `docs/scanner-research.md`,
 `docs/owasp-top10.md`. The 2026-12-21 research-and-build plan is superseded by the 2026-12-23 phase plans.
 

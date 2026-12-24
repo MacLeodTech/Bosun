@@ -184,6 +184,27 @@ out). DVWA low went from 44 findings to 14. Both have regression tests.
 
 Repeat each release (roadmap, WP-72).
 
+**2026-12-24, gap plans phase 1, one run each side** (`main` at `c12bd18` against the phase 1 branch, Bosun only):
+
+| Target | Expected cases, before | after | Requests, before | after | Seconds, before | after |
+|---|---|---|---|---|---|---|
+| dvwa | 10 of 11 | 10 of 11 | 18,968 | 18,669 | 151 | 179 |
+| dvwa-medium | 7 of 11 | 10 of 11 | 17,873 | 17,726 | 601 | 618 |
+| dvwa-high | 7 of 11 | 8 of 11 | 24,660 | 24,870 | 899 | 844 |
+| dvwa-impossible | 0 of 9 safe flagged | 0 of 9 | 28,626 | 28,649 | 2,267 | 2,230 |
+| juice-shop-browser | 3 of 4 | 3 of 4 | 5,881 | 5,941 | 140 | 175 |
+| juice-shop-api | 1 of 1 | 1 of 1 | 145 | 145 | 2 | 2 |
+| vampi | 1 of 1 | 1 of 1 | 1,466 | 1,482 | 6 | 4 |
+
+No case found before was lost. Medium gains both SQL injection pages (the `<select>`) and file upload; high gains
+command injection, which is marked `flaky` because the change does not explain it. VAmPI also gains a weak JWT secret
+finding, which no truth case covers. Still missed: DOM XSS on every level (these targets run without a browser),
+high's second-order SQL injection and upload (needs an image extension), and Juice Shop's XXE.
+
+Outside the listed safe cases, `dvwa-impossible` still reports XPath injection in the `security` cookie on
+`/vulnerabilities/csp/`, before and after. That cookie selects DVWA's level, so this is a false positive. The
+"before" run also reported path traversal there.
+
 ## WebGoat, five runs (2026-12-21, `webgoat-browser`, Bosun at the `wp-72-dvwa-gaps` merge)
 
 The truth path `SqlInjection/attack5a` was wrong (404 on the image); it is `assignment5a`. Five runs after the fix:

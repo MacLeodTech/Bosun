@@ -15,6 +15,7 @@
   "weakrand":     {"cwe": [330],       "bosun": []},
   "hash":         {"cwe": [328],       "bosun": []},
   "crypto":       {"cwe": [327],       "bosun": []},
+  "access":       {"cwe": [284, 306, 639], "bosun": ["^active-missing-auth$", "^active-broken-access$"]},
   "upload":       {"cwe": [434], "bosun": ["^active-file-upload$"]},
   "jwt":          {"cwe": [347], "bosun": ["^active-jwt$", "^active-jwt-jku-oast$"]},
   "session":      {"cwe": [1004, 1275], "bosun": ["^active-session$"]},

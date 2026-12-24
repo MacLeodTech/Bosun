@@ -48,6 +48,11 @@
       "class": "securecookie",
       "path": "/vulnerabilities/weak_id/",
       "note": "setcookie with Secure and HttpOnly"
+    },
+    {
+      "class": "access",
+      "path": "/vulnerabilities/authbypass/",
+      "note": "Authorisation Bypass: the menu shows it to admin only; low lets any user open it, impossible checks the user"
     }
   ]
 }

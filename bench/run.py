@@ -171,7 +171,7 @@ def _retry(what, attempt, tries=40):
     raise SystemExit(f"{what} login failed")
 
 
-def login_dvwa(port, level="low"):
+def login_dvwa(port, level="low", user="admin", password="password"):
     """Create DVWA's database, sign in as admin and set the security level (the `security` cookie). Returns a Cookie
     header value."""
     def token(html):
@@ -181,7 +181,7 @@ def login_dvwa(port, level="low"):
     def attempt():
         jar, call = _session(port)
         call("/setup.php", {"create_db": "Create / Reset Database", "user_token": token(call("/setup.php"))})
-        call("/login.php", {"username": "admin", "password": "password", "Login": "Login",
+        call("/login.php", {"username": user, "password": password, "Login": "Login",
                             "user_token": token(call("/login.php"))})
         sid = {c.name: c.value for c in jar}.get("PHPSESSID")
         # Signed in only if a page behind the login answers (it redirects to login.php otherwise).
@@ -214,7 +214,7 @@ def login_juice_shop(port):
 LOGINS = {"dvwa": login_dvwa, "webgoat": login_webgoat, "juice-shop": login_juice_shop}
 
 
-def scan_bosun(name, t, out, cookie=None):
+def scan_bosun(name, t, out, cookie=None, other=None):
     args = ["scan", "--allow-private", "--fail-on", "none", "--quiet", "--max-requests", MAX_REQUESTS,
             "--max-pages", MAX_PAGES,
             "--timeout", str(SCAN_TIMEOUT), "--post-forms", "--ignore-robots", "--sarif", "/out/bosun.sarif", "--json", "/out/bosun.json",
@@ -225,6 +225,8 @@ def scan_bosun(name, t, out, cookie=None):
         args.insert(1, "--browser")
     if cookie:  # a login gives a cookie, or a whole Authorization header
         args += ["-H", cookie if cookie.startswith("Authorization:") else f"Cookie: {cookie}"]
+    if other:  # a second account: the scan also tests what it can reach of what the first was shown
+        args += ["--other-header", other if other.startswith("Authorization:") else f"Cookie: {other}"]
     for x in t.get("exclude", []):  # URLs that would end the session or reset the target
         args += ["--exclude", x]
     # TLS certificates of the target are not verified unless --verify-tls is given (the Benchmark is self-signed).
@@ -498,12 +500,15 @@ def cmd_run(a):
                 truth = json.loads((HERE / t["truth"]).read_text())
             cookie = (LOGINS[t["login"]](t["port"], **({"level": t["level"]} if "level" in t else {}))
                       if "login" in t else None)
+            other = (LOGINS[t["login"]](t["port"], **({"level": t["level"]} if "level" in t else {}), **t["second_login"])
+                     if "second_login" in t else None)
             res = {"truth_status": truth.get("status", "populated"), "tools": {}}
             for tool in tools:
                 for stale in ("bosun.sarif", "bosun.json", "zap.json"):  # never score an earlier run's output
                     if stale.startswith(tool):
                         (out / stale).unlink(missing_ok=True)
-                secs, rss, heap, code, log = (scan_bosun if tool == "bosun" else scan_zap)(name, t, out, cookie)
+                secs, rss, heap, code, log = (
+                    scan_bosun(name, t, out, cookie, other) if tool == "bosun" else scan_zap(name, t, out, cookie))
                 (out / f"{tool}.log").write_text(log)
                 f = (findings_bosun(out / "bosun.sarif", classes) if tool == "bosun"
                      else findings_zap(out / "zap.json", classes))

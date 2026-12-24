@@ -294,6 +294,20 @@ fn dom_page(name: &str) -> Reply {
         "query" => {
             "var q = new URLSearchParams(location.search).get('q') || ''; document.write('<p>' + q + '</p>');"
         }
+        // The same inside a list: a payload has to leave the `<select>` before its image is one.
+        "select" => {
+            "var q = new URLSearchParams(location.search).get('q') || ''; \
+             document.write('<select><option>' + q + '</option></select>');"
+        }
+        // A parameter of a single-page app's route, `#/search?q=`, into `innerHTML`.
+        "route" => {
+            "var q = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || ''; \
+             document.getElementById('o').innerHTML = q;"
+        }
+        "route-safe" => {
+            "var q = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || ''; \
+             document.getElementById('o').textContent = q;"
+        }
         "query-safe" => {
             "var q = new URLSearchParams(location.search).get('q') || ''; \
              document.getElementById('o').textContent = q;"

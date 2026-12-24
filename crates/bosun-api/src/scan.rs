@@ -1019,6 +1019,32 @@ async fn browser_headers(
     }
 }
 
+/// The targets the request checks are sent to: two that differ only in their fragment are one request to the server,
+/// so a single-page app's routes are not each tested again.
+fn without_route_twins(targets: &[Target]) -> Vec<Target> {
+    let mut seen = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for t in targets {
+        let address = t.url.split('#').next().unwrap_or("");
+        let fragment = address.len() != t.url.len();
+        let key = (
+            t.method.clone(),
+            address.to_string(),
+            t.headers.clone(),
+            t.body.clone(),
+            t.content_type.clone(),
+        );
+        match seen.get(&key) {
+            Some(&first_had_one) if fragment || first_had_one => {}
+            _ => {
+                seen.insert(key, fragment);
+                out.push(t.clone());
+            }
+        }
+    }
+    out
+}
+
 async fn run(
     st: AppState,
     job: Arc<Job>,
@@ -1034,7 +1060,7 @@ async fn run(
     let mut result = bosun_active::scan_with_session(
         &st.inner.repeater,
         &opts,
-        &targets,
+        &without_route_twins(&targets),
         sink.clone(),
         &job.ctl,
         session,
@@ -1532,5 +1558,27 @@ mod browser_header_tests {
         assert_eq!(cookies.len(), 1, "{headers:?}");
         assert!(!cookies[0].contains("stale"), "{headers:?}");
         assert!(headers.contains(&given[1]), "{headers:?}");
+    }
+}
+
+#[cfg(test)]
+mod route_twin_tests {
+    use super::without_route_twins;
+    use bosun_active::Target;
+
+    #[test]
+    fn a_route_of_a_page_already_tested_is_not_sent_to_the_server_again() {
+        let target = |url: &str| Target {
+            url: url.into(),
+            ..Default::default()
+        };
+        let targets = [
+            target("http://a/#/search?q=1"),
+            target("http://a/#/find?q=1"),
+            target("http://a/"),
+            target("http://a/x?y=1"),
+        ];
+        let sent: Vec<String> = without_route_twins(&targets).into_iter().map(|t| t.url).collect();
+        assert_eq!(sent, ["http://a/#/search?q=1", "http://a/x?y=1"]);
     }
 }

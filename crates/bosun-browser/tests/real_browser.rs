@@ -314,6 +314,18 @@ async fn dom_xss_finds_the_sinks_the_testbed_plants_and_not_their_safe_twins() {
     );
     assert!(query[0].proven, "{query:?}");
 
+    let select = scan("/dom/select?q=x").await;
+    assert_eq!(select.len(), 1, "{select:?}");
+    assert!(select[0].proven, "{select:?}");
+
+    let route = scan("/dom/route#/search?q=1").await;
+    assert_eq!(route.len(), 1, "{route:?}");
+    assert_eq!(
+        (route[0].source.clone(), route[0].sink.as_str()),
+        (Source::HashQuery("q".into()), "innerHTML")
+    );
+    assert!(route[0].proven, "{route:?}");
+
     let name = scan("/dom/name").await;
     assert_eq!(name.len(), 1, "{name:?}");
     assert_eq!(
@@ -322,7 +334,12 @@ async fn dom_xss_finds_the_sinks_the_testbed_plants_and_not_their_safe_twins() {
     );
     assert!(name[0].proven, "{name:?}");
 
-    for safe in ["/dom/hash-safe", "/dom/query-safe?q=x", "/dom/name-safe"] {
+    for safe in [
+        "/dom/hash-safe",
+        "/dom/query-safe?q=x",
+        "/dom/name-safe",
+        "/dom/route-safe#/search?q=1",
+    ] {
         let f = scan(safe).await;
         assert!(f.is_empty(), "{safe}: {f:?}");
     }

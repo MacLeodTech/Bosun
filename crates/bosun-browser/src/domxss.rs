@@ -137,6 +137,8 @@ pub fn parse_trace(text: &str, canary: &str) -> Result<Trace, BrowserError> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Source {
     Query(String),
+    /// A parameter of a single-page app's route: `q` in `#/search?q=1`.
+    HashQuery(String),
     Fragment,
     WindowName,
 }
@@ -145,6 +147,7 @@ impl Source {
     pub fn label(&self) -> String {
         match self {
             Source::Query(n) => format!("query parameter `{n}`"),
+            Source::HashQuery(n) => format!("hash route parameter `{n}`"),
             Source::Fragment => "URL fragment".into(),
             Source::WindowName => "window.name".into(),
         }
@@ -174,9 +177,22 @@ fn enc(s: &str) -> String {
 /// The query parameter names of `url`, in order, once each.
 pub fn query_names(url: &str) -> Vec<String> {
     let no_frag = url.split('#').next().unwrap_or("");
-    let Some((_, q)) = no_frag.split_once('?') else {
-        return Vec::new();
-    };
+    no_frag.split_once('?').map_or_else(Vec::new, |(_, q)| names(q))
+}
+
+/// The route of a single-page app in `url`'s fragment and that route's query: `("/search", "q=1")`. A fragment is a
+/// route when it starts `/` or `!/`; any other is an anchor.
+pub fn hash_route(url: &str) -> Option<(&str, &str)> {
+    let (_, f) = url.split_once('#')?;
+    (f.starts_with('/') || f.starts_with("!/")).then(|| f.split_once('?').unwrap_or((f, "")))
+}
+
+/// The parameter names of the route in `url`'s fragment, in order, once each.
+pub fn hash_query_names(url: &str) -> Vec<String> {
+    hash_route(url).map_or_else(Vec::new, |(_, q)| names(q))
+}
+
+fn names(q: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for pair in q.split('&') {
         let name = pair.split('=').next().unwrap_or("");
@@ -187,7 +203,24 @@ pub fn query_names(url: &str) -> Vec<String> {
     out
 }
 
-/// The probe that puts `value` in `source` of `url`. The URL's own fragment is dropped (it is a source too).
+/// `q` with `value` for every parameter called `name`.
+fn with_param(q: &str, name: &str, value: &str) -> String {
+    let parts: Vec<String> = q
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            if p.split('=').next() == Some(name) {
+                format!("{name}={}", enc(value))
+            } else {
+                p.to_string()
+            }
+        })
+        .collect();
+    parts.join("&")
+}
+
+/// The probe that puts `value` in `source` of `url`. The URL's own fragment is dropped (it is a source too), except
+/// for a route's parameter, which lives in it.
 pub fn probe_for(url: &str, source: &Source, value: &str) -> Probe {
     let base = url.split('#').next().unwrap_or("");
     match source {
@@ -201,19 +234,15 @@ pub fn probe_for(url: &str, source: &Source, value: &str) -> Probe {
         },
         Source::Query(name) => {
             let (path, q) = base.split_once('?').unwrap_or((base, ""));
-            let parts: Vec<String> = q
-                .split('&')
-                .filter(|p| !p.is_empty())
-                .map(|p| {
-                    if p.split('=').next() == Some(name.as_str()) {
-                        format!("{name}={}", enc(value))
-                    } else {
-                        p.to_string()
-                    }
-                })
-                .collect();
             Probe {
-                url: format!("{path}?{}", parts.join("&")),
+                url: format!("{path}?{}", with_param(q, name, value)),
+                window_name: None,
+            }
+        }
+        Source::HashQuery(name) => {
+            let (route, q) = hash_route(url).unwrap_or(("/", ""));
+            Probe {
+                url: format!("{base}#{route}?{}", with_param(q, name, value)),
                 window_name: None,
             }
         }
@@ -230,6 +259,8 @@ pub fn payloads(sink: &str, canary: &str) -> Vec<String> {
             format!("<img src=x onerror=\"{set}\">"),
             format!("\"><img src=x onerror=\"{set}\">"),
             format!("'><img src=x onerror=\"{set}\">"),
+            // A list swallows an `<img>` in most HTML parsers, so leave it first.
+            format!("</option></select><img src=x onerror=\"{set}\">"),
         ],
         "eval" | "Function" | "setTimeout" | "setInterval" | "script.text" => vec![
             set.clone(),
@@ -317,6 +348,12 @@ pub async fn scan_url<E: BrowserEngine>(
         .take(limits.max_params)
         .map(Source::Query)
         .collect();
+    sources.extend(
+        hash_query_names(url)
+            .into_iter()
+            .take(limits.max_params)
+            .map(Source::HashQuery),
+    );
     sources.push(Source::Fragment);
     sources.push(Source::WindowName);
 
@@ -467,6 +504,43 @@ mod tests {
         let probes = loads.load(Ordering::SeqCst) - before;
         assert!(probes > 1, "{probes}");
         assert_eq!(engine.headers(), vec![headers[0].clone(); probes]);
+    }
+
+    #[test]
+    fn the_parameters_of_a_hash_route_are_sources_and_an_anchor_has_none() {
+        assert_eq!(hash_query_names("http://a/#/search?q=1&n=2"), ["q", "n"]);
+        assert_eq!(hash_query_names("http://a/#!/search?q=1"), ["q"]);
+        assert!(hash_query_names("http://a/p#top?x=1").is_empty());
+        assert!(hash_query_names("http://a/p?x=1").is_empty());
+        let source = Source::HashQuery("q".into());
+        assert_eq!(source.label(), "hash route parameter `q`");
+        assert_eq!(
+            probe_for("http://a/?s=1#/search?q=1&n=2", &source, "v w").url,
+            "http://a/?s=1#/search?q=v%20w&n=2"
+        );
+    }
+
+    #[test]
+    fn an_html_sink_inside_a_list_is_proved_by_leaving_the_list_first() {
+        // An HTML parser that drops an `<img>` while a `<select>` is open, as browsers long have.
+        let engine = MockEngine::default().with_tracer(move |url, canary, _| {
+            let Some((_, frag)) = url.split_once('#') else {
+                return Trace::default();
+            };
+            if !frag.contains(canary) {
+                return Trace::default();
+            }
+            Trace {
+                hits: vec![SinkHit {
+                    sink: "document.write".into(),
+                    value: frag.to_string(),
+                }],
+                ran: frag.contains("select%3E%3Cimg"),
+            }
+        });
+        let f = scan(engine, "http://a.test/p");
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].proven, "{f:?}");
     }
 
     #[test]

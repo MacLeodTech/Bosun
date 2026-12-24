@@ -496,8 +496,18 @@ impl Found {
         query.sort();
         fields.sort();
         fields.dedup();
+        // A single-page app's route with parameters is a page of its own, though the server sees one address.
+        let route = bosun_browser::domxss::hash_query_names(&target.url);
+        let route = match bosun_browser::domxss::hash_route(&target.url) {
+            Some((path, _)) if !route.is_empty() => {
+                let mut names = route;
+                names.sort();
+                format!("#{path}?{}", names.join("&"))
+            }
+            _ => String::new(),
+        };
         let key = format!(
-            "{} {}://{}:{}{}?{} [{}]",
+            "{} {}://{}:{}{}?{} [{}] {route}",
             target.method.as_deref().unwrap_or("GET"),
             u.scheme(),
             u.host_str().unwrap_or(""),
@@ -632,6 +642,40 @@ mod tests {
             forms,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn hash_routes_with_parameters_are_targets_of_their_own() {
+        let routes = [
+            "/",
+            "/#/search?q=1",
+            "/#/find?q=1",
+            "/#/track?id=1",
+            "/#/user?n=1",
+            "/#/about",
+            "/#top",
+        ];
+        let r = Report {
+            pages: routes
+                .iter()
+                .map(|p| page(&format!("http://x{p}"), "text/html"))
+                .collect(),
+            ..Default::default()
+        };
+        let found = from_crawl(&r, false);
+        let urls: Vec<&str> = found.iter().map(|t| t.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "http://x/",
+                "http://x/#/search?q=1",
+                "http://x/#/find?q=1",
+                "http://x/#/track?id=1",
+                "http://x/#/user?n=1",
+            ]
+        );
+        // Nor does grouping by shape take them for samples of one page.
+        assert_eq!(crate::shapes::group(found, 3).0.len(), 5);
     }
 
     #[test]

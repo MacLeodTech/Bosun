@@ -167,6 +167,30 @@ pub(crate) async fn browser_pool(
 /// The most URLs a scan loads in the browser for DOM XSS.
 const MAX_DOM_URLS: usize = 50;
 
+/// The pages a scan opens in the browser: each GET target once, keeping the fragment only when it is a route with
+/// parameters (the rest of a fragment is replaced by the probes).
+fn browser_urls(targets: &[bosun_active::Target]) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    for t in targets {
+        let get = t.method.as_deref().is_none_or(|m| m.eq_ignore_ascii_case("GET"));
+        let plain = t.url.split('#').next().unwrap_or("");
+        let url = if bosun_browser::domxss::hash_query_names(&t.url).is_empty() {
+            plain
+        } else {
+            &t.url
+        };
+        if get
+            && t.body.is_none()
+            && bosun_crawl::parse_url(plain).is_some()
+            && !urls.iter().any(|u| u == url)
+        {
+            urls.push(url.to_string());
+        }
+    }
+    urls.truncate(MAX_DOM_URLS);
+    urls
+}
+
 /// Browser-driven checks for a scan (DOM XSS, client-side desync): each GET target is loaded in the browser with canaries in its sources, every request
 /// through the gate as source `scanner`. Needs a browser; an `Err` says why there is none. Findings use the
 /// active scanner's type so they show in the Scans panel, in diffs and as issues.
@@ -185,15 +209,7 @@ pub(crate) async fn browser_checks(
     let Some(bin) = launcher.find() else {
         return Err("DOM XSS needs a browser: no Chromium-based browser found".into());
     };
-    let mut urls: Vec<String> = Vec::new();
-    for t in targets {
-        let get = t.method.as_deref().is_none_or(|m| m.eq_ignore_ascii_case("GET"));
-        let plain = t.url.split('#').next().unwrap_or("").to_string();
-        if get && t.body.is_none() && bosun_crawl::parse_url(&plain).is_some() && !urls.contains(&plain) {
-            urls.push(plain);
-        }
-    }
-    urls.truncate(MAX_DOM_URLS);
+    let urls = browser_urls(targets);
     let pool = browser_pool(
         st,
         &urls,
@@ -214,6 +230,8 @@ pub(crate) async fn browser_checks(
     if want(bosun_active::CLIENT_SIDE_DESYNC) {
         let mut origins: Vec<String> = Vec::new();
         for url in &urls {
+            // The probe compares what it asked for with what the server saw, which has no fragment.
+            let url = url.split('#').next().unwrap_or("");
             let origin = bosun_browser::desync::path_url(url, "/").unwrap_or_default();
             if origins.contains(&origin) {
                 continue;
@@ -417,6 +435,32 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Bro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_browser_checks_load_each_route_with_parameters_once_and_no_bare_anchor() {
+        let target = |url: &str| bosun_active::Target {
+            url: url.into(),
+            ..Default::default()
+        };
+        let mut targets = vec![
+            target("http://a/#/search?q=1"),
+            target("http://a/#/find?q=1"),
+            target("http://a/#/search?q=1"),
+            target("http://a/#/about"),
+            target("http://a/#top"),
+            target("http://a/"),
+        ];
+        targets.push(bosun_active::Target {
+            method: Some("POST".into()),
+            ..target("http://a/post")
+        });
+        assert_eq!(
+            browser_urls(&targets),
+            ["http://a/#/search?q=1", "http://a/#/find?q=1", "http://a/"]
+        );
+        let many: Vec<_> = (0..80).map(|n| target(&format!("http://a/p{n}"))).collect();
+        assert_eq!(browser_urls(&many).len(), 50);
+    }
 
     #[test]
     fn what_the_browser_exchanged_is_stored_as_a_crawler_flow() {

@@ -120,6 +120,15 @@ fn item(at: usize, t: &ScanTarget) -> Option<Item> {
     let mut query: Vec<String> = u.query_pairs().map(|(k, _)| k.into_owned()).collect();
     query.sort();
     query.dedup();
+    let mut route_path = Vec::new();
+    let names = bosun_browser::domxss::hash_query_names(&t.url);
+    if let Some((path, _)) = bosun_browser::domxss::hash_route(&t.url)
+        && !names.is_empty()
+    {
+        route_path.push("#".to_string());
+        route_path.extend(path.split('/').skip(1).map(str::to_string));
+        query.extend(names.iter().map(|n| format!("#{n}")));
+    }
     Some(Item {
         at,
         method: t.method.clone().unwrap_or_else(|| "GET".into()),
@@ -140,6 +149,7 @@ fn item(at: usize, t: &ScanTarget) -> Option<Item> {
                     s.to_string()
                 }
             })
+            .chain(route_path)
             .collect(),
         query,
         body: body_names(t),

@@ -470,9 +470,12 @@ This document says what is protected, from whom, and how. Code comments refer ba
   impersonate on test devices to the scope's own domains; it relies on the client enforcing the constraint
   (current browsers and OSes do, some embedded TLS stacks do not).
 - *The DOM XSS scan.* `active-dom-xss` loads target pages, with payloads in the URL, in the crawler's browser, so
-  the page's scripts run there. That browser already holds nothing of value (own profile, clean environment, sandbox,
-  only gate-approved addresses resolvable, WebSockets blocked), every request it makes goes through the gate as source
-  `scanner`, and a payload only sets a global. The instrumentation record is written by the page, so it is capped and
+  the page's scripts run there. That browser holds one thing of value, the scan's own login: the scan's headers and the
+  session login's cookie and `Authorization` are set on each page (as the desync scan does), so the target's scripts
+  act as that user, and a header that is not a cookie goes with every request the page makes to any host in scope.
+  Otherwise it holds nothing (own profile, clean environment, sandbox, only gate-approved addresses resolvable,
+  WebSockets blocked), every request it makes goes through the gate as source `scanner`, and a payload only sets a
+  global. The instrumentation record is written by the page, so it is capped and
   parsed as untrusted (fuzzed), and a page cannot claim a payload ran without knowing the canary. The check is opt-in.
 - *The client-side desync scan.* `active-client-side-desync` makes the browser send a `POST` whose body is a
   second, cut-off request, to a server that may read it as one. The page is blank (no origin of the target's), the

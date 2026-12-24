@@ -34,7 +34,9 @@ test('spider: the scan of a signed-in crawl signs in, and tests access as a visi
   page.on('request', (r) => { if (r.url().endsWith('/api/v1/crawl/crawls') && r.method() === 'POST') crawls.push(r.postDataJSON()); });
   const request = page.waitForRequest((r) => r.url().endsWith('/api/v1/scan/scans') && r.method() === 'POST', { timeout: 60_000 });
   await sp.getByTestId('spider-scan').click();
-  const body = (await request).postDataJSON();
+  const sent = await request;
+  const body = sent.postDataJSON();
+  const { id } = await (await sent.response())!.json();
   // The scan signs in as the crawl did (without this it ran signed out).
   expect(body.session.login.body).toBe('user=alice&pass=alicepw');
   expect(body.access.other_session.login.body).toBe('user=bob&pass=bobpw');
@@ -44,7 +46,8 @@ test('spider: the scan of a signed-in crawl signs in, and tests access as a visi
 
   const scans = page.getByRole('tabpanel', { name: 'Scans', exact: true });
   await expect(scans).toBeVisible();
-  await scans.getByTestId('scans-list').getByRole('row').last().getByRole('button').first().click();
+  // By number: the list is newest first and holds the scans of earlier tests.
+  await scans.getByTestId('scans-list').getByRole('row', { name: new RegExp(`^${id} `) }).getByRole('button').first().click();
   const findings = scans.getByTestId('scans-findings');
   await expect(findings.getByRole('row', { name: /active-missing-auth.*\/app\/report / })).toBeVisible({ timeout: 90_000 });
   await expect(findings.getByRole('row', { name: /active-broken-access.*\/app\/orders\/1/ })).toBeVisible();

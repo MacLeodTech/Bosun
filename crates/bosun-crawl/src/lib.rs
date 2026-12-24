@@ -208,7 +208,7 @@ pub struct Report {
     /// Links left alone because [`shape::MAX_PER_SHAPE`] pages of their shape were already fetched.
     #[serde(default)]
     pub skipped_same_shape: u64,
-    /// Links seen and left for the depth or shape limit (at most [`MAX_UNFETCHED`]): the pages showed them, so a
+    /// Links seen and left for the depth or shape limit (at most `MAX_UNFETCHED`): the pages showed them, so a
     /// comparison of crawls must not take them as never shown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unfetched: Vec<String>,

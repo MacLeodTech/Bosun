@@ -278,8 +278,25 @@ async fn dom_xss_finds_the_sinks_the_testbed_plants_and_not_their_safe_twins() {
     };
     let scan = |path: &str| {
         let (pool, url) = (pool.clone(), format!("http://app.test:{port}{path}"));
-        async move { scan_url(&pool, Arc::new(Open), &url, 11, Limits::default(), &|| false).await }
+        async move { scan_url(&pool, Arc::new(Open), &url, &[], 11, Limits::default(), &|| false).await }
     };
+
+    // A page behind a login is reached with the scan's cookie, and not without it.
+    assert!(scan("/dom/private-query?q=x").await.is_empty());
+    let cookie = [("Cookie".to_string(), "s=1".to_string())];
+    let url = format!("http://app.test:{port}/dom/private-query?q=x");
+    let private = scan_url(
+        &pool,
+        Arc::new(Open),
+        &url,
+        &cookie,
+        11,
+        Limits::default(),
+        &|| false,
+    )
+    .await;
+    assert_eq!(private.len(), 1, "{private:?}");
+    assert!(private[0].proven, "{private:?}");
 
     let hash = scan("/dom/hash").await;
     assert_eq!(hash.len(), 1, "{hash:?}");
@@ -341,18 +358,30 @@ async fn client_side_desync_finds_the_server_that_leaves_the_body_and_not_its_tw
         eprintln!("skipped: the browser would not start here");
         return;
     };
-    let found = scan_url(&pool, Arc::new(Open), &format!("http://app.test:{bp}/app"), 3)
-        .await
-        .unwrap()
-        .expect("the vulnerable server shows the desync");
+    let found = scan_url(
+        &pool,
+        Arc::new(Open),
+        &format!("http://app.test:{bp}/app"),
+        &[],
+        3,
+    )
+    .await
+    .unwrap()
+    .expect("the vulnerable server shows the desync");
     assert_eq!(
         (found.baseline_status, found.poisoned_status),
         (200, 404),
         "{found:?}"
     );
-    let twin = scan_url(&pool, Arc::new(Open), &format!("http://app.test:{gp}/app"), 4)
-        .await
-        .unwrap();
+    let twin = scan_url(
+        &pool,
+        Arc::new(Open),
+        &format!("http://app.test:{gp}/app"),
+        &[],
+        4,
+    )
+    .await
+    .unwrap();
     assert!(twin.is_none(), "{twin:?}");
     pool.shutdown().await;
 }

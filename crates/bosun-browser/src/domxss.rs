@@ -289,19 +289,25 @@ async fn run_probe<E: BrowserEngine>(
     policy: &Arc<dyn RequestPolicy>,
     p: &Probe,
     canary: &str,
+    headers: &[(String, String)],
 ) -> Result<Trace, BrowserError> {
     let mut page = pool.page(policy.clone()).await?;
+    if !headers.is_empty() {
+        page.set_headers(&p.url, headers).await?;
+    }
     page.trace(&p.url, canary, p.window_name.as_deref()).await
 }
 
 /// Scan one URL: a canary in each source, then a payload for each sink a canary reached.
 ///
+/// Every load carries `headers` (the scan's login), to whichever hosts the policy lets through.
 /// A failed load (the page is gone, a timeout) skips that probe. The pool, the policy and the loads cap bound
 /// what this sends. `stop` is checked between loads.
 pub async fn scan_url<E: BrowserEngine>(
     pool: &Pool<E>,
     policy: Arc<dyn RequestPolicy>,
     url: &str,
+    headers: &[(String, String)],
     seed: u64,
     limits: Limits,
     stop: &(dyn Fn() -> bool + Sync),
@@ -325,7 +331,7 @@ pub async fn scan_url<E: BrowserEngine>(
         let c = canary(seed, serial);
         let probe = probe_for(url, &source, &c);
         loads += 1;
-        let Ok(trace) = run_probe(pool, &policy, &probe, &c).await else {
+        let Ok(trace) = run_probe(pool, &policy, &probe, &c, headers).await else {
             continue;
         };
         // One finding per sink, however many times it was reached.
@@ -352,7 +358,7 @@ pub async fn scan_url<E: BrowserEngine>(
                 }
                 loads += 1;
                 let pp = probe_for(url, &source, &payload);
-                let Ok(t) = run_probe(pool, &policy, &pp, &c).await else {
+                let Ok(t) = run_probe(pool, &policy, &pp, &c, headers).await else {
                     continue;
                 };
                 if t.ran {
@@ -386,7 +392,7 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         rt.block_on(async {
             let pool = Pool::new(engine, 2);
-            scan_url(&pool, Arc::new(Open), url, 7, Limits::default(), &|| false).await
+            scan_url(&pool, Arc::new(Open), url, &[], 7, Limits::default(), &|| false).await
         })
     }
 
@@ -430,6 +436,37 @@ mod tests {
                 ran: v.contains(&format!("onerror=\"window.{RAN_GLOBAL}='{canary}'\"")),
             }
         })
+    }
+
+    #[test]
+    fn every_probe_is_loaded_with_the_headers_given() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let loads = Arc::new(AtomicUsize::new(0));
+        let counted = loads.clone();
+        let engine = MockEngine::default().with_tracer(move |_, _, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Trace::default()
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let headers = [("Cookie".to_string(), "s=1".to_string())];
+        let run = |headers: &[(String, String)]| {
+            rt.block_on(async {
+                let pool = Pool::new(engine.clone(), 2);
+                let url = "http://a.test/p?q=1";
+                scan_url(&pool, Arc::new(Open), url, headers, 7, Limits::default(), &|| {
+                    false
+                })
+                .await
+            })
+        };
+        run(&[]);
+        assert!(engine.headers().is_empty(), "nothing is set unless given");
+        let before = loads.load(Ordering::SeqCst);
+        run(&headers);
+        let probes = loads.load(Ordering::SeqCst) - before;
+        assert!(probes > 1, "{probes}");
+        assert_eq!(engine.headers(), vec![headers[0].clone(); probes]);
     }
 
     #[test]
@@ -571,9 +608,15 @@ mod tests {
                 max_loads: 5,
                 max_params: 12,
             };
-            scan_url(&pool, Arc::new(Open), "http://a.test/?a=1&b=2&c=3", 1, l, &|| {
-                false
-            })
+            scan_url(
+                &pool,
+                Arc::new(Open),
+                "http://a.test/?a=1&b=2&c=3",
+                &[],
+                1,
+                l,
+                &|| false,
+            )
             .await;
             assert_eq!(n.load(std::sync::atomic::Ordering::SeqCst), 5);
             n.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -582,6 +625,7 @@ mod tests {
                     &pool,
                     Arc::new(Open),
                     "http://a.test/",
+                    &[],
                     1,
                     Limits::default(),
                     &|| true
@@ -609,6 +653,7 @@ mod tests {
                 &pool,
                 Arc::new(No),
                 "http://a.test/",
+                &[],
                 1,
                 Limits::default(),
                 &|| false,

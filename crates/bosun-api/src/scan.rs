@@ -994,6 +994,31 @@ async fn launch(st: AppState, job: Arc<Job>) {
     }
 }
 
+/// The headers the browser checks send: the scan's own, with the session login's over them as the engine does it (its
+/// identity replaces any `Cookie` and `Authorization` given). The second value says why the session could not be used.
+async fn browser_headers(
+    given: &[(String, String)],
+    session: Option<&bosun_auth::Session>,
+) -> (Vec<(String, String)>, Option<String>) {
+    let Some(session) = session else {
+        return (given.to_vec(), None);
+    };
+    match session.headers().await {
+        Ok((identity, _)) => {
+            let replaced = |name: &str| {
+                name.eq_ignore_ascii_case("cookie")
+                    || name.eq_ignore_ascii_case("authorization")
+                    || identity.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
+            };
+            let mut out: Vec<(String, String)> =
+                given.iter().filter(|(k, _)| !replaced(k)).cloned().collect();
+            out.extend(identity);
+            (out, None)
+        }
+        Err(e) => (given.to_vec(), Some(e.to_string())),
+    }
+}
+
 async fn run(
     st: AppState,
     job: Arc<Job>,
@@ -1001,6 +1026,7 @@ async fn run(
     targets: Vec<Target>,
     session: Option<Arc<bosun_auth::Session>>,
 ) {
+    let signed_in = session.clone();
     let sink = Arc::new(ApiSink {
         st: st.clone(),
         job: job.clone(),
@@ -1016,8 +1042,19 @@ async fn run(
     .await;
     // DOM XSS goes through the browser, after the checks that send requests, and only when named.
     if opts.checks.iter().any(|c| bosun_active::is_browser_check(c)) && !job.ctl.is_stopped() {
-        match crate::browsercrawl::browser_checks(&st, &targets, &job.ctl, &opts.checks, opts.verify_tls)
-            .await
+        let (headers, error) = browser_headers(&opts.headers, signed_in.as_deref()).await;
+        if let (Some(e), Ok(r)) = (error, &mut result) {
+            r.session_error.get_or_insert(e);
+        }
+        match crate::browsercrawl::browser_checks(
+            &st,
+            &targets,
+            &job.ctl,
+            &opts.checks,
+            opts.verify_tls,
+            &headers,
+        )
+        .await
         {
             Ok(found) => {
                 for f in &found {
@@ -1440,5 +1477,60 @@ mod hint_tests {
         for p in ["nginx", "apache", "express", "java-servlet", "openresty", ""] {
             assert_eq!(dbms_for_product(p), None, "{p}");
         }
+    }
+}
+
+#[cfg(test)]
+mod browser_header_tests {
+    use super::browser_headers;
+    use bosun_auth::{Capture, Expiry, LoginMacro, Session};
+    use bosun_scope::{Gate, RuleSpec, Scope, ScopeSpec};
+
+    #[tokio::test]
+    async fn the_browser_carries_the_session_over_a_given_cookie() {
+        let bed = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+        let port = bed.addr.port();
+        let scope = Scope::compile(ScopeSpec {
+            include: vec![RuleSpec {
+                scheme: None,
+                host: "127.0.0.1".into(),
+                port: Some(port),
+                path: None,
+                allow_private: true,
+            }],
+            exclude: vec![],
+        })
+        .unwrap();
+        let engine =
+            bosun_http::Engine::new(Gate::new(scope), bosun_proxy::budget::MemoryBudget::new(64 << 20));
+        let body = "user=alice&pass=alicepw";
+        let login = LoginMacro {
+            target: bosun_model::Target::new(bosun_model::Scheme::Http, "127.0.0.1", port),
+            request: format!(
+                "POST /login HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\n\
+                 Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes(),
+            capture: Capture::Cookies,
+        };
+        let session = Session::new(engine, login, Expiry::default());
+        let given = [
+            ("cookie".to_string(), "stale=1".to_string()),
+            ("X-Tenant".to_string(), "a".to_string()),
+        ];
+
+        assert_eq!(browser_headers(&given, None).await, (given.to_vec(), None));
+
+        let (headers, error) = browser_headers(&given, Some(&session)).await;
+        assert_eq!(error, None);
+        let cookies: Vec<&str> = headers
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(cookies.len(), 1, "{headers:?}");
+        assert!(!cookies[0].contains("stale"), "{headers:?}");
+        assert!(headers.contains(&given[1]), "{headers:?}");
     }
 }

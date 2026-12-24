@@ -176,6 +176,7 @@ pub(crate) async fn browser_checks(
     ctl: &bosun_active::Control,
     checks: &[String],
     verify_tls: bool,
+    headers: &[(String, String)],
 ) -> Result<Vec<bosun_active::Finding>, String> {
     let want = |id: &str| checks.iter().any(|c| c == id);
     let Some(launcher) = st.inner.crawl_browser.as_ref() else {
@@ -223,7 +224,9 @@ pub(crate) async fn browser_checks(
             }
             let seed = seed.wrapping_add(500_000 + origins.len() as u64);
             // A refused or failed probe is no finding.
-            if let Ok(Some(d)) = bosun_browser::desync::scan_url(&pool, policy.clone(), url, seed).await {
+            if let Ok(Some(d)) =
+                bosun_browser::desync::scan_url(&pool, policy.clone(), url, headers, seed).await
+            {
                 out.push(desync_finding(&d));
             }
         }
@@ -236,6 +239,7 @@ pub(crate) async fn browser_checks(
             &pool,
             policy.clone(),
             url,
+            headers,
             seed.wrapping_add(i as u64 * 1_000),
             bosun_browser::domxss::Limits::default(),
             &|| ctl.is_stopped(),

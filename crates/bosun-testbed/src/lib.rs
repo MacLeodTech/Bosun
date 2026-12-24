@@ -705,6 +705,11 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             }
         }
         ("GET", "/safe") => html(&format!("Item {}", escape(&param(query, "id")))),
+        // The same sink as `/dom/query`, behind a login: DOM XSS finds it only when the browser is signed in.
+        ("GET", "/dom/private-query") if !cookie.split(';').any(|c| c.trim() == "s=1") => {
+            Reply::new(403, "text/plain", "sign in first")
+        }
+        ("GET", "/dom/private-query") => dom_page("query"),
         ("GET", p) if p.starts_with("/dom/") => dom_page(&p[5..]),
         ("GET", "/prefs") => {
             let theme = cookie

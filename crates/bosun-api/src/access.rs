@@ -131,7 +131,7 @@ pub(crate) fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Option<Prepare
             "access checks need this scan's credentials: give headers, session or session_macro",
         ));
     }
-    let second = !a.other_headers.is_empty() || a.other_session.is_some();
+    let second = !a.other_headers.is_empty() || a.other_session.is_some() || a.other_session_macro.is_some();
     if a.other_crawl.is_some() != second {
         return Err(bad(
             "a second account is its crawl (other_crawl) and its other_headers or other_session",

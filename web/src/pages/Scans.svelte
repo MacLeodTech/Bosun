@@ -461,6 +461,10 @@
         </tbody>
       </table>
     {/if}
+    {#if detail.access}
+      <p class="small pad" data-testid="scan-access">Access checks: {detail.access.without_login} requests replayed without a login, {detail.access.as_second_account} as a second account.</p>
+      {#each detail.access.warnings as w (w)}<p class="small pad bad">{w}</p>{/each}
+    {/if}
     {#if detail.refused.length}
       <h4>Outside the scope (not requested)</h4>
       <ul class="mono">{#each detail.refused as u (u)}<li>{u}</li>{/each}</ul>

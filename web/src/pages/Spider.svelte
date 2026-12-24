@@ -42,6 +42,15 @@
   let status = $state<Detail | null>(null);
   // POST forms in the scan of what was found: they can change data, so they are asked for each time.
   let scanPost = $state(false);
+  // What the last crawl was asked and how it signed in: a scan of it signs in the same way, whatever the form says now.
+  type Login = { session?: ReturnType<typeof loginSession>; session_macro?: string };
+  let crawled = $state<{ options: Record<string, unknown>; login: Login } | null>(null);
+  const signedIn = $derived(!!(crawled?.login.session || crawled?.login.session_macro));
+  let testAccess = $state(true);
+  let otherBody = $state('');
+  let otherMacro = $state('');
+  let marker = $state('');
+  let comparing = $state('');
   let pages = $state<Page[]>([]);
   let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -79,17 +88,17 @@
     error = '';
     pages = [];
     status = null;
+    const options = { start: [url.trim()], max_depth: depth, max_pages: maxPages, respect_robots: robots, use_sitemap: sitemap, submit_post_forms: postForms };
+    // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
+    const login: Login = browser || !signIn ? {} : macro ? { session_macro: macro } : { session: loginSession(loginUrl, loginBody, tokenUrl, tokenPattern) };
+    crawled = null;
     try {
       const i = browser
         ? await api.post<{ id: number }>('/crawl/browser', {
             start: [url.trim()], max_depth: depth, max_pages: Math.min(maxPages, 5000), submit_get_forms: getForms,
           })
-        : await api.post<{ id: number }>('/crawl/crawls', {
-            start: [url.trim()], max_depth: depth, max_pages: maxPages, respect_robots: robots, use_sitemap: sitemap, submit_post_forms: postForms,
-            // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
-            session: signIn && !macro ? loginSession(loginUrl, loginBody, tokenUrl, tokenPattern) : undefined,
-            session_macro: signIn && macro ? macro : undefined,
-          });
+        : await api.post<{ id: number }>('/crawl/crawls', { ...options, ...login });
+      crawled = { options, login };
       // Until the first answer arrives the page reads these lists (`out_of_scope.length`), so they start empty.
       status = { id: i.id, state: 'running', pages: 0, requests: 0, out_of_scope: [], forms: [], truncated: false, results: [] } as unknown as Detail;
       timer = setInterval(() => void poll(i.id), 5000);
@@ -99,10 +108,36 @@
     }
   }
 
+  /** Crawl again as another identity, and wait for it to end. */
+  async function crawlAs(options: Record<string, unknown>, login: Login, who: string): Promise<number> {
+    comparing = `Crawling ${who}…`;
+    const { id } = await api.post<{ id: number }>('/crawl/crawls', { ...options, ...login });
+    for (;;) {
+      const d = await api.get<Detail>(`/crawl/crawls/${id}?from=1000000`);
+      if (d.state === 'failed') throw new Error(`The crawl ${who} failed: ${d.error ?? 'unknown error'}`);
+      if (d.state !== 'running') return id;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+
+  async function access(options: Record<string, unknown>) {
+    const visitor = await crawlAs(options, {}, 'as a visitor');
+    const other: Login = otherMacro ? { session_macro: otherMacro } : otherBody.trim() ? { session: loginSession(loginUrl, otherBody, tokenUrl, tokenPattern) } : {};
+    const spec = { visitor_crawl: visitor, owner_marker: marker.trim() || undefined };
+    if (!other.session && !other.session_macro) return spec;
+    // Following a sign-out link would end the session the comparison needs.
+    const second = await crawlAs({ ...options, exclude: ['logout', 'signout', 'logoff'] }, other, 'as the second account');
+    return { ...spec, other_crawl: second, other_session: other.session, other_session_macro: other.session_macro };
+  }
+
   async function scanFound() {
-    if (!status) return;
+    if (!status || comparing) return;
     error = '';
-    try { await startScan({ from_crawl: status.id, post_forms: scanPost }); } catch (e) { fail(e); }
+    const id = status.id;
+    try {
+      const spec = crawled && signedIn && testAccess ? await access(crawled.options) : undefined;
+      await startScan({ from_crawl: id, post_forms: scanPost, ...crawled?.login, access: spec });
+    } catch (e) { fail(e); } finally { comparing = ''; }
   }
 
   async function stop() {
@@ -123,7 +158,7 @@
   <label class="small">Pages <input class="num" type="number" min="1" max="20000" aria-label="Page limit" bind:value={maxPages} /></label>
   <button class="primary" data-testid="spider-start" disabled={!canSend || running || url.trim().length < 8} onclick={start}>Start</button>
   <button data-testid="spider-stop" disabled={!running} onclick={stop}>Stop</button>
-  <button data-testid="spider-scan" disabled={!canSend || !(status?.state === 'done' || status?.state === 'stopped')} onclick={scanFound}>Scan what was found</button>
+  <button data-testid="spider-scan" disabled={!canSend || !!comparing || !(status?.state === 'done' || status?.state === 'stopped')} onclick={scanFound}>Scan what was found</button>
   <label class="small"><input type="checkbox" aria-label="Include POST forms in the scan" bind:checked={scanPost} /> Include POST forms (can change data)</label>
 </div>
 <div class="toolbar">
@@ -157,6 +192,24 @@
     {/if}
   {/if}
 </div>
+{#if signedIn}
+  <div class="toolbar">
+    <label class="small"><input type="checkbox" aria-label="Test access control" bind:checked={testAccess} /> Test access control (also crawl as a visitor)</label>
+    {#if testAccess}
+      {#if macros.length}
+        <select aria-label="Second account login macro" bind:value={otherMacro}>
+          <option value="">Second account: type a login</option>
+          {#each macros as m (m)}<option value={m}>{m}</option>{/each}
+        </select>
+      {/if}
+      {#if !otherMacro}
+        <input class="mono grow" aria-label="Second account login body" autocomplete="off" placeholder="second account: the login body for the same login URL (optional)" bind:value={otherBody} />
+      {/if}
+      <input class="mono" aria-label="Text that belongs to the first account" placeholder="first account's name or e-mail (optional)" bind:value={marker} />
+    {/if}
+    {#if comparing}<span class="small" role="status">{comparing}</span>{/if}
+  </div>
+{/if}
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <div class="body">

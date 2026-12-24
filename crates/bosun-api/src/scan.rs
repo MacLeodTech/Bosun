@@ -384,6 +384,9 @@ pub struct AccessSpec {
     /// Or its login, instead of headers.
     #[serde(default)]
     pub other_session: Option<crate::sessionspec::SessionSpec>,
+    /// Or the name of a saved login macro.
+    #[serde(default)]
+    pub other_session_macro: Option<String>,
     /// Text that belongs to this scan's account (its user name or e-mail address). A finding whose answer holds it
     /// is `firm`, and an answer without it is not another's data at all.
     #[serde(default)]
@@ -974,7 +977,11 @@ async fn access_of(st: &AppState, b: &ScanStartBody) -> Result<Option<Access>, S
     let (Some(spec), Some(plan)) = (&b.access, &b.access_plan) else {
         return Ok(None);
     };
-    let other_session = match &spec.other_session {
+    let login = match crate::sessionspec::resolve(st, &spec.other_session, &spec.other_session_macro).await {
+        Ok(s) => s,
+        Err(r) => return Err(why(r).await),
+    };
+    let other_session = match &login {
         Some(s) => match crate::sessionspec::build(st, s).await {
             Ok(s) => Some(s),
             Err(r) => return Err(why(r).await),
@@ -1304,10 +1311,11 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(mut b): Json
     let with_session = b.session.is_some() || b.session_macro.is_some();
     let access = match &b.access {
         Some(a) => {
-            if let Some(s) = &a.other_session {
+            let other = crate::sessionspec::resolve(&st, &a.other_session, &a.other_session_macro).await?;
+            if let Some(s) = &other {
                 crate::sessionspec::build(&st, s).await?;
             }
-            let second = !a.other_headers.is_empty() || a.other_session.is_some();
+            let second = !a.other_headers.is_empty() || other.is_some();
             format!(
                 ", access checks as a visitor and {} account(s)",
                 1 + usize::from(second)

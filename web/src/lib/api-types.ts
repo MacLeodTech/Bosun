@@ -2918,6 +2918,8 @@ export interface components {
             /** @description The second account's headers, each `Name: value`. */
             other_headers?: string[];
             other_session?: components["schemas"]["SessionSpec"] | null;
+            /** @description Or the name of a saved login macro. */
+            other_session_macro?: string | null;
             /**
              * @description Text that belongs to this scan's account (its user name or e-mail address). A finding whose answer holds it
              *     is `firm`, and an answer without it is not another's data at all.

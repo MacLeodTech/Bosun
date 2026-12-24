@@ -14253,6 +14253,13 @@
               }
             ]
           },
+          "other_session_macro": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Or the name of a saved login macro."
+          },
           "owner_marker": {
             "type": [
               "string",

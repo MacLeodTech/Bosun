@@ -273,7 +273,7 @@ pub fn from_request(
 
 /// A script, style sheet, image, font or source map: the browser loads it, but there is nothing in it to attack
 /// (scripts are read for the addresses they name, which the crawler does).
-fn is_static_file(path: &str) -> bool {
+pub(crate) fn is_static_file(path: &str) -> bool {
     let ext = path
         .rsplit('/')
         .next()

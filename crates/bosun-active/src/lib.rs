@@ -21,6 +21,7 @@ mod cache;
 mod canary;
 mod checks;
 mod csrf;
+pub use csrf::is_token_name;
 mod extra;
 mod fingerprint;
 mod health;

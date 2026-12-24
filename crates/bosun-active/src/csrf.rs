@@ -9,7 +9,7 @@
 use crate::points::{dec, enc};
 
 /// Whether a form field is named like an anti-forgery token. Names of API credentials are not.
-pub(crate) fn is_token_name(name: &str) -> bool {
+pub fn is_token_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     if ["access", "refresh", "api", "auth_token", "bearer", "session"]
         .iter()

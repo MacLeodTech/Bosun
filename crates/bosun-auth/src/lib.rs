@@ -16,7 +16,7 @@ pub mod record;
 pub mod session;
 
 pub use matrix::{
-    Cell, Finding, FindingKind, Identity, MAX_IDENTITIES, MAX_PROBES, Options, Probe, Row, Verdict, run,
-    with_identity,
+    ANONYMOUS, Cell, Finding, FindingKind, Identity, MAX_IDENTITIES, MAX_PROBES, Options, Probe, Row,
+    Verdict, run, run_observed, similarity, with_identity,
 };
 pub use session::{Capture, Expiry, LoginMacro, Prefetch, RefreshMacro, Session, SessionError};

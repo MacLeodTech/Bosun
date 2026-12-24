@@ -14219,6 +14219,83 @@
   },
   "components": {
     "schemas": {
+      "AccessSpec": {
+        "type": "object",
+        "description": "The other identities of an access-control test (see [`ScanStartBody::access`]).",
+        "required": [
+          "visitor_crawl"
+        ],
+        "properties": {
+          "other_crawl": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A finished crawl made with the second account: what it was shown is not reported as another user's.",
+            "minimum": 0
+          },
+          "other_headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The second account's headers, each `Name: value`."
+          },
+          "other_session": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionSpec",
+                "description": "Or its login, instead of headers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner_marker": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Text that belongs to this scan's account (its user name or e-mail address). A finding whose answer holds it\nis `firm`, and an answer without it is not another's data at all."
+          },
+          "visitor_crawl": {
+            "type": "integer",
+            "format": "int64",
+            "description": "A finished crawl of the same start made with no credentials.",
+            "minimum": 0
+          }
+        }
+      },
+      "AccessSummary": {
+        "type": "object",
+        "description": "What an access-control test compared.",
+        "required": [
+          "without_login",
+          "as_second_account",
+          "warnings"
+        ],
+        "properties": {
+          "as_second_account": {
+            "type": "integer",
+            "description": "Of those, requests also replayed as the second account.",
+            "minimum": 0
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What could not be tested, and why."
+          },
+          "without_login": {
+            "type": "integer",
+            "description": "Requests replayed with no credentials.",
+            "minimum": 0
+          }
+        }
+      },
       "AddedCount": {
         "type": "object",
         "required": [
@@ -22383,6 +22460,17 @@
               "by_check"
             ],
             "properties": {
+              "access": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AccessSummary",
+                    "description": "What the access checks compared and could not; absent when the scan did not ask for them."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "backoffs": {
                 "type": "integer",
                 "format": "int64",
@@ -22717,6 +22805,17 @@
       "ScanStartBody": {
         "type": "object",
         "properties": {
+          "access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccessSpec",
+                "description": "Test access control too: replay what only this scan's login was shown without a login and, given a second\naccount, as that account. Needs `from_crawl` and this scan's credentials (`headers` or a login)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "checks": {
             "type": "array",
             "items": {

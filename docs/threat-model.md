@@ -294,6 +294,14 @@ This document says what is protected, from whom, and how. Code comments refer ba
   returned, logged or written to the audit entry (it holds counts only). A secret with a line break is refused, so a
   vault value cannot inject headers. The replayed requests are recorded as flows like any Repeater send. With `save_issues` the findings become issues that
   point at the probe's recorded flow; they hold labels and account names, no credentials.
+- *Access checks in a scan (WP-97).* A scan given `access` replays requests its own login made: with no credentials,
+  and as a second account. Only `GET` and `HEAD` are replayed (`POST`, `PUT` and `PATCH` only on a test system,
+  `DELETE` never), links that look like sign-out are left alone, and every request goes through the gate and is stored
+  as a flow. Every header the scan or the second account was given is stripped from the request before the other
+  identity's are put on, so one account's token is not sent as another's. The second account's headers and login are
+  part of the queued request, sealed with the data key like the scan's own headers, and are in no log or audit entry
+  (the audit entry says how many identities). `access` is refused on a schedule. What is replayed is worked out by the
+  server; a list sent by a client is discarded.
 - *Advisory feeds (WP-82).* A feed changes what the scanner reports, so it is accepted only with a valid Ed25519
   signature from a key the admin trusts; the keys and the feed are admin-only and audited (a refused feed is audited
   too). The stored feed is verified again every time it is loaded, so editing the project file or changing the

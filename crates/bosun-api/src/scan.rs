@@ -69,6 +69,7 @@ struct Inner {
     findings: Vec<ScanFinding>,
     error: Option<String>,
     report: Option<Report>,
+    access: Option<AccessSummary>,
     last_event: Option<std::time::Instant>,
 }
 
@@ -354,11 +355,50 @@ pub struct ScanStartBody {
     /// An out-of-band (OAST) server: turns on the blind SSRF check.
     #[serde(default)]
     pub oast: Option<OastSpec>,
+    /// Test access control too: replay what only this scan's login was shown without a login and, given a second
+    /// account, as that account. Needs `from_crawl` and this scan's credentials (`headers` or a login).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<AccessSpec>,
+    /// Set by the server from `access` when the scan starts. Whatever a client sends is replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(ignore)]
+    pub access_plan: Option<crate::access::Candidates>,
     /// The targets (`host:port`) the user confirms for `active-sqli-fingerprint`, the intrusive SQL injection
     /// fingerprint (WP-83). The check is off unless named in `checks`, needs at least one, and never probes a target
     /// that is not listed. It only proves the injection and reads the DBMS, version, database name and user.
     #[serde(default)]
     pub confirm_fingerprint: Vec<String>,
+}
+
+/// The other identities of an access-control test (see [`ScanStartBody::access`]).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AccessSpec {
+    /// A finished crawl of the same start made with no credentials.
+    pub visitor_crawl: u64,
+    /// A finished crawl made with the second account: what it was shown is not reported as another user's.
+    #[serde(default)]
+    pub other_crawl: Option<u64>,
+    /// The second account's headers, each `Name: value`.
+    #[serde(default)]
+    pub other_headers: Vec<String>,
+    /// Or its login, instead of headers.
+    #[serde(default)]
+    pub other_session: Option<crate::sessionspec::SessionSpec>,
+    /// Text that belongs to this scan's account (its user name or e-mail address). A finding whose answer holds it
+    /// is `firm`, and an answer without it is not another's data at all.
+    #[serde(default)]
+    pub owner_marker: Option<String>,
+}
+
+/// What an access-control test compared.
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+pub struct AccessSummary {
+    /// Requests replayed with no credentials.
+    pub without_login: usize,
+    /// Of those, requests also replayed as the second account.
+    pub as_second_account: usize,
+    /// What could not be tested, and why.
+    pub warnings: Vec<String>,
 }
 
 /// Out-of-band checks use the project's one OAST session (see `/oast`), shared with Repeater and Intruder. Giving
@@ -536,6 +576,9 @@ pub struct ScanDetail {
     #[serde(flatten)]
     pub info: ScanInfo,
     pub results: Vec<ScanFinding>,
+    /// What the access checks compared and could not; absent when the scan did not ask for them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access: Option<AccessSummary>,
     /// Targets the gate refused (outside the scope). Never contacted. Filled when the scan has ended.
     pub refused: Vec<String>,
     /// The request cap ended the scan with work left.
@@ -679,6 +722,7 @@ fn detail(j: &Job) -> ScanDetail {
         capped: r.capped,
         below_threshold: r.below_threshold,
         by_check: r.answers.by_check,
+        access: g.access.clone(),
     }
 }
 
@@ -911,7 +955,46 @@ async fn dbms_hints(st: &AppState, confirmed: &[String]) -> Vec<(String, String)
     .unwrap_or_default()
 }
 
-type Prepared = (Options, Vec<Target>, Option<Arc<bosun_auth::Session>>);
+struct Prepared {
+    opts: Options,
+    targets: Vec<Target>,
+    session: Option<Arc<bosun_auth::Session>>,
+    access: Option<Access>,
+}
+
+/// What the access checks replay, and as whom besides the scan's own login.
+struct Access {
+    plan: crate::access::Candidates,
+    other_headers: Vec<(String, String)>,
+    other_session: Option<Arc<bosun_auth::Session>>,
+    marker: Option<String>,
+}
+
+async fn access_of(st: &AppState, b: &ScanStartBody) -> Result<Option<Access>, String> {
+    let (Some(spec), Some(plan)) = (&b.access, &b.access_plan) else {
+        return Ok(None);
+    };
+    let other_session = match &spec.other_session {
+        Some(s) => match crate::sessionspec::build(st, s).await {
+            Ok(s) => Some(s),
+            Err(r) => return Err(why(r).await),
+        },
+        None => None,
+    };
+    let mut other_headers = Vec::new();
+    for h in &spec.other_headers {
+        match header_pair(h) {
+            Ok(p) => other_headers.push(p),
+            Err(r) => return Err(why(r).await),
+        }
+    }
+    Ok(Some(Access {
+        plan: plan.clone(),
+        other_headers,
+        other_session,
+        marker: spec.owner_marker.clone(),
+    }))
+}
 
 async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
     let custom = custom_active(st).await;
@@ -944,7 +1027,12 @@ async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
         );
         opts.oast = Some(bosun_active::OastOptions { client: view, wait });
     }
-    Ok((opts, targets, session))
+    Ok(Prepared {
+        opts,
+        targets,
+        session,
+        access: access_of(st, b).await?,
+    })
 }
 
 /// Starts the waiting scans, oldest first, while a running slot is free.
@@ -975,7 +1063,7 @@ async fn launch(st: AppState, job: Arc<Job>) {
         None => Err("the scan's request is missing".into()),
     };
     match prepared {
-        Ok((opts, targets, session)) => {
+        Ok(prepared) => {
             let (p, id) = (job.project.clone(), job.id as i64);
             let _ = tokio::task::spawn_blocking(move || p.scan_queue_mark_running(id)).await;
             st.inner.events.send(ProxyEvent::ScanProgress {
@@ -985,7 +1073,7 @@ async fn launch(st: AppState, job: Arc<Job>) {
                 requests: 0,
                 findings: 0,
             });
-            run(st, job, opts, targets, session).await;
+            run(st, job, prepared).await;
         }
         Err(e) => {
             end_unrun(&st, &job, false, Some(e)).await;
@@ -1051,13 +1139,13 @@ fn without_route_twins(targets: &[Target]) -> Vec<Target> {
     out
 }
 
-async fn run(
-    st: AppState,
-    job: Arc<Job>,
-    opts: Options,
-    targets: Vec<Target>,
-    session: Option<Arc<bosun_auth::Session>>,
-) {
+async fn run(st: AppState, job: Arc<Job>, prepared: Prepared) {
+    let Prepared {
+        opts,
+        targets,
+        session,
+        access,
+    } = prepared;
     let signed_in = session.clone();
     let sink = Arc::new(ApiSink {
         st: st.clone(),
@@ -1072,6 +1160,34 @@ async fn run(
         session,
     )
     .await;
+    if let Some(a) = access.filter(|_| !job.ctl.is_stopped()) {
+        let (own, error) = browser_headers(&opts.headers, signed_in.as_deref()).await;
+        let (other, other_error) = browser_headers(&a.other_headers, a.other_session.as_deref()).await;
+        let mut plan = a.plan;
+        let second = a.other_session.is_some() || !a.other_headers.is_empty();
+        let other = match other_error {
+            Some(e) => {
+                plan.skipped
+                    .push(format!("the second account could not sign in: {e}"));
+                None
+            }
+            None => second.then_some(other),
+        };
+        if let (Some(e), Ok(r)) = (error, &mut result) {
+            r.session_error.get_or_insert(e);
+        }
+        let accounts = crate::access::Accounts {
+            own,
+            other,
+            marker: a.marker,
+        };
+        let (found, summary) =
+            crate::access::check(&st, &plan, &accounts, &opts, &job.ctl, sink.as_ref()).await;
+        lock(&job.inner).access = Some(summary);
+        if let Ok(r) = &mut result {
+            r.findings.extend(found);
+        }
+    }
     // DOM XSS goes through the browser, after the checks that send requests, and only when named.
     if opts.checks.iter().any(|c| bosun_active::is_browser_check(c)) && !job.ctl.is_stopped() {
         let (headers, error) = browser_headers(&opts.headers, signed_in.as_deref()).await;
@@ -1173,7 +1289,12 @@ fn evict(jobs: &mut Vec<Arc<Job>>) {
 pub async fn start(State(st): State<AppState>, caller: Caller, Json(mut b): Json<ScanStartBody>) -> R {
     caller.require(Role::Tester)?;
     let from = crate::targets::source_label(&b);
+    // Read before `resolve`, which turns `from_crawl` into targets.
+    let access = crate::access::prepare(&st, &b)?;
     let source = crate::targets::resolve(&st, &mut b).await?;
+    if let Some(a) = access {
+        b.access_plan = Some(a.plan(&b.targets));
+    }
     // Everything is checked now, so a mistake is a 400 and not a failure later in the queue.
     let custom = custom_active(&st).await;
     let (opts, targets) = build(&b, &custom)?;
@@ -1181,6 +1302,19 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(mut b): Json
         crate::sessionspec::build(&st, &s).await?;
     }
     let with_session = b.session.is_some() || b.session_macro.is_some();
+    let access = match &b.access {
+        Some(a) => {
+            if let Some(s) = &a.other_session {
+                crate::sessionspec::build(&st, s).await?;
+            }
+            let second = !a.other_headers.is_empty() || a.other_session.is_some();
+            format!(
+                ", access checks as a visitor and {} account(s)",
+                1 + usize::from(second)
+            )
+        }
+        None => String::new(),
+    };
     let fingerprint = if opts.checks.iter().any(|c| bosun_active::is_intrusive(c)) {
         format!(
             ", intrusive SQL injection fingerprint (proof only) confirmed for {}",
@@ -1216,7 +1350,7 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(mut b): Json
             &st,
             "scan.start",
             &format!(
-                "scan {}: {} targets{from}{test_system}, strength {:?}, {}{}{}{}",
+                "scan {}: {} targets{from}{test_system}, strength {:?}, {}{}{}{}{access}",
                 id,
                 n_targets,
                 opts.strength,

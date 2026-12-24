@@ -225,6 +225,18 @@ pub async fn run(
     probes: &[Probe],
     options: &Options,
 ) -> Result<Vec<Row>, String> {
+    run_observed(engine, identities, probes, options, &mut |_, _| {}).await
+}
+
+/// [`run`], telling `seen` about every exchange as it happens, with the name of the identity that sent it
+/// ([`ANONYMOUS`] for no credentials): the caller may keep them as evidence.
+pub async fn run_observed(
+    engine: &Engine,
+    identities: &[Identity],
+    probes: &[Probe],
+    options: &Options,
+    seen: &mut (dyn FnMut(&str, &bosun_http::Exchange) + Send),
+) -> Result<Vec<Row>, String> {
     if identities.len() > MAX_IDENTITIES || probes.len() > MAX_PROBES {
         return Err("too many identities or probes".into());
     }
@@ -258,8 +270,12 @@ pub async fn run(
             continue;
         };
         let base = match send(engine, p, &owner.headers, &so).await {
-            Ok(ex) if ex.status.is_some_and(|s| (200..300).contains(&s)) => ex,
+            Ok(ex) if ex.status.is_some_and(|s| (200..300).contains(&s)) => {
+                seen(&owner.name, &ex);
+                ex
+            }
             Ok(ex) => {
+                seen(&owner.name, &ex);
                 rows.push(Row {
                     label: p.label.clone(),
                     owner: p.owner.clone(),
@@ -302,6 +318,7 @@ pub async fn run(
                     error: Some(e),
                 },
                 Ok(ex) => {
+                    seen(&who.name, &ex);
                     let body = body_of(&ex.response);
                     let sim = similarity(&base_body, body);
                     let status = ex.status;

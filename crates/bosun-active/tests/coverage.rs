@@ -18,6 +18,7 @@ const FILES: &[(&str, &str)] = &[
     ("sqli_fingerprint", include_str!("sqli_fingerprint.rs")),
     ("custom_yaml", include_str!("custom_yaml.rs")),
     ("secure_testbed", include_str!("secure_testbed.rs")),
+    ("access", include_str!("../../bosun-api/tests/access.rs")),
     (
         "real_browser",
         include_str!("../../bosun-browser/tests/real_browser.rs"),
@@ -26,6 +27,16 @@ const FILES: &[(&str, &str)] = &[
 
 /// `(check, test that finds it, test that shows its twin quiet)`, each as `file::function`.
 const MATRIX: &[(&str, &str, &str)] = &[
+    (
+        "active-broken-access",
+        "access::a_signed_in_scan_reports_what_a_visitor_and_a_second_account_can_reach",
+        "access::a_signed_in_scan_reports_what_a_visitor_and_a_second_account_can_reach",
+    ),
+    (
+        "active-missing-auth",
+        "access::a_signed_in_scan_reports_what_a_visitor_and_a_second_account_can_reach",
+        "access::a_signed_in_scan_reports_what_a_visitor_and_a_second_account_can_reach",
+    ),
     (
         "active-cache-deception",
         "core_checks::cache_deception_is_found_for_a_signed_in_page_and_not_in_the_private_twin",

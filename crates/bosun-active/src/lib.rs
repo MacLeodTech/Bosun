@@ -60,6 +60,14 @@ pub use prune::Skipped;
 /// The checks this engine has: `(id, what it looks for)`.
 pub const CHECKS: &[(&str, &str)] = &[
     (
+        MISSING_AUTH,
+        "A request the scan's login made and a visitor was never shown is answered the same without any login (run by a scan that has crawled as a visitor too)",
+    ),
+    (
+        BROKEN_ACCESS,
+        "A request the scan's login made and a second account was never shown is answered the same to that account (run by a scan that was given a second account)",
+    ),
+    (
         CUSTOM_YAML,
         "The project's enabled YAML checks that send requests (opt-in): each request template is sent to every target's own origin, through the gate, and its matchers decide the finding",
     ),
@@ -266,6 +274,11 @@ pub const OPT_IN: &[&str] = &[
 /// either this id (every enabled YAML check) or a check's own id.
 pub use timing::TIMING_HINT;
 pub const CUSTOM_YAML: &str = "active-custom-yaml";
+
+/// Access control. Like [`DOM_XSS`] the engine here sends nothing for them: they compare identities, which the
+/// API's scan does from the crawls it was given.
+pub const MISSING_AUTH: &str = "active-missing-auth";
+pub const BROKEN_ACCESS: &str = "active-broken-access";
 
 /// Client-side desync, found through the browser like [`DOM_XSS`].
 pub const CLIENT_SIDE_DESYNC: &str = "active-client-side-desync";

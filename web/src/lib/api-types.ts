@@ -2908,6 +2908,36 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description The other identities of an access-control test (see [`ScanStartBody::access`]). */
+        AccessSpec: {
+            /**
+             * Format: int64
+             * @description A finished crawl made with the second account: what it was shown is not reported as another user's.
+             */
+            other_crawl?: number | null;
+            /** @description The second account's headers, each `Name: value`. */
+            other_headers?: string[];
+            other_session?: components["schemas"]["SessionSpec"] | null;
+            /**
+             * @description Text that belongs to this scan's account (its user name or e-mail address). A finding whose answer holds it
+             *     is `firm`, and an answer without it is not another's data at all.
+             */
+            owner_marker?: string | null;
+            /**
+             * Format: int64
+             * @description A finished crawl of the same start made with no credentials.
+             */
+            visitor_crawl: number;
+        };
+        /** @description What an access-control test compared. */
+        AccessSummary: {
+            /** @description Of those, requests also replayed as the second account. */
+            as_second_account: number;
+            /** @description What could not be tested, and why. */
+            warnings: string[];
+            /** @description Requests replayed with no credentials. */
+            without_login: number;
+        };
         AddedCount: {
             /** Format: int64 */
             added: number;
@@ -5620,6 +5650,7 @@ export interface components {
             changed: boolean;
         };
         ScanDetail: components["schemas"]["ScanInfo"] & {
+            access?: components["schemas"]["AccessSummary"] | null;
             /**
              * Format: int64
              * @description Times the scan cut the requests it keeps in flight to a host, and the lowest it went (0: never).
@@ -5761,6 +5792,7 @@ export interface components {
             url: string;
         };
         ScanStartBody: {
+            access?: components["schemas"]["AccessSpec"] | null;
             /** @description Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target), the opt-in prototype pollution and the intrusive SQL injection fingerprint run only when named. */
             checks?: string[];
             /**

@@ -144,11 +144,9 @@ fn admin(rq: &Rq<'_>, st: &State, check_role: bool) -> Reply {
 pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
     let path = rq.target.split_once('?').map_or(rq.target, |(p, _)| p);
     Some(match (rq.method, path) {
-        ("GET", "/login") => {
-            html(
-                "<form method=\"post\" action=\"/login\"><input name=\"user\"><input type=\"password\" name=\"pass\"></form><a href=\"/app/help\">help</a>",
-            )
-        }
+        ("GET", "/login") => html(
+            "<form method=\"post\" action=\"/login\"><input name=\"user\"><input type=\"password\" name=\"pass\"></form><a href=\"/app/help\">help</a>",
+        ),
         ("POST", "/login") => login(rq, st),
         ("GET", "/csrf/login") => {
             let n = st.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -197,7 +195,9 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
             Some(_) => html(REPORT),
             None => login_required(),
         },
-        ("GET", p) if p.starts_with("/app/any/") => html("Nothing to see here: the same page for every number."),
+        ("GET", p) if p.starts_with("/app/any/") => {
+            html("Nothing to see here: the same page for every number.")
+        }
         ("GET", "/api/token") => match user_of(rq, st) {
             Some(_) => html(
                 rq.header("cookie")

@@ -63,6 +63,8 @@ pub(crate) fn source_label(b: &ScanStartBody) -> String {
 pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Option<SourceSummary>, Response> {
     let bad = |m: &str| reject(StatusCode::BAD_REQUEST, m);
     b.since_ms = None;
+    // Only the server says what is replayed as whom.
+    b.access_plan = None;
     let sources = [
         !b.targets.is_empty(),
         b.from_crawl.is_some(),
@@ -524,7 +526,7 @@ impl Found {
 
 /// What to scan after a crawl: its pages, the requests its scripts made, and its forms filled with their default
 /// values. Requests with a body, forms and script calls alike, only when `post_forms` allows sending them.
-pub fn from_crawl(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
+pub(crate) fn from_crawl(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
     let mut found = Found::default();
     for p in report.pages.iter().filter(|p| is_page(p)) {
         found.add(from_request("GET", &p.url, &[], None, &[]), Vec::new());

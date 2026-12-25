@@ -61,6 +61,7 @@ mod auth;
 mod bodies;
 mod eval;
 mod extra;
+mod forms;
 mod found;
 mod h2;
 mod h3;
@@ -1009,6 +1010,7 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             .or_else(|| bodies::route(rq))
             .or_else(|| found::route(rq))
             .or_else(|| eval::route(rq))
+            .or_else(|| forms::route(rq))
             .unwrap_or_else(|| Reply::new(404, "text/html", "not found")),
     }
 }

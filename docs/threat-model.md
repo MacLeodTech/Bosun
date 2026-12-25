@@ -1011,7 +1011,12 @@ This document says what is protected, from whom, and how. Code comments refer ba
   (`active-jwt-jku-oast`) is out of band and only runs with an OAST session: see the OAST client section;
   deserialization probes are cut-off objects that cannot run code; GraphQL probes read `__typename`, the schema, 25 aliases and 25 directives of `__typename`, one query over GET, one as a
   form post, one with a syntax error, 500 aliases and 30 nested inline fragments on the root type to test the cost and depth limits (one request each, and the answer of an unlimited server is small) (never a mutation); prototype pollution (opt-in) sets one inert property with a random name, which stays in the
-  target until it restarts. The TLS check sends bare ClientHello messages (no key exchange) and one ordinary
+  target until it restarts. The NoSQL check sends a value as an operator (`[$ne]`, `[$eq]`), the code injection check
+  an expression that only multiplies and prints two numbers, and the remote file inclusion check a `data:` address
+  holding code that prints a product (no outside host). The CSRF check asks for the page once without the session
+  cookie, to see how it is set; only on a test system does it then send the change twice more, once with a foreign
+  `Origin` and `Referer`, which repeats a data-changing request (a password form is changed to whatever it was sent).
+  The TLS check sends bare ClientHello messages (no key exchange) and one ordinary
   handshake that accepts any certificate to read it; both go through `Gate::check` as source `scanner` and count
   against the request cap. Findings of these checks carry a point of their own (`jwt:alg-none`, `tls:rc4`) so that
   separate weaknesses of one URL stay separate issues. Findings become issues with the proving flow attached; the target's

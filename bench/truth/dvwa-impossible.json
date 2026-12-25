@@ -5,6 +5,11 @@
   "vulns": [],
   "safe": [
     {
+      "class": "csrf",
+      "path": "/vulnerabilities/csrf/",
+      "note": "token and the current password"
+    },
+    {
       "class": "sqli",
       "path": "/vulnerabilities/sqli/",
       "note": "SQL Injection at impossible: fixed"

@@ -47,6 +47,9 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(GRAPHQL) {
         crate::checks::boxed(|| graphql(sh, req)).await;
     }
+    if o.enabled(crate::forgery::CSRF) {
+        crate::checks::boxed(|| crate::forgery::csrf_check(sh, req)).await;
+    }
     if o.enabled(SESSION) {
         crate::checks::boxed(|| session(sh, req)).await;
     }
@@ -1089,7 +1092,7 @@ fn cookie(v: &str) -> Option<(String, String, Vec<String>)> {
     ))
 }
 
-fn session_name(n: &str) -> bool {
+pub(crate) fn session_name(n: &str) -> bool {
     let n = n.to_ascii_lowercase();
     ["sess", "token", "auth", "jwt", "login"]
         .iter()
@@ -1104,6 +1107,14 @@ fn cookies(a: &Answer) -> Vec<(String, String, Vec<String>)> {
         .iter()
         .filter(|(k, _)| k == "set-cookie")
         .filter_map(|(_, v)| cookie(v))
+        .collect()
+}
+
+/// `(name, attributes)` of each cookie the answer sets, attributes lowercased.
+pub(crate) fn cookie_attributes(a: &Answer) -> Vec<(String, Vec<String>)> {
+    cookies(a)
+        .into_iter()
+        .map(|(n, _, attributes)| (n, attributes))
         .collect()
 }
 

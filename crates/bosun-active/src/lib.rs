@@ -22,6 +22,7 @@ mod canary;
 mod checks;
 mod code;
 mod csrf;
+mod forgery;
 pub use csrf::is_token_name;
 mod extra;
 mod fingerprint;
@@ -107,6 +108,10 @@ pub const CHECKS: &[(&str, &str)] = &[
     (
         checks::CMD_INJECTION,
         "OS command injection: an injected command's output (a computed number) comes back, or an injected sleep delays the answer",
+    ),
+    (
+        forgery::CSRF,
+        "Cross-site request forgery: a change signed in by a cookie that is not SameSite, with no anti-forgery token; on a test system it is sent again as if from another site",
     ),
     (
         code::NOSQL_INJECTION,
@@ -286,6 +291,7 @@ pub const OPT_IN: &[&str] = &[
 /// check is text a person wrote, and its requests can be any method with any body, so it runs only when named:
 /// either this id (every enabled YAML check) or a check's own id.
 pub use code::{CODE_INJECTION, NOSQL_INJECTION, RFI};
+pub use forgery::CSRF;
 pub use timing::TIMING_HINT;
 pub const CUSTOM_YAML: &str = "active-custom-yaml";
 
@@ -1985,6 +1991,7 @@ const POINT_CHECKS: &[&str] = &[
     code::NOSQL_INJECTION,
     code::CODE_INJECTION,
     code::RFI,
+    forgery::CSRF,
     checks::OPEN_REDIRECT,
     checks::CRLF_INJECTION,
     injection::XPATH_INJECTION,

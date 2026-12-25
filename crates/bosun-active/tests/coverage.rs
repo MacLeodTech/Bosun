@@ -33,6 +33,11 @@ const MATRIX: &[(&str, &str, &str)] = &[
         "core_checks::code_injection_is_found_and_not_by_a_calculator",
     ),
     (
+        "active-csrf",
+        "core_checks::a_change_with_no_token_and_a_cross_site_cookie_is_reported_and_not_the_twins",
+        "core_checks::a_change_with_no_token_and_a_cross_site_cookie_is_reported_and_not_the_twins",
+    ),
+    (
         "active-nosqli",
         "core_checks::nosql_operators_are_found_in_queries_and_json_and_not_in_the_twins",
         "core_checks::nosql_operators_are_found_in_queries_and_json_and_not_in_the_twins",

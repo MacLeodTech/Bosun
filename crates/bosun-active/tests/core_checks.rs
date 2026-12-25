@@ -1272,3 +1272,109 @@ async fn nosql_operators_are_put_in_place_of_json_values() {
         .collect();
     assert_eq!(got, ["/api/members"]);
 }
+
+/// Scans `(method, path, body)` with the CSRF check, sending `header` with every request. `(path, confidence)` of
+/// each finding, sorted.
+async fn forged(
+    header: (&str, &str),
+    test_system: bool,
+    requests: &[(&str, &str, &str)],
+) -> Vec<(String, String)> {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let targets: Vec<Target> = requests
+        .iter()
+        .map(|(method, path, body)| Target {
+            method: Some((*method).into()),
+            body: (!body.is_empty()).then(|| (*body).into()),
+            content_type: (!body.is_empty()).then(|| {
+                if body.starts_with('{') {
+                    "application/json".into()
+                } else {
+                    "application/x-www-form-urlencoded".into()
+                }
+            }),
+            ..get(format!("{base}{path}"))
+        })
+        .collect();
+    let opts = Options {
+        checks: vec!["active-csrf".into()],
+        test_system,
+        headers: vec![(header.0.into(), header.1.into())],
+        ..Options::default()
+    };
+    let r = scan(
+        &engine(tb.addr.port()),
+        &opts,
+        &targets,
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap();
+    let mut got: Vec<(String, String)> = r
+        .findings
+        .iter()
+        .map(|f| {
+            (
+                f.url
+                    .trim_start_matches(&base)
+                    .split('?')
+                    .next()
+                    .unwrap()
+                    .to_string(),
+                format!("{:?}", f.confidence),
+            )
+        })
+        .collect();
+    got.sort();
+    got
+}
+
+const COOKIE: (&str, &str) = ("Cookie", "sid=abcdef0123456789");
+
+const CHANGES: [(&str, &str, &str); 7] = [
+    ("POST", "/account/email", "email=a%40b.test"),
+    ("POST", "/account/email-origin", "email=a%40b.test"),
+    (
+        "POST",
+        "/account/email-token",
+        "email=a%40b.test&csrf_token=abc123",
+    ),
+    ("POST", "/strict/email", "email=a%40b.test"),
+    (
+        "GET",
+        "/account/password?password_new=a&password_conf=a&Change=Change",
+        "",
+    ),
+    // A login and a search: nothing of the signed-in user's changes.
+    ("POST", "/login", "user=a&password=b"),
+    ("GET", "/search?q=boat", ""),
+];
+
+#[tokio::test]
+async fn a_change_with_no_token_and_a_cross_site_cookie_is_reported_and_not_the_twins() {
+    let paths = |v: Vec<(String, String)>| v.into_iter().map(|(p, c)| format!("{p} {c}")).collect::<Vec<_>>();
+    // Without a test system nothing is re-sent, so a server's own origin check cannot be seen.
+    assert_eq!(
+        paths(forged(COOKIE, false, &CHANGES).await),
+        [
+            "/account/email Tentative",
+            "/account/email-origin Tentative",
+            "/account/password Tentative",
+        ]
+    );
+    // Sent again from a foreign origin: accepted is firm, refused is not a finding.
+    assert_eq!(
+        paths(forged(COOKIE, true, &CHANGES).await),
+        ["/account/email Firm", "/account/password Firm"]
+    );
+}
+
+#[tokio::test]
+async fn csrf_needs_a_cookie_login_and_a_request_another_site_can_send() {
+    let bearer = ("Authorization", "Bearer abcdef0123456789");
+    assert!(forged(bearer, true, &CHANGES).await.is_empty());
+    let json = [("POST", "/account/email", r#"{"email":"a@b.test"}"#)];
+    assert!(forged(COOKIE, true, &json).await.is_empty());
+}

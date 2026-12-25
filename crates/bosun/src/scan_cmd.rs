@@ -581,6 +581,21 @@ const SIGN_OUT: [&str; 14] = [
     "SignOut", "sign-out", "sign_out", "sign_off",
 ];
 
+/// The checks this scan would have run with an OAST server.
+fn needing_oast(a: &ScanArgs) -> Vec<&'static str> {
+    bosun_active::OAST_CHECKS
+        .iter()
+        .copied()
+        .filter(|id| {
+            if a.checks.is_empty() {
+                !bosun_active::is_opt_in(id) && (a.test_system || !bosun_active::is_destructive(id))
+            } else {
+                a.checks.iter().any(|c| c == id)
+            }
+        })
+        .collect()
+}
+
 /// Crawls as the other identities and says how the scan is to compare them.
 async fn compare_crawls(a: &ScanArgs, c: &Client, base: &url::Url, limit: Option<Instant>) -> Result<Value> {
     if !a.quiet {
@@ -1120,6 +1135,15 @@ async fn finish(a: &ScanArgs, c: &Client, scan_ids: &[u64], d: &Value, timed_out
     }
     for line in summary_lines(d) {
         eprintln!("{line}");
+    }
+    if a.oast_url.is_none() {
+        let skipped = needing_oast(a);
+        if !skipped.is_empty() {
+            eprintln!(
+                "not run without --oast-url (they need a callback server): {}",
+                skipped.join(", ")
+            );
+        }
     }
     if d["truncated"] == true {
         eprintln!(

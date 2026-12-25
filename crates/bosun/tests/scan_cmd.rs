@@ -448,3 +448,26 @@ async fn discovery_is_asked_for_or_comes_with_a_test_system() {
         assert_eq!(err.contains("discovery:"), looked, "{extra:?}: {err}");
     }
 }
+
+/// A scan with no OAST server says which checks it could not run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_without_an_oast_server_says_which_checks_did_not_run() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let url = format!("http://127.0.0.1:{}/search?q=boat", tb.addr.port());
+    let scan_with = |checks: &[&str]| {
+        let mut args: Vec<String> = ["--no-crawl", "--fail-on", "none"].map(String::from).to_vec();
+        for c in checks {
+            args.extend(["--check".to_string(), (*c).to_string()]);
+        }
+        let u = url.clone();
+        tokio::task::spawn_blocking(move || String::from_utf8_lossy(&run(u, args).stderr).into_owned())
+    };
+    let err = scan_with(&[]).await.unwrap();
+    assert!(
+        err.contains("not run without --oast-url") && err.contains("active-ssrf-oast"),
+        "{err}"
+    );
+    // Nothing to say when none was asked for.
+    let err = scan_with(&["active-xss-reflected"]).await.unwrap();
+    assert!(!err.contains("--oast-url"), "{err}");
+}

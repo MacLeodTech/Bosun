@@ -53,8 +53,8 @@ use tokio::task::JoinSet;
 pub use bodies::Layer;
 pub use fingerprint::SQLI_FINGERPRINT;
 pub use oast::{
-    CMDI_OAST, DNS_REBINDING_OAST, JWT_JKU_OAST, OastOptions, SQLI_OAST, SSRF_OAST, XSS_BLIND, XXE_OAST,
-    is_oast_check,
+    CMDI_OAST, DNS_REBINDING_OAST, JWT_JKU_OAST, OAST_CHECKS, OastOptions, SQLI_OAST, SSRF_OAST, XSS_BLIND,
+    XXE_OAST, is_oast_check,
 };
 pub use points::{Point, Req};
 pub use prune::Skipped;

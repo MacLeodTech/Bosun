@@ -5,6 +5,11 @@
   "vulns": [],
   "safe": [
     {
+      "class": "defaultcreds",
+      "path": "/vulnerabilities/brute/",
+      "note": "token and account lockout"
+    },
+    {
       "class": "csrf",
       "path": "/vulnerabilities/csrf/",
       "note": "token and the current password"

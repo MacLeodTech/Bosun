@@ -21,6 +21,17 @@ fn tries(rq: &Rq, name: &str) -> u32 {
     *n
 }
 
+/// The session a request belongs to, told apart by testbed as well.
+fn session(rq: &Rq) -> String {
+    format!("{} {}", rq.header("host"), rq.header("cookie"))
+}
+
+fn tokens() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, String>> {
+    static TOKENS: Mutex<std::collections::BTreeMap<String, String>> =
+        Mutex::new(std::collections::BTreeMap::new());
+    TOKENS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub(super) fn route(rq: &Rq) -> Option<Reply> {
     let (path, query) = rq.target.split_once('?').unwrap_or((rq.target, ""));
     let field = |n: &str| param(rq.body, n);
@@ -32,6 +43,24 @@ pub(super) fn route(rq: &Rq) -> Option<Reply> {
                 ("admin", "admin") => html("<h1>Dashboard</h1><a href=/portal/out>Sign out</a>"),
                 ("admin" | "carol", _) => html(&format!("Wrong password.{FORM}")),
                 _ => html(&format!("No such user: {}.{FORM}", escape(&u))),
+            }
+        }
+        // The same weak account behind a one-time token the server keeps for each session.
+        ("GET", "/portal-token/login") => {
+            let t = format!("tk{:x}", tries(rq, "token") * 7919);
+            tokens().insert(session(rq), t.clone());
+            html(&format!(
+                "<form method=post><input type=hidden name=csrf_token value={t}><input name=user><input type=password name=pass></form>"
+            ))
+        }
+        ("POST", "/portal-token/login") => {
+            let sent = field("csrf_token");
+            if sent.is_empty() || tokens().remove(&session(rq)) != Some(sent) {
+                Reply::new(403, "text/html", "bad token")
+            } else if field("user") == "admin" && field("pass") == "admin" {
+                html("<h1>Dashboard</h1>")
+            } else {
+                html("Invalid credentials.")
             }
         }
         ("POST", "/portal-safe/login") => {

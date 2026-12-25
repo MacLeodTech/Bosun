@@ -139,6 +139,8 @@ impl Form<'_> {
             let (identity, _) = s.headers().await.ok()?;
             raw = bosun_auth::with_identity(&raw, &identity);
         }
+        // A form with a one-time token needs a fresh one for every attempt.
+        let (raw, _turn) = Box::pin(sh.with_fresh_token(&req, raw, sh.opts.verify_tls)).await;
         sh.send_anonymous(&req, raw).await.map(|a| Seen::new(&a))
     }
 

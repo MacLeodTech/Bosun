@@ -4,6 +4,11 @@
   "source": "DVWA's own module list (vulnerabilities/ directory), read from the image's source at each security level. Cases with no class here (brute force, CSRF, CAPTCHA, JavaScript, CSP bypass) are left out. `reachable: false` marks a case a scanner that only sends requests cannot see (client-side, or a second-order flow).",
   "vulns": [
     {
+      "class": "defaultcreds",
+      "path": "/vulnerabilities/brute/",
+      "note": "Brute Force: admin/password"
+    },
+    {
       "class": "csrf",
       "path": "/vulnerabilities/csrf/",
       "note": "CSRF (the change-password form)"

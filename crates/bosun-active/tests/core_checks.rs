@@ -1463,3 +1463,32 @@ async fn without_a_second_account_no_account_is_hammered() {
     let got = login_findings(None, &["POST /portal/login"]).await;
     assert!(!got.iter().any(|f| f.starts_with("active-no-lockout")), "{got:?}");
 }
+
+/// A login form with an anti-forgery token is tried with a fresh one, or every attempt would be refused alike.
+#[tokio::test]
+async fn a_login_behind_an_anti_forgery_token_is_still_tried() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let target = Target {
+        method: Some("POST".into()),
+        body: Some("csrf_token=stale&user=&pass=".into()),
+        content_type: Some("application/x-www-form-urlencoded".into()),
+        headers: vec![("Cookie".into(), "psid=abc".into())],
+        ..get(format!("{base}/portal-token/login"))
+    };
+    let opts = Options {
+        checks: vec!["active-default-credentials".into()],
+        ..Options::default()
+    };
+    let r = scan(
+        &engine(tb.addr.port()),
+        &opts,
+        &[target],
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.findings.len(), 1, "{:?}", r.findings);
+    assert_eq!(r.findings[0].payload, "admin / admin");
+}

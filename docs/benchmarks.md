@@ -205,6 +205,21 @@ Outside the listed safe cases, `dvwa-impossible` still reports XPath injection i
 `/vulnerabilities/csp/`, before and after. That cookie selects DVWA's level, so this is a false positive. The
 "before" run also reported path traversal there.
 
+### Access control, gap plans phase 2 (2026-12-24)
+
+The `access` class adds DVWA's authorisation-bypass page: a case at low, a safe case at impossible. The harness signs
+in a second DVWA account and passes it as `--other-header`. One run each, Bosun only, against the phase 1 figures above:
+
+| Target | Cases | Requests, before | after | Seconds, before | after |
+|---|---|---|---|---|---|
+| dvwa | 11 of 12 (the new access case found) | 18,669 | 18,869 | 179 | 140 |
+| dvwa-impossible | 0 of 10 safe flagged | 28,649 | 28,563 | 2,230 | 2,197 |
+
+The request counts are the scan's own; the visitor and second-account crawls come on top. On `dvwa-impossible` the
+access checks sent 92 requests and reported four tentative `active-missing-auth` findings outside the listed cases:
+`instructions.php` (twice) and `config/config.inc.php.dist`, which DVWA does serve without a login, and
+`vulnerabilities/bac/log_viewer.php`, which answers 200 with an empty body (noise; not fixed).
+
 ### DVWA with a real browser (2026-12-24)
 
 `dvwa-browser` is DVWA at low, signed in, crawled with `--browser`. It found 9 of the 11 cases with 16,370 requests

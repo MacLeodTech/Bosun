@@ -42,6 +42,21 @@ const MATRIX: &[(&str, &str, &str)] = &[
         "discover_stage::discovery_adds_nothing_where_every_path_answers_and_is_off_unless_asked",
     ),
     (
+        "active-default-credentials",
+        "core_checks::login_weaknesses_are_found_and_not_on_the_hardened_twin",
+        "core_checks::login_weaknesses_are_found_and_not_on_the_hardened_twin",
+    ),
+    (
+        "active-user-enumeration",
+        "core_checks::login_weaknesses_are_found_and_not_on_the_hardened_twin",
+        "core_checks::login_weaknesses_are_found_and_not_on_the_hardened_twin",
+    ),
+    (
+        "active-no-lockout",
+        "core_checks::login_weaknesses_are_found_and_not_on_the_hardened_twin",
+        "core_checks::without_a_second_account_no_account_is_hammered",
+    ),
+    (
         "active-csrf",
         "core_checks::a_change_with_no_token_and_a_cross_site_cookie_is_reported_and_not_the_twins",
         "core_checks::a_change_with_no_token_and_a_cross_site_cookie_is_reported_and_not_the_twins",

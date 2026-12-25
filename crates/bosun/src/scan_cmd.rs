@@ -143,7 +143,8 @@ pub struct ScanArgs {
     #[arg(long)]
     pub post_forms: bool,
     /// The target is a test system whose data may be changed: also run the checks that save data (stored XSS, file
-    /// upload, blind XSS with --oast, race condition) and send POST forms, as --post-forms does. With --check, only
+    /// upload, blind XSS with --oast, race condition) and the ones that try passwords (default credentials, user
+    /// enumeration, lockout), and send POST forms, as --post-forms does. With --check, only
     /// the named checks run.
     #[arg(long)]
     pub test_system: bool,

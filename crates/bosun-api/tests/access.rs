@@ -314,3 +314,36 @@ async fn stopping_during_the_access_checks_is_shown_as_stopped() {
         "{d}"
     );
 }
+
+/// The lockout check tries the second account's name, and never the account the scan signs in with.
+#[tokio::test]
+async fn lockout_is_tried_on_the_second_account_only() {
+    let x = Ctx::new().await;
+    let a = x.sign_in("alice").await;
+    let b = x.sign_in("bob").await;
+    let (ca, cv, cb) = (
+        x.crawl(&[&a], 30).await,
+        x.crawl(&[], 30).await,
+        x.crawl(&[&b], 30).await,
+    );
+    let login = |user: &str| {
+        json!({ "login": { "url": format!("{}/login", x.base), "body": format!("user={user}&pass={user}pw") },
+                "capture": { "kind": "cookies" } })
+    };
+    let body = |own: &str, other: &str| {
+        json!({
+            "from_crawl": ca, "post_forms": true, "checks": ["active-no-lockout"], "session": login(own),
+            "access": { "visitor_crawl": cv, "other_crawl": cb, "other_session": login(other) },
+        })
+    };
+    let d = x.scan(body("alice", "bob")).await;
+    let found = d["results"].as_array().unwrap();
+    assert!(
+        found
+            .iter()
+            .any(|f| f["check"] == "active-no-lockout" && f["payload"].as_str().unwrap().starts_with("bob:")),
+        "{d}"
+    );
+    let d = x.scan(body("alice", "alice")).await;
+    assert_eq!(d["results"].as_array().unwrap().len(), 0, "{d}");
+}

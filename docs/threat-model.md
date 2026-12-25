@@ -1019,6 +1019,11 @@ This document says what is protected, from whom, and how. Code comments refer ba
   A scan with discovery (`discover`, on by default on a test system) asks for up to 2,000 guessed names per host, with
   `GET`, in the directories of its targets, inside the scope, the request limit and the rate, signed in as the scan is;
   names that sign out are never asked for, and a `GET` that changes data on such a name is a risk of running it.
+  The login checks try passwords, so they run only on a test system or when named: at most five well-known pairs per
+  login form, two made-up wrong passwords to see what a refusal looks like, `admin` against a made-up name, and eleven
+  wrong passwords for the second account. `admin` gets about half a dozen failed attempts, which can lock it on a
+  server with a low limit, and the lockout check can leave the second account locked. It is never run against the
+  account the scan signs in with, and only when that account's user name is in the second account's login request.
   The TLS check sends bare ClientHello messages (no key exchange) and one ordinary
   handshake that accepts any certificate to read it; both go through `Gate::check` as source `scanner` and count
   against the request cap. Findings of these checks carry a point of their own (`jwt:alg-none`, `tls:rc4`) so that

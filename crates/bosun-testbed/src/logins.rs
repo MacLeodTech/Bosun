@@ -1,0 +1,60 @@
+//! Planted login weaknesses, with a safe twin. `/portal/login` accepts `admin`/`admin`, says whether the user or
+//! the password was wrong and never locks. `/portal-safe/login` has a strong password, answers every failure alike
+//! and locks a name after five. `GET /portal/brute` accepts `admin`/`password` and shows the form again either way.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use super::{Reply, Rq, escape, html, param};
+
+const FORM: &str = "<form method=post><input name=user><input type=password name=pass></form>";
+
+fn tries(rq: &Rq, name: &str) -> u32 {
+    // Counted per testbed (its `Host` names the port), so parallel tests do not lock each other out.
+    static TRIES: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+    let mut t = TRIES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let n = t
+        .get_or_insert_with(HashMap::new)
+        .entry(format!("{} {name}", rq.header("host")))
+        .or_insert(0);
+    *n += 1;
+    *n
+}
+
+pub(super) fn route(rq: &Rq) -> Option<Reply> {
+    let (path, query) = rq.target.split_once('?').unwrap_or((rq.target, ""));
+    let field = |n: &str| param(rq.body, n);
+    Some(match (rq.method, path) {
+        ("GET", "/portal/login" | "/portal-safe/login") => html(FORM),
+        ("POST", "/portal/login") => {
+            let (u, p) = (field("user"), field("pass"));
+            match (u.as_str(), p.as_str()) {
+                ("admin", "admin") => html("<h1>Dashboard</h1><a href=/portal/out>Sign out</a>"),
+                ("admin" | "carol", _) => html(&format!("Wrong password.{FORM}")),
+                _ => html(&format!("No such user: {}.{FORM}", escape(&u))),
+            }
+        }
+        ("POST", "/portal-safe/login") => {
+            let (u, p) = (field("user"), field("pass"));
+            if u == "admin" && p == "b7#kQ2!vXz-long" {
+                html("<h1>Dashboard</h1>")
+            } else if tries(rq, &u) > 5 {
+                Reply::new(429, "text/html", "Too many attempts. Try again later.")
+            } else {
+                html(&format!("Invalid credentials for {}.{FORM}", escape(&u)))
+            }
+        }
+        ("GET", "/portal/brute") if query.contains("password=") => {
+            let (u, p) = (param(query, "username"), param(query, "password"));
+            let said = if u == "admin" && p == "password" {
+                "<p>Welcome to the protected area, admin</p>"
+            } else {
+                "<pre>Username and/or password incorrect.</pre>"
+            };
+            html(&format!(
+                "<form method=get><input name=username><input type=password name=password></form>{said}"
+            ))
+        }
+        _ => return None,
+    })
+}

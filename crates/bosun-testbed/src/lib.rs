@@ -68,6 +68,7 @@ mod h3;
 mod jwtkeys;
 #[cfg(feature = "legacy-tls")]
 mod legacytls;
+mod logins;
 mod oast;
 mod smuggle;
 mod unlinked;
@@ -1012,6 +1013,7 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             .or_else(|| found::route(rq))
             .or_else(|| eval::route(rq))
             .or_else(|| forms::route(rq))
+            .or_else(|| logins::route(rq))
             .or_else(|| unlinked::route(rq))
             .unwrap_or_else(|| Reply::new(404, "text/html", "not found")),
     }

@@ -845,6 +845,48 @@ impl Req {
         r
     }
 
+    /// The named values of the query and of a form or JSON body.
+    pub(crate) fn params(&self) -> Vec<(String, String)> {
+        let mut out = self.query.clone().unwrap_or_default();
+        match &self.body {
+            Body::Form(f) => out.extend(f.iter().cloned()),
+            Body::Json(Value::Object(o)) => {
+                out.extend(
+                    o.iter()
+                        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))),
+                );
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// This request with the value of the parameter `name` changed.
+    pub(crate) fn set(&self, name: &str, value: &str) -> Req {
+        let mut r = self.clone();
+        for (k, v) in r.query.iter_mut().flatten() {
+            if k == name {
+                *v = value.into();
+            }
+        }
+        match &mut r.body {
+            Body::Form(f) => {
+                for (k, v) in f {
+                    if k == name {
+                        *v = value.into();
+                    }
+                }
+            }
+            Body::Json(Value::Object(o)) => {
+                if let Some(v) = o.get_mut(name) {
+                    *v = Value::String(value.into());
+                }
+            }
+            _ => {}
+        }
+        r
+    }
+
     /// This request without the query parameter `name`.
     pub fn without_param(&self, name: &str) -> Req {
         let mut r = self.clone();

@@ -1018,6 +1018,42 @@ async fn access_of(st: &AppState, b: &ScanStartBody) -> Result<Option<Access>, S
     }))
 }
 
+/// The user name a login request sends, when it is written in its body (a form or a JSON object).
+fn user_name(login: &crate::sessionspec::SessionSpec) -> Option<String> {
+    let body = login.login.body.as_deref()?;
+    let fields: Vec<(String, String)> = match serde_json::from_str::<serde_json::Value>(body) {
+        Ok(serde_json::Value::Object(o)) => o
+            .into_iter()
+            .filter_map(|(k, v)| Some((k, v.as_str()?.to_string())))
+            .collect(),
+        _ => url::form_urlencoded::parse(body.as_bytes())
+            .into_owned()
+            .collect(),
+    };
+    ["user", "email", "login", "account", "uid", "name"]
+        .iter()
+        .find_map(|w| {
+            fields
+                .iter()
+                .find(|(k, v)| k.to_ascii_lowercase().contains(w) && !v.is_empty() && !v.contains("{{"))
+        })
+        .map(|(_, v)| v.clone())
+}
+
+/// The second account's user name, for the lockout check: only when it is another one than the scan's own.
+async fn lockout_user(st: &AppState, b: &ScanStartBody) -> Option<String> {
+    let spec = b.access.as_ref()?;
+    let other = crate::sessionspec::resolve(st, &spec.other_session, &spec.other_session_macro)
+        .await
+        .ok()??;
+    let own = crate::sessionspec::resolve(st, &b.session, &b.session_macro)
+        .await
+        .ok()?;
+    let other = user_name(&other)?;
+    let own = own.as_ref().and_then(user_name);
+    (!own.is_some_and(|o| o.eq_ignore_ascii_case(&other))).then_some(other)
+}
+
 async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
     let custom = custom_active(st).await;
     let (opts, targets) = match build(b, &custom) {
@@ -1049,6 +1085,7 @@ async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
         );
         opts.oast = Some(bosun_active::OastOptions { client: view, wait });
     }
+    opts.lockout_user = lockout_user(st, b).await;
     Ok(Prepared {
         opts,
         targets,

@@ -1378,3 +1378,88 @@ async fn csrf_needs_a_cookie_login_and_a_request_another_site_can_send() {
     let json = [("POST", "/account/email", r#"{"email":"a@b.test"}"#)];
     assert!(forged(COOKIE, true, &json).await.is_empty());
 }
+
+const LOGIN_CHECKS: [&str; 3] = [
+    "active-default-credentials",
+    "active-user-enumeration",
+    "active-no-lockout",
+];
+
+/// Scans the login forms with the three login checks. `check path` of each finding, sorted.
+async fn login_findings(lockout_user: Option<&str>, paths: &[&str]) -> Vec<String> {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let targets: Vec<Target> = paths
+        .iter()
+        .map(|p| match p.strip_prefix("POST ") {
+            Some(path) => Target {
+                method: Some("POST".into()),
+                body: Some("user=&pass=".into()),
+                content_type: Some("application/x-www-form-urlencoded".into()),
+                ..get(format!("{base}{path}"))
+            },
+            None => get(format!("{base}{p}")),
+        })
+        .collect();
+    let opts = Options {
+        checks: LOGIN_CHECKS.map(String::from).to_vec(),
+        lockout_user: lockout_user.map(String::from),
+        ..Options::default()
+    };
+    let r = scan(
+        &engine(tb.addr.port()),
+        &opts,
+        &targets,
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap();
+    let mut got: Vec<String> = r
+        .findings
+        .iter()
+        .map(|f| {
+            let path = f
+                .url
+                .trim_start_matches(&base)
+                .split('?')
+                .next()
+                .unwrap()
+                .to_string();
+            format!("{} {path}", f.check)
+        })
+        .collect();
+    got.sort();
+    got
+}
+
+#[tokio::test]
+async fn login_weaknesses_are_found_and_not_on_the_hardened_twin() {
+    let got = login_findings(
+        Some("carol"),
+        &[
+            "POST /portal/login",
+            "POST /portal-safe/login",
+            "/portal/brute?username=&password=&Login=Login",
+            "/search?q=boat",
+        ],
+    )
+    .await;
+    assert_eq!(
+        got,
+        [
+            "active-default-credentials /portal/brute",
+            "active-default-credentials /portal/login",
+            "active-no-lockout /portal/brute",
+            "active-no-lockout /portal/login",
+            "active-user-enumeration /portal/login",
+        ]
+    );
+}
+
+/// The lockout check locks accounts: it runs only for the second account it is given.
+#[tokio::test]
+async fn without_a_second_account_no_account_is_hammered() {
+    let got = login_findings(None, &["POST /portal/login"]).await;
+    assert!(!got.iter().any(|f| f.starts_with("active-no-lockout")), "{got:?}");
+}

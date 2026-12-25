@@ -47,6 +47,7 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(GRAPHQL) {
         crate::checks::boxed(|| graphql(sh, req)).await;
     }
+    crate::checks::boxed(|| crate::login_checks::login_checks(sh, req)).await;
     if o.enabled(crate::forgery::CSRF) {
         crate::checks::boxed(|| crate::forgery::csrf_check(sh, req)).await;
     }

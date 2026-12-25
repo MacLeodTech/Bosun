@@ -35,8 +35,12 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
   `--timeout SECONDS` bound the work.
 
 **A test system.** By default no check saves data in the target. `--test-system` says it may: stored XSS, file upload,
-blind XSS (with `--oast`) and race conditions run too, and POST forms are sent. With `--check`, only the named checks
+blind XSS (with `--oast`), race conditions and the login checks below run too, and POST forms are sent. With `--check`, only the named checks
 run. Never use it against data you want to keep. The audit log records it.
+
+**Logins.** On a test system the login forms found are also tried for default credentials and for answers that tell
+user names apart. The lockout check needs the second account's user name, so it runs for scans started in the web UI
+or through the API with a second login (`access.other_session`), not from `--other-header`.
 
 **Unlinked files.** `--discover` (on by default with `--test-system`; `--no-discover` turns it off) looks in the
 directories of the crawled pages for names nothing links to: up to 2,000 requests per host, within `--max-requests`

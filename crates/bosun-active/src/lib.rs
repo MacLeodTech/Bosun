@@ -23,6 +23,7 @@ mod checks;
 mod code;
 mod csrf;
 mod forgery;
+mod login_checks;
 pub use csrf::is_token_name;
 mod extra;
 mod fingerprint;
@@ -112,6 +113,18 @@ pub const CHECKS: &[(&str, &str)] = &[
     (
         EXPOSED_FILE,
         "Files served that should not be (backups, database dumps, environment files, repository data): found by discovery, which a scan of a test system runs",
+    ),
+    (
+        login_checks::DEFAULT_CREDENTIALS,
+        "Default credentials (tries passwords: test systems or when named): at most five well-known pairs on a login form",
+    ),
+    (
+        login_checks::USER_ENUMERATION,
+        "User enumeration (tries passwords: test systems or when named): a wrong password is answered differently for `admin` and a made-up name",
+    ),
+    (
+        login_checks::NO_LOCKOUT,
+        "No lockout (tries passwords: test systems or when named): eleven wrong passwords for the second account change nothing; it can leave that account locked",
     ),
     (
         forgery::CSRF,
@@ -255,12 +268,16 @@ pub const CHECKS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Checks that change state in the application (they save data), off unless named in [`Options::checks`].
+/// Checks that change state in the application (they save data, or try passwords and can lock accounts), off unless
+/// named in [`Options::checks`] or the scan is of a test system.
 pub const DESTRUCTIVE: &[&str] = &[
     checks::XSS_STORED,
     checks::FILE_UPLOAD,
     oast::XSS_BLIND,
     race::RACE_CONDITION,
+    login_checks::DEFAULT_CREDENTIALS,
+    login_checks::USER_ENUMERATION,
+    login_checks::NO_LOCKOUT,
 ];
 
 pub fn is_destructive(id: &str) -> bool {
@@ -296,6 +313,7 @@ pub const OPT_IN: &[&str] = &[
 /// either this id (every enabled YAML check) or a check's own id.
 pub use code::{CODE_INJECTION, NOSQL_INJECTION, RFI};
 pub use forgery::CSRF;
+pub use login_checks::{DEFAULT_CREDENTIALS, NO_LOCKOUT, USER_ENUMERATION};
 pub use timing::TIMING_HINT;
 pub const CUSTOM_YAML: &str = "active-custom-yaml";
 
@@ -400,6 +418,9 @@ pub struct Options {
     /// The target is a test system whose data may be changed: with no checks named, the [`DESTRUCTIVE`] ones run
     /// too. Off by default.
     pub test_system: bool,
+    /// The second account's user name, which the lockout check may try wrong passwords for. Without it that check
+    /// does not run.
+    pub lockout_user: Option<String>,
     /// Put a fresh anti-CSRF token into form posts that carry one. On by default.
     pub csrf: bool,
     /// Report only findings at least this sure (ZAP's alert threshold). `None` reports all; the ones left out are
@@ -444,6 +465,7 @@ impl Default for Options {
             logged_out: None,
             session_poll: None,
             test_system: false,
+            lockout_user: None,
             csrf: true,
             min_confidence: None,
             max_per_check: 0,

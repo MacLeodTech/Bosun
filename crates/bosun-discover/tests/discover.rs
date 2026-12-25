@@ -158,3 +158,21 @@ async fn the_gate_the_limit_and_the_stop_switch_hold() {
     };
     assert!(discover(&e, &bad, &(), &Stop::new()).await.is_err());
 }
+
+/// A name that happens to be in the page (`body`, `html`) does not make an identical answer a different one.
+#[tokio::test]
+async fn a_word_that_is_in_the_not_found_page_is_not_a_hit() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let port = tb.addr.port();
+    let o = bosun_discover::Options {
+        base: format!("http://127.0.0.1:{port}/anything/"),
+        words: ["body", "html", "Nothing", "admin"].map(String::from).to_vec(),
+        max_depth: 0,
+        ..bosun_discover::Options::default()
+    };
+    let r = bosun_discover::discover(&engine(port), &o, &(), &bosun_crawl::Stop::new())
+        .await
+        .unwrap();
+    let words: Vec<&str> = r.hits.iter().map(|h| h.word.as_str()).collect();
+    assert!(words.is_empty(), "{words:?}");
+}

@@ -1016,6 +1016,9 @@ This document says what is protected, from whom, and how. Code comments refer ba
   holding code that prints a product (no outside host). The CSRF check asks for the page once without the session
   cookie, to see how it is set; only on a test system does it then send the change twice more, once with a foreign
   `Origin` and `Referer`, which repeats a data-changing request (a password form is changed to whatever it was sent).
+  A scan with discovery (`discover`, on by default on a test system) asks for up to 2,000 guessed names per host, with
+  `GET`, in the directories of its targets, inside the scope, the request limit and the rate, signed in as the scan is;
+  names that sign out are never asked for, and a `GET` that changes data on such a name is a risk of running it.
   The TLS check sends bare ClientHello messages (no key exchange) and one ordinary
   handshake that accepts any certificate to read it; both go through `Gate::check` as source `scanner` and count
   against the request cap. Findings of these checks carry a point of their own (`jwt:alg-none`, `tls:rc4`) so that

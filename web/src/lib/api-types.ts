@@ -3927,6 +3927,19 @@ export interface components {
             /** @description The path below the wordlist directory (see `GET /intruder/wordlists`). */
             name: string;
         };
+        /** @description What the discovery stage of a scan did. */
+        DiscoverySummary: {
+            /** @description Directories looked in. */
+            directories: number;
+            /** @description Files and pages found that were not among the targets. */
+            found: number;
+            /**
+             * Format: int64
+             * @description Requests it sent; they are in the scan's total and count against its limit.
+             */
+            requests: number;
+            warnings: string[];
+        };
         DraftBody: {
             /**
              * Format: int64
@@ -5688,6 +5701,7 @@ export interface components {
              * @description Fresh anti-CSRF tokens put into form posts.
              */
             csrf_refreshes: number;
+            discovery?: components["schemas"]["DiscoverySummary"] | null;
             /**
              * Format: int64
              * @description Fields that were a button's label or an anti-forgery token, per their form: no injection check was sent.
@@ -5822,6 +5836,11 @@ export interface components {
              * @description The least time between two request starts in one unit, milliseconds (at most 60000).
              */
             delay_ms?: number | null;
+            /**
+             * @description Look for unlinked files and pages in the directories of the targets first, and test what is found. Default:
+             *     on for a test system.
+             */
+            discover?: boolean | null;
             /**
              * Format: int64
              * @description Test what a finished crawl found: its pages, forms and script requests.

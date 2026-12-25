@@ -20,6 +20,10 @@ const FILES: &[(&str, &str)] = &[
     ("secure_testbed", include_str!("secure_testbed.rs")),
     ("access", include_str!("../../bosun-api/tests/access.rs")),
     (
+        "discover_stage",
+        include_str!("../../bosun-api/tests/discover_stage.rs"),
+    ),
+    (
         "real_browser",
         include_str!("../../bosun-browser/tests/real_browser.rs"),
     ),
@@ -31,6 +35,11 @@ const MATRIX: &[(&str, &str, &str)] = &[
         "active-code-injection",
         "core_checks::code_injection_is_found_and_not_by_a_calculator",
         "core_checks::code_injection_is_found_and_not_by_a_calculator",
+    ),
+    (
+        "active-exposed-file",
+        "discover_stage::a_scan_finds_unlinked_files_and_leaves_sign_out_alone",
+        "discover_stage::discovery_adds_nothing_where_every_path_answers_and_is_off_unless_asked",
     ),
     (
         "active-csrf",

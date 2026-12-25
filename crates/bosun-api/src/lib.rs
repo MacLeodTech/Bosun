@@ -45,6 +45,7 @@ pub mod sequencer;
 pub mod sessionspec;
 pub mod shapes;
 pub mod sso;
+mod stage;
 pub mod targets;
 pub mod totp;
 pub mod trackers;

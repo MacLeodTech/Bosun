@@ -32,6 +32,8 @@
   let checks = $state<Check[]>([]);
   let named = $state<string[]>([]);
   let testSystem = $state(false);
+  // Unlinked files are looked for on a test system unless the box says otherwise.
+  let discover = $state<boolean | null>(null);
   // The intrusive checks (the SQL injection fingerprint) need the person to confirm the targets of this scan.
   let confirmIntrusive = $state(false);
   const intrusiveNamed = $derived(checks.some((c) => c.intrusive && named.includes(c.id)));
@@ -130,6 +132,7 @@
       max_requests: maxRequests,
       checks: named,
       test_system: testSystem,
+      discover: discover ?? undefined,
       confirm_fingerprint: intrusiveNamed && confirmIntrusive ? [...new Set(targets.map((t) => hostPort(t.url)).filter((h): h is string => !!h))] : [],
       // Sign in with the login request (cookies kept), and again when the session ends. A password is a vault entry.
       session: signIn && !macro ? loginSession(loginUrl, loginBody, tokenUrl, tokenPattern) : undefined,
@@ -259,6 +262,7 @@
   </label>
   <label class="small">Requests <input class="num" type="number" min="0" aria-label="Request limit (0 for none)" bind:value={maxRequests} /></label>
   <label class="small check"><input type="checkbox" aria-label="This is a test system" bind:checked={testSystem} /> This is a test system (also run checks that change data)</label>
+  <label class="small check"><input type="checkbox" aria-label="Look for unlinked files" checked={discover ?? testSystem} onchange={(e) => (discover = e.currentTarget.checked)} /> Look for unlinked files (backups, secrets and pages nothing links to)</label>
   <button class="primary" data-testid="scans-start" disabled={!canSend || urls.trim().length < 8 || (intrusiveNamed && !confirmIntrusive)} onclick={start}>Queue scan</button>
 </Toolbar>
 <Toolbar label="Scan targets">

@@ -110,6 +110,10 @@ pub const CHECKS: &[(&str, &str)] = &[
         "OS command injection: an injected command's output (a computed number) comes back, or an injected sleep delays the answer",
     ),
     (
+        EXPOSED_FILE,
+        "Files served that should not be (backups, database dumps, environment files, repository data): found by discovery, which a scan of a test system runs",
+    ),
+    (
         forgery::CSRF,
         "Cross-site request forgery: a change signed in by a cookie that is not SameSite, with no anti-forgery token; on a test system it is sent again as if from another site",
     ),
@@ -298,6 +302,8 @@ pub const CUSTOM_YAML: &str = "active-custom-yaml";
 /// Access control. Like [`DOM_XSS`] the engine here sends nothing for them: they compare identities, which the
 /// API's scan does from the crawls it was given.
 pub const MISSING_AUTH: &str = "active-missing-auth";
+/// Reported by a scan that runs discovery, not by the engine.
+pub const EXPOSED_FILE: &str = "active-exposed-file";
 pub const BROKEN_ACCESS: &str = "active-broken-access";
 
 /// Client-side desync, found through the browser like [`DOM_XSS`].

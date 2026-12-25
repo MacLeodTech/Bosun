@@ -221,6 +221,13 @@ pub struct ScanArgs {
     /// pages that need no login.
     #[arg(long)]
     pub no_access_checks: bool,
+    /// Look for unlinked files and pages in the directories of the targets, test what is found, and report backups
+    /// and secrets that are served. On by default with `--test-system`.
+    #[arg(long, conflicts_with = "no_discover")]
+    pub discover: bool,
+    /// Do not look for unlinked files, even with `--test-system`.
+    #[arg(long)]
+    pub no_discover: bool,
     /// Let the scope reach loopback and private addresses (needed for a service on localhost or in a CI network).
     #[arg(long)]
     pub allow_private: bool,
@@ -505,6 +512,12 @@ async fn scan(
         if let Some(access) = &access {
             body["access"] = access.clone();
         }
+        // Left out, the server decides by `test_system`. Once is enough for a scan in several batches.
+        if !ids.is_empty() || a.no_discover {
+            body["discover"] = json!(false);
+        } else if a.discover {
+            body["discover"] = json!(true);
+        }
         body["csrf"] = json!(!a.no_csrf_refresh);
         body["min_confidence"] = json!(a.min_confidence);
         body["max_per_check"] = json!(a.max_per_check);
@@ -683,6 +696,17 @@ fn status_line(d: &Value) -> Option<String> {
 fn summary_lines(d: &Value) -> Vec<String> {
     let mut out: Vec<String> = status_line(d).into_iter().collect();
     let n = |k: &str| d[k].as_u64().unwrap_or(0);
+    if d["discovery"].is_object() {
+        out.push(format!(
+            "discovery: {} unlinked file(s) or page(s) found in {} directory(ies), {} request(s)",
+            d["discovery"]["found"].as_u64().unwrap_or(0),
+            d["discovery"]["directories"].as_u64().unwrap_or(0),
+            d["discovery"]["requests"].as_u64().unwrap_or(0),
+        ));
+        for w in d["discovery"]["warnings"].as_array().into_iter().flatten() {
+            out.push(format!("  warning: {}", w.as_str().unwrap_or("?")));
+        }
+    }
     if d["access"].is_object() {
         out.push(format!(
             "access checks: {} request(s) replayed without a login, {} as a second account",

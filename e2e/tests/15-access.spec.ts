@@ -79,3 +79,15 @@ test('spider: stopping while the other identities crawl stops that crawl and sta
   await expect(sp.getByTestId('spider-scan')).toBeEnabled();
   await page.unroute(/\/api\/v1\/crawl\/crawls\/\d+\?from=1000000$/);
 });
+
+test('scans: looking for unlinked files follows the test system box unless set itself', async () => {
+  await page.getByRole('navigation').getByRole('button', { name: 'Scans' }).click();
+  const scans = page.getByRole('tabpanel', { name: 'Scans', exact: true });
+  const box = scans.getByLabel('Look for unlinked files');
+  await expect(box).not.toBeChecked();
+  await scans.getByLabel('This is a test system').check();
+  await expect(box).toBeChecked();
+  await box.uncheck();
+  await scans.getByLabel('This is a test system').uncheck();
+  await expect(box).not.toBeChecked();
+});

@@ -70,6 +70,7 @@ mod jwtkeys;
 mod legacytls;
 mod oast;
 mod smuggle;
+mod unlinked;
 pub use h2::{Downgrade, start_secure, start_secure_with};
 pub use h3::start_h3;
 pub use smuggle::{Framing, framing_addr, start_desync, start_framing};
@@ -1011,6 +1012,7 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             .or_else(|| found::route(rq))
             .or_else(|| eval::route(rq))
             .or_else(|| forms::route(rq))
+            .or_else(|| unlinked::route(rq))
             .unwrap_or_else(|| Reply::new(404, "text/html", "not found")),
     }
 }

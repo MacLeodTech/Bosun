@@ -70,6 +70,9 @@ struct Inner {
     error: Option<String>,
     report: Option<Report>,
     access: Option<AccessSummary>,
+    discovery: Option<crate::stage::DiscoverySummary>,
+    /// Targets discovery added.
+    discovered: usize,
     last_event: Option<std::time::Instant>,
 }
 
@@ -359,6 +362,10 @@ pub struct ScanStartBody {
     /// account, as that account. Needs `from_crawl` and this scan's credentials (`headers` or a login).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<AccessSpec>,
+    /// Look for unlinked files and pages in the directories of the targets first, and test what is found. Default:
+    /// on for a test system.
+    #[serde(default)]
+    pub discover: Option<bool>,
     /// Set by the server from `access` when the scan starts. Whatever a client sends is replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(ignore)]
@@ -586,6 +593,8 @@ pub struct ScanDetail {
     /// What the access checks compared and could not; absent when the scan did not ask for them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access: Option<AccessSummary>,
+    /// What discovery did, when the scan ran it.
+    pub discovery: Option<crate::stage::DiscoverySummary>,
     /// Targets the gate refused (outside the scope). Never contacted. Filled when the scan has ended.
     pub refused: Vec<String>,
     /// The request cap ended the scan with work left.
@@ -677,7 +686,7 @@ fn info(j: &Job) -> ScanInfo {
     ScanInfo {
         id: j.id,
         state,
-        targets: j.targets,
+        targets: j.targets + g.discovered,
         created_ms: j.created_ms,
         units_done: g.units_done,
         units_total: g.units_total,
@@ -730,6 +739,7 @@ fn detail(j: &Job) -> ScanDetail {
         below_threshold: r.below_threshold,
         by_check: r.answers.by_check,
         access: g.access.clone(),
+        discovery: g.discovery.clone(),
     }
 }
 
@@ -967,6 +977,7 @@ struct Prepared {
     targets: Vec<Target>,
     session: Option<Arc<bosun_auth::Session>>,
     access: Option<Access>,
+    discover: bool,
 }
 
 /// What the access checks replay, and as whom besides the scan's own login.
@@ -1043,6 +1054,7 @@ async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
         targets,
         session,
         access: access_of(st, b).await?,
+        discover: b.discover.unwrap_or(b.test_system),
     })
 }
 
@@ -1153,16 +1165,29 @@ fn without_route_twins(targets: &[Target]) -> Vec<Target> {
 async fn run(st: AppState, job: Arc<Job>, prepared: Prepared) {
     let Prepared {
         opts,
-        targets,
+        mut targets,
         session,
         access,
+        discover,
     } = prepared;
     let signed_in = session.clone();
     let sink = Arc::new(ApiSink {
         st: st.clone(),
         job: job.clone(),
     });
-    // Access checks go first: the attacks change the target's data and can end the sessions they compare.
+    // Discovery first: what it finds is attacked like any other target.
+    let mut stage = crate::stage::Stage::default();
+    if discover && !job.ctl.is_stopped() {
+        stage = crate::stage::discover(&st, &targets, &opts, session.clone(), &job.ctl, sink.as_ref()).await;
+        let added = stage.targets.len();
+        targets.append(&mut stage.targets);
+        let mut g = lock(&job.inner);
+        g.discovered = added;
+        g.discovery = Some(stage.summary.clone());
+        drop(g);
+    }
+    let found_requests = stage.summary.requests;
+    // Access checks go first of the replays: the attacks change the target's data and can end the sessions they compare.
     let (mut access_found, mut access_requests, mut access_error) = (Vec::new(), 0, None);
     if let Some(a) = access.filter(|_| !job.ctl.is_stopped()) {
         let (own, error) = browser_headers(&opts.headers, signed_in.as_deref()).await;
@@ -1178,13 +1203,18 @@ async fn run(st: AppState, job: Arc<Job>, prepared: Prepared) {
             None => second.then_some(other),
         };
         access_error = error;
+        let mut within = opts.clone();
+        if opts.max_requests > 0 {
+            // 0 means no limit, so what is used up is left as a limit of one.
+            within.max_requests = opts.max_requests.saturating_sub(found_requests).max(1);
+        }
         let accounts = crate::access::Accounts {
             own,
             other,
             marker: a.marker,
         };
         let (found, summary) =
-            crate::access::check(&st, &plan, &accounts, &opts, &job.ctl, sink.as_ref()).await;
+            crate::access::check(&st, &plan, &accounts, &within, &job.ctl, sink.as_ref()).await;
         access_requests = summary.requests;
         access_found = found;
         lock(&job.inner).access = Some(summary);
@@ -1192,7 +1222,8 @@ async fn run(st: AppState, job: Arc<Job>, prepared: Prepared) {
     // What the access checks left of the request limit. 0 means no limit, so a scan that used it all is given
     // nothing to attack instead.
     let mut limited = opts.clone();
-    let spent = opts.max_requests > 0 && access_requests >= opts.max_requests;
+    let used = found_requests + access_requests;
+    let spent = opts.max_requests > 0 && used >= opts.max_requests;
     let mut result = if spent {
         Ok(bosun_active::Report {
             truncated: true,
@@ -1200,7 +1231,7 @@ async fn run(st: AppState, job: Arc<Job>, prepared: Prepared) {
         })
     } else {
         if opts.max_requests > 0 {
-            limited.max_requests = opts.max_requests - access_requests;
+            limited.max_requests = opts.max_requests - used;
         }
         bosun_active::scan_with_session(
             &st.inner.repeater,
@@ -1213,7 +1244,8 @@ async fn run(st: AppState, job: Arc<Job>, prepared: Prepared) {
         .await
     };
     if let Ok(r) = &mut result {
-        r.requests += access_requests;
+        r.requests += used;
+        r.findings.append(&mut stage.findings);
         r.findings.append(&mut access_found);
         r.stopped |= job.ctl.is_stopped();
         if r.session_error.is_none() {

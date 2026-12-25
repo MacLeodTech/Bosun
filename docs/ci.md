@@ -38,6 +38,11 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
 blind XSS (with `--oast`) and race conditions run too, and POST forms are sent. With `--check`, only the named checks
 run. Never use it against data you want to keep. The audit log records it.
 
+**Unlinked files.** `--discover` (on by default with `--test-system`; `--no-discover` turns it off) looks in the
+directories of the crawled pages for names nothing links to: up to 2,000 requests per host, within `--max-requests`
+and `--rate`. What it finds is tested like any page, and a backup, database dump or environment file that is served is
+reported (`active-exposed-file`).
+
 **Passive findings.** What the passive scanner sees on the scanned sites (cookie flags, headers, secrets in pages,
 known-vulnerable components) is part of the result: printed, in `--json` under `passive`, in the SARIF report and
 counted for `--fail-on`. `--no-passive` leaves it out. A pipeline with `--fail-on low` or `medium` may newly fail on

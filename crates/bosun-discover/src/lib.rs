@@ -27,7 +27,7 @@ use bosun_scope::ScopeError;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
-mod words;
+pub mod words;
 
 pub use words::{PARAMS, PATHS};
 
@@ -83,6 +83,9 @@ pub struct Options {
     pub verify_tls: bool,
     pub timeout_secs: u64,
     pub max_body: usize,
+    /// The pace shared with whatever else is sending to the target.
+    #[serde(skip)]
+    pub pace: Option<bosun_http::Pace>,
 }
 
 impl Default for Options {
@@ -103,6 +106,7 @@ impl Default for Options {
             verify_tls: false,
             timeout_secs: 20,
             max_body: 256 * 1024,
+            pace: None,
         }
     }
 }
@@ -194,6 +198,8 @@ struct Sig {
     len: usize,
     words: usize,
     hash: u64,
+    /// The body as it came, the name still in it.
+    raw: u64,
     location: Option<String>,
     content_type: Option<String>,
     reflected: bool,
@@ -210,6 +216,8 @@ fn signature(ex: &Exchange, needles: &[&str], weak: &[String]) -> Option<Sig> {
         r.body.clone()
     };
     let mut text = String::from_utf8_lossy(&body).into_owned();
+    let mut raw = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut raw);
     // A one- or two-letter name (`q`, `id`) is in almost every page, so it says nothing and is not taken out.
     let reflected = needles.iter().any(|n| n.len() >= 3 && text.contains(n));
     // A parameter name alone (`body`, `title`) is part of many pages. It is taken out only when the page echoes the
@@ -238,6 +246,7 @@ fn signature(ex: &Exchange, needles: &[&str], weak: &[String]) -> Option<Sig> {
         len: text.len(),
         words: text.split_whitespace().count(),
         hash: h.finish(),
+        raw: raw.finish(),
         location: header("location"),
         content_type: header("content-type"),
         reflected,
@@ -277,6 +286,8 @@ impl Baseline {
         self.sigs.iter().any(|b| {
             b.status == s.status
                 && (b.hash == s.hash
+                    // Byte for byte what a made-up name gets, whatever words the page has.
+                    || b.raw == s.raw && b.location == s.location
                     || b.len.abs_diff(s.len) <= self.tolerance
                         && b.words.abs_diff(s.words) <= self.tolerance / 4 + 2)
         })
@@ -372,7 +383,7 @@ async fn fetch_raw(
         max_response: o.max_body,
         reuse: false,
         legacy_tls: false,
-        pace: None,
+        pace: o.pace.clone(),
     };
     let target = Target::new(u.scheme, &u.host, u.port);
     let started = Instant::now();

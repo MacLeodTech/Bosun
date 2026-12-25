@@ -412,3 +412,39 @@ async fn a_signed_in_scan_tests_access_as_a_visitor_and_as_a_second_account() {
     let (_, err) = scan_with(vec![s("--other-header"), b]).await.unwrap();
     assert!(err.contains("--other-header needs"), "{err}");
 }
+
+/// Discovery runs when asked, or on a test system unless switched off; the summary says what it did.
+#[tokio::test(flavor = "multi_thread")]
+async fn discovery_is_asked_for_or_comes_with_a_test_system() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let url = format!("http://127.0.0.1:{}/shared-docs/index", tb.addr.port());
+    for (extra, looked) in [
+        (vec![], false),
+        (vec!["--discover"], true),
+        (vec!["--test-system"], true),
+        (vec!["--test-system", "--no-discover"], false),
+    ] {
+        let mut args: Vec<String> = [
+            "--no-crawl",
+            "--check",
+            "active-exposed-file",
+            "--fail-on",
+            "none",
+        ]
+        .map(String::from)
+        .to_vec();
+        args.extend(extra.iter().map(|s| (*s).to_string()));
+        let u = url.clone();
+        let o = tokio::task::spawn_blocking(move || run(u, args)).await.unwrap();
+        let (out, err) = (
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        );
+        assert_eq!(
+            out.contains("/shared-docs/.env"),
+            looked,
+            "{extra:?}: {out}\n{err}"
+        );
+        assert_eq!(err.contains("discovery:"), looked, "{extra:?}: {err}");
+    }
+}

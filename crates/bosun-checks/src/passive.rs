@@ -42,6 +42,8 @@ static BUILTIN: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
         include_str!("builtin/package-file-disclosure.yaml"),
         include_str!("builtin/reverse-tabnabbing.yaml"),
         include_str!("builtin/token-in-browser-storage.yaml"),
+        include_str!("builtin/subdomain-takeover.yaml"),
+        include_str!("builtin/open-cloud-storage.yaml"),
     ]
     .iter()
     .filter_map(|t| parse(t).ok())
@@ -64,6 +66,7 @@ pub const CODE_RULES: &[&str] = &[
     "jwt-sensitive-claim",
     "cacheable-sensitive-response",
     "open-redirect-hint",
+    "cleartext-credentials",
 ];
 
 /// The ids of every check in this crate, for filters and docs.
@@ -162,6 +165,15 @@ const CACHEABLE: Code = Code {
     remediation: "Send `Cache-Control: no-store` (or at least `private`) on responses that depend on a login.",
     cwe: &[525],
     owasp: &["A04:2021 Insecure Design"],
+};
+const CLEARTEXT: Code = Code {
+    rule: "cleartext-credentials",
+    title: "Credentials sent or asked for over plain HTTP",
+    severity: Severity::Medium,
+    confidence: Confidence::Firm,
+    remediation: "Serve the whole site over HTTPS, redirect HTTP to it and send `Strict-Transport-Security`.",
+    cwe: &[319],
+    owasp: &["A02:2021 Cryptographic Failures"],
 };
 const OPEN_REDIRECT: Code = Code {
     rule: "open-redirect-hint",
@@ -791,6 +803,41 @@ fn cacheable(c: &mut Ctx<'_>) {
     );
 }
 
+re!(
+    PASSWORD_INPUT,
+    r#"(?i)<input\b[^>]{0,500}?\btype\s*=\s*["']?password\b"#
+);
+re!(
+    PASSWORD_PARAM,
+    r#"(?i)(?:^|[&?])[a-z0-9_.\[\]-]{0,30}?(?:password|passwd|pwd)[a-z0-9_.\[\]-]{0,30}=[^&]|"[a-z_]{0,30}(?:password|passwd|pwd)"\s*:\s*"[^"]"#
+);
+
+/// A password or an `Authorization` header crossing the network unencrypted, or a page asking for a password that
+/// would. This machine's own names are left alone: browsers treat them as secure, and nothing leaves the host.
+fn cleartext(c: &mut Ctx<'_>, html: bool) {
+    let s = &c.flow.summary;
+    let host = s.host.trim_matches(['[', ']']).to_ascii_lowercase();
+    let loopback = host == "localhost"
+        || host.ends_with(".localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    if s.scheme.as_str() != "http" || loopback {
+        return;
+    }
+    let request_body = c.flow.request.get(c.qh.body..).unwrap_or_default();
+    let query = s.path.split_once('?').map_or("", |x| x.1);
+    let why = if c.qh.get("authorization").is_some() {
+        "The request carried an `Authorization` header."
+    } else if PASSWORD_PARAM.is_match(request_body) || PASSWORD_PARAM.is_match(query.as_bytes()) {
+        "The request carried a password."
+    } else if html && c.body().is_some_and(|(_, b)| PASSWORD_INPUT.is_match(b)) {
+        "The page asks for a password."
+    } else {
+        return;
+    };
+    let key = base_path(c.flow).to_string();
+    c.emit(&CLEARTEXT, &key, why.to_string(), Vec::new());
+}
+
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -873,6 +920,7 @@ pub fn scan_flow_with(flow: &FlowDetail, now_ms: i64, custom: &[Compiled]) -> Ve
     jwt(&mut c);
     cacheable(&mut c);
     open_redirect(&mut c);
+    cleartext(&mut c, html);
 
     let status = flow.summary.status.unwrap_or(0);
     let msg = Message {
@@ -1039,6 +1087,93 @@ mod tests {
         ] {
             assert!(script(body).is_empty(), "{body}");
         }
+    }
+
+    #[test]
+    fn a_name_left_pointing_at_a_removed_service_is_reported_and_an_ordinary_404_is_not() {
+        for body in [
+            "<p><strong>There isn't a GitHub Pages site here.</strong></p>",
+            "<Error><Code>NoSuchBucket</Code><BucketName>shop-assets</BucketName></Error>",
+            r#"<iframe src="//www.herokucdn.com/error-pages/no-such-app.html"></iframe>"#,
+            "Fastly error: unknown domain: shop.test.",
+        ] {
+            let f = flow(404, "", "/", "", body);
+            assert_eq!(ids(&f), ["subdomain-takeover"], "{body}");
+        }
+        for f in [
+            flow(404, "", "/", "", "<h1>Page not found</h1>"),
+            flow(
+                200,
+                "",
+                "/help",
+                "",
+                "The error reads: There isn't a GitHub Pages site here.",
+            ),
+        ] {
+            assert!(ids(&f).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_storage_listing_is_reported_and_a_refused_one_is_not() {
+        for body in [
+            r#"<?xml version="1.0"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>shop</Name>"#,
+            r#"<?xml version="1.0"?><EnumerationResults ContainerName="x"><Blobs><Blob><Name>a</Name>"#,
+        ] {
+            assert_eq!(
+                ids(&flow(200, "", "/", "", body)),
+                ["open-cloud-storage"],
+                "{body}"
+            );
+        }
+        assert!(
+            ids(&flow(
+                403,
+                "",
+                "/",
+                "",
+                "<Error><Code>AccessDenied</Code></Error>"
+            ))
+            .is_empty()
+        );
+        assert!(ids(&html("<p>ListBucketResult is the XML an S3 listing uses</p>")).is_empty());
+    }
+
+    #[test]
+    fn secrets_sent_over_plain_http_are_reported_except_on_this_machine() {
+        let plain = |mut f: FlowDetail, host: &str| {
+            f.summary.scheme = Scheme::Http;
+            f.summary.host = host.into();
+            f
+        };
+        let login =
+            r#"<form method="post"><input type="password" name="p" autocomplete="new-password"></form>"#;
+        let basic = || flow(200, "Authorization: Basic YTpi\r\n", "/p", "", "x");
+        let posted = |body: &str| {
+            let mut f = flow(200, "", "/login", "", "x");
+            f.summary.method = "POST".into();
+            f.request = format!(
+                "POST /login HTTP/1.1\r\nHost: shop.test\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n{body}"
+            )
+            .into_bytes();
+            f
+        };
+        for f in [html(login), basic(), posted("user=a&password=hunter2")] {
+            assert!(ids(&plain(f, "shop.test")).contains(&"cleartext-credentials".to_string()));
+        }
+        for f in [html("<p>Welcome</p>"), posted("q=password&page=2")] {
+            assert!(ids(&plain(f, "shop.test")).is_empty());
+        }
+        for host in ["localhost", "127.0.0.1", "::1"] {
+            assert!(
+                !ids(&plain(basic(), host)).contains(&"cleartext-credentials".to_string()),
+                "{host}"
+            );
+        }
+        assert!(
+            !ids(&basic()).contains(&"cleartext-credentials".to_string()),
+            "https"
+        );
     }
 
     fn ids(f: &FlowDetail) -> Vec<String> {
@@ -1261,6 +1396,31 @@ mod tests {
                 html(r#"<script>localStorage.setItem("lang", "en")</script>"#),
             ),
             (
+                "subdomain-takeover",
+                flow(404, "", "/", "", "There isn't a GitHub Pages site here."),
+                flow(404, "", "/", "", "Not found"),
+            ),
+            (
+                "open-cloud-storage",
+                flow(
+                    200,
+                    "",
+                    "/",
+                    "",
+                    "<?xml version=\"1.0\"?><ListBucketResult><Name>a</Name>",
+                ),
+                flow(200, "", "/", "", "<p>Files</p>"),
+            ),
+            (
+                "cleartext-credentials",
+                {
+                    let mut f = flow(200, "Authorization: Basic YTpi\r\n", "/p", "", "x");
+                    f.summary.scheme = Scheme::Http;
+                    f
+                },
+                flow(200, "Authorization: Basic YTpi\r\n", "/p", "", "x"),
+            ),
+            (
                 "mixed-content-active",
                 html(r#"<script src="http://cdn.test/a.js"></script>"#),
                 html(r#"<script src="https://cdn.test/a.js"></script>"#),
@@ -1363,7 +1523,7 @@ mod tests {
 
     #[test]
     fn every_builtin_check_parses_and_is_passive() {
-        assert_eq!(builtin().len(), 24);
+        assert_eq!(builtin().len(), 26);
         assert!(builtin().iter().all(Compiled::is_passive));
     }
 

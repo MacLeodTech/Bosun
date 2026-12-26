@@ -41,8 +41,8 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 | WSTG-CONF-07 | Strict transport security | Yes | `hsts-missing` |
 | WSTG-CONF-08 | Cross-domain policy files | Partly | Discovery asks for them; their content is not judged |
 | WSTG-CONF-09 | File permissions | No | Needs access to the server |
-| WSTG-CONF-10 | Subdomain takeover | Planned | Phase 4, task 7 |
-| WSTG-CONF-11 | Cloud storage | Planned | Phase 4, task 7 |
+| WSTG-CONF-10 | Subdomain takeover | Partly | `subdomain-takeover` (the provider's "nothing here" page on a name the scan visits; DNS records are not read) |
+| WSTG-CONF-11 | Cloud storage | Partly | `open-cloud-storage` (a listing the scan is answered with; bucket names are not guessed) |
 
 ## Identity management
 
@@ -58,7 +58,7 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 
 | Test | What it asks | Status | How |
 |---|---|---|---|
-| WSTG-ATHN-01 | Credentials over plain HTTP | Planned | Phase 4, task 8; `mixed-content-active` covers part of it on https sites |
+| WSTG-ATHN-01 | Credentials over plain HTTP | Yes | `cleartext-credentials`, `mixed-content-active` |
 | WSTG-ATHN-02 | Default credentials | Yes | `active-default-credentials` |
 | WSTG-ATHN-03 | Lock out | Yes | `active-no-lockout` |
 | WSTG-ATHN-04 | Bypassing authentication | Partly | `active-missing-auth`, `active-sqli-boolean` on login forms |
@@ -124,7 +124,7 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 | WSTG-ERRH-02 | Stack traces | Yes | `stack-trace-disclosure`, `debug-page` |
 | WSTG-CRYP-01 | Weak TLS | Yes | `active-tls` |
 | WSTG-CRYP-02 | Padding oracle | No | Not planned |
-| WSTG-CRYP-03 | Sensitive data over plain channels | Planned | Phase 4, task 8 |
+| WSTG-CRYP-03 | Sensitive data over plain channels | Yes | `cleartext-credentials` |
 | WSTG-CRYP-04 | Weak encryption | Partly | `active-jwt`, `jwt-weak-secret`, `jwt-alg-none`; other values are not analysed |
 
 ## Business logic

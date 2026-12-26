@@ -1,0 +1,23 @@
+version: 1
+id: subdomain-takeover
+info:
+  name: Name points at a service that is not there
+  severity: high
+  confidence: tentative
+  description: The answer is a hosting provider's own "nothing here" page. If this name still points at the provider, someone else may be able to register the missing site or bucket and serve their pages under your name.
+  remediation: Remove the DNS record for this name, or create the site or bucket it points at.
+  cwe: [672]
+  owasp: ["A05:2021 Security Misconfiguration"]
+  tags: [takeover]
+passive:
+  matchers-condition: and
+  matchers:
+    - type: status
+      status: [404]
+    - type: regex
+      part: body
+      regex:
+        - "There isn't a GitHub Pages site here"
+        - '<Code>NoSuchBucket</Code>'
+        - 'herokucdn\.com/error-pages/no-such-app'
+        - 'Fastly error: unknown domain'

@@ -21,6 +21,10 @@ jobs:
     name: CodeQL (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # Analyse the code that ships: without this the Rust extractor also reads #[cfg(test)] modules, and the
+      # throw-away keys in unit tests are reported as hard-coded secrets. Ignored by the other languages.
+      CODEQL_EXTRACTOR_RUST_OPTION_CARGO_CFG_OVERRIDES: "-test"
     permissions:
       contents: read
       security-events: write

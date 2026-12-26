@@ -1,6 +1,6 @@
 # Integration tests hold throw-away passwords and keys on purpose ("wrong password!!"), which the
 # hard-coded-cryptographic-value query reports as critical. They never ship, so they are not analysed.
-# (Unit tests inside shipped source files cannot be excluded by path; those alerts are dismissed as "used in tests".)
+# Unit tests inside shipped source files cannot be excluded by path; the workflow leaves them out by turning off cfg(test).
 name: bosun
 paths-ignore:
   - "**/tests/**"

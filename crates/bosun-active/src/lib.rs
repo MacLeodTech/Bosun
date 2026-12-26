@@ -313,7 +313,7 @@ pub const OPT_IN: &[&str] = &[
 /// either this id (every enabled YAML check) or a check's own id.
 pub use code::{CODE_INJECTION, NOSQL_INJECTION, RFI};
 pub use forgery::CSRF;
-pub use login_checks::{DEFAULT_CREDENTIALS, NO_LOCKOUT, USER_ENUMERATION};
+pub use login_checks::{DEFAULT_CREDENTIALS, NO_LOCKOUT, USER_ENUMERATION, login_fields};
 pub use timing::TIMING_HINT;
 pub const CUSTOM_YAML: &str = "active-custom-yaml";
 
@@ -421,6 +421,8 @@ pub struct Options {
     /// The second account's user name, which the lockout check may try wrong passwords for. Without it that check
     /// does not run.
     pub lockout_user: Option<String>,
+    /// The user name the scan signs in with, which the login checks never try.
+    pub own_user: Option<String>,
     /// Put a fresh anti-CSRF token into form posts that carry one. On by default.
     pub csrf: bool,
     /// Report only findings at least this sure (ZAP's alert threshold). `None` reports all; the ones left out are
@@ -466,6 +468,7 @@ impl Default for Options {
             session_poll: None,
             test_system: false,
             lockout_user: None,
+            own_user: None,
             csrf: true,
             min_confidence: None,
             max_per_check: 0,

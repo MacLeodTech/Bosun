@@ -1013,18 +1013,23 @@ This document says what is protected, from whom, and how. Code comments refer ba
   form post, one with a syntax error, 500 aliases and 30 nested inline fragments on the root type to test the cost and depth limits (one request each, and the answer of an unlimited server is small) (never a mutation); prototype pollution (opt-in) sets one inert property with a random name, which stays in the
   target until it restarts. The NoSQL check sends a value as an operator (`[$ne]`, `[$eq]`), the code injection check
   an expression that only multiplies and prints two numbers, and the remote file inclusion check a `data:` address
-  holding code that prints a product (no outside host). The CSRF check asks for the page once without the session
-  cookie, to see how it is set; only on a test system does it then send the change twice more, once with a foreign
-  `Origin` and `Referer`, which repeats a data-changing request (a password form is changed to whatever it was sent).
+  holding code that prints a product (no outside host). The CSRF check looks only at requests signed in by a cookie the scan was
+  given. It asks for the page once without the session cookie, to see how it is set; only on a test system does it
+  then send the change three more times, twice as written and once with a foreign `Origin` and `Referer`, which
+  repeats a data-changing request (a `GET` change is also sent once to see that it does something).
   A scan with discovery (`discover`, on by default on a test system) asks for up to 2,000 guessed names per host, with
   `GET`, in the directories of its targets, inside the scope, the request limit and the rate, signed in as the scan is;
   names that sign out are never asked for, and a `GET` that changes data on such a name is a risk of running it.
-  The login checks try passwords, so they run only on a test system or when named: at most five well-known pairs per
-  login form, two made-up wrong passwords to see what a refusal looks like, `admin` against a made-up name, and eleven
-  wrong passwords for the second account. `admin` gets about half a dozen failed attempts, which can lock it on a
-  server with a low limit, and the lockout check can leave the second account locked. It is never run against the
-  account the scan signs in with, and only when that account's user name is in the second account's login request.
-  A form made of password boxes only (a change of password) is filled with a different value in each box, by the
+  The login checks try passwords, so they run only on a test system or when named, and on one login form of each
+  server: two wrong passwords for a made-up name, `admin` against it (two, and two more for the made-up name if they
+  differ), at most five well-known pairs (where one looks accepted, one more wrong password of the same shape and the
+  pair again), and eleven wrong passwords for the second account. `admin` gets up to about six failed attempts, which
+  can lock it on a server with a low limit, and the lockout check can leave the second account locked. The account
+  the scan signs in with is never tried; when its user name cannot be read from the login, no well-known name is
+  tried and the lockout check does not run. A scan signed in by a header given on the command line cannot know the
+  name, so there `admin` may be the scan's own account: the well-known pairs are still tried. Attempts are made as a
+  visitor, without the scan's session, unless the form is shown only to a signed-in user.
+  A change-password form (password boxes only, three of them, or one for the current password) is filled with a different value in each box, by the
   crawlers and the scan alike, so sending it does not change the password. A form that also asks for a name or an
   address is a sign-up and is filled as before. Checks that rewrite one box can still make the two match.
   The TLS check sends bare ClientHello messages (no key exchange) and one ordinary

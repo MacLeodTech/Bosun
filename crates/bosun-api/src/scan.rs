@@ -1030,28 +1030,41 @@ fn user_name(login: &crate::sessionspec::SessionSpec) -> Option<String> {
             .into_owned()
             .collect(),
     };
-    ["user", "email", "login", "account", "uid", "name"]
-        .iter()
-        .find_map(|w| {
-            fields
-                .iter()
-                .find(|(k, v)| k.to_ascii_lowercase().contains(w) && !v.is_empty() && !v.contains("{{"))
-        })
-        .map(|(_, v)| v.clone())
+    let (user, _) = bosun_active::login_fields(&fields)?;
+    fields
+        .into_iter()
+        .find(|(k, v)| *k == user && !v.is_empty() && !v.contains("{{"))
+        .map(|(_, v)| v)
 }
 
-/// The second account's user name, for the lockout check: only when it is another one than the scan's own.
-async fn lockout_user(st: &AppState, b: &ScanStartBody) -> Option<String> {
-    let spec = b.access.as_ref()?;
+/// The scan's own user name, and the second account's when the lockout check may try it: only when it is known to be
+/// another account than the scan's own.
+async fn login_users(st: &AppState, b: &ScanStartBody) -> (Option<String>, Option<String>) {
+    let own_login = crate::sessionspec::resolve(st, &b.session, &b.session_macro).await;
+    let own = own_login
+        .as_ref()
+        .ok()
+        .and_then(|s| s.as_ref().and_then(user_name));
+    // A login given as headers names nobody.
+    let by_header = b.headers.iter().any(|h| {
+        let name = h.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+        name == "cookie" || name == "authorization"
+    });
+    let signed_in = !matches!(own_login, Ok(None)) || by_header;
+    let Some(spec) = b.access.as_ref() else {
+        return (own, None);
+    };
     let other = crate::sessionspec::resolve(st, &spec.other_session, &spec.other_session_macro)
         .await
-        .ok()??;
-    let own = crate::sessionspec::resolve(st, &b.session, &b.session_macro)
-        .await
-        .ok()?;
-    let other = user_name(&other)?;
-    let own = own.as_ref().and_then(user_name);
-    (!own.is_some_and(|o| o.eq_ignore_ascii_case(&other))).then_some(other)
+        .ok()
+        .flatten()
+        .as_ref()
+        .and_then(user_name);
+    let other = other.filter(|other| match &own {
+        Some(own) => !own.eq_ignore_ascii_case(other),
+        None => !signed_in,
+    });
+    (own, other)
 }
 
 async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
@@ -1085,7 +1098,7 @@ async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
         );
         opts.oast = Some(bosun_active::OastOptions { client: view, wait });
     }
-    opts.lockout_user = lockout_user(st, b).await;
+    (opts.own_user, opts.lockout_user) = login_users(st, b).await;
     Ok(Prepared {
         opts,
         targets,
@@ -1838,5 +1851,27 @@ mod route_twin_tests {
         let sent = without_route_twins(&[plain, form.clone()]);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].fields, form.fields);
+    }
+}
+
+#[cfg(test)]
+mod user_name_tests {
+    use super::user_name;
+
+    #[test]
+    fn a_password_or_a_kind_of_user_is_not_the_user_name() {
+        for (body, want) in [
+            (r#"{"username":"bob","userPassword":"s3cret"}"#, "bob"),
+            (
+                "user_type=customer&email=bob%40x.test&password=s3cret",
+                "bob@x.test",
+            ),
+        ] {
+            let spec: crate::sessionspec::SessionSpec = serde_json::from_value(serde_json::json!({
+                "login": { "url": "http://x.test/login", "body": body }, "capture": { "kind": "cookies" }
+            }))
+            .unwrap();
+            assert_eq!(user_name(&spec).as_deref(), Some(want), "{body}");
+        }
     }
 }

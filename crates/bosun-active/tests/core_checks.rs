@@ -1334,11 +1334,11 @@ async fn forged(
 const COOKIE: (&str, &str) = ("Cookie", "sid=abcdef0123456789");
 
 const CHANGES: [(&str, &str, &str); 7] = [
-    ("POST", "/account/email", "email=a%40b.test"),
-    ("POST", "/account/email-origin", "email=a%40b.test"),
+    ("POST", "/settings/email", "email=a%40b.test"),
+    ("POST", "/settings/email-origin", "email=a%40b.test"),
     (
         "POST",
-        "/account/email-token",
+        "/settings/email-token",
         "email=a%40b.test&csrf_token=abc123",
     ),
     ("POST", "/strict/email", "email=a%40b.test"),
@@ -1359,15 +1359,15 @@ async fn a_change_with_no_token_and_a_cross_site_cookie_is_reported_and_not_the_
     assert_eq!(
         paths(forged(COOKIE, false, &CHANGES).await),
         [
-            "/account/email Tentative",
-            "/account/email-origin Tentative",
+            "/settings/email Tentative",
+            "/settings/email-origin Tentative",
             "/settings/password Tentative",
         ]
     );
     // Sent again from a foreign origin: accepted is firm, refused is not a finding.
     assert_eq!(
         paths(forged(COOKIE, true, &CHANGES).await),
-        ["/account/email Firm", "/settings/password Firm"]
+        ["/settings/email Firm", "/settings/password Firm"]
     );
 }
 
@@ -1375,7 +1375,7 @@ async fn a_change_with_no_token_and_a_cross_site_cookie_is_reported_and_not_the_
 async fn csrf_needs_a_cookie_login_and_a_request_another_site_can_send() {
     let bearer = ("Authorization", "Bearer abcdef0123456789");
     assert!(forged(bearer, true, &CHANGES).await.is_empty());
-    let json = [("POST", "/account/email", r#"{"email":"a@b.test"}"#)];
+    let json = [("POST", "/settings/email", r#"{"email":"a@b.test"}"#)];
     assert!(forged(COOKIE, true, &json).await.is_empty());
 }
 
@@ -1385,8 +1385,16 @@ const LOGIN_CHECKS: [&str; 3] = [
     "active-no-lockout",
 ];
 
-/// Scans the login forms with the three login checks. `check path` of each finding, sorted.
-async fn login_findings(lockout_user: Option<&str>, paths: &[&str]) -> Vec<String> {
+/// What a login scan is told: the second account's name, its own, and the headers it sends.
+#[derive(Default, Clone, Copy)]
+struct Who<'a> {
+    second: Option<&'a str>,
+    own: Option<&'a str>,
+    cookie: Option<&'a str>,
+}
+
+/// Scans the login forms of one server with the three login checks. `check path` of each finding, sorted.
+async fn login_findings(who: Who<'_>, paths: &[&str]) -> Vec<String> {
     let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
     let base = format!("http://127.0.0.1:{}", tb.addr.port());
     let targets: Vec<Target> = paths
@@ -1403,7 +1411,13 @@ async fn login_findings(lockout_user: Option<&str>, paths: &[&str]) -> Vec<Strin
         .collect();
     let opts = Options {
         checks: LOGIN_CHECKS.map(String::from).to_vec(),
-        lockout_user: lockout_user.map(String::from),
+        lockout_user: who.second.map(String::from),
+        own_user: who.own.map(String::from),
+        headers: who
+            .cookie
+            .map(|c| ("Cookie".to_string(), c.to_string()))
+            .into_iter()
+            .collect(),
         ..Options::default()
     };
     let r = scan(
@@ -1433,37 +1447,133 @@ async fn login_findings(lockout_user: Option<&str>, paths: &[&str]) -> Vec<Strin
     got
 }
 
+const CAROL: Who<'static> = Who {
+    second: Some("carol"),
+    own: None,
+    cookie: None,
+};
+
 #[tokio::test]
 async fn login_weaknesses_are_found_and_not_on_the_hardened_twin() {
-    let got = login_findings(
-        Some("carol"),
-        &[
-            "POST /portal/login",
-            "POST /portal-safe/login",
-            // A crawler also records the form without its button, which the page ignores.
-            "/portal/brute?username=&password=",
-            "/portal/brute?username=&password=&Login=Login",
-            "/search?q=boat",
-        ],
-    )
-    .await;
     assert_eq!(
-        got,
+        login_findings(CAROL, &["POST /portal/login"]).await,
         [
-            "active-default-credentials /portal/brute",
             "active-default-credentials /portal/login",
-            "active-no-lockout /portal/brute",
             "active-no-lockout /portal/login",
             "active-user-enumeration /portal/login",
         ]
     );
+    // A crawler also records the form without its button, which the page ignores.
+    assert_eq!(
+        login_findings(
+            CAROL,
+            &[
+                "/portal/brute?username=&password=",
+                "/portal/brute?username=&password=&Login=Login",
+            ]
+        )
+        .await,
+        [
+            "active-default-credentials /portal/brute",
+            "active-no-lockout /portal/brute"
+        ]
+    );
+    for safe in ["POST /portal-safe/login", "/search?q=boat"] {
+        assert_eq!(
+            login_findings(CAROL, &[safe]).await,
+            Vec::<String>::new(),
+            "{safe}"
+        );
+    }
 }
 
 /// The lockout check locks accounts: it runs only for the second account it is given.
 #[tokio::test]
 async fn without_a_second_account_no_account_is_hammered() {
-    let got = login_findings(None, &["POST /portal/login"]).await;
+    let got = login_findings(Who::default(), &["POST /portal/login"]).await;
     assert!(!got.iter().any(|f| f.starts_with("active-no-lockout")), "{got:?}");
+}
+
+/// A short well-known password answered by a length rule is not a sign-in.
+#[tokio::test]
+async fn a_minimum_length_message_is_not_a_default_login() {
+    let got = login_findings(Who::default(), &["POST /portal-short/login"]).await;
+    assert_eq!(got, Vec::<String>::new());
+}
+
+/// A form that makes accounts looks like a login form, and trying it would create them.
+#[tokio::test]
+async fn an_add_user_form_is_not_tried() {
+    let got = login_findings(CAROL, &["POST /portal/users"]).await;
+    assert_eq!(got, Vec::<String>::new());
+}
+
+/// Wrong passwords for the account the scan is signed in as could lock it out.
+#[tokio::test]
+async fn the_scans_own_account_is_never_tried() {
+    let who = Who {
+        own: Some("Admin"),
+        ..Who::default()
+    };
+    assert_eq!(
+        login_findings(who, &["POST /portal/login"]).await,
+        Vec::<String>::new()
+    );
+}
+
+/// The attempt limits are for an account, so they cannot start again with every form that signs in to it.
+#[tokio::test]
+async fn one_login_form_of_a_server_is_tried() {
+    let got = login_findings(CAROL, &["POST /portal/login", "POST /portal2/login"]).await;
+    assert_eq!(got.len(), 3, "{got:?}");
+}
+
+/// A login page that sends a signed-in visitor away is tried as a visitor.
+#[tokio::test]
+async fn a_login_is_tried_without_the_scans_session() {
+    let who = Who {
+        cookie: Some("sid=abcdef0123456789"),
+        ..Who::default()
+    };
+    let got = login_findings(who, &["POST /portal-away/login"]).await;
+    assert_eq!(got, ["active-default-credentials /portal-away/login"]);
+}
+
+#[tokio::test]
+async fn a_stale_token_answer_is_not_a_missing_lockout() {
+    let got = login_findings(CAROL, &["POST /portal-stale/login"]).await;
+    assert_eq!(got, Vec::<String>::new());
+}
+
+/// A refusal can be one line of a large page that is otherwise the same.
+#[tokio::test]
+async fn a_forged_request_refused_inside_the_page_is_not_reported() {
+    let got = forged(
+        COOKIE,
+        true,
+        &[("POST", "/settings/email-inline", "email=a%40b.test")],
+    )
+    .await;
+    assert_eq!(got, []);
+}
+
+/// A visitor's own session cookie is not a login.
+#[tokio::test]
+async fn a_scan_that_is_not_signed_in_reports_no_forgery() {
+    let got = forged(
+        ("X-Test", "1"),
+        true,
+        &[("POST", "/settings/email", "email=a%40b.test")],
+    )
+    .await;
+    assert_eq!(got, []);
+}
+
+/// When no visit shows how the session cookie is set, an accepted request is not proof a browser would send it.
+#[tokio::test]
+async fn an_unseen_samesite_stays_tentative() {
+    let got = forged(COOKIE, true, &[("POST", "/quiet/email", "email=a%40b.test")]).await;
+    assert_eq!(got, [("/quiet/email".to_string(), "Tentative".to_string())]);
 }
 
 /// A login form with an anti-forgery token is tried with a fresh one, or every attempt would be refused alike.

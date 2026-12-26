@@ -39,8 +39,9 @@ blind XSS (with `--oast`), race conditions and the login checks below run too, a
 run. Never use it against data you want to keep. The audit log records it.
 
 **Logins.** On a test system the login forms found are also tried for default credentials and for answers that tell
-user names apart. The lockout check needs the second account's user name, so it runs for scans started in the web UI
-or through the API with a second login (`access.other_session`), not from `--other-header`.
+user names apart, on one login form of each server. The lockout check needs the second account's user name and, for a
+signed-in scan, the scan's own, so it runs for scans started in the web UI or through the API with two logins
+(`session` and `access.other_session`), not from `--header` and `--other-header`.
 
 **Unlinked files.** `--discover` (on by default with `--test-system`; `--no-discover` turns it off) looks in the
 directories of the crawled pages for names nothing links to: up to 2,000 requests per host, within `--max-requests`

@@ -36,8 +36,32 @@ pub(super) fn route(rq: &Rq) -> Option<Reply> {
     let (path, query) = rq.target.split_once('?').unwrap_or((rq.target, ""));
     let field = |n: &str| param(rq.body, n);
     Some(match (rq.method, path) {
-        ("GET", "/portal/login" | "/portal-safe/login") => html(FORM),
-        ("POST", "/portal/login") => {
+        ("GET", "/portal/login" | "/portal2/login" | "/portal/users" | "/portal-safe/login") => html(FORM),
+        // A hardened login with a minimum length: a short password is answered differently, right or wrong.
+        ("GET", "/portal-short/login") => html(FORM),
+        ("POST", "/portal-short/login") => {
+            if field("pass").len() < 8 {
+                html(&format!("Password must be at least 8 characters.{FORM}"))
+            } else {
+                html(&format!("Invalid credentials.{FORM}"))
+            }
+        }
+        // The weak account on a page that sends a signed-in visitor away.
+        ("GET", "/portal-away/login") if rq.header("cookie").contains("sid=") => {
+            Reply::new(302, "text/html", "").header("Location: /app")
+        }
+        ("POST", "/portal-away/login") if rq.header("cookie").contains("sid=") => {
+            Reply::new(302, "text/html", "").header("Location: /app")
+        }
+        ("GET", "/portal-away/login") => html(FORM),
+        ("POST", "/portal-away/login") if field("user") == "admin" && field("pass") == "admin" => {
+            html("<h1>Dashboard</h1>")
+        }
+        ("POST", "/portal-away/login") => html(&format!("Invalid credentials.{FORM}")),
+        // Every attempt is turned away for a stale token: it says nothing about the password.
+        ("GET", "/portal-stale/login") => html(FORM),
+        ("POST", "/portal-stale/login") => Reply::new(419, "text/html", "Page expired."),
+        ("POST", "/portal/login" | "/portal2/login" | "/portal/users") => {
             let (u, p) = (field("user"), field("pass"));
             match (u.as_str(), p.as_str()) {
                 ("admin", "admin") => html("<h1>Dashboard</h1><a href=/portal/out>Sign out</a>"),

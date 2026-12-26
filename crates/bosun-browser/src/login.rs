@@ -89,7 +89,9 @@ pub fn submit_script(index: usize) -> String {
   if (!g) return '{NO_FORM}';
   // Boxes for passwords only are a change of password: two matching values would change it. A sign-up, which has a
   // name or address box too, needs them to match.
-  const onlyPasswords = fillable(g).every(e => e.type === 'password');
+  const boxes = fillable(g).filter(e => e.type === 'password');
+  const onlyPasswords = boxes.length === fillable(g).length || boxes.length > 2
+    || boxes.some(e => /old|current/i.test((e.name || '') + ' ' + (e.id || '') + ' ' + (e.autocomplete || '')));
   let passwords = 0;
   const made = e => {{
     const t = (e.type || '').toLowerCase(), n = ((e.name || '') + ' ' + (e.id || '') + ' ' + (e.placeholder || '')).toLowerCase();

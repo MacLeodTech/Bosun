@@ -5,6 +5,7 @@
 
 use crate::checks::Hit;
 use crate::extra::{cookie_attributes, report_at, session_name};
+use crate::login_checks::Seen;
 use crate::points::{Req, dec};
 use crate::{Confidence, Severity, Shared, csrf};
 
@@ -37,6 +38,14 @@ fn without(head: &mut Vec<String>, name: &str) {
         !l.split_once(':')
             .is_some_and(|(k, _)| k.eq_ignore_ascii_case(name))
     });
+}
+
+fn cookie_names(header: &str) -> Vec<String> {
+    header
+        .split(';')
+        .filter_map(|c| c.split('=').next())
+        .map(|n| n.trim().to_string())
+        .collect()
 }
 
 /// Parameter names of a urlencoded query or body.
@@ -101,12 +110,35 @@ pub(crate) async fn csrf_check(sh: &Shared, req: &Req) {
     {
         return;
     }
+    // A login is what the scan was given, not whatever cookie a visit sets.
+    let mut given: Vec<String> = sh
+        .opts
+        .headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+        .flat_map(|(_, v)| cookie_names(v))
+        .collect();
+    if let Some(s) = &sh.session
+        && let Ok((identity, _)) = s.headers().await
+    {
+        for (_, v) in identity.iter().filter(|(k, _)| k.eq_ignore_ascii_case("cookie")) {
+            given.extend(cookie_names(v));
+        }
+    }
     let cookies = header(&head, "cookie").unwrap_or("");
     let (session, other): (Vec<&str>, Vec<&str>) = cookies
         .split(';')
         .map(str::trim)
         .filter(|c| !c.is_empty())
-        .partition(|c| session_name(c.split('=').next().unwrap_or("")));
+        .partition(|c| {
+            let name = c.split('=').next().unwrap_or("");
+            // An anti-forgery cookie is not the login, though its name may say "token".
+            let low = name.to_ascii_lowercase();
+            session_name(name)
+                && !low.contains("csrf")
+                && !low.contains("xsrf")
+                && given.iter().any(|g| g == name)
+        });
     if session.is_empty() {
         return;
     }
@@ -132,7 +164,9 @@ pub(crate) async fn csrf_check(sh: &Shared, req: &Req) {
         return;
     }
     // Ask for the page without the session (other cookies kept) to see how the server sets the session cookie.
-    let Some((mut probe, _)) = split(&req.as_page_get().bytes(None)).map(|(h, b)| (h, b.to_vec())) else {
+    let Some((mut probe, _)) =
+        split(&req.as_page_get().without_query().bytes(None)).map(|(h, b)| (h, b.to_vec()))
+    else {
         return;
     };
     without(&mut probe, "cookie");
@@ -143,21 +177,34 @@ pub(crate) async fn csrf_check(sh: &Shared, req: &Req) {
     let Some(anon) = sh.send_anonymous(req, join(&probe, b"")).await else {
         return;
     };
-    let protected = cookie_attributes(&anon).iter().any(|(name, attributes)| {
-        session.iter().any(|c| c.split('=').next() == Some(name.as_str()))
-            && attributes
-                .iter()
-                .any(|a| a == "samesite=strict" || (a == "samesite=lax" && !get))
+    let set = cookie_attributes(&anon);
+    let ours: Vec<_> = set
+        .iter()
+        .filter(|(name, _)| session.iter().any(|c| c.split('=').next() == Some(name.as_str())))
+        .collect();
+    let protected = ours.iter().any(|(_, attributes)| {
+        attributes
+            .iter()
+            .any(|a| a == "samesite=strict" || (a == "samesite=lax" && !get))
     });
     if protected {
         return;
     }
+    // Set only at sign-in, how a browser would treat the cookie is not seen.
+    let unseen = ours.is_empty();
     let mut confidence = Confidence::Tentative;
     let mut flow = anon.flow_id;
     if sh.opts.test_system {
-        let Some(own) = sh.send(req, req.bytes(None)).await else {
+        let (Some(own), Some(again)) = (
+            sh.send(req, req.bytes(None)).await,
+            sh.send(req, req.bytes(None)).await,
+        ) else {
             return;
         };
+        // Refused as it is, it shows nothing about how it would be treated from elsewhere.
+        if matches!(own.status, 401 | 403 | 404 | 405 | 419) {
+            return;
+        }
         let Some((mut forged, rest)) = split(&req.bytes(None)).map(|(h, b)| (h, b.to_vec())) else {
             return;
         };
@@ -170,12 +217,12 @@ pub(crate) async fn csrf_check(sh: &Shared, req: &Req) {
         };
         flow = theirs.flow_id;
         if (200..400).contains(&own.status) {
-            let same = theirs.status == own.status
-                && bosun_auth::similarity(own.body.as_bytes(), theirs.body.as_bytes()) >= 90;
-            if !same {
+            if !Seen::new(&own).same_page(&Seen::new(&again), &Seen::new(&theirs)) {
                 return;
             }
-            confidence = Confidence::Firm;
+            if !unseen {
+                confidence = Confidence::Firm;
+            }
         }
     }
     report_at(

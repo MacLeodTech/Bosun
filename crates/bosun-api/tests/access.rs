@@ -347,3 +347,24 @@ async fn lockout_is_tried_on_the_second_account_only() {
     let d = x.scan(body("alice", "alice")).await;
     assert_eq!(d["results"].as_array().unwrap().len(), 0, "{d}");
 }
+
+/// Signed in by a header, the scan's own user name is unknown: the second login could be the same account.
+#[tokio::test]
+async fn lockout_is_not_tried_when_the_own_account_is_unknown() {
+    let x = Ctx::new().await;
+    let (a, b) = (x.sign_in("alice").await, x.sign_in("bob").await);
+    let (ca, cv, cb) = (
+        x.crawl(&[&a], 30).await,
+        x.crawl(&[], 30).await,
+        x.crawl(&[&b], 30).await,
+    );
+    let d = x
+        .scan(json!({
+            "from_crawl": ca, "post_forms": true, "checks": ["active-no-lockout"], "headers": [a],
+            "access": { "visitor_crawl": cv, "other_crawl": cb, "other_session": {
+                "login": { "url": format!("{}/login", x.base), "body": "user=bob&pass=bobpw" },
+                "capture": { "kind": "cookies" } } },
+        }))
+        .await;
+    assert_eq!(d["results"].as_array().unwrap().len(), 0, "{d}");
+}

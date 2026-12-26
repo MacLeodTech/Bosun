@@ -845,6 +845,15 @@ impl Req {
         r
     }
 
+    /// This request as a visitor sends it: without session cookies and `Authorization`, other cookies kept.
+    pub(crate) fn without_session(&self) -> Req {
+        let mut r = self.clone();
+        r.cookies.retain(|(n, _)| !crate::extra::session_name(n));
+        r.headers
+            .retain(|(k, _)| !k.eq_ignore_ascii_case("authorization"));
+        r
+    }
+
     pub(crate) fn without_query(mut self) -> Req {
         self.query = None;
         self

@@ -46,6 +46,19 @@ fn site(port: u16, other: u16, req: &str) -> (u16, &'static str, String, String)
             String::new(),
             "var a='<a href=/nope>'".into(),
         ),
+        "GET /mapped" => page("<script src=/m.js></script><script src=/inline-map.js></script>"),
+        "GET /m.js" => (
+            200,
+            "text/javascript",
+            String::new(),
+            "var a=1;\n//# sourceMappingURL=m.js.map\n".into(),
+        ),
+        "GET /inline-map.js" => (
+            200,
+            "text/javascript",
+            String::new(),
+            "var b=2;\n//# sourceMappingURL=data:application/json;base64,e30=\n".into(),
+        ),
         "GET /old" => (301, html, "Location: /new\r\n".into(), String::new()),
         "GET /new" => page("moved here"),
         "GET /chunked" => (200, html, "Transfer-Encoding: chunked\r\n".into(), "chunk".into()),
@@ -375,4 +388,18 @@ async fn a_change_password_form_is_not_sent_with_matching_passwords() {
     let hits = hits.lock().unwrap();
     let sent: Vec<&String> = hits.iter().filter(|h| h.starts_with("GET /change")).collect();
     assert_eq!(sent, ["GET /change?new=bosun-1&conf=bosun-2"]);
+}
+
+/// A script's source map is what a browser's tools would fetch, so the spider asks for it and the passive rules
+/// see whether it is served. A map written into the script itself is nothing to ask for.
+#[tokio::test]
+async fn a_scripts_source_map_is_asked_for() {
+    let (outside, _) = serve(None).await;
+    let (addr, hits) = serve(Some(outside.port())).await;
+    let mut o = opts(addr.port());
+    o.start = vec![format!("http://127.0.0.1:{}/mapped", addr.port())];
+    crawl(&engine(addr.port()), &o, &(), &Stop::new()).await.unwrap();
+    let hits = hits.lock().unwrap().clone();
+    assert!(hits.contains(&"GET /m.js.map".to_string()), "{hits:?}");
+    assert!(!hits.iter().any(|h| h.contains("base64")), "{hits:?}");
 }

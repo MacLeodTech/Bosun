@@ -270,6 +270,15 @@ fn show(u: &Url) -> String {
     format!("{}://{}{}", u.scheme.as_str(), u.authority(), u.path)
 }
 
+/// The address a script names for its source map, unless the map is written into the script (`data:`).
+fn source_map(body: &[u8]) -> Option<String> {
+    const KEY: &[u8] = b"//# sourceMappingURL=";
+    let at = body.windows(KEY.len()).rposition(|w| w == KEY)?;
+    let value = body[at + KEY.len()..].split(|b| b.is_ascii_whitespace()).next()?;
+    let value = std::str::from_utf8(value).ok()?;
+    (!value.is_empty() && !value.starts_with("data:")).then(|| value.to_string())
+}
+
 /// Resolve `link` against `base`; `None` for fragments, other schemes (`mailto:`, `javascript:`) and junk.
 pub fn join(base: &Url, link: &str) -> Option<Url> {
     let link: String = link
@@ -637,6 +646,19 @@ impl Crawler<'_> {
             });
             if is_html && !body.is_empty() {
                 html = Some(String::from_utf8_lossy(&body).into_owned());
+            }
+            let is_script = page
+                .content_type
+                .as_deref()
+                .is_some_and(|t| t.to_ascii_lowercase().contains("javascript"));
+            if is_script
+                && self.opts.follow_resources
+                && item.depth < self.opts.max_depth
+                && let Some(map) = source_map(&body)
+                && let Some(u) = join(&item.url, &map)
+            {
+                self.enqueue(u, item.depth + 1, Some(page.url.clone()), None)
+                    .await;
             }
             if (300..400).contains(&r.status)
                 && let Some(loc) = r.header("location")

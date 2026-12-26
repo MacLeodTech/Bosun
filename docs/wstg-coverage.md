@@ -21,7 +21,7 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 | WSTG-INFO-02 | Web server fingerprint | Yes | `version-disclosure`, `backend-server-disclosure`, `technology-fingerprint` |
 | WSTG-INFO-03 | Metafiles | Partly | The crawler reads `robots.txt` and sitemaps and discovery asks for the usual files; nothing judges what they reveal |
 | WSTG-INFO-04 | Applications on the server | No | Other ports and virtual hosts are outside the scope a user gave |
-| WSTG-INFO-05 | Leaks in page content | Partly | `suspicious-comments`, `private-ip-disclosure`, `email-disclosure`, `aws-access-key-id`, `private-key`; source maps planned (phase 4, task 2) |
+| WSTG-INFO-05 | Leaks in page content | Partly | `suspicious-comments`, `private-ip-disclosure`, `email-disclosure`, `aws-access-key-id`, `private-key`, `source-map-disclosure`, `package-file-disclosure` |
 | WSTG-INFO-06 | Entry points | Yes | Crawler, browser crawl, API description import, parameter discovery |
 | WSTG-INFO-07 | Execution paths | Manual | Sitemap and history |
 | WSTG-INFO-08 | Framework fingerprint | Yes | `technology-fingerprint`, `vulnerable-component`, `vulnerable-js-library`, `x-aspnet-version-header`, `x-debug-token-header` |
@@ -175,6 +175,7 @@ The guide's development version has newer tests. Those Bosun touches:
 | Web cache poisoning and deception | `active-cache-poisoning`, `active-cache-deception` |
 | OAuth and OpenID Connect | `active-oauth-redirect-uri`, `active-oauth-authorization`, `active-oidc-config` |
 | JSON Web Tokens | `active-jwt`, `active-jwt-jku-oast`, `jwt-alg-none`, `jwt-no-expiry`, `jwt-secret`, `jwt-sensitive-claim` |
+| Reverse tabnabbing | `reverse-tabnabbing` (only a link that asks for `rel="opener"`; browsers give none otherwise) |
 | Deserialization, prototype pollution | `active-deserialization`, `java-serialized-object`, `active-prototype-pollution` |
 | Mass assignment, CSV injection | Planned (phase 4, tasks 5 and 6) |
 

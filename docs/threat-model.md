@@ -958,7 +958,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
   included, goes through `Engine::send` and so through the gate as source `crawler` (an automated source: out of
   scope is refused, never prompted). Links are also checked against the scope before they are queued, so an
   out-of-scope link is listed in the report and not requested; the gate stays the guarantee. Redirects are not
-  followed by the engine: a `Location` is a link like the others, so every hop is checked. The target's pages decide
+  followed by the engine: a `Location` is a link like the others, so every hop is checked. A script that names a source map
+  (`sourceMappingURL`) gets that file asked for too, as any other resource it links, when resources are followed. The target's pages decide
   what gets requested, so the crawl is bounded: depth, a page limit (at most 1,000,000), a concurrency of 1 to 32,
   a response cap per page, only `http` and `https` links, and the per-host rate limit is waited out (up to 60
   seconds a request) and never bypassed; the kill switch ends the crawl. `POST` forms are listed and not sent unless

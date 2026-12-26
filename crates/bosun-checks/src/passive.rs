@@ -38,6 +38,9 @@ static BUILTIN: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
         include_str!("builtin/password-autocomplete.yaml"),
         include_str!("builtin/sri-missing.yaml"),
         include_str!("builtin/big-redirect.yaml"),
+        include_str!("builtin/source-map-disclosure.yaml"),
+        include_str!("builtin/package-file-disclosure.yaml"),
+        include_str!("builtin/reverse-tabnabbing.yaml"),
     ]
     .iter()
     .filter_map(|t| parse(t).ok())
@@ -947,6 +950,66 @@ mod tests {
         flow(200, "", "/p", "Content-Type: text/html\r\n", body)
     }
 
+    #[test]
+    fn a_served_source_map_is_reported_and_other_json_is_not() {
+        let served = |body: &str| {
+            ids(&flow(
+                200,
+                "",
+                "/app.js.map",
+                "Content-Type: application/json\r\n",
+                body,
+            ))
+        };
+        let map = r#"{"version":3,"file":"app.js","sources":["src/app.ts"],"mappings":"AAAA"}"#;
+        assert_eq!(served(map), ["source-map-disclosure"]);
+        assert!(served(r#"{"version":3,"name":"a"}"#).is_empty());
+        assert!(served(r#"{"version":"3.1","sources":["a"]}"#).is_empty());
+    }
+
+    #[test]
+    fn a_served_package_file_is_reported_and_an_api_answer_is_not() {
+        let served = |body: &str| {
+            ids(&flow(
+                200,
+                "",
+                "/package.json",
+                "Content-Type: application/json\r\n",
+                body,
+            ))
+        };
+        for body in [
+            r#"{"name":"shop","devDependencies":{"vite":"^5"}}"#,
+            r#"{"name":"shop","lockfileVersion":3,"packages":{}}"#,
+            r#"{"require":{"php":">=8"},"require-dev":{"phpunit/phpunit":"^10"}}"#,
+            r#"{"_readme":["This file locks the dependencies of your project to a known state"]}"#,
+        ] {
+            assert_eq!(served(body), ["package-file-disclosure"], "{body}");
+        }
+        assert!(served(r#"{"name":"shop","dependencies":["db","cache"]}"#).is_empty());
+        let docs = html("<pre>{\"devDependencies\": {}}</pre>");
+        assert!(ids(&docs).is_empty());
+    }
+
+    #[test]
+    fn a_new_tab_link_is_reported_only_when_it_hands_over_the_window() {
+        for body in [
+            r#"<a href="https://other.test/" target="_blank" rel="opener">x</a>"#,
+            r#"<a rel='external opener' target=_blank href=https://other.test/>x</a>"#,
+        ] {
+            assert_eq!(ids(&html(body)), ["reverse-tabnabbing"], "{body}");
+        }
+        for body in [
+            // Browsers give a `_blank` link no opener unless it asks for one.
+            r#"<a href="https://other.test/" target="_blank">x</a>"#,
+            r#"<a href="https://other.test/" target="_blank" rel="noopener noreferrer">x</a>"#,
+            r#"<a href="https://other.test/" rel="opener">x</a>"#,
+            r#"<a href="/here" target="_blank" rel="opener">x</a>"#,
+        ] {
+            assert!(ids(&html(body)).is_empty(), "{body}");
+        }
+    }
+
     fn ids(f: &FlowDetail) -> Vec<String> {
         let mut v: Vec<String> = scan_flow(f, 1).into_iter().map(|i| i.rule).collect();
         v.sort_unstable();
@@ -1135,6 +1198,33 @@ mod tests {
                 flow(302, "", "/go", "Location: /home\r\n", "Moved"),
             ),
             (
+                "source-map-disclosure",
+                flow(
+                    200,
+                    "",
+                    "/app.js.map",
+                    "",
+                    r#"{"version":3,"sources":["a.ts"],"mappings":"A"}"#,
+                ),
+                flow(200, "", "/app.js.map", "", "Not found"),
+            ),
+            (
+                "package-file-disclosure",
+                flow(
+                    200,
+                    "",
+                    "/package.json",
+                    "",
+                    r#"{"devDependencies":{"vite":"^5"}}"#,
+                ),
+                flow(200, "", "/manifest.json", "", r#"{"name":"Shop","icons":[]}"#),
+            ),
+            (
+                "reverse-tabnabbing",
+                html(r#"<a href="https://x.test/" target="_blank" rel="opener">l</a>"#),
+                html(r#"<a href="https://x.test/" target="_blank">l</a>"#),
+            ),
+            (
                 "mixed-content-active",
                 html(r#"<script src="http://cdn.test/a.js"></script>"#),
                 html(r#"<script src="https://cdn.test/a.js"></script>"#),
@@ -1237,7 +1327,7 @@ mod tests {
 
     #[test]
     fn every_builtin_check_parses_and_is_passive() {
-        assert_eq!(builtin().len(), 20);
+        assert_eq!(builtin().len(), 23);
         assert!(builtin().iter().all(Compiled::is_passive));
     }
 

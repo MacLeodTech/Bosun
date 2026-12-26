@@ -1,0 +1,25 @@
+version: 1
+id: package-file-disclosure
+info:
+  name: Package manifest or lock file served
+  severity: low
+  confidence: firm
+  description: The response is a package manifest or lock file (npm, Composer). It lists the application's components and often their exact versions, which says which known flaws to try.
+  remediation: Keep manifests and lock files outside the web root, or deny access to them in the web server.
+  cwe: [538]
+  owasp: ["A05:2021 Security Misconfiguration"]
+  tags: [disclosure]
+passive:
+  matchers-condition: and
+  matchers:
+    - type: regex
+      part: body
+      regex:
+        - '\A\s*\{'
+    - type: regex
+      part: body
+      regex:
+        - '"(?:devDependencies|require-dev)"\s*:\s*\{'
+        - '"lockfileVersion"\s*:\s*\d'
+        - '"dependencies"\s*:\s*\{\s*"[^"]{1,100}"\s*:\s*"[~^<>=*]*\s*\d'
+        - '"_readme"\s*:\s*\[\s*"This file locks'

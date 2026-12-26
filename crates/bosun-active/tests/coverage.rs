@@ -330,3 +330,19 @@ fn the_tests_the_matrix_names_exist() {
         "tests named in the coverage matrix that do not exist: {gone:#?}"
     );
 }
+
+/// The testing guide page stays honest: a new check has to say which test it answers.
+#[test]
+fn every_check_is_on_the_testing_guide_page() {
+    let page = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/wstg-coverage.md"
+    ))
+    .unwrap();
+    let missing: Vec<&str> = CHECKS
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| !page.contains(&format!("`{id}`")))
+        .collect();
+    assert!(missing.is_empty(), "not on docs/wstg-coverage.md: {missing:?}");
+}

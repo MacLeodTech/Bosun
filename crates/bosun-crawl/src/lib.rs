@@ -27,7 +27,7 @@ use bosun_scope::ScopeError;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
-pub use html::{Doc, Field, Link, LinkKind, RawForm, scan, sitemap_locs};
+pub use html::{Doc, Field, Link, LinkKind, RawForm, keep_passwords_apart, scan, sitemap_locs};
 pub use robots::Robots;
 
 /// How long a request waits for the gate's rate limit before it gives up.
@@ -736,8 +736,9 @@ impl Crawler<'_> {
                 join(base, &f.action)
             };
             let Some(action) = action else { continue };
-            let fields: Vec<(&str, &str)> = f
-                .fields
+            let mut filled = f.fields.clone();
+            keep_passwords_apart(&mut filled);
+            let fields: Vec<(&str, &str)> = filled
                 .iter()
                 .filter(|f| f.submitted)
                 .map(|f| (f.name.as_str(), f.value.as_str()))

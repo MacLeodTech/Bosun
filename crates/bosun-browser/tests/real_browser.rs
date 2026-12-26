@@ -94,6 +94,10 @@ async fn serve() -> u16 {
                          document.body.appendChild(r);fetch('/data.json');</script></body></html>"
                     }
                     "/data.json" => "{\"ok\":true}",
+                    "/change-password" => {
+                        "<html><title>change</title><body><form><input type=password name=new>\
+                         <input type=password name=conf><button>Change</button></form></body></html>"
+                    }
                     "/built-by-script" => "<html><title>script</title><body>ok</body></html>",
                     _ => "<html><title>other</title></html>",
                 };
@@ -251,6 +255,39 @@ async fn crawls_script_built_links_and_resolves_only_what_the_gate_approved() {
     // Idle browsers are stopped.
     pool.shutdown().await;
     assert!(!pool.running());
+}
+
+/// A form of password boxes only is a change of password: two matching values would change it.
+#[tokio::test]
+async fn a_script_free_change_password_form_is_filled_with_two_different_values() {
+    let Some(bin) = find_browser() else {
+        eprintln!("skipped: no Chromium-family browser found (set BOSUN_BROWSER)");
+        return;
+    };
+    let port = serve().await;
+    let gate = gate();
+    let url = format!("http://app.test:{port}/change-password");
+    let pins = tokio::task::spawn_blocking({
+        let (gate, url) = (gate.clone(), url.clone());
+        move || Pins::resolve(&gate, &[url])
+    })
+    .await
+    .unwrap();
+    let Some(pool) = start(&bin, pins).await else {
+        eprintln!("skipped: the browser would not start here");
+        return;
+    };
+    let mut p = pool.page(Arc::new(Open)).await.unwrap();
+    let sent = p.submit_forms(&url).await.unwrap();
+    assert!(
+        sent.iter().any(|o| o
+            .url
+            .ends_with("/change-password?new=Bosun-Test-1&conf=Bosun-Test-2")),
+        "{:?}",
+        sent.iter().map(|o| &o.url).collect::<Vec<_>>()
+    );
+    drop(p);
+    pool.shutdown().await;
 }
 
 /// DOM XSS against the testbed's pages in the real browser: the injected script sees the sinks, and the payloads

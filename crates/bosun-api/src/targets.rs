@@ -551,7 +551,7 @@ pub(crate) fn from_crawl(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
         let method = f.method.to_ascii_uppercase();
         // As a browser sends it: with the one button that was pressed (the first, as Enter presses), never with all.
         let mut pressed = false;
-        let sent: Vec<bosun_crawl::Field> = f
+        let mut sent: Vec<bosun_crawl::Field> = f
             .fields
             .iter()
             .filter(|x| {
@@ -564,6 +564,7 @@ pub(crate) fn from_crawl(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
             })
             .cloned()
             .collect();
+        bosun_crawl::keep_passwords_apart(&mut sent);
         let fields: Vec<&bosun_crawl::Field> = sent.iter().collect();
         let pairs: Vec<(&str, &str)> = fields
             .iter()
@@ -781,6 +782,34 @@ mod tests {
         assert_eq!(t[0].url, "http://x/q?q=boat&go=Go");
         assert_eq!(t[0].fields.get("q").map(String::as_str), Some("text"));
         assert_eq!(t[0].fields.get("go").map(String::as_str), Some("submit"));
+    }
+
+    /// Both boxes of a change-password form filled alike would change the signed-in user's password.
+    #[test]
+    fn a_change_password_form_is_never_filled_with_two_matching_passwords() {
+        let password = |n| field(n, "", "password");
+        let t = from_crawl(
+            &forms(vec![
+                form(
+                    "GET",
+                    "http://x/change",
+                    "",
+                    vec![password("new"), password("conf")],
+                    &[],
+                ),
+                // A sign-up needs them to match.
+                form(
+                    "GET",
+                    "http://x/join",
+                    "",
+                    vec![field("user", "", "text"), password("pw"), password("again")],
+                    &[],
+                ),
+            ]),
+            false,
+        );
+        assert_eq!(t[0].url, "http://x/change?new=&conf=bosun-2");
+        assert_eq!(t[1].url, "http://x/join?user=&pw=&again=");
     }
 
     /// A browser sends the one button that was pressed. Sending them all presses "Clear" with every "Sign".

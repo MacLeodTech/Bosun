@@ -397,6 +397,25 @@ pub fn sitemap_locs(xml: &str) -> (Vec<String>, bool) {
     (out, index)
 }
 
+/// In a form of password boxes only (a change of password), give each box a different value: two matching ones,
+/// even two empty ones, can change the signed-in user's password. A sign-up form, which has a name or address box
+/// too, is left alone, because there they have to match.
+pub fn keep_passwords_apart(fields: &mut [Field]) {
+    if fields
+        .iter()
+        .any(|f| matches!(f.kind.as_str(), "text" | "email" | "tel" | "textarea"))
+    {
+        return;
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for f in fields.iter_mut().filter(|f| f.kind == "password") {
+        if seen.contains(&f.value) {
+            f.value = format!("bosun-{}", seen.len() + 1);
+        }
+        seen.push(f.value.clone());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

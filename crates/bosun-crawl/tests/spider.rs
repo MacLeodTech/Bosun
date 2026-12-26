@@ -26,7 +26,8 @@ fn site(port: u16, other: u16, req: &str) -> (u16, &'static str, String, String)
              <a href=\"http://localhost:{port}/other-host\">name</a><script src=/app.js></script>\
              <a href=/old>old</a><a href=/secret>s</a><a href=/chunked>ch</a>\
              <form action=/search><input name=q value=hello><input type=submit></form>\
-             <form action=/post method=post><input name=p value=1></form>"
+             <form action=/post method=post><input name=p value=1></form>\
+             <form action=/change><input type=password name=new><input type=password name=conf></form>"
         )),
         "GET /a" => page(
             "<a href=/a/deep>deep</a><a href=/>home</a>\
@@ -202,7 +203,7 @@ async fn finds_every_linked_page_and_never_leaves_scope() {
     assert_eq!(old.status, Some(301));
     assert!(old.location.as_deref().unwrap().ends_with("/new"));
     // Forms are listed; the POST one was not sent.
-    assert_eq!(r.forms.len(), 3);
+    assert_eq!(r.forms.len(), 4);
     assert!(!hits.lock().unwrap().iter().any(|h| h.starts_with("POST")));
 
     // Nothing outside the scope was requested, by port or by name.
@@ -359,4 +360,19 @@ async fn an_empty_scope_refuses_everything() {
     let r = crawl(&e, &opts(addr.port()), &(), &Stop::new()).await.unwrap();
     assert!(r.pages.is_empty() && !r.out_of_scope.is_empty());
     assert!(hits.lock().unwrap().is_empty());
+}
+
+/// Sent with two empty boxes, a change-password form can set an empty password (DVWA's does).
+#[tokio::test]
+async fn a_change_password_form_is_not_sent_with_matching_passwords() {
+    let (outside, _) = serve(None).await;
+    let (addr, hits) = serve(Some(outside.port())).await;
+    let o = Options {
+        max_depth: 1,
+        ..opts(addr.port())
+    };
+    crawl(&engine(addr.port()), &o, &(), &Stop::new()).await.unwrap();
+    let hits = hits.lock().unwrap();
+    let sent: Vec<&String> = hits.iter().filter(|h| h.starts_with("GET /change")).collect();
+    assert_eq!(sent, ["GET /change?new=&conf=bosun-2"]);
 }

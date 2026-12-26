@@ -87,9 +87,13 @@ pub fn submit_script(index: usize) -> String {
   if (loose.length) groups.push(document.body);
   const g = groups[{index}];
   if (!g) return '{NO_FORM}';
+  // Boxes for passwords only are a change of password: two matching values would change it. A sign-up, which has a
+  // name or address box too, needs them to match.
+  const onlyPasswords = fillable(g).every(e => e.type === 'password');
+  let passwords = 0;
   const made = e => {{
     const t = (e.type || '').toLowerCase(), n = ((e.name || '') + ' ' + (e.id || '') + ' ' + (e.placeholder || '')).toLowerCase();
-    if (t === 'password') return 'Bosun-Test-1';
+    if (t === 'password') return 'Bosun-Test-' + (onlyPasswords ? ++passwords : 1);
     if (t === 'email' || n.includes('mail')) return 'bosun@example.com';
     if (t === 'number' || t === 'range') return '1';
     if (t === 'tel') return '5550100';

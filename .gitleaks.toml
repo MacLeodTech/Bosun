@@ -53,3 +53,10 @@ paths = ['''^crates/bosun-api/tests/ai\.rs$''']
 description = "Desktop update public key"
 targetRules = ["generic-api-key"]
 paths = ['''^crates/bosun-desktop/update-key\.pub$''', '''^crates/bosun-desktop/tauri\.conf\.json$''']
+
+# The public list of weak JWT secrets the scanner tries (third-party, published): its entries include example keys and
+# tokens that look like secrets. Only these two rules, only in that file.
+[[allowlists]]
+description = "Public weak-JWT-secret wordlist"
+targetRules = ["generic-api-key", "jwt"]
+paths = ['''^crates/bosun-checks/src/builtin/jwt-secrets\.txt$''']

@@ -1,6 +1,6 @@
 # Browser reach and data tracing: design
 
-Status: **approach B chosen by the owner, 2026-12-26; this design awaits approval.**
+Status: **approved by the owner, 2026-12-26** (approach B).
 
 ## Intent
 Find what only shows up once scripts run: requests sent by a button click, `postMessage` handlers that act for any

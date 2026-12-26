@@ -290,6 +290,45 @@ async fn a_script_free_change_password_form_is_filled_with_two_different_values(
     pool.shutdown().await;
 }
 
+/// Buttons are clicked on a fresh load each, and what they send is reported: not the ones that look destructive, and
+/// a confirmation is declined.
+#[tokio::test]
+async fn buttons_are_clicked_and_their_requests_reported_but_not_destructive_ones() {
+    let Some(bin) = find_browser() else {
+        eprintln!("skipped: no Chromium-family browser found (set BOSUN_BROWSER)");
+        return;
+    };
+    let bed = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let url = format!("http://app.test:{}/clicks", bed.addr.port());
+    let gate = gate();
+    let pins = tokio::task::spawn_blocking({
+        let (gate, url) = (gate.clone(), url.clone());
+        move || Pins::resolve(&gate, &[url])
+    })
+    .await
+    .unwrap();
+    let Some(pool) = start(&bin, pins).await else {
+        eprintln!("skipped: the browser would not start here");
+        return;
+    };
+    let mut p = pool.page(Arc::new(Open)).await.unwrap();
+    let sent = p.submit_forms(&url).await.unwrap();
+    let paths: Vec<&str> = sent
+        .iter()
+        .filter_map(|o| o.url.split_once("/clicks/").map(|x| x.1))
+        .collect();
+    for want in ["save", "details", "panel", "after-alert"] {
+        assert!(paths.contains(&want), "{want}: {paths:?}");
+    }
+    for never in ["delete", "logout", "confirmed", "form"] {
+        assert!(!paths.contains(&never), "{never}: {paths:?}");
+    }
+    let save = sent.iter().find(|o| o.url.ends_with("/clicks/save")).unwrap();
+    assert_eq!(save.post_data.as_deref(), Some("secretName=bosun"));
+    drop(p);
+    pool.shutdown().await;
+}
+
 /// DOM XSS against the testbed's pages in the real browser: the injected script sees the sinks, and the payloads
 /// run there. The safe twins have nothing.
 #[tokio::test]

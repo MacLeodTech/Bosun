@@ -285,29 +285,53 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
     async fn submit_forms(&mut self, url: &str) -> Result<Vec<Observed>, BrowserError> {
         let mut seen = Vec::new();
         for index in 0..login::MAX_SUBMITS {
-            // Loading `#/login` over a page already on the app only changes the fragment: no `load` event comes.
-            self.load("about:blank").await?;
-            self.load(url).await?;
-            let answer = self.evaluate(&login::submit_script(index)).await?;
-            if answer != login::SUBMITTED {
+            if !self
+                .act(url, &login::submit_script(index), login::SUBMITTED, &mut seen)
+                .await?
+            {
                 break;
             }
-            self.s.loaded = false;
-            let end = Instant::now() + self.settle * 2;
-            while Instant::now() < end {
-                match timeout_at(end, self.s.pump()).await {
-                    Err(_) => break,
-                    Ok(r) => r?,
-                }
+        }
+        for index in 0..login::MAX_CLICKS {
+            if !self
+                .act(url, &login::click_script(index), login::CLICKED, &mut seen)
+                .await?
+            {
+                break;
             }
-            self.collect_bodies().await;
-            seen.extend(self.s.rec.take());
         }
         Ok(seen)
     }
 }
 
 impl<T: Transport + 'static> CdpPage<T> {
+    /// Load `url` afresh, run `script`, and if it answers `done` collect what the page sends for a while.
+    async fn act(
+        &mut self,
+        url: &str,
+        script: &str,
+        done: &str,
+        seen: &mut Vec<Observed>,
+    ) -> Result<bool, BrowserError> {
+        // Loading `#/login` over a page already on the app only changes the fragment: no `load` event comes.
+        self.load("about:blank").await?;
+        self.load(url).await?;
+        if self.evaluate(script).await? != done {
+            return Ok(false);
+        }
+        self.s.loaded = false;
+        let end = Instant::now() + self.settle * 2;
+        while Instant::now() < end {
+            match timeout_at(end, self.s.pump()).await {
+                Err(_) => break,
+                Ok(r) => r?,
+            }
+        }
+        self.collect_bodies().await;
+        seen.extend(self.s.rec.take());
+        Ok(true)
+    }
+
     /// Navigate, wait for `load` and for scripts to settle, answering paused requests meanwhile.
     async fn load(&mut self, url: &str) -> Result<(), BrowserError> {
         // The document request is also paused and checked; checking here first saves the round trip and keeps

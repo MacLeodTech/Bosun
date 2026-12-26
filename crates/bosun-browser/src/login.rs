@@ -71,6 +71,70 @@ pub const MAX_SUBMITS: usize = 5;
 /// What [`submit_script`] answers when the page has no form left at that position.
 pub const NO_FORM: &str = "no_form";
 
+/// Page script: `made(e)`, the value typed into a field by its type and name, and `setter(e)`, the native value
+/// setter that frameworks notice. The script around it declares `passwords` and `onlyPasswords`.
+const MADE_JS: &str = r#"const made = e => {
+    const t = (e.type || '').toLowerCase(), n = ((e.name || '') + ' ' + (e.id || '') + ' ' + (e.placeholder || '')).toLowerCase();
+    if (t === 'password') return 'Bosun-Test-' + (onlyPasswords ? ++passwords : 1);
+    if (t === 'email' || n.includes('mail')) return 'bosun@example.com';
+    if (t === 'number' || t === 'range') return '1';
+    if (t === 'tel') return '5550100';
+    if (t === 'url') return 'http://example.com/';
+    if (t === 'date') return '2020-01-01';
+    if (t === 'datetime-local') return '2020-01-01T00:00';
+    if (t === 'time') return '00:00';
+    return 'bosun';
+  };
+  const setter = e => Object.getOwnPropertyDescriptor(
+    e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set;"#;
+
+/// Buttons clicked on one page, at most.
+pub const MAX_CLICKS: usize = 10;
+
+/// What [`click_script`] answers when it clicked, and when the page has no button left at that position.
+pub const CLICKED: &str = "clicked";
+pub const NO_BUTTON: &str = "no_button";
+
+/// The script that clicks the `index`th button the form submission does not reach: a plain button, or an element with
+/// an `onclick` that is not a link. Buttons that look destructive are left alone, dialogs are answered "no", and the
+/// empty fields of the button's form are filled first (what the page put there is kept; passwords are not typed).
+pub fn click_script(index: usize) -> String {
+    format!(
+        r#"(() => {{
+  window.alert = () => {{}};
+  window.confirm = () => false;
+  window.prompt = () => null;
+  const skipped = ['hidden', 'button', 'submit', 'reset', 'file', 'image', 'checkbox', 'radio', 'password'];
+  const fillable = c => Array.from(c.querySelectorAll('input,textarea')).filter(e => !skipped.includes(e.type));
+  const risky = /\b(delete|remove|destroy|clear|reset|logout|log ?out|sign ?out|pay|buy|order|send)\b/i;
+  const words = e => [e.textContent, e.value, e.name, e.id, e.getAttribute('aria-label')]
+    .filter(x => typeof x === 'string').join(' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
+  const buttons = Array.from(document.querySelectorAll('button,input[type=button],[onclick]')).filter(e => {{
+    if (['A', 'AREA', 'FORM', 'BODY', 'HTML'].includes(e.tagName)) return false;
+    if (e.type === 'reset' || e.type === 'image') return false;
+    if (e.type === 'submit' && (e.form || e.tagName === 'INPUT')) return false;
+    // Buttons of a form that script submission already presses.
+    if (e.form && !e.form.hasAttribute('action') && fillable(e.form).length) return false;
+    return !risky.test(words(e));
+  }});
+  const b = buttons[{index}];
+  if (!b) return '{NO_BUTTON}';
+  const onlyPasswords = false;
+  let passwords = 0;
+  {MADE_JS}
+  if (b.form) for (const e of fillable(b.form)) {{
+    if (e.value) continue;
+    setter(e).call(e, made(e));
+    e.dispatchEvent(new Event('input', {{ bubbles: true }}));
+    e.dispatchEvent(new Event('change', {{ bubbles: true }}));
+  }}
+  b.click();
+  return '{CLICKED}';
+}})()"#
+    )
+}
+
 /// The script that fills in and submits the `index`th form a script handles: a `<form>` with no `action` attribute
 /// (a form with one is a classic form, which the crawl lists as it is), or, last, the page's loose inputs when they
 /// sit outside any form. Values are made up from each field's type (nothing the page is keeping), set through the
@@ -93,20 +157,7 @@ pub fn submit_script(index: usize) -> String {
   const onlyPasswords = boxes.length === fillable(g).length || boxes.length > 2
     || boxes.some(e => /old|current/i.test((e.name || '') + ' ' + (e.id || '') + ' ' + (e.autocomplete || '')));
   let passwords = 0;
-  const made = e => {{
-    const t = (e.type || '').toLowerCase(), n = ((e.name || '') + ' ' + (e.id || '') + ' ' + (e.placeholder || '')).toLowerCase();
-    if (t === 'password') return 'Bosun-Test-' + (onlyPasswords ? ++passwords : 1);
-    if (t === 'email' || n.includes('mail')) return 'bosun@example.com';
-    if (t === 'number' || t === 'range') return '1';
-    if (t === 'tel') return '5550100';
-    if (t === 'url') return 'http://example.com/';
-    if (t === 'date') return '2020-01-01';
-    if (t === 'datetime-local') return '2020-01-01T00:00';
-    if (t === 'time') return '00:00';
-    return 'bosun';
-  }};
-  const setter = e => Object.getOwnPropertyDescriptor(
-    e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set;
+  {MADE_JS}
   for (const e of fillable(g)) {{
     if (e.tagName === 'SELECT') {{
       const o = Array.from(e.options).find(x => x.value);

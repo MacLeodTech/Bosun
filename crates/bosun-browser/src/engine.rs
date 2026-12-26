@@ -218,8 +218,9 @@ pub trait BrowserPage: Send + 'static {
         headers: &[(String, String)],
     ) -> impl Future<Output = Result<(), BrowserError>> + Send;
     /// Load `url` and, one load per form, fill in and submit each form that a script handles (see
-    /// [`crate::login::submit_script`]) with made-up values. Reports every request the browser made on the way. The
-    /// policy is asked about each one. A page with no such form yields nothing.
+    /// [`crate::login::submit_script`]) with made-up values, then, one load per button, click the buttons that
+    /// submission does not reach ([`crate::login::click_script`]). Reports every request the browser made on the way. The
+    /// policy is asked about each one. A page with no such form or button yields nothing.
     fn submit_forms(
         &mut self,
         url: &str,

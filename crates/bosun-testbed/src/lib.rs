@@ -345,6 +345,27 @@ fn dom_page(name: &str) -> Reply {
     html(&format!("<div id=\"o\"></div><script>{script}</script>"))
 }
 
+/// Buttons that send requests only when clicked. The first is shaped like the OWASP Benchmark's parameter-name
+/// pages: a plain button in a form that posts elsewhere, and a parameter named after a field's value.
+const CLICKS: &str = r#"<form action="/clicks/form" method="POST">
+<input type="text" id="t" name="t" value="secretName"><input type="text" id="note" name="note">
+<input type="button" id="login-btn" value="Login"></form>
+<button type="button" id="hello">Show details</button>
+<div onclick="fetch('/clicks/panel')">Open panel</div>
+<button type="button" onclick="alert('hi'); fetch('/clicks/after-alert')">Help</button>
+<button type="button" onclick="if (confirm('sure?')) fetch('/clicks/confirmed')">Apply</button>
+<button type="button" onclick="fetch('/clicks/delete')">Delete account</button>
+<button type="button" id="logOutBtn" onclick="fetch('/clicks/logout')">Bye</button>
+<script>
+document.getElementById('login-btn').addEventListener('click', () => {
+  const x = new XMLHttpRequest();
+  x.open('POST', '/clicks/save');
+  x.setRequestHeader('content-type', 'application/x-www-form-urlencoded');
+  x.send(encodeURIComponent(document.getElementById('t').value) + '=' + encodeURIComponent(document.getElementById('note').value));
+});
+document.getElementById('hello').addEventListener('click', () => fetch('/clicks/details'));
+</script>"#;
+
 fn html(body: &str) -> Reply {
     Reply::new(200, "text/html", format!("<html><body>{body}</body></html>"))
 }
@@ -761,6 +782,7 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             Reply::new(403, "text/plain", "sign in first")
         }
         ("GET", "/dom/private-query") => dom_page("query"),
+        ("GET", "/clicks") => html(CLICKS),
         ("GET", p) if p.starts_with("/dom/") => dom_page(&p[5..]),
         ("GET", "/prefs") => {
             let theme = cookie

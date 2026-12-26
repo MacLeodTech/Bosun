@@ -153,6 +153,11 @@ can carry `reachable: false` (client-side DOM XSS, a flow set up through another
 against the detection rate, as it would for a user, and the harness also prints the rate over the reachable cases, so a
 gap in the scanner shows apart from a gap in the method.
 
+`dvwa-impossible-quick` is the same scan without the brute-force page, and runs only when named. That page pauses 2 to
+4 seconds after every wrong password, and PHP answers one request of a session at a time, so the injection attempts on
+its sign-in form are most of the hardened run's time. Its safe case is left out of the score, not counted as clean.
+Run the full `dvwa-impossible` before a release, and when a change touches sign-in forms or how slow pages are judged.
+
 There is no clean-application target. Gitea was one until 2026-12-23 and was removed as not worth its scan time, so
 safe cases come from `dvwa-impossible` and the OWASP Benchmark.
 
@@ -219,6 +224,26 @@ The request counts are the scan's own; the visitor and second-account crawls com
 access checks sent 92 requests and reported four tentative `active-missing-auth` findings outside the listed cases:
 `instructions.php` (twice) and `config/config.inc.php.dist`, which DVWA does serve without a login, and
 `vulnerabilities/bac/log_viewer.php`, which answers 200 with an empty body (noise; not fixed).
+
+### New checks, gap plans phase 3 (2026-12-26)
+
+NoSQL, code injection and remote file inclusion, forged requests (CSRF), served backups and secrets, and three login
+weaknesses. One run each, Bosun only:
+
+| Target | Result | Requests, before | after | Seconds, before | after |
+|---|---|---|---|---|---|
+| OWASP Benchmark | 640 of 1,415 (before: 554), 0 safe flagged | 1,450,000 | 2,402,000 | 4,369 | 4,258 |
+| dvwa | 13 of 14 (CSRF and the default password are the new cases) | 18,869 | 24,626 | 140 | 288 |
+| dvwa-impossible | 0 safe flagged | 28,563 | 35,290 | 2,197 | 2,494 |
+| dvwa-impossible-quick | 0 safe flagged | - | 33,142 | - | 623 |
+
+The Benchmark run sends two thirds more requests; give it `BENCH_SCAN_TIMEOUT=10800`, as the default hour is not
+enough. The only DVWA low miss is the DOM XSS page. The `dvwa` time after was measured while the test suite ran on the
+same machine (170 s on a quiet one).
+
+The first DVWA low run found 12 of 14: a probe that renamed one box of the change-password form made DVWA store an
+empty password for `admin`, so the default password worked only if it was tried first. Every box of such a form now
+gets a value of its own, and a full scan leaves the password as it was.
 
 ### DVWA with a real browser (2026-12-24)
 

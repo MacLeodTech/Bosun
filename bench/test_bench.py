@@ -12,6 +12,24 @@ import run  # noqa: E402
 CLASSES = run.load_classes()
 
 
+class QuickTarget(unittest.TestCase):
+    """`dvwa-impossible` without its slow brute-force page: what is not scanned is not counted as clean."""
+
+    def test_a_skipped_page_is_neither_scanned_nor_scored(self):
+        t = run.load_targets()["dvwa-impossible-quick"]
+        self.assertIn("/vulnerabilities/brute/", t["exclude"])
+        self.assertIn("logout", t["exclude"])
+        full = json.loads((run.HERE / t["truth"]).read_text())
+        scored = run.leave_out(t, full)
+        self.assertNotIn("/vulnerabilities/brute/", [c["path"] for c in scored["safe"]])
+        self.assertEqual(len(scored["safe"]), len(full["safe"]) - 1)
+
+    def test_it_runs_only_when_named(self):
+        names = run.default_targets(run.load_targets())
+        self.assertIn("dvwa-impossible", names)
+        self.assertNotIn("dvwa-impossible-quick", names)
+
+
 class Scoring(unittest.TestCase):
     @staticmethod
     def _recall(**kw):

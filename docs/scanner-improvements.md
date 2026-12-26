@@ -59,3 +59,20 @@ Found and not fixed:
 - The choice-point count can be low when a select is also inert.
 - The upload retry also runs after a success that does not name the file, which can store a second copy.
 
+## Gap plans, phase 3 (2026-12-26)
+
+Built: NoSQL, code injection and remote file inclusion checks, CSRF, a discovery stage with served backups and
+secrets, and login weaknesses (default passwords, user names that can be told apart, no lockout). Figures are in
+`docs/benchmarks.md`.
+
+Found and not fixed:
+
+- CSRF token names such as `sesskey`, `form_key` and `wpEditToken` are not recognised.
+- "No lockout" is reported as firm, though a silent lock looks the same.
+- `thumbs.db` counts as an exposed database, and `.env.sample` and `.env.dist` as secrets.
+- `--check active-exposed-file` does nothing without `--discover` or `--test-system`.
+- A command-line scan signed in by a pasted cookie cannot know the account's name, so it still tries `admin`.
+- The bench has no callback server, so the out-of-band checks are not measured.
+
+Next, before phase 4: spend requests where there is a sign of a flaw. A measurement of which attempt first gives a
+sign for each flaw found today comes first, then a design.

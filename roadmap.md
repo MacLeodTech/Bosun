@@ -20,20 +20,14 @@ Guiding goals, which apply to every milestone:
 Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs/releases.md`.
 
 ---
-## Where we are (2026-12-24): resume here
+## Where we are (2026-12-26): resume here
 
-**Phase 1** of closing the scanner's gaps (`docs/superpowers/plans/2026-12-23-phase1-bug-fixes.md`) is built,
-reviewed and measured on the branch `phase1-bug-fixes`; it is not pushed or merged. DVWA medium went from 7 to 10 of
-11 expected cases (`docs/benchmarks.md`).
+Gap plans **phases 1 to 3** are built and measured (`docs/benchmarks.md`). Phase 1 is merged; `phase2-access-control`
+and `phase3-new-checks` are pushed, with no pull request yet.
 
-**Start here next session:** add a browser-mode DVWA benchmark target, so its DOM XSS case can be measured.
-
-**Then phase 2**, access control in a normal scan. The design was **approved 2026-12-23** (optional second login;
-signed-out and second-user crawls): `docs/superpowers/specs/2026-12-23-scanner-gaps-design.md` and
-`plans/2026-12-23-phase2-access-control.md`. Phases 3 to 5 are planned in less detail beside them.
-
-**Still to settle, before the tasks that need them:** the CSRF finding rule and the limits on login attempts (phase 3,
-tasks 1 and 6); licences of the public wordlists (not yet checked); a design for phase 5.
+**Next:** spend requests where there is a sign of a flaw. First measure which attempt first gives a sign for each flaw
+found today, then write the design. **Then phase 4** (`docs/superpowers/plans/2026-12-23-phase4-*.md`). Phase 5 needs
+an approved design.
 
 The gap list behind the plans: `docs/scanner-gaps-frameworks-2026-12-23.md`. Committed with the plans.
 

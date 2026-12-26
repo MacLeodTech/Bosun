@@ -374,5 +374,5 @@ async fn a_change_password_form_is_not_sent_with_matching_passwords() {
     crawl(&engine(addr.port()), &o, &(), &Stop::new()).await.unwrap();
     let hits = hits.lock().unwrap();
     let sent: Vec<&String> = hits.iter().filter(|h| h.starts_with("GET /change")).collect();
-    assert_eq!(sent, ["GET /change?new=&conf=bosun-2"]);
+    assert_eq!(sent, ["GET /change?new=bosun-1&conf=bosun-2"]);
 }

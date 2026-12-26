@@ -902,7 +902,8 @@ mod tests {
         crawl(&pool, &gate(&["a.test"]), &o, &Stop::new()).await.unwrap();
         let nav = engine.navigations();
         assert!(
-            nav.iter().any(|u| u.ends_with("/change?new=&conf=bosun-2")),
+            nav.iter()
+                .any(|u| u.ends_with("/change?new=bosun-1&conf=bosun-2")),
             "{nav:?}"
         );
     }

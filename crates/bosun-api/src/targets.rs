@@ -808,7 +808,7 @@ mod tests {
             ]),
             false,
         );
-        assert_eq!(t[0].url, "http://x/change?new=&conf=bosun-2");
+        assert_eq!(t[0].url, "http://x/change?new=bosun-1&conf=bosun-2");
         assert_eq!(t[1].url, "http://x/join?user=&pw=&again=");
     }
 

@@ -1029,7 +1029,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   tried and the lockout check does not run. A scan signed in by a header given on the command line cannot know the
   name, so there `admin` may be the scan's own account: the well-known pairs are still tried. Attempts are made as a
   visitor, without the scan's session, unless the form is shown only to a signed-in user.
-  A change-password form (password boxes only, three of them, or one for the current password) is filled with a different value in each box, by the
+  A change-password form (password boxes only, three of them, or one for the current password) is filled with a value of its own in each box, none of them empty, by the
   crawlers and the scan alike, so sending it does not change the password. A form that also asks for a name or an
   address is a sign-up and is filled as before. Checks that rewrite one box can still make the two match.
   The TLS check sends bare ClientHello messages (no key exchange) and one ordinary

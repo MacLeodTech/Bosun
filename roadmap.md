@@ -22,20 +22,19 @@ Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs
 ---
 ## Where we are (2026-12-26): resume here
 
-Gap plans **phases 1 to 3** are built and measured (`docs/benchmarks.md`). Phase 1 is merged; `phase2-access-control`
-and `phase3-new-checks` are pushed, with no pull request yet.
+Gap plans **phases 1 to 4** are built, with the follow-ups to phase 4 (mail injection proven by delivery, saved CSV
+formulas, form mass assignment) and the first half of phase 5b: button clicks, `postMessage` and referrer tracing, and
+script-built opener links (`docs/superpowers/specs/2026-12-26-browser-reach-and-tracing-design.md`).
 
-**Next:** spend requests where there is a sign of a flaw. First measure which attempt first gives a sign for each flaw
-found today, then write the design. **Then phase 4** (`docs/superpowers/plans/2026-12-23-phase4-*.md`). Phase 5 needs
-an approved design.
+**Next:**
+- Measure the phase 4 build (DVWA, OWASP Benchmark) and the browser work (click-driven Benchmark cases, DVWA and Juice
+  Shop in browser mode); record both in `docs/benchmarks.md`. Last recorded: Benchmark 640/1415, 0 false positives.
+- Phase 5a (APIs; needs its own design), then the rest of 5b (sessions in `localStorage`).
+- Spend requests where there is a sign of a flaw: the measurement is done, the design is not written.
+- Add real applications to the benchmark as each new check matters.
 
-The gap list behind the plans: `docs/scanner-gaps-frameworks-2026-12-23.md`. Committed with the plans.
+The gap list behind the plans: `docs/scanner-gaps-frameworks-2026-12-23.md`.
 
-**Done:** items 1 to 7 of `docs/scanner-improvements.md`, the shared scan-target building, and the DVWA work of PR #125,
-all merged to `main` on 2026-12-23. Items 8 to 10 are now phases 2 and 5. Build each phase on a new branch from `main`.
-
-**Not yet done for the merged work:** a full OWASP Benchmark run (last 554/1415, 0 false positives, before item 6 and 7).
-Run it early in phase 1 as the baseline.
 **Before each PR:** the bench gate and `scripts/preflight.sh --full`.
 **Known flaky under load** (pass when rerun): the recorder load test (fails on unchanged `main` too), the two API
 sign-in backoff tests, and `plugin_hooks::...without_its_framing_headers...`.

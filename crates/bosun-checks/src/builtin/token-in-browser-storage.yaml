@@ -1,0 +1,19 @@
+version: 1
+id: token-in-browser-storage
+info:
+  name: Token kept in browser storage
+  severity: low
+  confidence: tentative
+  description: A script writes what its name says is a token, password or key to `localStorage` or `sessionStorage`. Any script that runs in the page, including an injected one, can read it; an `HttpOnly` cookie cannot be read that way. Only the name is judged, not the value.
+  remediation: Keep session tokens in an `HttpOnly`, `Secure`, `SameSite` cookie, or in memory.
+  cwe: [922]
+  owasp: ["A07:2021 Identification and Authentication Failures"]
+  tags: [javascript]
+passive:
+  matchers:
+    - type: regex
+      part: body
+      case-insensitive: true
+      regex:
+        - '\b(?:local|session)Storage(?:\.setItem\s*\(\s*|\s*\[\s*)["''](?:access|refresh|id|auth|bearer|session|api)?[_-]?(?:token|jwt|password|secret|api[_-]?key|[a-z]{0,20}jwt)["''](?:\s*,|\s*\]\s*=[^=])'
+        - '\b(?:local|session)Storage\.(?:access|refresh|id|auth|bearer|session|api)?[_-]?(?:token|jwt|password|secret|apikey)\s*=[^=]'

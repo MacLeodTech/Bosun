@@ -85,7 +85,7 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 | WSTG-SESS-01 | Session scheme | Manual | The sequencer measures how random the tokens are; in a scan, planned (phase 4, task 8) |
 | WSTG-SESS-02 | Cookie attributes | Yes | `active-session`, `cookie-no-secure`, `cookie-no-httponly`, `cookie-no-samesite`, `loosely-scoped-cookie` |
 | WSTG-SESS-03 | Session fixation | Yes | `active-session` |
-| WSTG-SESS-04 | Exposed session variables | Partly | `sensitive-info-in-url`, `cacheable-sensitive-response`; tokens in browser storage planned (phase 4, task 2) |
+| WSTG-SESS-04 | Exposed session variables | Partly | `sensitive-info-in-url`, `cacheable-sensitive-response`, `token-in-browser-storage` |
 | WSTG-SESS-05 | Cross-site request forgery | Yes | `active-csrf` |
 | WSTG-SESS-06 | Logout | No | Signing out ends the scan's own session |
 | WSTG-SESS-07 | Session timeout | No | Needs hours of waiting |
@@ -155,8 +155,8 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 | WSTG-CLNT-08 | Flash | No | Flash is gone from browsers |
 | WSTG-CLNT-09 | Clickjacking | Yes | `framing-unprotected` |
 | WSTG-CLNT-10 | WebSockets | Manual | The proxy records them; no scan checks |
-| WSTG-CLNT-11 | Web messaging | Planned | Phase 4, task 2; tracing data into `postMessage` handlers is phase 5 |
-| WSTG-CLNT-12 | Browser storage | Planned | Phase 4, task 2 |
+| WSTG-CLNT-11 | Web messaging | Planned | Handlers found by the browser crawl (phase 4, task 2, still open); tracing data into them is phase 5 |
+| WSTG-CLNT-12 | Browser storage | Partly | `token-in-browser-storage` reads what scripts write; the browser's storage itself is not read |
 | WSTG-CLNT-13 | Cross-site script inclusion | No | Not planned |
 
 ## API

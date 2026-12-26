@@ -41,6 +41,7 @@ static BUILTIN: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
         include_str!("builtin/source-map-disclosure.yaml"),
         include_str!("builtin/package-file-disclosure.yaml"),
         include_str!("builtin/reverse-tabnabbing.yaml"),
+        include_str!("builtin/token-in-browser-storage.yaml"),
     ]
     .iter()
     .filter_map(|t| parse(t).ok())
@@ -1010,6 +1011,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_token_put_in_browser_storage_is_reported_and_a_preference_is_not() {
+        let script = |body: &str| {
+            ids(&flow(
+                200,
+                "",
+                "/app.js",
+                "Content-Type: application/javascript\r\n",
+                body,
+            ))
+        };
+        for body in [
+            r#"localStorage.setItem("access_token", t)"#,
+            r#"window.sessionStorage.setItem('authJwt',r.data)"#,
+            r#"localStorage.refreshToken = body.refresh;"#,
+            r#"localStorage["api_key"]=k"#,
+        ] {
+            assert_eq!(script(body), ["token-in-browser-storage"], "{body}");
+        }
+        for body in [
+            r#"localStorage.setItem("theme", "dark")"#,
+            r#"localStorage.getItem("access_token")"#,
+            r#"localStorage.removeItem("access_token")"#,
+            r#"if (localStorage.token === x) {}"#,
+            r#"localStorage.setItem("csrfToken", t)"#,
+        ] {
+            assert!(script(body).is_empty(), "{body}");
+        }
+    }
+
     fn ids(f: &FlowDetail) -> Vec<String> {
         let mut v: Vec<String> = scan_flow(f, 1).into_iter().map(|i| i.rule).collect();
         v.sort_unstable();
@@ -1225,6 +1256,11 @@ mod tests {
                 html(r#"<a href="https://x.test/" target="_blank">l</a>"#),
             ),
             (
+                "token-in-browser-storage",
+                html(r#"<script>localStorage.setItem("token", t)</script>"#),
+                html(r#"<script>localStorage.setItem("lang", "en")</script>"#),
+            ),
+            (
                 "mixed-content-active",
                 html(r#"<script src="http://cdn.test/a.js"></script>"#),
                 html(r#"<script src="https://cdn.test/a.js"></script>"#),
@@ -1327,7 +1363,7 @@ mod tests {
 
     #[test]
     fn every_builtin_check_parses_and_is_passive() {
-        assert_eq!(builtin().len(), 23);
+        assert_eq!(builtin().len(), 24);
         assert!(builtin().iter().all(Compiled::is_passive));
     }
 

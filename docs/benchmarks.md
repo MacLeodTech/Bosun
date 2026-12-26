@@ -281,3 +281,17 @@ The engine, not `bosun scan`, now turns a crawl into targets. One gate run on th
 | webgoat-browser | 2 of 3 (1 unstable) | 67,252 | 657 |
 
 The OWASP Benchmark has not been re-run on it.
+
+## Gap plans, phase 4 (2026-12-26)
+
+Image built after phase 4 and its follow-ups (the scan engine as merged; the browser work does not take part in these
+targets).
+
+| Target | Detection | False positives | Requests | Time (s) |
+|---|---|---|---|---|
+| OWASP Benchmark | 640/1415 (unchanged) | 0 | 2,428,924 | 4282 |
+| DVWA low | 13/14 (unchanged; DOM XSS needs a browser) | n/a | 24,725 | 175 |
+| DVWA impossible, quick | n/a | 0 | 32,902 | 407 |
+
+On DVWA low the finding count rose from 131 (phase 3) to 248, mostly `cleartext-credentials`, which reports every
+address separately. The browser work (clicks, message and referrer tracing) is not measured yet.

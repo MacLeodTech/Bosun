@@ -82,7 +82,7 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 
 | Test | What it asks | Status | How |
 |---|---|---|---|
-| WSTG-SESS-01 | Session scheme | Manual | The sequencer measures how random the tokens are; in a scan, planned (phase 4, task 8) |
+| WSTG-SESS-01 | Session scheme | Partly | `active-predictable-session` (ids that repeat, count up or hardly vary); the Sequencer judges how random they are |
 | WSTG-SESS-02 | Cookie attributes | Yes | `active-session`, `cookie-no-secure`, `cookie-no-httponly`, `cookie-no-samesite`, `loosely-scoped-cookie` |
 | WSTG-SESS-03 | Session fixation | Yes | `active-session` |
 | WSTG-SESS-04 | Exposed session variables | Partly | `sensitive-info-in-url`, `cacheable-sensitive-response`, `token-in-browser-storage` |

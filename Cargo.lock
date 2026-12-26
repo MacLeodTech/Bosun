@@ -651,6 +651,7 @@ dependencies = [
  "bosun-oast",
  "bosun-proxy",
  "bosun-scope",
+ "bosun-sequencer",
  "bosun-testbed",
  "hmac 0.13.0",
  "serde",

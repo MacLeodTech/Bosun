@@ -81,6 +81,9 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(crate::hosts::EXPOSED_CONSOLE) {
         crate::checks::boxed(|| crate::hosts::consoles(sh, req)).await;
     }
+    if o.enabled(crate::hosts::PREDICTABLE_SESSION) {
+        crate::checks::boxed(|| crate::hosts::predictable_session(sh, req)).await;
+    }
     if o.enabled(TLS) {
         crate::checks::boxed(|| tls(sh, req)).await;
     }
@@ -1115,6 +1118,11 @@ fn cookies(a: &Answer) -> Vec<(String, String, Vec<String>)> {
         .filter(|(k, _)| k == "set-cookie")
         .filter_map(|(_, v)| cookie(v))
         .collect()
+}
+
+/// `(name, value)` of each cookie the answer sets.
+pub(crate) fn cookie_values(a: &Answer) -> Vec<(String, String)> {
+    cookies(a).into_iter().map(|(n, value, _)| (n, value)).collect()
 }
 
 /// `(name, attributes)` of each cookie the answer sets, attributes lowercased.

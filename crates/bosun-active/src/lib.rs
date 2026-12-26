@@ -64,6 +64,10 @@ pub use prune::Skipped;
 /// The checks this engine has: `(id, what it looks for)`.
 pub const CHECKS: &[(&str, &str)] = &[
     (
+        hosts::PREDICTABLE_SESSION,
+        "Predictable session ids: the session cookie handed to a visitor repeats, counts up or hardly varies over twenty visits (once per host)",
+    ),
+    (
         hosts::HTTP_METHODS,
         "Risky HTTP methods: `TRACE /` sends the request back, or `OPTIONS /` allows WebDAV methods (none is tried; once per host)",
     ),

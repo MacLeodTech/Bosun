@@ -1677,3 +1677,21 @@ async fn risky_methods_and_open_consoles_are_reported_once_and_not_their_lookali
     let (got, _) = scanned(false).await;
     assert!(got.is_empty(), "{got:?}");
 }
+
+#[tokio::test]
+async fn session_ids_that_count_up_are_reported_and_scattered_ones_are_not() {
+    let (got, r, tb) = found(&["active-predictable-session"], Strength::Medium, &["/ticket"]).await;
+    assert_eq!(got, want("active-predictable-session", "/ticket", "cookie:sid"));
+    assert!(r.requests <= 25, "{}", r.requests);
+    // Once per host: the same cookie from a second page is not sampled again.
+    drop(tb);
+    let (got, ..) = found(
+        &["active-predictable-session"],
+        Strength::Medium,
+        &["/ticket-safe"],
+    )
+    .await;
+    assert!(got.is_empty(), "{got:?}");
+    let (got, r, _) = found(&["active-predictable-session"], Strength::Medium, &["/about"]).await;
+    assert!(got.is_empty() && r.requests <= 2, "{got:?} {}", r.requests);
+}

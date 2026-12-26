@@ -32,6 +32,11 @@ const FILES: &[(&str, &str)] = &[
 /// `(check, test that finds it, test that shows its twin quiet)`, each as `file::function`.
 const MATRIX: &[(&str, &str, &str)] = &[
     (
+        "active-predictable-session",
+        "core_checks::session_ids_that_count_up_are_reported_and_scattered_ones_are_not",
+        "core_checks::session_ids_that_count_up_are_reported_and_scattered_ones_are_not",
+    ),
+    (
         "active-http-methods",
         "core_checks::risky_methods_and_open_consoles_are_reported_once_and_not_their_lookalikes",
         "core_checks::risky_methods_and_open_consoles_are_reported_once_and_not_their_lookalikes",

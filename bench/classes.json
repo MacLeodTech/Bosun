@@ -16,6 +16,7 @@
   "hash":         {"cwe": [328],       "bosun": []},
   "crypto":       {"cwe": [327],       "bosun": []},
   "access":       {"cwe": [284, 306, 639], "bosun": ["^active-missing-auth$", "^active-broken-access$"]},
+  "weaksession":  {"cwe": [340, 331], "bosun": ["^active-predictable-session$"]},
   "methods":      {"cwe": [650, 16], "bosun": ["^active-http-methods$"]},
   "console":      {"cwe": [200],     "bosun": ["^active-exposed-console$"]},
   "csrf":         {"cwe": [352],        "bosun": ["^active-csrf$"]},

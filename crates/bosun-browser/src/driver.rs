@@ -161,22 +161,17 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
         Ok(snap)
     }
 
-    async fn trace(
-        &mut self,
-        url: &str,
-        canary: &str,
-        window_name: Option<&str>,
-    ) -> Result<Trace, BrowserError> {
+    async fn trace(&mut self, probe: &domxss::Probe, canary: &str) -> Result<Trace, BrowserError> {
         // Injected before the page's own scripts, and not subject to its CSP.
         let r = self
             .s
             .call(
                 "Page.addScriptToEvaluateOnNewDocument",
-                json!({"source": domxss::instrument_script(canary, window_name)}),
+                json!({"source": domxss::instrument_script(probe, canary)}),
             )
             .await?;
         let id = str_field(&r, "identifier")?;
-        let loaded = self.load(url).await;
+        let loaded = self.load(&probe.url).await;
         let text = match loaded {
             Ok(()) => self.evaluate(domxss::READ_JS).await,
             Err(e) => Err(e),
@@ -823,8 +818,13 @@ mod tests {
         let engine = CdpEngine::new(conn, cfg);
         let b = engine.launch().await.unwrap();
         let mut p = b.new_page(Arc::new(Allow("http://ok.test"))).await.unwrap();
+        let probe = |url: &str, name: Option<&str>| domxss::Probe {
+            url: url.into(),
+            window_name: name.map(String::from),
+            ..Default::default()
+        };
         let t = p
-            .trace("http://ok.test/#bsn1x1", "bsn1x1", Some("bsn1x1"))
+            .trace(&probe("http://ok.test/#bsn1x1", Some("bsn1x1")), "bsn1x1")
             .await
             .unwrap();
         assert_eq!(t.hits.len(), 1);
@@ -841,7 +841,7 @@ mod tests {
             .to_string();
         assert!(src.contains("\"bsn1x1\""));
         // A URL the policy refuses is not loaded.
-        let e = p.trace("http://evil.test/", "c", None).await.unwrap_err();
+        let e = p.trace(&probe("http://evil.test/", None), "c").await.unwrap_err();
         assert!(matches!(e, BrowserError::Navigation(_)));
     }
 

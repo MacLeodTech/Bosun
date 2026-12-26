@@ -340,6 +340,23 @@ fn dom_page(name: &str) -> Reply {
         // `window.name` into `eval`.
         "name" => "eval('var shown = \\'' + window.name + '\\';');",
         "name-safe" => "document.getElementById('o').textContent = window.name;",
+        // A message from any window into `innerHTML`; the twin listens only to its own origin.
+        "message" => {
+            "addEventListener('message', e => { document.getElementById('o').innerHTML = e.data.html; });"
+        }
+        "message-safe" => {
+            "addEventListener('message', e => { if (e.origin !== location.origin) return; \
+             document.getElementById('o').innerHTML = e.data.html; });"
+        }
+        // The referring page's address into `innerHTML`, decoded; the twin leaves it encoded, so it cannot run.
+        "referrer" => "document.getElementById('o').innerHTML = decodeURIComponent(document.referrer);",
+        "referrer-safe" => "document.getElementById('o').innerHTML = document.referrer;",
+        // Links a script builds: only the first hands the page it opens this tab.
+        "links" => {
+            "for (const [path, rel] of [['with-opener', 'opener'], ['without', 'noopener']]) { \
+             const a = document.createElement('a'); a.href = 'http://other.test/' + path; a.target = '_blank'; \
+             a.rel = rel; a.textContent = path; document.body.appendChild(a); }"
+        }
         _ => return Reply::new(404, "text/plain", "no such page"),
     };
     html(&format!("<div id=\"o\"></div><script>{script}</script>"))

@@ -56,12 +56,11 @@ impl<E: BrowserEngine> PooledPage<E> {
     /// See [`BrowserPage::trace`].
     pub async fn trace(
         &mut self,
-        url: &str,
+        probe: &crate::domxss::Probe,
         canary: &str,
-        window_name: Option<&str>,
     ) -> Result<crate::domxss::Trace, BrowserError> {
         match self.page.as_mut() {
-            Some(p) => p.trace(url, canary, window_name).await,
+            Some(p) => p.trace(probe, canary).await,
             None => Err(BrowserError::Protocol("page already released".into())),
         }
     }

@@ -276,7 +276,8 @@ pub(crate) async fn browser_checks(
             &|| ctl.is_stopped(),
         )
         .await;
-        out.extend(found.iter().map(dom_finding));
+        out.extend(found.xss.iter().map(dom_finding));
+        out.extend(found.openers.iter().map(|to| opener_finding(url, to)));
     }
     pool.shutdown().await;
     Ok(out)
@@ -314,6 +315,25 @@ fn desync_finding(d: &bosun_browser::desync::Desync) -> bosun_active::Finding {
     }
 }
 
+/// A link a script built that hands the site it opens a way back to this tab.
+fn opener_finding(url: &str, to: &str) -> bosun_active::Finding {
+    bosun_active::Finding {
+        check: "reverse-tabnabbing".into(),
+        title: "Link hands the opened site this tab (reverse tabnabbing)".into(),
+        severity: bosun_active::Severity::Low,
+        confidence: bosun_active::Confidence::Firm,
+        url: url.into(),
+        point: format!("link to {to}"),
+        payload: String::new(),
+        detail: "A link to another site opens a new tab with `rel=\"opener\"`: the site it opens can move this tab \
+                 elsewhere, to a copy of the login page for example."
+            .into(),
+        remediation: "Drop `rel=\"opener\"`, or use `rel=\"noopener\"`.".into(),
+        cwe: vec![1022],
+        flow_id: 0,
+    }
+}
+
 /// A DOM XSS result as a scan finding. A payload that ran is certain; a canary in a sink is tentative.
 fn dom_finding(d: &bosun_browser::domxss::DomXss) -> bosun_active::Finding {
     use bosun_active::{Confidence, Severity};
@@ -342,7 +362,7 @@ fn dom_finding(d: &bosun_browser::domxss::DomXss) -> bosun_active::Finding {
             d.probe_url
         ),
         remediation:
-            "Do not pass data from the URL or `window.name` to an HTML, script or navigation sink. Use \
+            "Check `event.origin` in message handlers, and do not pass data from the URL, `window.name`, the referrer or a message to an HTML, script or navigation sink. Use \
                       `textContent` or build elements with the DOM API, and validate what must be a URL."
                 .into(),
         cwe: vec![79],

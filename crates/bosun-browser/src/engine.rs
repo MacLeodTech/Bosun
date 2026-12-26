@@ -185,13 +185,13 @@ pub trait Browser: Send + Sync + 'static {
 pub trait BrowserPage: Send + 'static {
     /// Load `url`, wait for it to settle, and report the DOM. Dropping the page discards its context.
     fn navigate(&mut self, url: &str) -> impl Future<Output = Result<PageSnapshot, BrowserError>> + Send;
-    /// Load `url` with the DOM XSS instrumentation injected first (and `window.name` set to `window_name`), and
-    /// report which sinks were handed `canary` and whether a payload set the marker global to it.
+    /// Load the probe's URL with the DOM XSS instrumentation injected first (which also sets `window.name` and the
+    /// referrer and dispatches the message), and report which sinks were handed `canary` and whether a payload set
+    /// the marker global to it.
     fn trace(
         &mut self,
-        url: &str,
+        probe: &crate::domxss::Probe,
         canary: &str,
-        window_name: Option<&str>,
     ) -> impl Future<Output = Result<crate::domxss::Trace, BrowserError>> + Send;
     /// From a blank page, run `script` (an async function body that makes `fetch` calls to the origin of `target`)
     /// and report the exchanges the browser made, with the connection each came on. The policy is asked about

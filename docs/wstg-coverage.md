@@ -145,7 +145,7 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 
 | Test | What it asks | Status | How |
 |---|---|---|---|
-| WSTG-CLNT-01 | DOM XSS | Partly | `active-dom-xss` (browser); signed-in single-page apps are phase 5 |
+| WSTG-CLNT-01 | DOM XSS | Partly | `active-dom-xss` (browser; sources: query and hash parameters, fragment, `window.name`, messages, referrer); signed-in single-page apps are phase 5 |
 | WSTG-CLNT-02 | JavaScript execution | Partly | `active-dom-xss` |
 | WSTG-CLNT-03 | HTML injection | Partly | `active-xss-reflected` |
 | WSTG-CLNT-04 | Client-side redirect | Partly | `open-redirect-hint`, `active-open-redirect` (server redirects) |
@@ -155,7 +155,7 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 | WSTG-CLNT-08 | Flash | No | Flash is gone from browsers |
 | WSTG-CLNT-09 | Clickjacking | Yes | `framing-unprotected` |
 | WSTG-CLNT-10 | WebSockets | Manual | The proxy records them; no scan checks |
-| WSTG-CLNT-11 | Web messaging | Planned | Handlers found by the browser crawl (phase 4, task 2, still open); tracing data into them is phase 5 |
+| WSTG-CLNT-11 | Web messaging | Partly | `active-dom-xss` sends a message from another origin and follows it into script sinks |
 | WSTG-CLNT-12 | Browser storage | Partly | `token-in-browser-storage` reads what scripts write; the browser's storage itself is not read |
 | WSTG-CLNT-13 | Cross-site script inclusion | No | Not planned |
 
@@ -175,7 +175,7 @@ The guide's development version has newer tests. Those Bosun touches:
 | Web cache poisoning and deception | `active-cache-poisoning`, `active-cache-deception` |
 | OAuth and OpenID Connect | `active-oauth-redirect-uri`, `active-oauth-authorization`, `active-oidc-config` |
 | JSON Web Tokens | `active-jwt`, `active-jwt-jku-oast`, `jwt-alg-none`, `jwt-no-expiry`, `jwt-secret`, `jwt-sensitive-claim` |
-| Reverse tabnabbing | `reverse-tabnabbing` (only a link that asks for `rel="opener"`; browsers give none otherwise) |
+| Reverse tabnabbing | `reverse-tabnabbing` (only a link that asks for `rel="opener"`; browsers give none otherwise; links that scripts build are read by `active-dom-xss`) |
 | Deserialization, prototype pollution | `active-deserialization`, `java-serialized-object`, `active-prototype-pollution` |
 | Mass assignment, CSV injection | `active-mass-assignment` (writes whose record names a role or admin field), `active-csv-injection` (a value in a CSV download; on a test system also one saved and downloaded later) |
 

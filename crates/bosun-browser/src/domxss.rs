@@ -22,12 +22,32 @@ const MAX_HITS: usize = 50;
 const MAX_VALUE: usize = 200;
 const MAX_NAME: usize = 64;
 
-/// Wraps the sinks. `%CANARY%` and `%NAME%` are replaced with JSON strings (`%NAME%` may be `null`).
+/// Wraps the sinks and plays the sources a load cannot carry. `%CANARY%`, `%NAME%`, `%MESSAGE%` and `%REFERRER%`
+/// are replaced with JSON strings (all but the first may be `null`).
 /// Direct `eval` becomes indirect while wrapped, which is acceptable for a probe.
 pub const INSTRUMENT_JS: &str = r#"(() => {
   const C = %CANARY%;
   const NAME = %NAME%;
   if (NAME !== null && window.name === '') window.name = NAME;
+  const REFERRER = %REFERRER%;
+  if (REFERRER !== null) {
+    // Encoded as a browser would send it: a page that does not decode it gets nothing that runs.
+    const href = new URL('https://bosun.invalid/?' + REFERRER).href;
+    Object.defineProperty(Document.prototype, 'referrer', { configurable: true, get: () => href });
+  }
+  const MESSAGE = %MESSAGE%;
+  if (MESSAGE !== null) {
+    // The shapes a handler reads: the value, JSON text of it, and an object with it under any name.
+    const keys = ['data', 'message', 'msg', 'html', 'url', 'text', 'content', 'value', 'type'];
+    const any = new Proxy({}, {
+      get: (_, k) => k === 'toString' || k === 'valueOf' || k === Symbol.toPrimitive ? () => MESSAGE
+        : typeof k === 'symbol' ? undefined : MESSAGE,
+    });
+    const shapes = [MESSAGE, JSON.stringify(Object.fromEntries(keys.map(k => [k, MESSAGE]))), any];
+    addEventListener('load', () => setTimeout(() => {
+      for (const data of shapes) dispatchEvent(new MessageEvent('message', { data, origin: 'https://bosun.invalid' }));
+    }, 0));
+  }
   const hits = [];
   const note = (sink, v) => {
     try {
@@ -76,15 +96,27 @@ pub const INSTRUMENT_JS: &str = r#"(() => {
 /// Read back after the page has settled.
 pub const READ_JS: &str = r#"(() => {
   const d = window.__bosunDom;
-  return JSON.stringify({ hits: d && Array.isArray(d.hits) ? d.hits : [], ran: window.__bosun_ran === undefined ? null : String(window.__bosun_ran) });
+  const openers = Array.from(document.querySelectorAll('a[target="_blank"][rel~="opener"]'))
+    .filter(a => a.origin !== location.origin).slice(0, 50).map(a => a.href);
+  return JSON.stringify({ openers, hits: d && Array.isArray(d.hits) ? d.hits : [], ran: window.__bosun_ran === undefined ? null : String(window.__bosun_ran) });
 })()"#;
 
 /// The script to inject for one probe.
-pub fn instrument_script(canary: &str, window_name: Option<&str>) -> String {
+pub fn instrument_script(probe: &Probe, canary: &str) -> String {
     let j = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
-    INSTRUMENT_JS
-        .replace("%CANARY%", &j(canary))
-        .replace("%NAME%", &window_name.map_or_else(|| "null".to_string(), j))
+    let opt = |s: &Option<String>| s.as_deref().map_or_else(|| "null".to_string(), j);
+    // One pass over the template, so that a value holding a placeholder's name is left as it is.
+    let mut out = String::new();
+    for (i, part) in INSTRUMENT_JS.split('%').enumerate() {
+        match (i % 2, part) {
+            (1, "CANARY") => out.push_str(&j(canary)),
+            (1, "NAME") => out.push_str(&opt(&probe.window_name)),
+            (1, "REFERRER") => out.push_str(&opt(&probe.referrer)),
+            (1, "MESSAGE") => out.push_str(&opt(&probe.message)),
+            _ => out.push_str(part),
+        }
+    }
+    out
 }
 
 /// A sink that was given the canary.
@@ -101,6 +133,8 @@ pub struct Trace {
     pub hits: Vec<SinkHit>,
     /// The payload ran: [`RAN_GLOBAL`] holds the canary.
     pub ran: bool,
+    /// Links to another origin that open a new tab and hand it this one.
+    pub openers: Vec<String>,
 }
 
 fn cap(v: Option<&Value>, n: usize) -> String {
@@ -130,7 +164,19 @@ pub fn parse_trace(text: &str, canary: &str) -> Result<Trace, BrowserError> {
         })
         .unwrap_or_default();
     let ran = v.get("ran").and_then(Value::as_str) == Some(canary);
-    Ok(Trace { hits, ran })
+    let openers = v
+        .get("openers")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .take(MAX_HITS)
+                .filter_map(Value::as_str)
+                .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                .map(|u| u.chars().take(MAX_VALUE).collect())
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Trace { hits, ran, openers })
 }
 
 /// Where the canary went.
@@ -141,6 +187,9 @@ pub enum Source {
     HashQuery(String),
     Fragment,
     WindowName,
+    /// The data of a `message` event from another origin.
+    Message,
+    Referrer,
 }
 
 impl Source {
@@ -150,15 +199,22 @@ impl Source {
             Source::HashQuery(n) => format!("hash route parameter `{n}`"),
             Source::Fragment => "URL fragment".into(),
             Source::WindowName => "window.name".into(),
+            Source::Message => "data of a message from another origin".into(),
+            Source::Referrer => "referring page's address".into(),
         }
     }
 }
 
-/// One probe: a URL and the `window.name` to set before the page's scripts run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One probe: a URL, and what the other sources hold while it loads.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Probe {
     pub url: String,
+    /// Set before the page's scripts run.
     pub window_name: Option<String>,
+    /// Dispatched as a `message` event after the load.
+    pub message: Option<String>,
+    /// What `document.referrer` ends with.
+    pub referrer: Option<String>,
 }
 
 /// Minimal percent-encoding for a value in a query component or fragment (everything but unreserved characters).
@@ -226,24 +282,35 @@ pub fn probe_for(url: &str, source: &Source, value: &str) -> Probe {
     match source {
         Source::Fragment => Probe {
             url: format!("{base}#{}", enc(value)),
-            window_name: None,
+            ..Default::default()
         },
         Source::WindowName => Probe {
             url: base.to_string(),
             window_name: Some(value.to_string()),
+            ..Default::default()
+        },
+        Source::Message => Probe {
+            url: base.to_string(),
+            message: Some(value.to_string()),
+            ..Default::default()
+        },
+        Source::Referrer => Probe {
+            url: base.to_string(),
+            referrer: Some(value.to_string()),
+            ..Default::default()
         },
         Source::Query(name) => {
             let (path, q) = base.split_once('?').unwrap_or((base, ""));
             Probe {
                 url: format!("{path}?{}", with_param(q, name, value)),
-                window_name: None,
+                ..Default::default()
             }
         }
         Source::HashQuery(name) => {
             let (route, q) = hash_route(url).unwrap_or(("/", ""));
             Probe {
                 url: format!("{base}#{route}?{}", with_param(q, name, value)),
-                window_name: None,
+                ..Default::default()
             }
         }
     }
@@ -292,6 +359,14 @@ pub struct DomXss {
     pub probe_url: String,
 }
 
+/// What probing one URL found.
+#[derive(Debug, Clone, Default)]
+pub struct Scanned {
+    pub xss: Vec<DomXss>,
+    /// [`Trace::openers`] of the first load.
+    pub openers: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     /// Page loads for one URL, probes and proofs together.
@@ -329,7 +404,7 @@ async fn run_probe<E: BrowserEngine>(
     if !headers.is_empty() {
         page.set_headers(&p.url, headers).await?;
     }
-    page.trace(&p.url, canary, p.window_name.as_deref()).await
+    page.trace(p, canary).await
 }
 
 /// Scan one URL: a canary in each source, then a payload for each sink a canary reached.
@@ -345,7 +420,7 @@ pub async fn scan_url<E: BrowserEngine>(
     seed: u64,
     limits: Limits,
     stop: &(dyn Fn() -> bool + Sync),
-) -> Vec<DomXss> {
+) -> Scanned {
     let whole = !limits.routes_only;
     let mut sources: Vec<Source> = query_names(url)
         .into_iter()
@@ -361,9 +436,12 @@ pub async fn scan_url<E: BrowserEngine>(
     if whole {
         sources.push(Source::Fragment);
         sources.push(Source::WindowName);
+        sources.push(Source::Message);
+        sources.push(Source::Referrer);
     }
 
     let mut out = Vec::new();
+    let mut openers: Option<Vec<String>> = None;
     let mut loads = 0u32;
     let mut serial = 0u32;
     'sources: for source in sources {
@@ -377,6 +455,12 @@ pub async fn scan_url<E: BrowserEngine>(
         let Ok(trace) = run_probe(pool, &policy, &probe, &c, headers).await else {
             continue;
         };
+        openers.get_or_insert_with(|| {
+            let mut seen = trace.openers.clone();
+            seen.sort_unstable();
+            seen.dedup();
+            seen
+        });
         // One finding per sink, however many times it was reached.
         let mut sinks: Vec<&SinkHit> = Vec::new();
         for h in &trace.hits {
@@ -415,7 +499,10 @@ pub async fn scan_url<E: BrowserEngine>(
             out.push(found);
         }
     }
-    out
+    Scanned {
+        xss: out,
+        openers: openers.unwrap_or_default(),
+    }
 }
 
 #[cfg(test)]
@@ -435,14 +522,17 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         rt.block_on(async {
             let pool = Pool::new(engine, 2);
-            scan_url(&pool, Arc::new(Open), url, &[], 7, Limits::default(), &|| false).await
+            scan_url(&pool, Arc::new(Open), url, &[], 7, Limits::default(), &|| false)
+                .await
+                .xss
         })
     }
 
     /// A page that writes the fragment into `innerHTML`: the canary reaches the sink, and an `<img onerror>`
     /// payload runs. `safe` escapes it first, so the sink is never handed the canary.
     fn hash_page(safe: bool) -> MockEngine {
-        MockEngine::default().with_tracer(move |url, canary, _| {
+        MockEngine::default().with_tracer(move |p, canary| {
+            let url = p.url.as_str();
             let Some((_, frag)) = url.split_once('#') else {
                 return Trace::default();
             };
@@ -477,6 +567,7 @@ mod tests {
                     vec![]
                 },
                 ran: v.contains(&format!("onerror=\"window.{RAN_GLOBAL}='{canary}'\"")),
+                openers: Vec::new(),
             }
         })
     }
@@ -487,7 +578,7 @@ mod tests {
 
         let loads = Arc::new(AtomicUsize::new(0));
         let counted = loads.clone();
-        let engine = MockEngine::default().with_tracer(move |_, _, _| {
+        let engine = MockEngine::default().with_tracer(move |_, _| {
             counted.fetch_add(1, Ordering::SeqCst);
             Trace::default()
         });
@@ -529,7 +620,8 @@ mod tests {
     #[test]
     fn an_html_sink_inside_a_list_is_proved_by_leaving_the_list_first() {
         // An HTML parser that drops an `<img>` while a `<select>` is open, as browsers long have.
-        let engine = MockEngine::default().with_tracer(move |url, canary, _| {
+        let engine = MockEngine::default().with_tracer(move |p, canary| {
+            let url = p.url.as_str();
             let Some((_, frag)) = url.split_once('#') else {
                 return Trace::default();
             };
@@ -542,6 +634,7 @@ mod tests {
                     value: frag.to_string(),
                 }],
                 ran: frag.contains("select%3E%3Cimg"),
+                openers: Vec::new(),
             }
         });
         let f = scan(engine, "http://a.test/p");
@@ -559,7 +652,9 @@ mod tests {
         let found = rt.block_on(async {
             let pool = Pool::new(hash_page(false), 2);
             let url = "http://a.test/?s=1#/r?q=1";
-            scan_url(&pool, Arc::new(Open), url, &[], 7, limits, &|| false).await
+            scan_url(&pool, Arc::new(Open), url, &[], 7, limits, &|| false)
+                .await
+                .xss
         });
         // The page writes its whole fragment, so only the route's parameter is left to find it through.
         assert_eq!(found.len(), 1, "{found:?}");
@@ -635,9 +730,13 @@ mod tests {
 
     #[test]
     fn the_script_is_filled_in_with_json_strings() {
-        let s = instrument_script("bsn1x1", Some("bsn1x2"));
+        let probe = Probe {
+            window_name: Some("bsn1x2".into()),
+            ..Default::default()
+        };
+        let s = instrument_script(&probe, "bsn1x1");
         assert!(s.contains("const C = \"bsn1x1\";") && s.contains("const NAME = \"bsn1x2\";"));
-        assert!(instrument_script("c", None).contains("const NAME = null;"));
+        assert!(instrument_script(&Probe::default(), "c").contains("const NAME = null;"));
         assert!(!s.contains('%'));
     }
 
@@ -657,8 +756,8 @@ mod tests {
 
     #[test]
     fn a_sink_the_canary_reaches_without_running_stays_tentative() {
-        let engine = MockEngine::default().with_tracer(|_, canary, name| Trace {
-            hits: if name == Some(canary) {
+        let engine = MockEngine::default().with_tracer(|p, canary| Trace {
+            hits: if p.window_name.as_deref() == Some(canary) {
                 vec![SinkHit {
                     sink: "eval".into(),
                     value: canary.into(),
@@ -667,6 +766,7 @@ mod tests {
                 vec![]
             },
             ran: false,
+            openers: Vec::new(),
         });
         let found = scan(engine, "http://a.test/");
         assert_eq!(found.len(), 1);
@@ -683,11 +783,38 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_reaches_a_sink_is_reported_with_that_source() {
+        let engine = MockEngine::default().with_tracer(|p, canary| Trace {
+            hits: if p.message.as_deref() == Some(canary) {
+                vec![SinkHit {
+                    sink: "innerHTML".into(),
+                    value: canary.into(),
+                }]
+            } else {
+                vec![]
+            },
+            ..Default::default()
+        });
+        let found = scan(engine, "http://a.test/p");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].source, Source::Message);
+    }
+
+    #[test]
+    fn the_openers_a_page_lists_are_capped_and_only_web_addresses_are_kept() {
+        let many: Vec<String> = (0..80).map(|n| format!("\"http://o.test/{n}\"")).collect();
+        let text = format!("{{\"openers\":[7,\"javascript:x\",{}]}}", many.join(","));
+        let t = parse_trace(&text, "c").unwrap();
+        assert_eq!(t.openers.len(), MAX_HITS - 2);
+        assert!(t.openers.iter().all(|o| o.starts_with("http://o.test/")), "{t:?}");
+    }
+
+    #[test]
     fn loads_are_capped_and_stop_is_honoured() {
         let n = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let engine = MockEngine::default().with_tracer({
             let n = n.clone();
-            move |_, canary, _| {
+            move |_, canary| {
                 n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 Trace {
                     hits: vec![SinkHit {
@@ -695,6 +822,7 @@ mod tests {
                         value: canary.into(),
                     }],
                     ran: false,
+                    openers: Vec::new(),
                 }
             }
         });
@@ -729,6 +857,7 @@ mod tests {
                     &|| true
                 )
                 .await
+                .xss
                 .is_empty()
             );
             assert_eq!(n.load(std::sync::atomic::Ordering::SeqCst), 0);
@@ -758,7 +887,7 @@ mod tests {
             )
             .await
         });
-        assert!(found.is_empty());
+        assert!(found.xss.is_empty());
     }
 
     proptest! {

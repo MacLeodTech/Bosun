@@ -354,7 +354,11 @@ async fn dom_xss_finds_the_sinks_the_testbed_plants_and_not_their_safe_twins() {
     };
     let scan = |path: &str| {
         let (pool, url) = (pool.clone(), format!("http://app.test:{port}{path}"));
-        async move { scan_url(&pool, Arc::new(Open), &url, &[], 11, Limits::default(), &|| false).await }
+        async move {
+            scan_url(&pool, Arc::new(Open), &url, &[], 11, Limits::default(), &|| false)
+                .await
+                .xss
+        }
     };
 
     // A page behind a login is reached with the scan's cookie, and not without it.
@@ -370,7 +374,8 @@ async fn dom_xss_finds_the_sinks_the_testbed_plants_and_not_their_safe_twins() {
         Limits::default(),
         &|| false,
     )
-    .await;
+    .await
+    .xss;
     assert_eq!(private.len(), 1, "{private:?}");
     assert!(private[0].proven, "{private:?}");
 
@@ -410,7 +415,36 @@ async fn dom_xss_finds_the_sinks_the_testbed_plants_and_not_their_safe_twins() {
     );
     assert!(name[0].proven, "{name:?}");
 
+    let message = scan("/dom/message").await;
+    assert_eq!(message.len(), 1, "{message:?}");
+    assert_eq!(
+        (message[0].source.clone(), message[0].sink.as_str()),
+        (Source::Message, "innerHTML")
+    );
+    assert!(message[0].proven, "{message:?}");
+
+    let referrer = scan("/dom/referrer").await;
+    assert_eq!(referrer.len(), 1, "{referrer:?}");
+    assert_eq!(referrer[0].source, Source::Referrer);
+    assert!(referrer[0].proven, "{referrer:?}");
+
+    let encoded = scan("/dom/referrer-safe").await;
+    assert!(encoded.iter().all(|f| !f.proven), "{encoded:?}");
+
+    let links = scan_url(
+        &pool,
+        Arc::new(Open),
+        &format!("http://app.test:{port}/dom/links"),
+        &[],
+        11,
+        Limits::default(),
+        &|| false,
+    )
+    .await;
+    assert_eq!(links.openers, ["http://other.test/with-opener"], "{links:?}");
+
     for safe in [
+        "/dom/message-safe",
         "/dom/hash-safe",
         "/dom/query-safe?q=x",
         "/dom/name-safe",

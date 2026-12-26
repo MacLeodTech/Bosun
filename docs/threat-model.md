@@ -483,7 +483,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
   session login's cookie and `Authorization` are set on each page, so the target's scripts act as that user, and a header that is not a cookie goes with every request the page makes to any host in scope.
   Otherwise it holds nothing (own profile, clean environment, sandbox, only gate-approved addresses resolvable,
   WebSockets blocked), every request it makes goes through the gate as source `scanner`, and a payload only sets a
-  global. The instrumentation record is written by the page, so it is capped and
+  global. The injected script also sends the page a `message` event and stands in for its referrer; both stay inside
+  the loaded page. The instrumentation record is written by the page, so it is capped and
   parsed as untrusted (fuzzed), and a page cannot claim a payload ran without knowing the canary. The check is opt-in.
 - *The client-side desync scan.* `active-client-side-desync` makes the browser send a `POST` whose body is a
   second, cut-off request, to a server that may read it as one. The page is blank (no origin of the target's), the
@@ -916,6 +917,10 @@ This document says what is protected, from whom, and how. Code comments refer ba
   or `PUT` to the target, so it is tied to the same consent as `--post-forms`, goes through the same gate check and
   is named in the audit entry (", forms submitted"). The request it makes is recorded as a call, never replayed by
   the crawler itself. `bosun scan` also posts each form once, to learn the cookies it sets.
+  Under the same consent the crawler clicks up to ten buttons a page that submission does not reach, one load each.
+  A click runs whatever the page's script does with the scan's login, which may change or delete data. Buttons whose
+  text, name, id or label says delete, remove, clear, reset, sign out, pay, buy, order or send are left alone and
+  dialogs are answered "no", but a label list cannot know every destructive button: use a test system.
   *DNS rebinding.* The gate resolves a name and approves the addresses, but a browser resolves on its own, so a
   hostile DNS server could answer the gate with a public address and the browser with `127.0.0.1` or the metadata
   address. Bosun therefore resolves every start-URL host and every literal host of the scope's include rules through

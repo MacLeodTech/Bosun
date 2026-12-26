@@ -24,6 +24,7 @@ mod code;
 mod csrf;
 mod forgery;
 mod login_checks;
+mod markup;
 pub use csrf::is_token_name;
 mod extra;
 mod fingerprint;
@@ -63,6 +64,34 @@ pub use prune::Skipped;
 
 /// The checks this engine has: `(id, what it looks for)`.
 pub const CHECKS: &[(&str, &str)] = &[
+    (
+        markup::SSI,
+        "Server-side include injection: include directives in a value are run, tried where the value comes back",
+    ),
+    (
+        markup::EL_INJECTION,
+        "Expression language injection (`*{..}`, `%{..}`, preprocessing): a product is computed, tried where the value comes back",
+    ),
+    (
+        markup::XSLT,
+        "XSLT injection: a stylesheet element prints a product; tried on XML inputs and inputs that name a stylesheet or template",
+    ),
+    (
+        markup::PARAMETER_POLLUTION,
+        "Parameter pollution: a value written unencoded into a link adds parameters to it",
+    ),
+    (
+        markup::MAIL_INJECTION,
+        "Mail command injection: a line break in an address or subject draws the mail server's error; tried on inputs whose name says mail",
+    ),
+    (
+        markup::CSV_INJECTION,
+        "CSV formula injection: a value starts a cell of a CSV download as written",
+    ),
+    (
+        markup::MASS_ASSIGNMENT,
+        "Mass assignment (changes data: test systems or when named): a role or admin field the answer names can be set by sending it",
+    ),
     (
         hosts::PREDICTABLE_SESSION,
         "Predictable session ids: the session cookie handed to a visitor repeats, counts up or hardly varies over twenty visits (once per host)",
@@ -291,6 +320,7 @@ pub const DESTRUCTIVE: &[&str] = &[
     login_checks::DEFAULT_CREDENTIALS,
     login_checks::USER_ENUMERATION,
     login_checks::NO_LOCKOUT,
+    markup::MASS_ASSIGNMENT,
 ];
 
 pub fn is_destructive(id: &str) -> bool {
@@ -2023,6 +2053,12 @@ async fn run_unit(sh: &Shared, req: Arc<Req>, point: Point, second: bool) -> Opt
 
 /// The checks that send their probes in insertion points (a cookie among them), not once per request.
 const POINT_CHECKS: &[&str] = &[
+    markup::SSI,
+    markup::EL_INJECTION,
+    markup::XSLT,
+    markup::PARAMETER_POLLUTION,
+    markup::MAIL_INJECTION,
+    markup::CSV_INJECTION,
     checks::SQLI_ERROR,
     checks::SQLI_BOOLEAN,
     checks::SQLI_TIME,

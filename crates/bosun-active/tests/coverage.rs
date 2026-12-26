@@ -32,6 +32,41 @@ const FILES: &[(&str, &str)] = &[
 /// `(check, test that finds it, test that shows its twin quiet)`, each as `file::function`.
 const MATRIX: &[(&str, &str, &str)] = &[
     (
+        "active-ssi",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+    ),
+    (
+        "active-el-injection",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+    ),
+    (
+        "active-xslt",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+    ),
+    (
+        "active-parameter-pollution",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+    ),
+    (
+        "active-mail-injection",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+    ),
+    (
+        "active-csv-injection",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+    ),
+    (
+        "active-mass-assignment",
+        "core_checks::a_field_that_grants_rights_is_reported_when_the_request_can_set_it",
+        "core_checks::a_field_that_grants_rights_is_reported_when_the_request_can_set_it",
+    ),
+    (
         "active-predictable-session",
         "core_checks::session_ids_that_count_up_are_reported_and_scattered_ones_are_not",
         "core_checks::session_ids_that_count_up_are_reported_and_scattered_ones_are_not",

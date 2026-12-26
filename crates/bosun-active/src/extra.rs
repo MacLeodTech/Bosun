@@ -84,6 +84,9 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(crate::hosts::PREDICTABLE_SESSION) {
         crate::checks::boxed(|| crate::hosts::predictable_session(sh, req)).await;
     }
+    if o.enabled(crate::markup::MASS_ASSIGNMENT) {
+        crate::checks::boxed(|| crate::markup::mass_assignment(sh, req)).await;
+    }
     if o.enabled(TLS) {
         crate::checks::boxed(|| tls(sh, req)).await;
     }

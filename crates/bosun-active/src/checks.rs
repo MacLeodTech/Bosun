@@ -155,7 +155,11 @@ pub(crate) async fn run_check(sh: &Shared, req: &Req, point: &Point, id: &str) {
         }
         OPEN_REDIRECT => step(OPEN_REDIRECT, || open_redirect(sh, req, point)).await,
         CRLF_INJECTION => step(CRLF_INJECTION, || crlf_injection(sh, req, point)).await,
-        _ => {}
+        _ => {
+            if let Some(id) = crate::markup::POINT.iter().find(|m| **m == id) {
+                step(id, || crate::markup::run(sh, req, point, id)).await;
+            }
+        }
     }
 }
 
@@ -271,6 +275,13 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
             .await;
         }
     }
+    // Output flaws, each asking first whether it could work here (see `markup.rs`); after the reflection check,
+    // whose probe answers for them whether the value comes back.
+    for id in crate::markup::POINT {
+        if o.enabled(id) {
+            step(id, || crate::markup::run(sh, req, point, id)).await;
+        }
+    }
     if o.enabled(OPEN_REDIRECT) {
         step(OPEN_REDIRECT, || open_redirect(sh, req, point)).await;
     }
@@ -320,6 +331,16 @@ tokio::task_local! {
     pub(crate) static HELD: std::sync::Arc<std::sync::Mutex<Vec<Finding>>>;
 }
 
+/// Whether check `id` has found something at this point, held for its second run or already reported.
+pub(crate) fn already_found(sh: &Shared, req: &Req, point: &Point, id: &str) -> bool {
+    let label = req.label(point);
+    let held = HELD.try_with(|h| {
+        h.lock()
+            .is_ok_and(|h| h.iter().any(|f| f.check == id && f.point == label))
+    });
+    held.unwrap_or(false) || sh.has_finding(req, point, id)
+}
+
 /// Whether [`run_check`] can run the check again on one point.
 fn reproducible(id: &str) -> bool {
     use crate::injection::{LDAP_INJECTION, XPATH_INJECTION};
@@ -335,6 +356,12 @@ fn reproducible(id: &str) -> bool {
         LDAP_INJECTION,
         OPEN_REDIRECT,
         CRLF_INJECTION,
+        crate::markup::SSI,
+        crate::markup::EL_INJECTION,
+        crate::markup::XSLT,
+        crate::markup::PARAMETER_POLLUTION,
+        crate::markup::MAIL_INJECTION,
+        crate::markup::CSV_INJECTION,
     ]
     .contains(&id)
 }

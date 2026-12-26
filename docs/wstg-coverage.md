@@ -99,13 +99,13 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 | WSTG-INPV-01 | Reflected XSS | Yes | `active-xss-reflected` |
 | WSTG-INPV-02 | Stored XSS | Yes | `active-xss-stored`, `active-xss-blind` |
 | WSTG-INPV-03 | HTTP verb tampering | No | Proof needs sending a method that changes data |
-| WSTG-INPV-04 | Parameter pollution | Planned | Phase 4, task 5 |
+| WSTG-INPV-04 | Parameter pollution | Partly | `active-parameter-pollution` (a value added to a link on the page; server-side merging is not judged) |
 | WSTG-INPV-05 | SQL injection, NoSQL and ORM | Yes | `active-sqli-error`, `active-sqli-boolean`, `active-sqli-time`, `active-sqli-oast`, `active-sqli-fingerprint`, `active-nosqli`, `sql-error-disclosure` |
 | WSTG-INPV-06 | LDAP injection | Yes | `active-ldap-injection` |
-| WSTG-INPV-07 | XML injection | Partly | `active-xxe`, `active-xxe-oast`, `active-xpath-injection`; no check for injected XML tags |
-| WSTG-INPV-08 | SSI injection | Planned | Phase 4, task 4 |
+| WSTG-INPV-07 | XML injection | Partly | `active-xxe`, `active-xxe-oast`, `active-xpath-injection`, `active-xslt`; no check for injected XML tags |
+| WSTG-INPV-08 | SSI injection | Yes | `active-ssi` |
 | WSTG-INPV-09 | XPath injection | Yes | `active-xpath-injection` |
-| WSTG-INPV-10 | Mail command injection | Planned | Phase 4, task 6 |
+| WSTG-INPV-10 | Mail command injection | Partly | `active-mail-injection` (needs the mail server's error to show; nothing reads delivered mail) |
 | WSTG-INPV-11 | Code injection and file inclusion | Yes | `active-code-injection`, `active-rfi`, `active-path-traversal` |
 | WSTG-INPV-12 | Command injection | Yes | `active-cmd-injection`, `active-cmdi-oast` |
 | WSTG-INPV-13 | Buffer overflow, format string | No | Memory safety is out of reach over HTTP |
@@ -113,7 +113,7 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 | WSTG-INPV-15 | Response splitting and smuggling | Yes | `active-crlf-injection`, `active-request-smuggling`, `active-client-side-desync` |
 | WSTG-INPV-16 | Watching incoming requests | Manual | The proxy and history |
 | WSTG-INPV-17 | Host header injection | Yes | `active-host-header`, `active-cache-poisoning`, `active-dns-rebinding-oast` |
-| WSTG-INPV-18 | Server-side template injection | Yes | `active-ssti` |
+| WSTG-INPV-18 | Server-side template injection | Yes | `active-ssti`, `active-el-injection` |
 | WSTG-INPV-19 | Server-side request forgery | Partly | `active-ssrf-oast` needs an OAST server the target can reach |
 
 ## Error handling and cryptography
@@ -177,7 +177,7 @@ The guide's development version has newer tests. Those Bosun touches:
 | JSON Web Tokens | `active-jwt`, `active-jwt-jku-oast`, `jwt-alg-none`, `jwt-no-expiry`, `jwt-secret`, `jwt-sensitive-claim` |
 | Reverse tabnabbing | `reverse-tabnabbing` (only a link that asks for `rel="opener"`; browsers give none otherwise) |
 | Deserialization, prototype pollution | `active-deserialization`, `java-serialized-object`, `active-prototype-pollution` |
-| Mass assignment, CSV injection | Planned (phase 4, tasks 5 and 6) |
+| Mass assignment, CSV injection | `active-mass-assignment` (JSON writes whose answer names a role or admin field), `active-csv-injection` (a value in a CSV download the request returns) |
 
 ## Outside the guide
 

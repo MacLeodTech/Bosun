@@ -1695,3 +1695,93 @@ async fn session_ids_that_count_up_are_reported_and_scattered_ones_are_not() {
     let (got, r, _) = found(&["active-predictable-session"], Strength::Medium, &["/about"]).await;
     assert!(got.is_empty() && r.requests <= 2, "{got:?} {}", r.requests);
 }
+
+#[tokio::test]
+async fn includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins() {
+    for (check, flawed, safe, point) in [
+        ("active-ssi", "/ssi?x=sam", "/ssi-safe?x=sam", "query:x"),
+        ("active-el-injection", "/el?x=sam", "/el-safe?x=sam", "query:x"),
+        (
+            "active-xslt",
+            "/transform?style=a",
+            "/transform-safe?style=a",
+            "query:style",
+        ),
+        (
+            "active-parameter-pollution",
+            "/link?from=home",
+            "/link-safe?from=home",
+            "query:from",
+        ),
+        (
+            "active-mail-injection",
+            "/mail?email=a@b.test",
+            "/mail-safe?email=a@b.test",
+            "query:email",
+        ),
+        (
+            "active-csv-injection",
+            "/export?name=sam",
+            "/export-safe?name=sam",
+            "query:name",
+        ),
+    ] {
+        let (got, ..) = found(&[check], Strength::Medium, &[flawed, safe]).await;
+        assert_eq!(
+            got,
+            want(check, flawed.split('?').next().unwrap(), point),
+            "{check}"
+        );
+    }
+}
+
+/// The new probes go only where they could work: nothing extra for a value the page never shows, a name that has
+/// nothing to do with mail or stylesheets, or an answer that is not a CSV download.
+#[tokio::test]
+async fn probes_for_output_flaws_are_not_spent_where_they_cannot_work() {
+    let checks = [
+        "active-ssi",
+        "active-el-injection",
+        "active-xslt",
+        "active-parameter-pollution",
+        "active-mail-injection",
+        "active-csv-injection",
+    ];
+    let (got, _, tb) = found(&checks, Strength::Medium, &["/about?id=1"]).await;
+    assert!(got.is_empty(), "{got:?}");
+    let sent = tb.hits().iter().filter(|h| h.contains("/about?")).count();
+    // The scan's own read of the page, one look for the value coming back, one at the page's type.
+    assert!(sent <= 3, "{sent}: {:?}", tb.hits());
+}
+
+#[tokio::test]
+async fn a_field_that_grants_rights_is_reported_when_the_request_can_set_it() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let t: Vec<Target> = ["/api/account", "/api/account-safe"]
+        .iter()
+        .map(|path| Target {
+            method: Some("POST".into()),
+            body: Some(r#"{"name":"a"}"#.into()),
+            content_type: Some("application/json".into()),
+            ..get(format!("{base}{path}"))
+        })
+        .collect();
+    let opts = Options {
+        checks: vec!["active-mass-assignment".into()],
+        ..Options::default()
+    };
+    let r = scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let mut got: Vec<(&str, &str)> = r
+        .findings
+        .iter()
+        .map(|f| (f.url.strip_prefix(&base).unwrap(), f.point.as_str()))
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        vec![("/api/account", "field:isAdmin"), ("/api/account", "field:role")]
+    );
+}

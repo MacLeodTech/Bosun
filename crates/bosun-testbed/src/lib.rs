@@ -65,6 +65,7 @@ mod forms;
 mod found;
 mod h2;
 mod h3;
+mod hosts;
 mod jwtkeys;
 #[cfg(feature = "legacy-tls")]
 mod legacytls;
@@ -119,7 +120,13 @@ pub async fn start(bind: &str, external: Option<String>) -> std::io::Result<Test
 
 /// [`start`], and `/.well-known/openid-configuration` answers with a provider document that has weak options.
 pub async fn start_with_oidc(bind: &str) -> std::io::Result<Testbed> {
-    spawn(bind, None, None, true).await
+    spawn(bind, None, None, true, None).await
+}
+
+/// [`start`], with a root that allows risky methods and serves management consoles (`exposed`), or with
+/// harmless pages at the same addresses.
+pub async fn start_with_consoles(bind: &str, exposed: bool) -> std::io::Result<Testbed> {
+    spawn(bind, None, None, false, Some(exposed)).await
 }
 
 /// [`start`], with `/fetch?url=` (a blind SSRF) connecting to `fetch_to` for any `http://` URL it is given.
@@ -128,7 +135,7 @@ pub async fn start_with_fetch(
     external: Option<String>,
     fetch_to: Option<SocketAddr>,
 ) -> std::io::Result<Testbed> {
-    spawn(bind, external, fetch_to, false).await
+    spawn(bind, external, fetch_to, false, None).await
 }
 
 async fn spawn(
@@ -136,6 +143,7 @@ async fn spawn(
     external: Option<String>,
     fetch_to: Option<SocketAddr>,
     oidc: bool,
+    consoles: Option<bool>,
 ) -> std::io::Result<Testbed> {
     let l = TcpListener::bind(bind).await?;
     let addr = l.local_addr()?;
@@ -144,6 +152,7 @@ async fn spawn(
     let state = Arc::new(State {
         fetch_to,
         oidc,
+        consoles,
         ..State::default()
     });
     tokio::spawn(async move {
@@ -243,6 +252,8 @@ struct State {
     /// Whether `/.well-known/openid-configuration` is served (a weak provider document). Off by default so a
     /// default scan of the testbed does not find it everywhere.
     oidc: bool,
+    /// The host-root pages of `hosts.rs`, and whether they are the exposed ones.
+    consoles: Option<bool>,
     /// When each single-use action was first claimed (the race pages).
     claims: Mutex<std::collections::HashMap<String, std::time::Instant>>,
     /// Where `/fetch` connects, whatever the name (see `oast.rs`); `None`: it fetches nothing.
@@ -1006,7 +1017,10 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
         ("GET", "/reset-safe") => {
             html("<a href=\"https://testbed.example/reset/confirm?token=abc123\">Reset your password</a>")
         }
-        _ => auth::route(rq, st)
+        _ => st
+            .consoles
+            .and_then(|exposed| hosts::route(rq, exposed))
+            .or_else(|| auth::route(rq, st))
             .or_else(|| extra::route(rq, st))
             .or_else(|| sqlsim::route(rq))
             .or_else(|| bodies::route(rq))

@@ -1624,3 +1624,56 @@ async fn a_lax_cookie_protects_a_post_and_not_a_get() {
     .await;
     assert_eq!(got, [("/lax/password".to_string(), "Firm".to_string())]);
 }
+
+#[tokio::test]
+async fn risky_methods_and_open_consoles_are_reported_once_and_not_their_lookalikes() {
+    let checks = ["active-http-methods", "active-exposed-console"];
+    let scanned = |exposed: bool| async move {
+        let tb = bosun_testbed::start_with_consoles("127.0.0.1:0", exposed)
+            .await
+            .unwrap();
+        let base = format!("http://127.0.0.1:{}", tb.addr.port());
+        let t = vec![get(format!("{base}/about")), get(format!("{base}/search?q=boat"))];
+        let opts = Options {
+            checks: checks.iter().map(|c| (*c).to_string()).collect(),
+            ..Options::default()
+        };
+        let r = scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+            .await
+            .unwrap();
+        let mut got: Vec<(String, String)> = r
+            .findings
+            .iter()
+            .map(|f| (f.check.clone(), f.point.clone()))
+            .collect();
+        got.sort();
+        (got, tb.hits())
+    };
+    let (got, hits) = scanned(true).await;
+    let pair = |c: &str, p: &str| (c.to_string(), p.to_string());
+    assert_eq!(
+        got,
+        vec![
+            pair("active-exposed-console", "console:apache-status"),
+            pair("active-exposed-console", "console:h2"),
+            pair("active-exposed-console", "console:phpmyadmin"),
+            pair("active-exposed-console", "console:prometheus"),
+            pair("active-exposed-console", "console:spring-env"),
+            pair("active-http-methods", "methods:trace"),
+            pair("active-http-methods", "methods:webdav"),
+        ]
+    );
+    // Once per host, and nothing that could change anything.
+    assert_eq!(
+        hits.iter().filter(|h| h.starts_with("TRACE ")).count(),
+        1,
+        "{hits:?}"
+    );
+    assert!(
+        !hits
+            .iter()
+            .any(|h| h.starts_with("PUT ") || h.starts_with("DELETE "))
+    );
+    let (got, _) = scanned(false).await;
+    assert!(got.is_empty(), "{got:?}");
+}

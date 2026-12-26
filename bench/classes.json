@@ -16,6 +16,8 @@
   "hash":         {"cwe": [328],       "bosun": []},
   "crypto":       {"cwe": [327],       "bosun": []},
   "access":       {"cwe": [284, 306, 639], "bosun": ["^active-missing-auth$", "^active-broken-access$"]},
+  "methods":      {"cwe": [650, 16], "bosun": ["^active-http-methods$"]},
+  "console":      {"cwe": [200],     "bosun": ["^active-exposed-console$"]},
   "csrf":         {"cwe": [352],        "bosun": ["^active-csrf$"]},
   "exposedfile":  {"cwe": [538],        "bosun": ["^active-exposed-file$"]},
   "defaultcreds": {"cwe": [1392],       "bosun": ["^active-default-credentials$"]},

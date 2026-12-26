@@ -28,6 +28,7 @@ pub use csrf::is_token_name;
 mod extra;
 mod fingerprint;
 mod health;
+mod hosts;
 mod inert;
 mod injection;
 mod oast;
@@ -62,6 +63,14 @@ pub use prune::Skipped;
 
 /// The checks this engine has: `(id, what it looks for)`.
 pub const CHECKS: &[(&str, &str)] = &[
+    (
+        hosts::HTTP_METHODS,
+        "Risky HTTP methods: `TRACE /` sends the request back, or `OPTIONS /` allows WebDAV methods (none is tried; once per host)",
+    ),
+    (
+        hosts::EXPOSED_CONSOLE,
+        "Consoles and metrics open to a visitor: Spring Boot environment, Prometheus metrics, Apache server status, Go profiler, H2 console, phpMyAdmin (one GET each, once per host)",
+    ),
     (
         MISSING_AUTH,
         "A request the scan's login made and a visitor was never shown is answered the same without any login (run by a scan that has crawled as a visitor too)",

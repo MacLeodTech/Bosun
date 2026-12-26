@@ -794,6 +794,13 @@ impl Req {
         r
     }
 
+    /// This request as a visitor would send it: without the `Cookie` and `Authorization` the scan was given.
+    pub(crate) fn into_visitor(mut self) -> Req {
+        self.headers
+            .retain(|(k, _)| !k.eq_ignore_ascii_case("cookie") && !k.eq_ignore_ascii_case("authorization"));
+        self
+    }
+
     /// The `Content-Type` of the request as written (empty if none).
     pub fn content_type(&self) -> String {
         self.headers

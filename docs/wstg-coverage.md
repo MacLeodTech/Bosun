@@ -33,11 +33,11 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 | Test | What it asks | Status | How |
 |---|---|---|---|
 | WSTG-CONF-01 | Network infrastructure | No | Not a web scanner's job |
-| WSTG-CONF-02 | Platform configuration | Partly | `directory-listing`, `debug-page`, `stack-trace-disclosure`, `active-host-header`; default consoles and metrics endpoints planned (phase 4, task 3) |
+| WSTG-CONF-02 | Platform configuration | Partly | `directory-listing`, `debug-page`, `stack-trace-disclosure`, `active-host-header`; `active-exposed-console` |
 | WSTG-CONF-03 | File extension handling | Partly | `php-source-disclosure`, `server-page-source-disclosure`; no probe per extension |
 | WSTG-CONF-04 | Backup and unlinked files | Yes | `active-exposed-file` (discovery), `git-metadata-disclosure` |
-| WSTG-CONF-05 | Admin interfaces | Partly | Discovery finds them; nothing says which hits are admin pages (phase 4, task 3) |
-| WSTG-CONF-06 | HTTP methods | Planned | Phase 4, task 3 |
+| WSTG-CONF-05 | Admin interfaces | Partly | `active-exposed-console` (six well-known ones); other admin pages are found by discovery, not judged |
+| WSTG-CONF-06 | HTTP methods | Partly | `active-http-methods` (`TRACE`, WebDAV); nothing is tried that could change data |
 | WSTG-CONF-07 | Strict transport security | Yes | `hsts-missing` |
 | WSTG-CONF-08 | Cross-domain policy files | Partly | Discovery asks for them; their content is not judged |
 | WSTG-CONF-09 | File permissions | No | Needs access to the server |
@@ -98,7 +98,7 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 |---|---|---|---|
 | WSTG-INPV-01 | Reflected XSS | Yes | `active-xss-reflected` |
 | WSTG-INPV-02 | Stored XSS | Yes | `active-xss-stored`, `active-xss-blind` |
-| WSTG-INPV-03 | HTTP verb tampering | Planned | Phase 4, task 3 |
+| WSTG-INPV-03 | HTTP verb tampering | No | Proof needs sending a method that changes data |
 | WSTG-INPV-04 | Parameter pollution | Planned | Phase 4, task 5 |
 | WSTG-INPV-05 | SQL injection, NoSQL and ORM | Yes | `active-sqli-error`, `active-sqli-boolean`, `active-sqli-time`, `active-sqli-oast`, `active-sqli-fingerprint`, `active-nosqli`, `sql-error-disclosure` |
 | WSTG-INPV-06 | LDAP injection | Yes | `active-ldap-injection` |

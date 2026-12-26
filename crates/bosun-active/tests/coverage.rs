@@ -32,6 +32,16 @@ const FILES: &[(&str, &str)] = &[
 /// `(check, test that finds it, test that shows its twin quiet)`, each as `file::function`.
 const MATRIX: &[(&str, &str, &str)] = &[
     (
+        "active-http-methods",
+        "core_checks::risky_methods_and_open_consoles_are_reported_once_and_not_their_lookalikes",
+        "core_checks::risky_methods_and_open_consoles_are_reported_once_and_not_their_lookalikes",
+    ),
+    (
+        "active-exposed-console",
+        "core_checks::risky_methods_and_open_consoles_are_reported_once_and_not_their_lookalikes",
+        "core_checks::risky_methods_and_open_consoles_are_reported_once_and_not_their_lookalikes",
+    ),
+    (
         "active-code-injection",
         "core_checks::code_injection_is_found_and_not_by_a_calculator",
         "core_checks::code_injection_is_found_and_not_by_a_calculator",

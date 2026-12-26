@@ -75,6 +75,12 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(crate::race::RACE_CONDITION) {
         crate::checks::boxed(|| crate::race::race(sh, req)).await;
     }
+    if o.enabled(crate::hosts::HTTP_METHODS) {
+        crate::checks::boxed(|| crate::hosts::methods(sh, req)).await;
+    }
+    if o.enabled(crate::hosts::EXPOSED_CONSOLE) {
+        crate::checks::boxed(|| crate::hosts::consoles(sh, req)).await;
+    }
     if o.enabled(TLS) {
         crate::checks::boxed(|| tls(sh, req)).await;
     }

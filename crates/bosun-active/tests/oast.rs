@@ -536,7 +536,7 @@ async fn a_yaml_request_that_could_leave_the_origin_is_not_sent() {
     );
     let (got, r) = run_custom(
         &[("/".into(), None)],
-        &[],
+        &["active-custom-yaml"],
         Strength::Low,
         Duration::from_secs(1),
         vec![c],

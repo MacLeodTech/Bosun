@@ -1,6 +1,7 @@
 //! Planted cross-site request forgery, with safe twins: a change accepted from any origin with a cookie that has no
-//! `SameSite` (`/account/email`, `GET /account/password`), one the server refuses from a foreign origin
-//! (`/account/email-origin`), and one whose session cookie is `SameSite=Strict` (`/strict/email`).
+//! `SameSite` (`/account/email`, `GET /settings/password`), one the server refuses from a foreign origin
+//! (`/account/email-origin`), and one whose session cookie is `SameSite=Strict` (`/strict/email`),
+//! or `Lax`, which protects a `POST` (`/lax/email`) and not a `GET` (`/lax/password`).
 
 use super::{Reply, Rq, html};
 
@@ -25,12 +26,19 @@ pub(super) fn route(rq: &Rq) -> Option<Reply> {
     Some(match (rq.method, path) {
         ("GET", "/account/email" | "/account/email-origin" | "/account/email-token") => page(rq, ""),
         ("GET", "/strict/email") => page(rq, "; SameSite=Strict"),
+        // `Lax` keeps a cookie off another site's `POST`, not off a visit to a `GET` address.
+        ("GET", "/lax/password") if rq.target.contains("Change=") => html("Password changed."),
+        ("GET", "/lax/email" | "/lax/password") => page(rq, "; SameSite=Lax"),
+        ("POST", "/lax/email") => html("Saved."),
         ("POST", "/account/email" | "/account/email-token" | "/strict/email") => html("Saved."),
         ("POST", "/account/email-origin") if foreign => {
             Reply::new(403, "text/html", "That request came from another site.")
         }
         ("POST", "/account/email-origin") => html("Saved."),
-        ("GET", "/account/password") if rq.target.contains("password_new=") => page(rq, ""),
+        ("GET", "/settings/password") if rq.target.contains("password_new=") && signed_in(rq) => {
+            html("Password changed.")
+        }
+        ("GET", "/settings/password") if rq.target.contains("password_new=") => page(rq, ""),
         _ => return None,
     })
 }

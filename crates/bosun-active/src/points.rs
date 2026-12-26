@@ -845,6 +845,20 @@ impl Req {
         r
     }
 
+    pub(crate) fn without_query(mut self) -> Req {
+        self.query = None;
+        self
+    }
+
+    /// Method, address without its query, and the sorted parameter names.
+    pub(crate) fn shape(&self) -> String {
+        let mut names: Vec<String> = self.params().into_iter().map(|(n, _)| n).collect();
+        names.sort();
+        let url = self.base_url();
+        let url = url.split('?').next().unwrap_or("");
+        format!("{} {url} {}", self.method(), names.join("&"))
+    }
+
     /// The named values of the query and of a form or JSON body.
     pub(crate) fn params(&self) -> Vec<(String, String)> {
         let mut out = self.query.clone().unwrap_or_default();

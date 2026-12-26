@@ -29,6 +29,8 @@ struct Form<'a> {
     req: &'a Req,
     user: String,
     pass: String,
+    /// The form's page with nothing sent: what it says by itself.
+    page: Seen,
 }
 
 /// What an answer says, to compare one attempt with another.
@@ -78,10 +80,11 @@ impl Seen {
             || !other.new_lines(self, theirs, mine).is_empty()
     }
 
-    /// The server is pushing back: an answer about too many attempts says nothing about the password.
-    fn pushed_back(&self) -> bool {
+    /// The server is pushing back: an answer about too many attempts says nothing about the password. Words the
+    /// form's own `page` has already (a menu entry, a help link) say nothing.
+    fn pushed_back(&self, page: &Seen) -> bool {
         self.status == 429
-            || self.lines.iter().any(|l| {
+            || self.lines.iter().filter(|l| !page.lines.contains(*l)).any(|l| {
                 let l = l.to_ascii_lowercase();
                 ["too many", "locked", "captcha", "try again later"]
                     .iter()
@@ -90,9 +93,9 @@ impl Seen {
     }
 }
 
-/// The user and password fields, when the request is a login form: one password, one user name, and not a page that
+/// The names of the user and password fields, when the request is a login form: one password, one user name, and not a page that
 /// makes or changes accounts.
-fn form(req: &Req) -> Option<Form<'_>> {
+fn fields(req: &Req) -> Option<(String, String)> {
     let params = req.params();
     let path = req.base_url().to_ascii_lowercase();
     if [
@@ -119,29 +122,37 @@ fn form(req: &Req) -> Option<Form<'_>> {
                 .iter()
                 .find(|(n, v)| *n != pass && n != v && n.to_ascii_lowercase().contains(w))
         })?;
-    Some(Form {
-        req,
-        user: user.0.clone(),
-        pass,
-    })
+    Some((user.0.clone(), pass))
 }
 
 fn wrong_password(sh: &Shared) -> String {
     format!("{}-Wrong", sh.marker())
 }
 
+/// A login form inside the application is asked for as the signed-in user.
+async fn signed(sh: &Shared, req: &Req) -> Vec<u8> {
+    let raw = req.bytes(None);
+    match &sh.session {
+        Some(s) => match s.headers().await {
+            Ok((identity, _)) => bosun_auth::with_identity(&raw, &identity),
+            Err(_) => raw,
+        },
+        None => raw,
+    }
+}
+
 impl Form<'_> {
     async fn attempt(&self, sh: &Shared, user: &str, pass: &str) -> Option<Seen> {
         let req = self.req.set(&self.user, user).set(&self.pass, pass);
-        let mut raw = req.bytes(None);
-        // A login form inside the application is asked for as the signed-in user.
-        if let Some(s) = &sh.session {
-            let (identity, _) = s.headers().await.ok()?;
-            raw = bosun_auth::with_identity(&raw, &identity);
-        }
+        let raw = signed(sh, &req).await;
         // A form with a one-time token needs a fresh one for every attempt.
         let (raw, _turn) = Box::pin(sh.with_fresh_token(&req, raw, sh.opts.verify_tls)).await;
         sh.send_anonymous(&req, raw).await.map(|a| Seen::new(&a))
+    }
+
+    /// An attempt's answer, unless the server pushes back.
+    fn heard(&self, a: &Seen) -> bool {
+        !a.pushed_back(&self.page)
     }
 
     /// The answer to a wrong password for `user`, twice; `None` when the two differ by themselves or the server
@@ -150,7 +161,12 @@ impl Form<'_> {
         let (a, b) = (wrong_password(sh), wrong_password(sh));
         let first = self.attempt(sh, user, &a).await?;
         let second = self.attempt(sh, user, &b).await?;
-        (!first.pushed_back() && !second.pushed_back() && !first.differs(&a, &second, &b)).then_some(first)
+        // An answer like the page itself means the form did nothing with what was sent.
+        (self.heard(&first)
+            && self.heard(&second)
+            && !first.differs(&a, &second, &b)
+            && first.differs(&a, &self.page, ""))
+        .then_some(first)
     }
 }
 
@@ -200,19 +216,23 @@ pub(crate) async fn login_checks(sh: &Shared, req: &Req) {
     if !(wants(DEFAULT_CREDENTIALS) || wants(USER_ENUMERATION) || wants(NO_LOCKOUT)) {
         return;
     }
-    let Some(form) = form(req) else {
+    let Some((user, pass)) = fields(req) else {
         return;
     };
-    if !sh.first_once(
-        &format!(
-            "login {} {}",
-            req.method(),
-            req.base_url().split('?').next().unwrap_or("")
-        ),
-        req,
-    ) {
+    // Once per page and set of parameters: a form without its button is often ignored where with it it acts.
+    if !sh.first_once(&format!("login {}", req.shape()), req) {
         return;
     }
+    let blank = req.as_page_get().without_query();
+    let Some(page) = sh.send_anonymous(&blank, signed(sh, &blank).await).await else {
+        return;
+    };
+    let form = Form {
+        req,
+        user,
+        pass,
+        page: Seen::new(&page),
+    };
     let mut refusals: Vec<(&str, Option<Seen>)> = Vec::new();
     if wants(USER_ENUMERATION) {
         let nobody = format!("{}nobody", sh.marker());
@@ -247,7 +267,7 @@ pub(crate) async fn login_checks(sh: &Shared, req: &Req) {
             let Some(got) = form.attempt(sh, user, pass).await else {
                 return;
             };
-            if got.pushed_back() {
+            if !form.heard(&got) {
                 break;
             }
             let signed_in = !matches!(got.status, 401 | 403 | 500..)
@@ -263,7 +283,7 @@ pub(crate) async fn login_checks(sh: &Shared, req: &Req) {
             else {
                 return;
             };
-            if twice.pushed_back() || twice.differs(pass, &got, pass) || control.differs("", refused, "") {
+            if !form.heard(&twice) || twice.differs(pass, &got, pass) || control.differs("", refused, "") {
                 continue;
             }
             found(
@@ -284,7 +304,7 @@ pub(crate) async fn login_checks(sh: &Shared, req: &Req) {
         let Some(first) = form.attempt(sh, user, &first_pass).await else {
             return;
         };
-        if first.pushed_back() {
+        if !form.heard(&first) || !first.differs(&first_pass, &form.page, "") {
             return;
         }
         let mut last = None;
@@ -292,7 +312,7 @@ pub(crate) async fn login_checks(sh: &Shared, req: &Req) {
         for _ in 0..LOCKOUT_TRIES {
             last_pass = wrong_password(sh);
             match form.attempt(sh, user, &last_pass).await {
-                Some(a) if !a.pushed_back() => last = Some(a),
+                Some(a) if form.heard(&a) => last = Some(a),
                 _ => return,
             }
         }

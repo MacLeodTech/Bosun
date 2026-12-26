@@ -1344,7 +1344,7 @@ const CHANGES: [(&str, &str, &str); 7] = [
     ("POST", "/strict/email", "email=a%40b.test"),
     (
         "GET",
-        "/account/password?password_new=a&password_conf=a&Change=Change",
+        "/settings/password?password_new=a&password_conf=a&Change=Change",
         "",
     ),
     // A login and a search: nothing of the signed-in user's changes.
@@ -1361,13 +1361,13 @@ async fn a_change_with_no_token_and_a_cross_site_cookie_is_reported_and_not_the_
         [
             "/account/email Tentative",
             "/account/email-origin Tentative",
-            "/account/password Tentative",
+            "/settings/password Tentative",
         ]
     );
     // Sent again from a foreign origin: accepted is firm, refused is not a finding.
     assert_eq!(
         paths(forged(COOKIE, true, &CHANGES).await),
-        ["/account/email Firm", "/account/password Firm"]
+        ["/account/email Firm", "/settings/password Firm"]
     );
 }
 
@@ -1440,6 +1440,8 @@ async fn login_weaknesses_are_found_and_not_on_the_hardened_twin() {
         &[
             "POST /portal/login",
             "POST /portal-safe/login",
+            // A crawler also records the form without its button, which the page ignores.
+            "/portal/brute?username=&password=",
             "/portal/brute?username=&password=&Login=Login",
             "/search?q=boat",
         ],
@@ -1491,4 +1493,24 @@ async fn a_login_behind_an_anti_forgery_token_is_still_tried() {
     .unwrap();
     assert_eq!(r.findings.len(), 1, "{:?}", r.findings);
     assert_eq!(r.findings[0].payload, "admin / admin");
+}
+
+/// A `SameSite=Lax` cookie is still sent when another site sends its visitor to a `GET` address.
+#[tokio::test]
+async fn a_lax_cookie_protects_a_post_and_not_a_get() {
+    let got = forged(
+        ("Cookie", "sid=abc"),
+        true,
+        &[
+            ("POST", "/lax/email", "email=a%40b.example"),
+            ("GET", "/lax/password?password_new=&password_conf=", ""),
+            (
+                "GET",
+                "/lax/password?password_new=&password_conf=&Change=Change",
+                "",
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(got, [("/lax/password".to_string(), "Firm".to_string())]);
 }

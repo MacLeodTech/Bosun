@@ -1,5 +1,5 @@
 //! Cross-site request forgery. A browser sends a cookie with a form another site submits, unless the cookie says
-//! `SameSite`. So a request that changes something, signed in by cookie, with no anti-forgery token and a form-shaped
+//! `SameSite=Strict`, or `Lax` and the request is not a `GET`. So a request that changes something, signed in by cookie, with no anti-forgery token and a form-shaped
 //! body, can be made by any page its user visits. Without a test system nothing is re-sent and the finding is
 //! tentative; on one, the request is sent again as if from another site and reported as firm only when accepted.
 
@@ -110,8 +110,25 @@ pub(crate) async fn csrf_check(sh: &Shared, req: &Req) {
     if session.is_empty() {
         return;
     }
+    // `Lax` still sends the cookie when another site sends its visitor to a `GET` address.
+    let get = req.method() == "GET";
     let path = target.split('?').next().unwrap_or("");
-    if !sh.first_once(&format!("csrf {} {path}", req.method()), req) {
+    let once = format!("csrf {} {path}", req.method());
+    // A crawler also records a `GET` form without its button, which the page ignores: on a test system, a request
+    // answered exactly like the bare page does nothing, and another form of it may.
+    if sh.opts.test_system && get {
+        let blank = req.as_page_get().without_query();
+        let (Some(nothing), Some(own)) = (
+            sh.send(&blank, blank.bytes(None)).await,
+            sh.send(req, req.bytes(None)).await,
+        ) else {
+            return;
+        };
+        if own.status == nothing.status && own.body == nothing.body {
+            return;
+        }
+    }
+    if !sh.first_once(&once, req) {
         return;
     }
     // Ask for the page without the session (other cookies kept) to see how the server sets the session cookie.
@@ -130,7 +147,7 @@ pub(crate) async fn csrf_check(sh: &Shared, req: &Req) {
         session.iter().any(|c| c.split('=').next() == Some(name.as_str()))
             && attributes
                 .iter()
-                .any(|a| a == "samesite=strict" || a == "samesite=lax")
+                .any(|a| a == "samesite=strict" || (a == "samesite=lax" && !get))
     });
     if protected {
         return;
@@ -172,10 +189,10 @@ pub(crate) async fn csrf_check(sh: &Shared, req: &Req) {
             severity: Severity::Medium,
             confidence,
             payload: format!("Origin: {FOREIGN}"),
-            detail: "This request changes something, is signed in by a cookie that is not SameSite=Strict or Lax, \
-                     and carries no anti-forgery token: a page on another site can make its visitor's browser send it."
+            detail: "This request changes something, is signed in by a cookie that another site's page can make its \
+                     visitor's browser send, and carries no anti-forgery token."
                 .into(),
-            remediation: "Require a per-session anti-forgery token, and set the session cookie SameSite=Lax or Strict.",
+            remediation: "Require a per-session anti-forgery token, and set the session cookie SameSite=Lax or Strict. Change nothing on a GET.",
             cwe: 352,
         },
     );

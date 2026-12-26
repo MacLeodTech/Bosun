@@ -73,15 +73,19 @@ pub(super) fn route(rq: &Rq) -> Option<Reply> {
                 html(&format!("Invalid credentials for {}.{FORM}", escape(&u)))
             }
         }
-        ("GET", "/portal/brute") if query.contains("password=") => {
+        // Acts only when its button was pressed; its menu names words a lockout page would use.
+        ("GET", "/portal/brute") => {
             let (u, p) = (param(query, "username"), param(query, "password"));
-            let said = if u == "admin" && p == "password" {
+            let said = if !query.contains("Login=") {
+                ""
+            } else if u == "admin" && p == "password" {
                 "<p>Welcome to the protected area, admin</p>"
             } else {
                 "<pre>Username and/or password incorrect.</pre>"
             };
             html(&format!(
-                "<form method=get><input name=username><input type=password name=password></form>{said}"
+                "<ul><li><a href=/captcha>Insecure CAPTCHA</a></li><li><a href=/help>Locked out? Try again later</a></li></ul>\
+                 <form method=get><input name=username><input type=password name=password><input type=submit name=Login></form>{said}"
             ))
         }
         _ => return None,

@@ -105,7 +105,7 @@ server (`bosun scan --help`). Other ids are passive rules, applied to traffic th
 | WSTG-INPV-07 | XML injection | Partly | `active-xxe`, `active-xxe-oast`, `active-xpath-injection`, `active-xslt`; no check for injected XML tags |
 | WSTG-INPV-08 | SSI injection | Yes | `active-ssi` |
 | WSTG-INPV-09 | XPath injection | Yes | `active-xpath-injection` |
-| WSTG-INPV-10 | Mail command injection | Partly | `active-mail-injection` (needs the mail server's error to show; nothing reads delivered mail) |
+| WSTG-INPV-10 | Mail command injection | Partly | `active-mail-injection` (proven when a callback server receives the added recipient; otherwise needs the mail server's error to show) |
 | WSTG-INPV-11 | Code injection and file inclusion | Yes | `active-code-injection`, `active-rfi`, `active-path-traversal` |
 | WSTG-INPV-12 | Command injection | Yes | `active-cmd-injection`, `active-cmdi-oast` |
 | WSTG-INPV-13 | Buffer overflow, format string | No | Memory safety is out of reach over HTTP |
@@ -177,7 +177,7 @@ The guide's development version has newer tests. Those Bosun touches:
 | JSON Web Tokens | `active-jwt`, `active-jwt-jku-oast`, `jwt-alg-none`, `jwt-no-expiry`, `jwt-secret`, `jwt-sensitive-claim` |
 | Reverse tabnabbing | `reverse-tabnabbing` (only a link that asks for `rel="opener"`; browsers give none otherwise) |
 | Deserialization, prototype pollution | `active-deserialization`, `java-serialized-object`, `active-prototype-pollution` |
-| Mass assignment, CSV injection | `active-mass-assignment` (JSON writes whose answer names a role or admin field), `active-csv-injection` (a value in a CSV download the request returns) |
+| Mass assignment, CSV injection | `active-mass-assignment` (writes whose record names a role or admin field), `active-csv-injection` (a value in a CSV download; on a test system also one saved and downloaded later) |
 
 ## Outside the guide
 

@@ -39,6 +39,42 @@ pub(crate) async fn fetch(url: String, to: SocketAddr) {
     let _ = tokio::time::timeout(Duration::from_secs(5), work).await;
 }
 
+/// Hand a message with these headers to the mail server at `to`, addressed to everyone named in them. Errors are
+/// ignored: nobody sees them.
+pub(crate) async fn send_mail(headers: String, to: SocketAddr) {
+    let rcpts: Vec<&str> = headers
+        .lines()
+        .filter_map(|l| l.split_once(": "))
+        .filter(|(h, _)| ["To", "Cc", "Bcc"].contains(h))
+        .map(|(_, a)| a.trim())
+        .filter(|a| a.contains('@') && !a.contains(['<', '>', ' ']))
+        .collect();
+    if rcpts.is_empty() {
+        return;
+    }
+    let mut talk = vec![
+        "EHLO testbed".to_string(),
+        "MAIL FROM:<shop@testbed.example>".to_string(),
+    ];
+    talk.extend(rcpts.iter().map(|r| format!("RCPT TO:<{r}>")));
+    talk.extend([
+        "DATA".to_string(),
+        "Subject: hello\r\n\r\nHello\r\n.".to_string(),
+        "QUIT".to_string(),
+    ]);
+    let work = async {
+        let mut s = tokio::net::TcpStream::connect(to).await.ok()?;
+        let mut buf = [0u8; 512];
+        let _ = s.read(&mut buf).await.ok()?;
+        for line in talk {
+            s.write_all(format!("{line}\r\n").as_bytes()).await.ok()?;
+            let _ = s.read(&mut buf).await.ok()?;
+        }
+        Some(())
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(5), work).await;
+}
+
 /// The host names that follow `needle` in `text` (letters, digits, dots and dashes).
 pub(crate) fn hosts_after(text: &str, needles: &[&str]) -> Vec<String> {
     let mut out = Vec::new();

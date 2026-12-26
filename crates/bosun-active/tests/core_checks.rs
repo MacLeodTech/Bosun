@@ -1785,3 +1785,72 @@ async fn a_field_that_grants_rights_is_reported_when_the_request_can_set_it() {
         vec![("/api/account", "field:isAdmin"), ("/api/account", "field:role")]
     );
 }
+
+/// Scan the testbed's `(method, path, form body)` targets with one check.
+async fn form_findings(check: &str, test_system: bool, targets: &[(&str, &str, &str)]) -> Found {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let t: Vec<Target> = targets
+        .iter()
+        .map(|(method, path, body)| Target {
+            method: Some((*method).into()),
+            body: (!body.is_empty()).then(|| (*body).into()),
+            content_type: (!body.is_empty()).then(|| "application/x-www-form-urlencoded".into()),
+            ..get(format!("{base}{path}"))
+        })
+        .collect();
+    let opts = Options {
+        checks: vec![check.into()],
+        test_system,
+        ..Options::default()
+    };
+    let r = scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let mut got: Found = r
+        .findings
+        .iter()
+        .map(|f| {
+            let path = f.url.strip_prefix(&base).unwrap().to_string();
+            (f.check.clone(), path, f.point.clone())
+        })
+        .collect();
+    got.sort();
+    got
+}
+
+#[tokio::test]
+async fn a_saved_formula_is_found_in_the_download_and_only_saved_on_a_test_system() {
+    let targets = [
+        ("POST", "/contacts", "name=sam"),
+        ("GET", "/contacts/export", ""),
+        ("POST", "/contacts-safe", "name=sam"),
+        ("GET", "/contacts-safe/export", ""),
+    ];
+    assert!(
+        form_findings("active-csv-injection", false, &targets)
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        form_findings("active-csv-injection", true, &targets).await,
+        want("active-csv-injection", "/contacts", "form:name")
+    );
+}
+
+#[tokio::test]
+async fn a_form_that_takes_a_field_it_does_not_offer_is_found_by_reading_the_record_back() {
+    let got = form_findings(
+        "active-mass-assignment",
+        false,
+        &[
+            ("POST", "/api/preferences", "name=alice"),
+            ("POST", "/api/preferences-safe", "name=alice"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        got,
+        want("active-mass-assignment", "/api/preferences", "field:isAdmin")
+    );
+}

@@ -810,6 +810,8 @@ impl Answers {
 
 /// State shared by the units of one scan.
 pub(crate) struct Shared {
+    /// Formulas saved by writes, looked for in the CSV downloads after the units (see `markup.rs`).
+    pub(crate) formulas: Mutex<Vec<markup::SavedFormula>>,
     engine: Engine,
     opts: Options,
     sink: Arc<dyn Sink>,
@@ -1856,6 +1858,7 @@ pub async fn scan_with_session(
             .or_else(|| opts.logged_out.clone()),
         lost_run: AtomicU64::new(0),
         csrf: Mutex::default(),
+        formulas: Mutex::default(),
         came_from: reqs
             .iter()
             .filter_map(|r| Some((r.base_url(), r.referer()?.to_string())))
@@ -1889,6 +1892,11 @@ pub async fn scan_with_session(
         }
         units.push((req.clone(), Point::Whole));
     }
+    let downloads: Vec<Arc<Req>> = units
+        .iter()
+        .filter(|(r, p)| *p == Point::Whole && markup::is_download(r))
+        .map(|(r, _)| r.clone())
+        .collect();
     let total = units.len();
     let mut queue = units.into_iter();
     let mut running: JoinSet<Option<(Arc<Req>, Point)>> = JoinSet::new();
@@ -1953,6 +1961,7 @@ pub async fn scan_with_session(
         Some(c) => c.ended(&shared).await,
         None => None,
     };
+    markup::saved_formulas(&shared, &downloads).await;
     let oast_error = oast::collect(&shared).await;
     let mut refused: Vec<String> = shared
         .refused

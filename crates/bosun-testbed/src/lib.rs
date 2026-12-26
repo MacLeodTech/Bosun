@@ -121,13 +121,18 @@ pub async fn start(bind: &str, external: Option<String>) -> std::io::Result<Test
 
 /// [`start`], and `/.well-known/openid-configuration` answers with a provider document that has weak options.
 pub async fn start_with_oidc(bind: &str) -> std::io::Result<Testbed> {
-    spawn(bind, None, None, true, None).await
+    spawn(bind, None, None, true, None, None).await
 }
 
 /// [`start`], with a root that allows risky methods and serves management consoles (`exposed`), or with
 /// harmless pages at the same addresses.
 pub async fn start_with_consoles(bind: &str, exposed: bool) -> std::io::Result<Testbed> {
-    spawn(bind, None, None, false, Some(exposed)).await
+    spawn(bind, None, None, false, Some(exposed), None).await
+}
+
+/// [`start`], with `/mail-blind?email=` handing its messages to the mail server at `mail_to`.
+pub async fn start_with_mail(bind: &str, mail_to: SocketAddr) -> std::io::Result<Testbed> {
+    spawn(bind, None, None, false, None, Some(mail_to)).await
 }
 
 /// [`start`], with `/fetch?url=` (a blind SSRF) connecting to `fetch_to` for any `http://` URL it is given.
@@ -136,7 +141,7 @@ pub async fn start_with_fetch(
     external: Option<String>,
     fetch_to: Option<SocketAddr>,
 ) -> std::io::Result<Testbed> {
-    spawn(bind, external, fetch_to, false, None).await
+    spawn(bind, external, fetch_to, false, None, None).await
 }
 
 async fn spawn(
@@ -145,6 +150,7 @@ async fn spawn(
     fetch_to: Option<SocketAddr>,
     oidc: bool,
     consoles: Option<bool>,
+    mail_to: Option<SocketAddr>,
 ) -> std::io::Result<Testbed> {
     let l = TcpListener::bind(bind).await?;
     let addr = l.local_addr()?;
@@ -154,6 +160,7 @@ async fn spawn(
         fetch_to,
         oidc,
         consoles,
+        mail_to,
         ..State::default()
     });
     tokio::spawn(async move {
@@ -257,6 +264,8 @@ struct State {
     consoles: Option<bool>,
     /// When each single-use action was first claimed (the race pages).
     claims: Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    /// Where `/mail-blind` sends its messages; `None`: it sends none.
+    mail_to: Option<SocketAddr>,
     /// Where `/fetch` connects, whatever the name (see `oast.rs`); `None`: it fetches nothing.
     fetch_to: Option<SocketAddr>,
 }
@@ -693,6 +702,18 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             html("queued")
         }
         ("GET", "/fetch-safe") => html("queued"),
+        ("GET", "/mail-blind" | "/mail-blind-safe") => {
+            // The flaw: the address is written into the headers as it came. The twin keeps its first line.
+            let value = param(query, "email");
+            let value = match path {
+                "/mail-blind" => value.as_str(),
+                _ => value.lines().next().unwrap_or(""),
+            };
+            if let Some(to) = st.mail_to {
+                tokio::spawn(oast::send_mail(format!("To: {value}"), to));
+            }
+            html("Sent")
+        }
         ("GET", "/blind-cmd") => blind(st, oast::Kind::Command, &param(query, "addr")),
         ("GET", "/blind-sql") => blind(st, oast::Kind::Sql, &param(query, "id")),
         ("POST", "/blind-xml") => blind(st, oast::Kind::Xml, body),

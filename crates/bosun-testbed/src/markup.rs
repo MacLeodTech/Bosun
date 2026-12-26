@@ -3,6 +3,9 @@
 //! (`/transform`), a link built from a parameter (`/link`), a mail form (`/mail`), a CSV download (`/export`) and an
 //! account that takes whatever fields it is sent (`POST /api/account`).
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::{Reply, Rq, escape, html, param};
 
 /// What an SSI module makes of `set` followed by `echo`: the value, in place of both directives.
@@ -49,6 +52,44 @@ fn xslt(style: &str) -> String {
         ),
         None => escape(style),
     }
+}
+
+static SETTINGS_ADMIN: AtomicBool = AtomicBool::new(false);
+static CONTACTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static CONTACTS_SAFE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn settings(admin: bool) -> Reply {
+    Reply::new(
+        200,
+        "application/json",
+        format!("{{\"name\":\"alice\",\"isAdmin\":{admin}}}"),
+    )
+}
+
+fn saved(list: &Mutex<Vec<String>>, name: &str) -> Reply {
+    if let Ok(mut l) = list.lock() {
+        l.push(name.to_string());
+    }
+    html("Saved")
+}
+
+fn download(list: &Mutex<Vec<String>>, guarded: bool) -> Reply {
+    let rows: String = list
+        .lock()
+        .map(|l| {
+            l.iter()
+                .map(|n| {
+                    let guard = if guarded && n.starts_with(['=', '+', '-', '@']) {
+                        "'"
+                    } else {
+                        ""
+                    };
+                    format!("\"{guard}{n}\",1\n")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Reply::new(200, "text/csv", format!("name,total\n{rows}"))
 }
 
 fn account(body: &str, takes_all: bool) -> Reply {
@@ -107,6 +148,21 @@ pub(super) fn route(rq: &Rq<'_>) -> Option<Reply> {
             };
             Reply::new(200, "text/csv", format!("name,total\n\"{guard}{v}\",1\n"))
         }
+        // A form that changes a record and answers only "ok"; what it holds is read back with `GET`.
+        ("POST", "/api/preferences") => {
+            if param(rq.body, "isAdmin") == "true" {
+                SETTINGS_ADMIN.store(true, Ordering::SeqCst);
+            }
+            Reply::new(200, "application/json", "{\"ok\":true}")
+        }
+        ("GET", "/api/preferences") => settings(SETTINGS_ADMIN.load(Ordering::SeqCst)),
+        ("POST", "/api/preferences-safe") => Reply::new(200, "application/json", "{\"ok\":true}"),
+        ("GET", "/api/preferences-safe") => settings(false),
+        // Names saved here come back in the download next to it.
+        ("POST", "/contacts") => saved(&CONTACTS, &param(rq.body, "name")),
+        ("GET", "/contacts/export") => download(&CONTACTS, false),
+        ("POST", "/contacts-safe") => saved(&CONTACTS_SAFE, &param(rq.body, "name")),
+        ("GET", "/contacts-safe/export") => download(&CONTACTS_SAFE, true),
         ("POST", "/api/account") => account(rq.body, true),
         ("POST", "/api/account-safe") => account(rq.body, false),
         _ => return None,

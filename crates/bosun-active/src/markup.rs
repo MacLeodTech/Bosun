@@ -266,6 +266,14 @@ pub(crate) async fn mail(sh: &Shared, req: &Req, point: &Point) {
         return;
     }
     let orig = req.value(point);
+    // Where there is a callback server, an added recipient there proves it whatever the page says.
+    if let Some(o) = &sh.opts.oast {
+        let probe = o.client.payload(&sh.marker());
+        let payload = format!("{orig}\r\nBcc: bsn@{}", probe.host);
+        let raw = req.bytes(Some((point, &payload)));
+        let shown = payload.escape_default().to_string();
+        crate::oast::fire(sh, req, MAIL_INJECTION, probe.tag, req.label(point), shown, raw).await;
+    }
     let marker = sh.marker();
     // The same value with and without the line break: only the break may draw the error.
     let control = format!("{orig} {marker}");
@@ -312,8 +320,18 @@ fn starts_a_cell(csv: &str, formula: &str) -> bool {
     })
 }
 
+fn is_csv(content_type: &str) -> bool {
+    content_type.to_ascii_lowercase().contains("csv")
+}
+
+/// A formula saved by a write, to be looked for in the downloads once every input has been tried.
+pub(crate) struct SavedFormula {
+    url: String,
+    point: String,
+    payload: String,
+}
+
 pub(crate) async fn csv(sh: &Shared, req: &Req, point: &Point) {
-    let is_csv = |t: &str| t.to_ascii_lowercase().contains("csv");
     let kind = match inert::content_type() {
         Some(k) => k,
         None => match sh.send(req, req.bytes(None)).await {
@@ -322,6 +340,7 @@ pub(crate) async fn csv(sh: &Shared, req: &Req, point: &Point) {
         },
     };
     if !is_csv(&kind) {
+        save_formula(sh, req, point).await;
         return;
     }
     let (a, _, _) = sum(sh);
@@ -353,6 +372,89 @@ pub(crate) async fn csv(sh: &Shared, req: &Req, point: &Point) {
     );
 }
 
+/// On a test system, leaves a formula in each form or JSON field a write takes: it changes data.
+async fn save_formula(sh: &Shared, req: &Req, point: &Point) {
+    if !sh.opts.test_system
+        || !matches!(req.method(), "POST" | "PUT" | "PATCH")
+        || !matches!(point, Point::Form(_) | Point::Json(_))
+    {
+        return;
+    }
+    let (a, _, _) = sum(sh);
+    let payload = format!("=1+{a}");
+    if sh.send(req, req.bytes(Some((point, &payload)))).await.is_none() {
+        return;
+    }
+    sh.formulas
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(SavedFormula {
+            url: req.base_url(),
+            point: req.label(point),
+            payload,
+        });
+}
+
+/// The most downloads read for saved formulas.
+const MAX_DOWNLOADS: usize = 20;
+
+/// Whether a target looks like it hands out a file of records.
+pub(crate) fn is_download(req: &Req) -> bool {
+    let url = req.base_url().to_ascii_lowercase();
+    let path = url.split('?').next().unwrap_or("");
+    req.method() == "GET"
+        && ["csv", "export", "download", "report"]
+            .iter()
+            .any(|w| path.contains(w))
+}
+
+/// Reads each download once, after the writes, and reports the formulas that start a cell in one.
+pub(crate) async fn saved_formulas(sh: &Shared, downloads: &[std::sync::Arc<Req>]) {
+    let saved = std::mem::take(
+        &mut *sh
+            .formulas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    if saved.is_empty() {
+        return;
+    }
+    let mut left: Vec<&SavedFormula> = saved.iter().collect();
+    for req in downloads.iter().take(MAX_DOWNLOADS) {
+        let Some(a) = sh.send(req, req.bytes(None)).await else {
+            continue;
+        };
+        if !is_csv(&a.content_type) {
+            continue;
+        }
+        left.retain(|f| {
+            if !starts_a_cell(&a.body, &f.payload) {
+                return true;
+            }
+            sh.report(crate::Finding {
+                check: CSV_INJECTION.into(),
+                title: "CSV formula injection (saved, then downloaded)".into(),
+                severity: Severity::Medium,
+                confidence: Confidence::Firm,
+                url: f.url.clone(),
+                point: f.point.clone(),
+                payload: f.payload.clone(),
+                detail: format!(
+                    "A value saved through {} starts a cell of the CSV download at {} as written: a spreadsheet \
+                     runs it as a formula.",
+                    f.point,
+                    req.base_url()
+                ),
+                remediation: "Put an apostrophe before a cell that starts with `=`, `+`, `-`, `@`, a tab or a return."
+                    .into(),
+                cwe: vec![1236],
+                flow_id: a.flow_id,
+            });
+            false
+        });
+    }
+}
+
 /// Fields that decide what an account may do, and the value that would give it more.
 const GRANTS: &[(&str, &str)] = &[
     ("isAdmin", "true"),
@@ -375,55 +477,83 @@ fn field<'a>(v: &'a Value, name: &str, depth: u8) -> Option<&'a Value> {
     })
 }
 
-/// Mass assignment on a JSON write: where the answer names a field that grants rights, the field is sent too, and
-/// reported when the answer then shows the sent value. Nothing is tried on an answer that names none.
+/// The request with `name` added: a JSON member, or another pair of a form.
+fn with_field(req: &Req, name: &str, grant: &str) -> Option<(Req, String)> {
+    let text = req.body_text()?;
+    let kind = req.content_type().to_ascii_lowercase();
+    if let Ok(Value::Object(mut body)) = serde_json::from_str(&text) {
+        if body.contains_key(name) {
+            return None;
+        }
+        body.insert(name.to_string(), serde_json::from_str(grant).ok()?);
+        let text = Value::Object(body).to_string();
+        return Some((req.with_body(req.method(), "application/json", &text), text));
+    }
+    if !kind.contains("x-www-form-urlencoded") || req.params().iter().any(|(k, _)| k == name) {
+        return None;
+    }
+    let text = format!("{text}&{name}={}", grant.trim_matches('"'));
+    let changed = req.with_body(req.method(), "application/x-www-form-urlencoded", &text);
+    Some((changed, text))
+}
+
+async fn json_of(sh: &Shared, req: &Req) -> Option<(Value, i64)> {
+    let a = sh.send(req, req.bytes(None)).await?;
+    Some((serde_json::from_str(&a.body).unwrap_or(Value::Null), a.flow_id))
+}
+
+/// Mass assignment on a write: where the record (the answer, or the same address read with `GET`) names a field
+/// that grants rights, the field is sent too, and reported when the record then shows the sent value. Nothing is
+/// tried on a record that names none.
 pub(crate) async fn mass_assignment(sh: &Shared, req: &Req) {
-    if !matches!(req.method(), "POST" | "PUT" | "PATCH") {
+    if !matches!(req.method(), "POST" | "PUT" | "PATCH") || with_field(req, "bsn_probe", "true").is_none() {
         return;
     }
-    let Some(Value::Object(body)) = req.body_text().and_then(|t| serde_json::from_str(&t).ok()) else {
+    let record = req.page(None);
+    let Some((read_before, _)) = json_of(sh, &record).await else {
         return;
     };
-    let Some(first) = sh.send(req, req.bytes(None)).await else {
-        return;
-    };
-    let Ok(before) = serde_json::from_str::<Value>(&first.body) else {
+    let Some((answer_before, _)) = json_of(sh, req).await else {
         return;
     };
     for (name, grant) in GRANTS {
-        let Ok(grant) = serde_json::from_str::<Value>(grant) else {
+        let Ok(wanted) = serde_json::from_str::<Value>(grant) else {
             continue;
         };
-        if body.contains_key(*name) || field(&before, name, 0).is_none_or(|now| *now == grant) {
+        let now = field(&answer_before, name, 0).or_else(|| field(&read_before, name, 0));
+        if now.is_none_or(|now| *now == wanted) {
             continue;
         }
-        let mut sent = body.clone();
-        sent.insert((*name).to_string(), grant.clone());
-        let text = Value::Object(sent).to_string();
-        let changed = req.with_body(req.method(), "application/json", &text);
-        let Some(a) = sh.send(&changed, changed.bytes(None)).await else {
+        let Some((changed, sent)) = with_field(req, name, grant) else {
+            continue;
+        };
+        let Some((mut after, flow_id)) = json_of(sh, &changed).await else {
             return;
         };
-        let took =
-            serde_json::from_str::<Value>(&a.body).is_ok_and(|after| field(&after, name, 0) == Some(&grant));
-        if !took {
+        if field(&after, name, 0).is_none() {
+            let Some((read, _)) = json_of(sh, &record).await else {
+                return;
+            };
+            after = read;
+        }
+        if field(&after, name, 0) != Some(&wanted) {
             continue;
         }
         report_at(
             sh,
             req,
             format!("field:{name}"),
-            a.flow_id,
+            flow_id,
             Hit {
                 check: MASS_ASSIGNMENT,
                 title: "Mass assignment of a field that grants rights",
                 severity: Severity::High,
                 confidence: Confidence::Firm,
                 detail: format!(
-                    "The answer named `{name}`; sending `{name}` with the request set it to {grant}. The \
+                    "The record named `{name}`; sending `{name}` with the request set it to {wanted}. The \
                      application takes fields it does not offer."
                 ),
-                payload: text,
+                payload: sent,
                 remediation: "Copy only the fields the request is meant to set, by name.",
                 cwe: 915,
             },

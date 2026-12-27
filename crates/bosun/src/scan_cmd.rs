@@ -119,6 +119,7 @@ pub struct ScanArgs {
     /// `--import`. 0, the default, sets no limit.
     #[arg(long, default_value_t = 0)]
     pub max_requests: u64,
+    /// Requests the tests keep in flight (1 to 32).
     #[arg(long, default_value_t = 4)]
     pub concurrency: u32,
     /// Pages the `--browser` crawl keeps open at once (1 to 8). Separate from `--concurrency`, which sets the

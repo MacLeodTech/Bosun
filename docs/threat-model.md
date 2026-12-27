@@ -798,7 +798,9 @@ This document says what is protected, from whom, and how. Code comments refer ba
     and whether the certificate is checked, so a send that asked for checking never rides one made without it.
     Only a connection the last exchange left clean goes back (no `Connection: close`, framed body, no extra
     bytes); idle ones expire after 30 s, are checked for liveness before use and are dropped when a project is
-    opened. A stale one is retried once, for idempotent methods only. The HTTP/2 driver keeps both flow-control
+    opened. A stale one is retried once, for idempotent methods only, and not when the request ran out of time;
+    any other method takes only a connection used within the last second. At most 8 idle connections are kept per
+    target. The scanner's tests reuse connections; a request it sends without the session gets one of its own. The HTTP/2 driver keeps both flow-control
     windows, honours the server's stream limit, reserves response bytes from the memory budget as they arrive,
     cuts off a response over the cap with `RST_STREAM`, cancels streams whose caller gave up, and stops using a
     connection after `GOAWAY`. A batch passes the gate for every `:path` before any byte is written.

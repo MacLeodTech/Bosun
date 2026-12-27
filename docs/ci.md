@@ -31,8 +31,8 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
   `bosun import`.
 - `-H 'Authorization: Bearer ...'` adds a header to every request. Put secrets in CI secrets and pass them
   through the environment, not on the command line of a shared runner.
-- `--strength low|medium|high`, `--check ID` (repeatable), `--max-requests N`, `--concurrency N` and
-  `--timeout SECONDS` bound the work.
+- `--strength low|medium|high`, `--check ID` (repeatable), `--max-requests N`, `--concurrency N` (requests
+  the tests keep in flight, 4 unless given) and `--timeout SECONDS` bound the work.
 
 **A test system.** By default no check saves data in the target. `--test-system` says it may: stored XSS, file upload,
 blind XSS (with `--oast`), race conditions and the login checks below run too, and POST forms are sent. With `--check`, only the named checks

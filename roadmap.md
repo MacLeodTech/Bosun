@@ -27,10 +27,14 @@ formulas, form mass assignment) and the first half of phase 5b: button clicks, `
 script-built opener links (`docs/superpowers/specs/2026-12-26-browser-reach-and-tracing-design.md`).
 
 **Next:**
-- Measure the browser work (click-driven Benchmark cases, DVWA and Juice Shop in browser mode) and record it in
-  `docs/benchmarks.md`. Phase 4 is measured there: Benchmark 640/1415, 0 false positives; DVWA low 13/14.
+- Make button clicking cheaper: Juice Shop's browser crawl went from about 2 to 10 minutes and gained nothing
+  (`docs/benchmarks.md`, "Browser reach and tracing"). First confirm that the same buttons are clicked on every page
+  (`submit_forms` in `crates/bosun-browser/src/driver.rs`).
+- Finish measuring the browser work: the DOM-XSS-only run for the new build, and the click-driven Benchmark cases.
+- Two-tier targeting (`docs/superpowers/specs/2026-12-26-two-tier-targeting-design.md`, approved): first measure the
+  share of requests that go to quiet inputs on DVWA and the Benchmark. Under about a quarter, stop; otherwise write the
+  build plan. The measurement was stopped before it started.
 - Phase 5a (APIs; needs its own design), then the rest of 5b (sessions in `localStorage`).
-- Spend requests where there is a sign of a flaw: the measurement is done, the design is not written.
 - Add real applications to the benchmark as each new check matters.
 
 The gap list behind the plans: `docs/scanner-gaps-frameworks-2026-12-23.md`.

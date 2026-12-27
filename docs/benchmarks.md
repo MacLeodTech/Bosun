@@ -296,3 +296,25 @@ targets).
 On DVWA low the finding count rose from 131 (phase 3) to 248, mostly `cleartext-credentials`, which reported every
 address separately. It has since been changed to report once per site and reason; the run has not been repeated. The
 browser work (clicks, message and referrer tracing) is not measured yet.
+
+## Browser reach and tracing, partial (2026-12-26)
+
+Before is `7102dd1` (no button clicks, no tracing); after is `9be18bb`, which also reports cleartext credentials once
+per site. The run was stopped before it finished, and the machine was heavily loaded (load average about 17), so the
+times are rough. All checks, browser crawl:
+
+| Target | Detection, before / after | Findings | Requests | Time (s) |
+|---|---|---|---|---|
+| dvwa-browser | 9/11 / 9/11 | 248 / 148 | 22,355 / 22,606 | 253 / 437 |
+| juice-shop-browser | 3/4 / 3/4 | 138 / 17 | 6,771 / 7,161 | 138 / 663 |
+
+- The fall in findings is almost all `cleartext-credentials` (DVWA 103 to 2, Juice Shop 121 to 1).
+- The button clicks added no newly detected case on either target.
+- Juice Shop's browser crawl took about 10 minutes against 2, for 2 more calls seen (36 to 38). Each click reloads
+  the page (up to 10 per page, 33 pages). The likely cause, not yet confirmed, is that the same toolbar buttons are
+  clicked again on every page.
+- Juice Shop reported one boolean SQL injection finding after, two before. Not looked into.
+- With `--check active-dom-xss` only, the before build found the DOM XSS page on DVWA and no case on Juice Shop (none
+  of its cases is DOM XSS; the report shows 0 requests, not looked into). The after half did not run, so the message
+  and referrer tracing is still unmeasured. The click-driven Benchmark cases were not set up.
+

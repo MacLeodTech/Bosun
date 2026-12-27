@@ -29,6 +29,8 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
 - `--import FILE --import-format openapi|har|postman|burp|graphql|urls` scans the requests of an API definition or
   a recording instead; give `--base-url` when the file has no server. Imports are parsed by the same code as
   `bosun import`.
+  Only reads (`GET`, `HEAD`, `OPTIONS`, GraphQL queries) are sent by default. `--post-forms` adds `POST`, `PUT`,
+  `PATCH` and GraphQL mutations; `DELETE` and other methods need `--test-system`. What is held back is listed.
 - `-H 'Authorization: Bearer ...'` adds a header to every request. Put secrets in CI secrets and pass them
   through the environment, not on the command line of a shared runner.
 - `--strength low|medium|high`, `--check ID` (repeatable), `--max-requests N`, `--concurrency N` and

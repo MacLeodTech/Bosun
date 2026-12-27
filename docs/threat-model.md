@@ -879,7 +879,10 @@ This document says what is protected, from whom, and how. Code comments refer ba
   target URL's host and port (and `--also-scope` hosts) in the scope; `allow_private` is set only by
   `--allow-private`, so a public name that resolves to a local address is still refused. Against a remote engine it
   adds that one rule to the existing scope and removes nothing. Imported requests and crawled links are untrusted:
-  the ones outside the scope are refused by the gate and never sent. `POST` forms are scanned only with
+  the ones outside the scope are refused by the gate and never sent. A file or a
+  recording names writes nobody agreed to, so from `--import` only reads are sent (`GET`, `HEAD`, `OPTIONS`, GraphQL
+  queries); `POST`, `PUT`, `PATCH` and mutations need `--post-forms`, `DELETE` and anything else `--test-system`. The
+  method is what the file says: a server that changes data on a `GET` is not protected by this. `POST` forms are scanned only with
   `--post-forms`. Findings and SARIF are written as text; the exit code comes from the severities of the findings.
   The in-process engine serves no web UI, so the loopback listener offers only the authenticated API. The SARIF is
   asked for by scan id (`/issues/report?scan=`, viewer role like the rest of the report): the issues are picked by

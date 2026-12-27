@@ -95,7 +95,8 @@ bosun import har session.har
 ```
 
 Only the requests become tabs; the HAR responses are stored only through the `store_responses` option of the API, as
-above. Scanning a recording works the same way: `bosun scan --import session.har --import-format har`.
+above. Scanning a recording works the same way: `bosun scan --import session.har --import-format har`. Only its reads
+are sent unless you add `--post-forms` (writes) or `--test-system` (`DELETE` too).
 
 ZAP's own session file, contexts and automation-framework plans are **not supported yet** (see below).
 

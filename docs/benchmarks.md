@@ -293,5 +293,6 @@ targets).
 | DVWA low | 13/14 (unchanged; DOM XSS needs a browser) | n/a | 24,725 | 175 |
 | DVWA impossible, quick | n/a | 0 | 32,902 | 407 |
 
-On DVWA low the finding count rose from 131 (phase 3) to 248, mostly `cleartext-credentials`, which reports every
-address separately. The browser work (clicks, message and referrer tracing) is not measured yet.
+On DVWA low the finding count rose from 131 (phase 3) to 248, mostly `cleartext-credentials`, which reported every
+address separately. It has since been changed to report once per site and reason; the run has not been repeated. The
+browser work (clicks, message and referrer tracing) is not measured yet.

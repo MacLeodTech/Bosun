@@ -834,8 +834,8 @@ fn cleartext(c: &mut Ctx<'_>, html: bool) {
     } else {
         return;
     };
-    let key = base_path(c.flow).to_string();
-    c.emit(&CLEARTEXT, &key, why.to_string(), Vec::new());
+    // Keyed by the reason, not the address: the fix is site-wide, and a scan visits many addresses.
+    c.emit(&CLEARTEXT, why, why.to_string(), Vec::new());
 }
 
 fn percent_decode(s: &str) -> String {
@@ -1174,6 +1174,27 @@ mod tests {
             !ids(&basic()).contains(&"cleartext-credentials".to_string()),
             "https"
         );
+    }
+
+    /// A scan visits many addresses, some of its own making; the site has one problem, not one per address.
+    #[test]
+    fn cleartext_credentials_is_one_issue_per_site_and_reason() {
+        let found = |req_extra: &str, path: &str, port: u16, body: &str| {
+            let mut f = flow(200, req_extra, path, "Content-Type: text/html\r\n", body);
+            f.summary.scheme = Scheme::Http;
+            f.summary.port = port;
+            let mut all = scan_flow(&f, 1);
+            all.retain(|i| i.rule == "cleartext-credentials");
+            assert_eq!(all.len(), 1, "{path}");
+            all.remove(0).fingerprint
+        };
+        let form = r#"<input type="password" name="p">"#;
+        let auth = "Authorization: Basic YTpi\r\n";
+        let page = found("", "/login", 80, form);
+        assert_eq!(page, found("", "/login.bak", 80, form));
+        assert_eq!(found(auth, "/a", 80, "x"), found(auth, "/b", 80, "x"));
+        assert_ne!(page, found(auth, "/login", 80, "x"), "another reason");
+        assert_ne!(page, found("", "/login", 8080, form), "another site");
     }
 
     fn ids(f: &FlowDetail) -> Vec<String> {

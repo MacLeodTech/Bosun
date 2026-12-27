@@ -1479,7 +1479,8 @@ impl Shared {
         verify_tls: bool,
         signed: bool,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Answer>> + Send + 'a>> {
-        Box::pin(async move { self.send_core(req, raw, verify_tls, None, signed, false).await })
+        // A request sent without the session gets a connection of its own: it must not ride on a signed-in one.
+        Box::pin(async move { self.send_core(req, raw, verify_tls, None, signed, signed).await })
     }
 
     /// Send `raw` exactly as written (its lengths are not corrected) and give up after `wait`: the request

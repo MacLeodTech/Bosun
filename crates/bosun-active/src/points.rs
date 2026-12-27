@@ -769,7 +769,7 @@ impl Req {
             let c: Vec<String> = cookies.iter().map(|(k, v)| format!("{k}={v}")).collect();
             out.push_str(&format!("Cookie: {}\r\n", c.join("; ")));
         }
-        out.push_str("Accept-Encoding: identity\r\nConnection: close\r\n");
+        out.push_str("Accept-Encoding: identity\r\n");
         if !matches!(body, Body::None) {
             out.push_str(&format!("Content-Length: {}\r\n", body_bytes.len()));
         }

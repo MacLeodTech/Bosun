@@ -278,7 +278,7 @@ async fn a_script_free_change_password_form_is_filled_with_two_different_values(
         return;
     };
     let mut p = pool.page(Arc::new(Open)).await.unwrap();
-    let sent = p.submit_forms(&url).await.unwrap();
+    let sent = p.submit_forms(&url, &Default::default()).await.unwrap();
     assert!(
         sent.iter().any(|o| o
             .url
@@ -312,7 +312,7 @@ async fn buttons_are_clicked_and_their_requests_reported_but_not_destructive_one
         return;
     };
     let mut p = pool.page(Arc::new(Open)).await.unwrap();
-    let sent = p.submit_forms(&url).await.unwrap();
+    let sent = p.submit_forms(&url, &Default::default()).await.unwrap();
     let paths: Vec<&str> = sent
         .iter()
         .filter_map(|o| o.url.split_once("/clicks/").map(|x| x.1))
@@ -320,12 +320,69 @@ async fn buttons_are_clicked_and_their_requests_reported_but_not_destructive_one
     for want in ["save", "details", "panel", "after-alert"] {
         assert!(paths.contains(&want), "{want}: {paths:?}");
     }
-    for never in ["delete", "logout", "confirmed", "form"] {
+    for never in [
+        "delete",
+        "logout",
+        "confirmed",
+        "form",
+        "checkout",
+        "payment",
+        "deposit",
+    ] {
         assert!(!paths.contains(&never), "{never}: {paths:?}");
     }
     let save = sent.iter().find(|o| o.url.ends_with("/clicks/save")).unwrap();
     assert_eq!(save.post_data.as_deref(), Some("secretName=bosun"));
     drop(p);
+    pool.shutdown().await;
+}
+
+/// A button that two pages showed to send nothing new is not clicked on the pages after them; one that sends
+/// something new each time is clicked on every page.
+#[tokio::test]
+async fn a_button_that_stays_silent_on_two_pages_is_not_clicked_again() {
+    let Some(bin) = find_browser() else {
+        eprintln!("skipped: no Chromium-family browser found (set BOSUN_BROWSER)");
+        return;
+    };
+    let bed = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let url = format!("http://app.test:{}/toolbar", bed.addr.port());
+    let gate = gate();
+    let pins = tokio::task::spawn_blocking({
+        let (gate, url) = (gate.clone(), url.clone());
+        move || Pins::resolve(&gate, &[url])
+    })
+    .await
+    .unwrap();
+    let Some(pool) = start(&bin, pins).await else {
+        eprintln!("skipped: the browser would not start here");
+        return;
+    };
+    let opts = Options {
+        start: vec![url],
+        max_depth: 1,
+        max_pages: 10,
+        concurrency: 1,
+        submit_forms: true,
+        ..Options::default()
+    };
+    let told = std::sync::Mutex::new(Vec::new());
+    crawl_recorded(
+        &pool,
+        &gate,
+        Arc::new(GatePolicy::new(gate.clone())),
+        &opts,
+        &Stop::new(),
+        &|_| {},
+        &|o| told.lock().unwrap().push(o.url.clone()),
+    )
+    .await
+    .unwrap();
+    let told = told.into_inner().unwrap();
+    let count = |end: &str| told.iter().filter(|u| u.ends_with(end)).count();
+    // Sent once as something new, then silent on the two pages that follow, and not on the fourth.
+    assert_eq!(count("/toolbar/ping"), 3, "{told:?}");
+    assert_eq!(count("/data"), 4, "{told:?}");
     pool.shutdown().await;
 }
 

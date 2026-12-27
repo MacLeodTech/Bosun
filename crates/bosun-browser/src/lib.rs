@@ -21,6 +21,7 @@
 //! browser that is already listening.
 
 pub mod cdp;
+pub mod clicks;
 pub mod crawl;
 pub mod desync;
 pub mod domxss;

@@ -107,7 +107,7 @@ pub(crate) fn decode_entities(s: &str) -> String {
     out
 }
 
-fn sql_error(body: &str) -> Option<&'static str> {
+pub(crate) fn sql_error(body: &str) -> Option<&'static str> {
     let low = decode_entities(body).to_ascii_lowercase();
     SQL_ERRORS.iter().copied().find(|e| low.contains(e))
 }
@@ -268,7 +268,9 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     }
     if o.enabled(crate::injection::LDAP_INJECTION) {
         let compare = !skip_differential(sh, class);
-        if compare || choice {
+        // Its error probes are brackets, which no earlier check sends: a point that ignores quotes can still fail on
+        // one, so a quiet point gets them too.
+        if compare || choice || crate::inert::is_quiet() {
             step(crate::injection::LDAP_INJECTION, || {
                 crate::injection::ldap(sh, req, point, compare)
             })
@@ -320,6 +322,19 @@ fn skip_differential(sh: &Shared, class: crate::points::FieldClass) -> bool {
     }
     if crate::inert::first_skip() {
         sh.count(|a| a.inert_points += 1);
+    }
+    true
+}
+
+/// Whether the check about to run gives this point its short set: the textbook tests, one that prints or errors and
+/// one control pair where the check compares. Only at medium strength (high asks for everything, low is short already),
+/// and only while the point is quiet, so one that starts reacting part-way gets the full set from then on.
+pub(crate) fn short(sh: &Shared) -> bool {
+    if !(sh.opts.prune && sh.strength() == Strength::Medium && crate::inert::is_quiet()) {
+        return false;
+    }
+    if crate::inert::first_short() {
+        sh.count(|a| a.quiet_points += 1);
     }
     true
 }
@@ -1054,7 +1069,10 @@ async fn cmd_injection(sh: &Shared, req: &Req, point: &Point) {
         format!("{orig};echo $(({a}*{b}))"),
         format!("{orig}|echo $(({a}*{b}))"),
     ];
-    if sh.strength() != Strength::Low {
+    let short = short(sh);
+    if short {
+        echoes.truncate(1);
+    } else if sh.strength() != Strength::Low {
         echoes.push(format!("{orig}$(echo $(({a}*{b})))"));
         echoes.push(format!("{orig}&& echo $(({a}*{b}))"));
         // Out of single quotes, and on a line of its own for a filter that only knows `;`, `|` and `&`.
@@ -1066,7 +1084,7 @@ async fn cmd_injection(sh: &Shared, req: &Req, point: &Point) {
     }
     encode_for_cookie(point, &mut echoes);
     let mut probes: Vec<(String, String)> = echoes.into_iter().map(|p| (p, product.clone())).collect();
-    if sh.strength() != Strength::Low {
+    if !short && sh.strength() != Strength::Low {
         // The value run as the command itself, with no shell: nothing can be appended, but it can be a command.
         // `expr` subtracts, so the number it prints is not in the request.
         let number = a * 1_000_000 + b;
@@ -1108,7 +1126,10 @@ async fn cmd_injection(sh: &Shared, req: &Req, point: &Point) {
     let n = DELAY_SECS;
     let mut variants = vec![(format!("{orig};sleep {n}"), format!("{orig};sleep 0"))];
     if sh.strength() != Strength::Low {
-        variants.push((format!("{orig}|sleep {n}"), format!("{orig}|sleep 0")));
+        if !short {
+            variants.push((format!("{orig}|sleep {n}"), format!("{orig}|sleep 0")));
+        }
+        // Between double quotes only this one runs, and a value used there answers like any other.
         variants.push((format!("{orig}$(sleep {n})"), format!("{orig}$(sleep 0)")));
     }
     if matches!(point, Point::Cookie(_)) {
@@ -1166,7 +1187,9 @@ pub(crate) fn file_signature(body: &str) -> Option<&'static str> {
 
 async fn path_traversal(sh: &Shared, req: &Req, point: &Point) {
     let mut payloads = vec!["../../../../../../../../etc/passwd".to_string()];
-    if sh.strength() != Strength::Low {
+    if short(sh) {
+        payloads.push("..\\..\\..\\..\\..\\..\\windows\\win.ini".into());
+    } else if sh.strength() != Strength::Low {
         payloads.push("/etc/passwd".into());
         payloads.push("....//....//....//....//....//....//etc/passwd".into());
         payloads.push("..%2f..%2f..%2f..%2f..%2f..%2f..%2fetc%2fpasswd".into());

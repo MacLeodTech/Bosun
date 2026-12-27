@@ -126,7 +126,13 @@ pub(crate) async fn code_injection(sh: &Shared, req: &Req, point: &Point) {
         t.replace("{orig}", &orig)
             .replace("F(A*B)", &format!("{f}({a}*{b})"))
     };
-    for (language, function, template) in &CODE[..count] {
+    // The short set: each language once inside quotes and once bare.
+    let set = if crate::checks::short(sh) {
+        &CODE[1..7]
+    } else {
+        &CODE[..count]
+    };
+    for (language, function, template) in set {
         let payload = fill(template, function, a, b);
         let Some(r) = sh.send(req, req.bytes(Some((point, &payload)))).await else {
             return;

@@ -773,6 +773,9 @@ pub struct Answers {
     /// Insertion points the differential checks left alone because no answer had ever depended on their value.
     #[serde(default)]
     pub inert_points: u64,
+    /// Insertion points that had shown no reaction and got a shorter set of tests.
+    #[serde(default)]
+    pub quiet_points: u64,
     /// Fields that are a button's label or an anti-forgery token, per their form: no injection check was sent.
     #[serde(default)]
     pub fixed_points: u64,

@@ -22502,6 +22502,7 @@
               "unverified",
               "skipped",
               "inert_points",
+              "quiet_points",
               "fixed_points",
               "choice_points",
               "session_lost",
@@ -22625,6 +22626,12 @@
                   "null"
                 ],
                 "description": "Polling the OAST server failed, so callbacks may have been missed (the findings so far stand)."
+              },
+              "quiet_points": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Points that had shown no reaction and got a shorter set of tests.",
+                "minimum": 0
               },
               "refused": {
                 "type": "array",

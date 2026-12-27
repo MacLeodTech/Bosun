@@ -435,7 +435,7 @@ def extras(name, tool, out, findings, truth):
     x = {}
     if (out / "bosun.json").exists():
         d = json.loads((out / "bosun.json").read_text())
-        x.update({k: d[k] for k in ("requests", "fixed_points", "choice_points", "inert_points") if k in d})
+        x.update({k: d[k] for k in ("requests", "fixed_points", "choice_points", "inert_points", "quiet_points") if k in d})
     expected = load_expected(name)
     if expected:
         x["recall"] = recall(findings, truth, expected)
@@ -653,7 +653,8 @@ def write_results(out_root, results):
         lines += ["", f"### {name}: Bosun"]
         if "requests" in m:
             lines.append(f"- requests {m['requests']}, fixed points {m.get('fixed_points', 0)}, "
-                         f"choice points {m.get('choice_points', 0)}, inert points {m.get('inert_points', 0)}")
+                         f"choice points {m.get('choice_points', 0)}, inert points {m.get('inert_points', 0)}, "
+                         f"quiet points {m.get('quiet_points', 0)}")
         if "recall" in m:
             r = m["recall"]
             lines.append(f"- recall: {r['found']}/{r['expected']} expected found, {len(r['missed'])} missed, "

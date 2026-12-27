@@ -5727,6 +5727,11 @@ export interface components {
             not_reproduced: string[];
             /** @description Polling the OAST server failed, so callbacks may have been missed (the findings so far stand). */
             oast_error?: string | null;
+            /**
+             * Format: int64
+             * @description Points that had shown no reaction and got a shorter set of tests.
+             */
+            quiet_points: number;
             /** @description Targets the gate refused (outside the scope). Never contacted. Filled when the scan has ended. */
             refused: string[];
             results: components["schemas"]["ScanFinding"][];

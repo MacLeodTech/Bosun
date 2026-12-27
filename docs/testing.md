@@ -85,7 +85,7 @@ assertion is what fails first.
 | `import_formats` | the importers (OpenAPI/Swagger JSON and YAML, GraphQL introspection, Postman, HAR, URL list, Burp XML): no panic, bounded, every item an absolute http(s) request whose header lines cannot be split |
 | `curl_parse` | the pasted-curl parser: no panic, bounded, every request an absolute http(s) URL, headers that cannot be split and carry no framing header, a refused command yields no request. Seeds in `fuzz/seeds/curl_parse` (the ported Yaak curl corpus plus past finds) are copied into the corpus before the run |
 
-Pull requests fuzz each target for 30 seconds; the weekly run does 10 minutes. A crash prints the input in the job
+Pull requests and main only check that the targets still compile; the weekly run fuzzes each for 10 minutes. A crash prints the input in the job
 log. Reproduce with `cargo +nightly fuzz run <target> <path-to-input>`, fix it, and add a regression test next to the
 parser (the first find, the status line `HTTP/2 024`, is `a_status_below_100_is_written_with_three_digits`).
 New parsers of untrusted input get a target (the roadmap requires it).
@@ -96,18 +96,20 @@ New parsers of untrusted input get a target (the roadmap requires it).
 `ci.yml` runs on pull requests, on main and weekly. Notes for working on it:
 
 - **Caching.** Rust jobs keep the registry and `target` with `actions/cache`, per job and per `Cargo.lock` (incremental
-  builds are off); the fuzz jobs also keep the installed `cargo-fuzz` and, per target,
-  the corpus (saved by runs on main and the weekly run, restored by every run, so a 30-second pull-request run starts
-  from what the 10-minute weekly run found). Nothing a pull request writes is restored by a release build.
+  builds and debug symbols are off). Only runs on main save these; a pull request restores main's and saves nothing,
+  because a few branches' copies were enough to fill the repository's cache allowance and evict everyone's. The weekly
+  fuzz jobs also keep the installed `cargo-fuzz` and, per target, the corpus, so each week starts from what the last
+  one found. Nothing a pull request writes is restored by a release build.
 - **What runs for a pull request.** The always-on jobs are the cheap checks (fmt, web, deny, docs, hygiene), the
   `rust` job (fmt, clippy, test) and CodeQL. The `changes` job picks the rest from the files the pull request touches:
   The footprint runs for Rust changes, the container images (and Trivy) for image, `bosun`,
   `bosun-lookout` or web changes, `legacy-tls` for `bosun-http` or the testbed, the live interactsh test for
   `bosun-oast`, the browser sandbox job for `deploy/` or the browser crates, the desktop build for `bosun-desktop` or
-  the web UI, the end-to-end suite for web, e2e or any crate, and fuzzing for the crates the fuzz workspace uses. A
+  the web UI, the end-to-end suite for web, e2e or any crate, and the fuzz-target build for the crates the fuzz
+  workspace uses. A
   docs-only pull request runs only the cheap checks. A change to `ci.yml` or `rust-toolchain.toml` runs everything.
-  Pushes to main, the weekly run and releases always run everything, so a skipped job is caught after the merge at
-  the latest. A skipped job counts as passed for a required check.
+  Pushes to main, the weekly run and releases run all of these, so a skipped job is caught after the merge at the
+  latest. The fuzzing itself runs only weekly, or when the workflow is started by hand. A skipped job counts as passed for a required check.
 - **Windows tests** are not part of a pull request: the `windows` workflow (`windows.yml`) runs them every night at
   03:17 UTC and on demand (Actions tab, Windows tests, Run workflow, on any branch). They take about 26 minutes, so a
   Windows-only break is found within a day rather than on the pull request. Run them by hand before a release or

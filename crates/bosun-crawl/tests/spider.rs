@@ -26,7 +26,8 @@ fn site(port: u16, other: u16, req: &str) -> (u16, &'static str, String, String)
              <a href=\"http://localhost:{port}/other-host\">name</a><script src=/app.js></script>\
              <a href=/old>old</a><a href=/secret>s</a><a href=/chunked>ch</a>\
              <form action=/search><input name=q value=hello><input type=submit></form>\
-             <form action=/post method=post><input name=p value=1></form>"
+             <form action=/post method=post><input name=p value=1></form>\
+             <form action=/change><input type=password name=new><input type=password name=conf></form>"
         )),
         "GET /a" => page(
             "<a href=/a/deep>deep</a><a href=/>home</a>\
@@ -44,6 +45,19 @@ fn site(port: u16, other: u16, req: &str) -> (u16, &'static str, String, String)
             "application/javascript",
             String::new(),
             "var a='<a href=/nope>'".into(),
+        ),
+        "GET /mapped" => page("<script src=/m.js></script><script src=/inline-map.js></script>"),
+        "GET /m.js" => (
+            200,
+            "text/javascript",
+            String::new(),
+            "var a=1;\n//# sourceMappingURL=m.js.map\n".into(),
+        ),
+        "GET /inline-map.js" => (
+            200,
+            "text/javascript",
+            String::new(),
+            "var b=2;\n//# sourceMappingURL=data:application/json;base64,e30=\n".into(),
         ),
         "GET /old" => (301, html, "Location: /new\r\n".into(), String::new()),
         "GET /new" => page("moved here"),
@@ -202,7 +216,7 @@ async fn finds_every_linked_page_and_never_leaves_scope() {
     assert_eq!(old.status, Some(301));
     assert!(old.location.as_deref().unwrap().ends_with("/new"));
     // Forms are listed; the POST one was not sent.
-    assert_eq!(r.forms.len(), 3);
+    assert_eq!(r.forms.len(), 4);
     assert!(!hits.lock().unwrap().iter().any(|h| h.starts_with("POST")));
 
     // Nothing outside the scope was requested, by port or by name.
@@ -228,8 +242,15 @@ async fn depth_page_limit_and_robots_option() {
         use_sitemap: false,
         ..opts(addr.port())
     };
-    let got = urls(&crawl(&e, &o, &(), &Stop::new()).await.unwrap());
+    let r = crawl(&e, &o, &(), &Stop::new()).await.unwrap();
+    let got = urls(&r);
     assert!(got.contains(&"/a".to_string()) && !got.contains(&"/a/deep".to_string()));
+    // Seen as a link and left for the depth limit: recorded, so it is not taken as never shown.
+    assert!(
+        r.unfetched.iter().any(|u| u.ends_with("/a/deep")),
+        "{:?}",
+        r.unfetched
+    );
 
     let o = Options {
         max_depth: 0,
@@ -352,4 +373,33 @@ async fn an_empty_scope_refuses_everything() {
     let r = crawl(&e, &opts(addr.port()), &(), &Stop::new()).await.unwrap();
     assert!(r.pages.is_empty() && !r.out_of_scope.is_empty());
     assert!(hits.lock().unwrap().is_empty());
+}
+
+/// Sent with two empty boxes, a change-password form can set an empty password (DVWA's does).
+#[tokio::test]
+async fn a_change_password_form_is_not_sent_with_matching_passwords() {
+    let (outside, _) = serve(None).await;
+    let (addr, hits) = serve(Some(outside.port())).await;
+    let o = Options {
+        max_depth: 1,
+        ..opts(addr.port())
+    };
+    crawl(&engine(addr.port()), &o, &(), &Stop::new()).await.unwrap();
+    let hits = hits.lock().unwrap();
+    let sent: Vec<&String> = hits.iter().filter(|h| h.starts_with("GET /change")).collect();
+    assert_eq!(sent, ["GET /change?new=bosun-1&conf=bosun-2"]);
+}
+
+/// A script's source map is what a browser's tools would fetch, so the spider asks for it and the passive rules
+/// see whether it is served. A map written into the script itself is nothing to ask for.
+#[tokio::test]
+async fn a_scripts_source_map_is_asked_for() {
+    let (outside, _) = serve(None).await;
+    let (addr, hits) = serve(Some(outside.port())).await;
+    let mut o = opts(addr.port());
+    o.start = vec![format!("http://127.0.0.1:{}/mapped", addr.port())];
+    crawl(&engine(addr.port()), &o, &(), &Stop::new()).await.unwrap();
+    let hits = hits.lock().unwrap().clone();
+    assert!(hits.contains(&"GET /m.js.map".to_string()), "{hits:?}");
+    assert!(!hits.iter().any(|h| h.contains("base64")), "{hits:?}");
 }

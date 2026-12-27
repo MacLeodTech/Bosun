@@ -630,6 +630,35 @@ impl Req {
     }
 
     /// The request as bytes with `value` at `p` (`None` is the request unchanged).
+    /// The request with the value at `point` sent as an operator object: `name[op]=value` in a query or form,
+    /// `{op: value}` in JSON. `None` for a point that cannot carry one.
+    pub(crate) fn bytes_operator(&self, point: &Point, op: &str, value: &str) -> Option<Vec<u8>> {
+        let mut changed = self.clone();
+        match point {
+            Point::Query(i) => {
+                let x = changed.query.as_mut()?.get_mut(*i)?;
+                *x = (format!("{}[{op}]", x.0), value.into());
+            }
+            Point::Form(i) => {
+                let Body::Form(f) = &mut changed.body else {
+                    return None;
+                };
+                let x = f.get_mut(*i)?;
+                *x = (format!("{}[{op}]", x.0), value.into());
+            }
+            Point::Json(ptr) => {
+                let Body::Json(j) = &mut changed.body else {
+                    return None;
+                };
+                let mut object = serde_json::Map::new();
+                object.insert(op.into(), Value::String(value.into()));
+                *j.pointer_mut(ptr)? = Value::Object(object);
+            }
+            _ => return None,
+        }
+        Some(changed.bytes(None))
+    }
+
     pub fn bytes(&self, at: Option<(&Point, &str)>) -> Vec<u8> {
         let mut path = self.path.clone();
         let mut query = self.query.clone();
@@ -765,6 +794,13 @@ impl Req {
         r
     }
 
+    /// This request as a visitor would send it: without the `Cookie` and `Authorization` the scan was given.
+    pub(crate) fn into_visitor(mut self) -> Req {
+        self.headers
+            .retain(|(k, _)| !k.eq_ignore_ascii_case("cookie") && !k.eq_ignore_ascii_case("authorization"));
+        self
+    }
+
     /// The `Content-Type` of the request as written (empty if none).
     pub fn content_type(&self) -> String {
         self.headers
@@ -813,6 +849,71 @@ impl Req {
         r.query
             .get_or_insert_with(Vec::new)
             .push((name.into(), value.into()));
+        r
+    }
+
+    /// This request as a visitor sends it: without session cookies and `Authorization`, other cookies kept.
+    pub(crate) fn without_session(&self) -> Req {
+        let mut r = self.clone();
+        r.cookies.retain(|(n, _)| !crate::extra::session_name(n));
+        r.headers
+            .retain(|(k, _)| !k.eq_ignore_ascii_case("authorization"));
+        r
+    }
+
+    pub(crate) fn without_query(mut self) -> Req {
+        self.query = None;
+        self
+    }
+
+    /// Method, address without its query, and the sorted parameter names.
+    pub(crate) fn shape(&self) -> String {
+        let mut names: Vec<String> = self.params().into_iter().map(|(n, _)| n).collect();
+        names.sort();
+        let url = self.base_url();
+        let url = url.split('?').next().unwrap_or("");
+        format!("{} {url} {}", self.method(), names.join("&"))
+    }
+
+    /// The named values of the query and of a form or JSON body.
+    pub(crate) fn params(&self) -> Vec<(String, String)> {
+        let mut out = self.query.clone().unwrap_or_default();
+        match &self.body {
+            Body::Form(f) => out.extend(f.iter().cloned()),
+            Body::Json(Value::Object(o)) => {
+                out.extend(
+                    o.iter()
+                        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))),
+                );
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// This request with the value of the parameter `name` changed.
+    pub(crate) fn set(&self, name: &str, value: &str) -> Req {
+        let mut r = self.clone();
+        for (k, v) in r.query.iter_mut().flatten() {
+            if k == name {
+                *v = value.into();
+            }
+        }
+        match &mut r.body {
+            Body::Form(f) => {
+                for (k, v) in f {
+                    if k == name {
+                        *v = value.into();
+                    }
+                }
+            }
+            Body::Json(Value::Object(o)) => {
+                if let Some(v) = o.get_mut(name) {
+                    *v = Value::String(value.into());
+                }
+            }
+            _ => {}
+        }
         r
     }
 

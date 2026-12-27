@@ -27,7 +27,7 @@ use bosun_scope::ScopeError;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
-pub use html::{Doc, Field, Link, LinkKind, RawForm, scan, sitemap_locs};
+pub use html::{Doc, Field, Link, LinkKind, RawForm, keep_passwords_apart, scan, sitemap_locs};
 pub use robots::Robots;
 
 /// How long a request waits for the gate's rate limit before it gives up.
@@ -208,7 +208,14 @@ pub struct Report {
     /// Links left alone because [`shape::MAX_PER_SHAPE`] pages of their shape were already fetched.
     #[serde(default)]
     pub skipped_same_shape: u64,
+    /// Links seen and left for the depth or shape limit (at most `MAX_UNFETCHED`): the pages showed them, so a
+    /// comparison of crawls must not take them as never shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unfetched: Vec<String>,
 }
+
+/// The most entries of [`Report::unfetched`].
+const MAX_UNFETCHED: usize = 50_000;
 
 /// Told about every exchange as it happens, so the caller can store it as a flow with [`FlowSource::Crawler`].
 pub trait Sink: Send + Sync {
@@ -261,6 +268,15 @@ fn path_only(u: &Url) -> &str {
 
 fn show(u: &Url) -> String {
     format!("{}://{}{}", u.scheme.as_str(), u.authority(), u.path)
+}
+
+/// The address a script names for its source map, unless the map is written into the script (`data:`).
+fn source_map(body: &[u8]) -> Option<String> {
+    const KEY: &[u8] = b"//# sourceMappingURL=";
+    let at = body.windows(KEY.len()).rposition(|w| w == KEY)?;
+    let value = body[at + KEY.len()..].split(|b| b.is_ascii_whitespace()).next()?;
+    let value = std::str::from_utf8(value).ok()?;
+    (!value.is_empty() && !value.starts_with("data:")).then(|| value.to_string())
 }
 
 /// Resolve `link` against `base`; `None` for fragments, other schemes (`mailto:`, `javascript:`) and junk.
@@ -631,6 +647,19 @@ impl Crawler<'_> {
             if is_html && !body.is_empty() {
                 html = Some(String::from_utf8_lossy(&body).into_owned());
             }
+            let is_script = page
+                .content_type
+                .as_deref()
+                .is_some_and(|t| t.to_ascii_lowercase().contains("javascript"));
+            if is_script
+                && self.opts.follow_resources
+                && item.depth < self.opts.max_depth
+                && let Some(map) = source_map(&body)
+                && let Some(u) = join(&item.url, &map)
+            {
+                self.enqueue(u, item.depth + 1, Some(page.url.clone()), None)
+                    .await;
+            }
             if (300..400).contains(&r.status)
                 && let Some(loc) = r.header("location")
             {
@@ -653,6 +682,16 @@ impl Crawler<'_> {
 
     async fn follow(&mut self, item: &Item, from: &str, doc: Doc) {
         if item.depth >= self.opts.max_depth {
+            let base = doc
+                .base
+                .as_deref()
+                .and_then(|b| join(&item.url, b))
+                .unwrap_or_else(|| item.url.clone());
+            for l in &doc.links {
+                if let Some(u) = join(&base, &l.target) {
+                    self.leave(&u);
+                }
+            }
             // Forms are still worth listing at the last level.
             self.record_forms(item, from, &doc, None);
             return;
@@ -694,6 +733,12 @@ impl Crawler<'_> {
         }
     }
 
+    fn leave(&mut self, url: &Url) {
+        if self.report.unfetched.len() < MAX_UNFETCHED {
+            self.report.unfetched.push(show(url));
+        }
+    }
+
     /// Record the forms of a page; with a base, also return `(action, method, encoded fields)` for the ones that
     /// can be sent as they are (urlencoded).
     fn record_forms(
@@ -713,8 +758,9 @@ impl Crawler<'_> {
                 join(base, &f.action)
             };
             let Some(action) = action else { continue };
-            let fields: Vec<(&str, &str)> = f
-                .fields
+            let mut filled = f.fields.clone();
+            keep_passwords_apart(&mut filled);
+            let fields: Vec<(&str, &str)> = filled
                 .iter()
                 .filter(|f| f.submitted)
                 .map(|f| (f.name.as_str(), f.value.as_str()))
@@ -780,6 +826,7 @@ impl Crawler<'_> {
             let n = self.shapes.entry(shape::shape_key(&url)).or_insert(0);
             if *n >= shape::MAX_PER_SHAPE {
                 self.report.skipped_same_shape += 1;
+                self.leave(&url);
                 return;
             }
             *n += 1;

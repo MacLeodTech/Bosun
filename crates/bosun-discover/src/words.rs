@@ -1,6 +1,9 @@
 //! The built-in wordlists: a few hundred paths and parameter names that turn up again and again. For a real
 //! engagement bring a bigger list (a file under `api.wordlist_dir`, or a vault entry).
 
+/// SecLists `Discovery/Web-Content/common.txt` (Daniel Miessler, MIT: see `lists/seclists-LICENSE`).
+pub const COMMON: &str = include_str!("lists/seclists-common.txt");
+
 /// Paths that are often there and often left behind.
 pub const PATHS: &[&str] = &[
     "admin",

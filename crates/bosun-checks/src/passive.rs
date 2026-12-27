@@ -38,6 +38,12 @@ static BUILTIN: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
         include_str!("builtin/password-autocomplete.yaml"),
         include_str!("builtin/sri-missing.yaml"),
         include_str!("builtin/big-redirect.yaml"),
+        include_str!("builtin/source-map-disclosure.yaml"),
+        include_str!("builtin/package-file-disclosure.yaml"),
+        include_str!("builtin/reverse-tabnabbing.yaml"),
+        include_str!("builtin/token-in-browser-storage.yaml"),
+        include_str!("builtin/subdomain-takeover.yaml"),
+        include_str!("builtin/open-cloud-storage.yaml"),
     ]
     .iter()
     .filter_map(|t| parse(t).ok())
@@ -60,6 +66,7 @@ pub const CODE_RULES: &[&str] = &[
     "jwt-sensitive-claim",
     "cacheable-sensitive-response",
     "open-redirect-hint",
+    "cleartext-credentials",
 ];
 
 /// The ids of every check in this crate, for filters and docs.
@@ -158,6 +165,15 @@ const CACHEABLE: Code = Code {
     remediation: "Send `Cache-Control: no-store` (or at least `private`) on responses that depend on a login.",
     cwe: &[525],
     owasp: &["A04:2021 Insecure Design"],
+};
+const CLEARTEXT: Code = Code {
+    rule: "cleartext-credentials",
+    title: "Credentials sent or asked for over plain HTTP",
+    severity: Severity::Medium,
+    confidence: Confidence::Firm,
+    remediation: "Serve the whole site over HTTPS, redirect HTTP to it and send `Strict-Transport-Security`.",
+    cwe: &[319],
+    owasp: &["A02:2021 Cryptographic Failures"],
 };
 const OPEN_REDIRECT: Code = Code {
     rule: "open-redirect-hint",
@@ -525,9 +541,8 @@ fn vulnerable_js(c: &mut Ctx<'_>, html: bool) {
     }
 }
 
-/// Secrets that tokens are commonly signed with in examples, tutorials and defaults. Small on purpose: this is a
-/// check for the worst case, not a cracker.
-const WEAK_SECRETS: &[&str] = &[
+/// Secrets common enough to try before the public list, some of which it lacks.
+const COMMON_SECRETS: &[&str] = &[
     "",
     "secret",
     "Secret",
@@ -560,15 +575,70 @@ const WEAK_SECRETS: &[&str] = &[
     "s3cr3t",
     "shhhhh",
     "HS256-secret",
+    "jwtSecret",
+    "qwerty",
+    "letmein",
+    "token",
 ];
 
-/// Whether `token`'s HMAC signature (HS256, HS384 or HS512) verifies with one of [`WEAK_SECRETS`].
-fn weak_secret(alg: &str, signing_input: &str, sig: &[u8]) -> bool {
+/// The secrets a token's HMAC signature is tried against: the common ones, then a public list
+/// (`builtin/jwt-secrets.LICENSE`). A weak key is found offline, nothing is sent.
+pub fn jwt_secrets() -> &'static [&'static str] {
+    static ALL: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+        COMMON_SECRETS
+            .iter()
+            .copied()
+            .chain(include_str!("builtin/jwt-secrets.txt").lines())
+            .collect()
+    });
+    &ALL
+}
+
+/// The most tokens whose verdict is remembered; the memory is emptied when it is full.
+const REMEMBERED_TOKENS: usize = 1024;
+
+/// A signing input longer than this is tried against the short list only. The target chooses the length, and every
+/// secret costs a pass over all of it.
+const LONG_TOKEN: usize = 8 * 1024;
+
+/// The secret of [`jwt_secrets`] that `sig` is the HMAC of `signing_input` with, for an `HS256`, `HS384` or `HS512`
+/// algorithm name. A session's token comes with every request and trying the whole list takes milliseconds, so the
+/// answer for a token is remembered.
+pub fn weak_jwt_secret(alg: &str, signing_input: &str, sig: &[u8]) -> Option<&'static str> {
+    use sha2::{Digest, Sha256};
+    type Verdicts = std::collections::HashMap<[u8; 32], Option<&'static str>>;
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<Verdicts>> = std::sync::LazyLock::new(Default::default);
+    let mut id = Sha256::new();
+    // Neither an algorithm name nor a token holds a NUL, so the three parts cannot run into each other.
+    for part in [alg.as_bytes(), signing_input.as_bytes(), sig] {
+        id.update(part);
+        id.update([0]);
+    }
+    let id: [u8; 32] = id.finalize().into();
+    let seen = || SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(known) = seen().get(&id) {
+        return *known;
+    }
+    let found = search_secrets(alg, signing_input, sig);
+    let mut seen = seen();
+    if seen.len() >= REMEMBERED_TOKENS {
+        seen.clear();
+    }
+    seen.insert(id, found);
+    found
+}
+
+fn search_secrets(alg: &str, signing_input: &str, sig: &[u8]) -> Option<&'static str> {
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::{Sha256, Sha384, Sha512};
-    macro_rules! check {
+    let secrets = if signing_input.len() > LONG_TOKEN {
+        COMMON_SECRETS
+    } else {
+        jwt_secrets()
+    };
+    macro_rules! find {
         ($h:ty) => {
-            WEAK_SECRETS.iter().any(|s| {
+            secrets.iter().copied().find(|s| {
                 <Hmac<$h> as KeyInit>::new_from_slice(s.as_bytes()).is_ok_and(|mut m| {
                     m.update(signing_input.as_bytes());
                     m.verify_slice(sig).is_ok()
@@ -576,11 +646,12 @@ fn weak_secret(alg: &str, signing_input: &str, sig: &[u8]) -> bool {
             })
         };
     }
-    match alg {
-        "HS256" => check!(Sha256),
-        "HS384" => check!(Sha384),
-        "HS512" => check!(Sha512),
-        _ => false,
+    // A signature of the wrong length verifies with no secret.
+    match (alg, sig.len()) {
+        ("HS256", 32) => find!(Sha256),
+        ("HS384", 48) => find!(Sha384),
+        ("HS512", 64) => find!(Sha512),
+        _ => None,
     }
 }
 
@@ -619,7 +690,7 @@ fn jwt(c: &mut Ctx<'_>) {
         if let Some((signing, sig)) = text.rsplit_once('.')
             && let Ok(sig) = URL_SAFE_NO_PAD.decode(sig)
             && !sig.is_empty()
-            && weak_secret(alg, signing, &sig)
+            && weak_jwt_secret(alg, signing, &sig).is_some()
         {
             c.emit(
                 &JWT_WEAK,
@@ -732,6 +803,41 @@ fn cacheable(c: &mut Ctx<'_>) {
     );
 }
 
+re!(
+    PASSWORD_INPUT,
+    r#"(?i)<input\b[^>]{0,500}?\btype\s*=\s*["']?password\b"#
+);
+re!(
+    PASSWORD_PARAM,
+    r#"(?i)(?:^|[&?])[a-z0-9_.\[\]-]{0,30}?(?:password|passwd|pwd)[a-z0-9_.\[\]-]{0,30}=[^&]|"[a-z_]{0,30}(?:password|passwd|pwd)"\s*:\s*"[^"]"#
+);
+
+/// A password or an `Authorization` header crossing the network unencrypted, or a page asking for a password that
+/// would. This machine's own names are left alone: browsers treat them as secure, and nothing leaves the host.
+fn cleartext(c: &mut Ctx<'_>, html: bool) {
+    let s = &c.flow.summary;
+    let host = s.host.trim_matches(['[', ']']).to_ascii_lowercase();
+    let loopback = host == "localhost"
+        || host.ends_with(".localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    if s.scheme.as_str() != "http" || loopback {
+        return;
+    }
+    let request_body = c.flow.request.get(c.qh.body..).unwrap_or_default();
+    let query = s.path.split_once('?').map_or("", |x| x.1);
+    let why = if c.qh.get("authorization").is_some() {
+        "The request carried an `Authorization` header."
+    } else if PASSWORD_PARAM.is_match(request_body) || PASSWORD_PARAM.is_match(query.as_bytes()) {
+        "The request carried a password."
+    } else if html && c.body().is_some_and(|(_, b)| PASSWORD_INPUT.is_match(b)) {
+        "The page asks for a password."
+    } else {
+        return;
+    };
+    let key = base_path(c.flow).to_string();
+    c.emit(&CLEARTEXT, &key, why.to_string(), Vec::new());
+}
+
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -814,6 +920,7 @@ pub fn scan_flow_with(flow: &FlowDetail, now_ms: i64, custom: &[Compiled]) -> Ve
     jwt(&mut c);
     cacheable(&mut c);
     open_redirect(&mut c);
+    cleartext(&mut c, html);
 
     let status = flow.summary.status.unwrap_or(0);
     let msg = Message {
@@ -892,6 +999,183 @@ mod tests {
         flow(200, "", "/p", "Content-Type: text/html\r\n", body)
     }
 
+    #[test]
+    fn a_served_source_map_is_reported_and_other_json_is_not() {
+        let served = |body: &str| {
+            ids(&flow(
+                200,
+                "",
+                "/app.js.map",
+                "Content-Type: application/json\r\n",
+                body,
+            ))
+        };
+        let map = r#"{"version":3,"file":"app.js","sources":["src/app.ts"],"mappings":"AAAA"}"#;
+        assert_eq!(served(map), ["source-map-disclosure"]);
+        assert!(served(r#"{"version":3,"name":"a"}"#).is_empty());
+        assert!(served(r#"{"version":"3.1","sources":["a"]}"#).is_empty());
+    }
+
+    #[test]
+    fn a_served_package_file_is_reported_and_an_api_answer_is_not() {
+        let served = |body: &str| {
+            ids(&flow(
+                200,
+                "",
+                "/package.json",
+                "Content-Type: application/json\r\n",
+                body,
+            ))
+        };
+        for body in [
+            r#"{"name":"shop","devDependencies":{"vite":"^5"}}"#,
+            r#"{"name":"shop","lockfileVersion":3,"packages":{}}"#,
+            r#"{"require":{"php":">=8"},"require-dev":{"phpunit/phpunit":"^10"}}"#,
+            r#"{"_readme":["This file locks the dependencies of your project to a known state"]}"#,
+        ] {
+            assert_eq!(served(body), ["package-file-disclosure"], "{body}");
+        }
+        assert!(served(r#"{"name":"shop","dependencies":["db","cache"]}"#).is_empty());
+        let docs = html("<pre>{\"devDependencies\": {}}</pre>");
+        assert!(ids(&docs).is_empty());
+    }
+
+    #[test]
+    fn a_new_tab_link_is_reported_only_when_it_hands_over_the_window() {
+        for body in [
+            r#"<a href="https://other.test/" target="_blank" rel="opener">x</a>"#,
+            r#"<a rel='external opener' target=_blank href=https://other.test/>x</a>"#,
+        ] {
+            assert_eq!(ids(&html(body)), ["reverse-tabnabbing"], "{body}");
+        }
+        for body in [
+            // Browsers give a `_blank` link no opener unless it asks for one.
+            r#"<a href="https://other.test/" target="_blank">x</a>"#,
+            r#"<a href="https://other.test/" target="_blank" rel="noopener noreferrer">x</a>"#,
+            r#"<a href="https://other.test/" rel="opener">x</a>"#,
+            r#"<a href="/here" target="_blank" rel="opener">x</a>"#,
+        ] {
+            assert!(ids(&html(body)).is_empty(), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_token_put_in_browser_storage_is_reported_and_a_preference_is_not() {
+        let script = |body: &str| {
+            ids(&flow(
+                200,
+                "",
+                "/app.js",
+                "Content-Type: application/javascript\r\n",
+                body,
+            ))
+        };
+        for body in [
+            r#"localStorage.setItem("access_token", t)"#,
+            r#"window.sessionStorage.setItem('authJwt',r.data)"#,
+            r#"localStorage.refreshToken = body.refresh;"#,
+            r#"localStorage["api_key"]=k"#,
+        ] {
+            assert_eq!(script(body), ["token-in-browser-storage"], "{body}");
+        }
+        for body in [
+            r#"localStorage.setItem("theme", "dark")"#,
+            r#"localStorage.getItem("access_token")"#,
+            r#"localStorage.removeItem("access_token")"#,
+            r#"if (localStorage.token === x) {}"#,
+            r#"localStorage.setItem("csrfToken", t)"#,
+        ] {
+            assert!(script(body).is_empty(), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_name_left_pointing_at_a_removed_service_is_reported_and_an_ordinary_404_is_not() {
+        for body in [
+            "<p><strong>There isn't a GitHub Pages site here.</strong></p>",
+            "<Error><Code>NoSuchBucket</Code><BucketName>shop-assets</BucketName></Error>",
+            r#"<iframe src="//www.herokucdn.com/error-pages/no-such-app.html"></iframe>"#,
+            "Fastly error: unknown domain: shop.test.",
+        ] {
+            let f = flow(404, "", "/", "", body);
+            assert_eq!(ids(&f), ["subdomain-takeover"], "{body}");
+        }
+        for f in [
+            flow(404, "", "/", "", "<h1>Page not found</h1>"),
+            flow(
+                200,
+                "",
+                "/help",
+                "",
+                "The error reads: There isn't a GitHub Pages site here.",
+            ),
+        ] {
+            assert!(ids(&f).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_storage_listing_is_reported_and_a_refused_one_is_not() {
+        for body in [
+            r#"<?xml version="1.0"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>shop</Name>"#,
+            r#"<?xml version="1.0"?><EnumerationResults ContainerName="x"><Blobs><Blob><Name>a</Name>"#,
+        ] {
+            assert_eq!(
+                ids(&flow(200, "", "/", "", body)),
+                ["open-cloud-storage"],
+                "{body}"
+            );
+        }
+        assert!(
+            ids(&flow(
+                403,
+                "",
+                "/",
+                "",
+                "<Error><Code>AccessDenied</Code></Error>"
+            ))
+            .is_empty()
+        );
+        assert!(ids(&html("<p>ListBucketResult is the XML an S3 listing uses</p>")).is_empty());
+    }
+
+    #[test]
+    fn secrets_sent_over_plain_http_are_reported_except_on_this_machine() {
+        let plain = |mut f: FlowDetail, host: &str| {
+            f.summary.scheme = Scheme::Http;
+            f.summary.host = host.into();
+            f
+        };
+        let login =
+            r#"<form method="post"><input type="password" name="p" autocomplete="new-password"></form>"#;
+        let basic = || flow(200, "Authorization: Basic YTpi\r\n", "/p", "", "x");
+        let posted = |body: &str| {
+            let mut f = flow(200, "", "/login", "", "x");
+            f.summary.method = "POST".into();
+            f.request = format!(
+                "POST /login HTTP/1.1\r\nHost: shop.test\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n{body}"
+            )
+            .into_bytes();
+            f
+        };
+        for f in [html(login), basic(), posted("user=a&password=hunter2")] {
+            assert!(ids(&plain(f, "shop.test")).contains(&"cleartext-credentials".to_string()));
+        }
+        for f in [html("<p>Welcome</p>"), posted("q=password&page=2")] {
+            assert!(ids(&plain(f, "shop.test")).is_empty());
+        }
+        for host in ["localhost", "127.0.0.1", "::1"] {
+            assert!(
+                !ids(&plain(basic(), host)).contains(&"cleartext-credentials".to_string()),
+                "{host}"
+            );
+        }
+        assert!(
+            !ids(&basic()).contains(&"cleartext-credentials".to_string()),
+            "https"
+        );
+    }
+
     fn ids(f: &FlowDetail) -> Vec<String> {
         let mut v: Vec<String> = scan_flow(f, 1).into_iter().map(|i| i.rule).collect();
         v.sort_unstable();
@@ -913,6 +1197,37 @@ mod tests {
         let mut m = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).unwrap();
         m.update(input.as_bytes());
         format!("{input}.{}", URL_SAFE_NO_PAD.encode(m.finalize().into_bytes()))
+    }
+
+    #[test]
+    fn a_secret_from_the_public_list_is_reported_and_a_random_key_is_not() {
+        let weak = |alg: &str, secret: &str| {
+            let token = signed_jwt(secret, r#"{"sub":"a","exp":9999999999}"#);
+            let (input, sig) = token.rsplit_once('.').unwrap();
+            weak_jwt_secret(alg, input, &URL_SAFE_NO_PAD.decode(sig).unwrap())
+        };
+        // Asked twice: the second answer is the remembered one.
+        for _ in 0..2 {
+            // VAmPI's documented key, and one of the short list's own that the public list may lack.
+            assert_eq!(weak("HS256", "random"), Some("random"));
+            assert_eq!(weak("HS256", "HS256-secret"), Some("HS256-secret"));
+            assert_eq!(weak("HS256", "q8Zr2vLw0xN5mT1hYb7uKc4sPd9eJg3A"), None);
+            // What was remembered for one algorithm is not the answer for another.
+            assert_eq!(weak("HS384", "random"), None);
+        }
+    }
+
+    #[test]
+    fn an_oversized_token_is_tried_against_the_short_list_only() {
+        let weak = |secret: &str| {
+            let claims = format!(r#"{{"pad":"{}"}}"#, "a".repeat(9 * 1024));
+            let token = signed_jwt(secret, &claims);
+            let (input, sig) = token.rsplit_once('.').unwrap();
+            weak_jwt_secret("HS256", input, &URL_SAFE_NO_PAD.decode(sig).unwrap())
+        };
+        // A target chooses how long its token is, and every secret costs a pass over all of it.
+        assert_eq!(weak("secret"), Some("secret"));
+        assert_eq!(weak("random"), None);
     }
 
     /// One positive and one negative fixture for every check. `positive` must give at least the id; `negative`
@@ -1049,6 +1364,63 @@ mod tests {
                 flow(302, "", "/go", "Location: /home\r\n", "Moved"),
             ),
             (
+                "source-map-disclosure",
+                flow(
+                    200,
+                    "",
+                    "/app.js.map",
+                    "",
+                    r#"{"version":3,"sources":["a.ts"],"mappings":"A"}"#,
+                ),
+                flow(200, "", "/app.js.map", "", "Not found"),
+            ),
+            (
+                "package-file-disclosure",
+                flow(
+                    200,
+                    "",
+                    "/package.json",
+                    "",
+                    r#"{"devDependencies":{"vite":"^5"}}"#,
+                ),
+                flow(200, "", "/manifest.json", "", r#"{"name":"Shop","icons":[]}"#),
+            ),
+            (
+                "reverse-tabnabbing",
+                html(r#"<a href="https://x.test/" target="_blank" rel="opener">l</a>"#),
+                html(r#"<a href="https://x.test/" target="_blank">l</a>"#),
+            ),
+            (
+                "token-in-browser-storage",
+                html(r#"<script>localStorage.setItem("token", t)</script>"#),
+                html(r#"<script>localStorage.setItem("lang", "en")</script>"#),
+            ),
+            (
+                "subdomain-takeover",
+                flow(404, "", "/", "", "There isn't a GitHub Pages site here."),
+                flow(404, "", "/", "", "Not found"),
+            ),
+            (
+                "open-cloud-storage",
+                flow(
+                    200,
+                    "",
+                    "/",
+                    "",
+                    "<?xml version=\"1.0\"?><ListBucketResult><Name>a</Name>",
+                ),
+                flow(200, "", "/", "", "<p>Files</p>"),
+            ),
+            (
+                "cleartext-credentials",
+                {
+                    let mut f = flow(200, "Authorization: Basic YTpi\r\n", "/p", "", "x");
+                    f.summary.scheme = Scheme::Http;
+                    f
+                },
+                flow(200, "Authorization: Basic YTpi\r\n", "/p", "", "x"),
+            ),
+            (
                 "mixed-content-active",
                 html(r#"<script src="http://cdn.test/a.js"></script>"#),
                 html(r#"<script src="https://cdn.test/a.js"></script>"#),
@@ -1151,7 +1523,7 @@ mod tests {
 
     #[test]
     fn every_builtin_check_parses_and_is_passive() {
-        assert_eq!(builtin().len(), 20);
+        assert_eq!(builtin().len(), 26);
         assert!(builtin().iter().all(Compiled::is_passive));
     }
 

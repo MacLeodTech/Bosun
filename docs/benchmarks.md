@@ -153,6 +153,11 @@ can carry `reachable: false` (client-side DOM XSS, a flow set up through another
 against the detection rate, as it would for a user, and the harness also prints the rate over the reachable cases, so a
 gap in the scanner shows apart from a gap in the method.
 
+`dvwa-impossible-quick` is the same scan without the brute-force page, and runs only when named. That page pauses 2 to
+4 seconds after every wrong password, and PHP answers one request of a session at a time, so the injection attempts on
+its sign-in form are most of the hardened run's time. Its safe case is left out of the score, not counted as clean.
+Run the full `dvwa-impossible` before a release, and when a change touches sign-in forms or how slow pages are judged.
+
 There is no clean-application target. Gitea was one until 2026-12-23 and was removed as not worth its scan time, so
 safe cases come from `dvwa-impossible` and the OWASP Benchmark.
 
@@ -184,6 +189,71 @@ out). DVWA low went from 44 findings to 14. Both have regression tests.
 
 Repeat each release (roadmap, WP-72).
 
+**2026-12-24, gap plans phase 1, one run each side** (`main` at `c12bd18` against the phase 1 branch, Bosun only):
+
+| Target | Expected cases, before | after | Requests, before | after | Seconds, before | after |
+|---|---|---|---|---|---|---|
+| dvwa | 10 of 11 | 10 of 11 | 18,968 | 18,669 | 151 | 179 |
+| dvwa-medium | 7 of 11 | 10 of 11 | 17,873 | 17,726 | 601 | 618 |
+| dvwa-high | 7 of 11 | 8 of 11 | 24,660 | 24,870 | 899 | 844 |
+| dvwa-impossible | 0 of 9 safe flagged | 0 of 9 | 28,626 | 28,649 | 2,267 | 2,230 |
+| juice-shop-browser | 3 of 4 | 3 of 4 | 5,881 | 5,941 | 140 | 175 |
+| juice-shop-api | 1 of 1 | 1 of 1 | 145 | 145 | 2 | 2 |
+| vampi | 1 of 1 | 1 of 1 | 1,466 | 1,482 | 6 | 4 |
+
+No case found before was lost. Medium gains both SQL injection pages (the `<select>`) and file upload; high gains
+command injection, which is marked `flaky` because the change does not explain it. VAmPI also gains a weak JWT secret
+finding, which no truth case covers. Still missed: DOM XSS on every level (these targets run without a browser),
+high's second-order SQL injection and upload (needs an image extension), and Juice Shop's XXE.
+
+Outside the listed safe cases, `dvwa-impossible` still reports XPath injection in the `security` cookie on
+`/vulnerabilities/csp/`, before and after. That cookie selects DVWA's level, so this is a false positive. The
+"before" run also reported path traversal there.
+
+### Access control, gap plans phase 2 (2026-12-24)
+
+The `access` class adds DVWA's authorisation-bypass page: a case at low, a safe case at impossible. The harness signs
+in a second DVWA account and passes it as `--other-header`. One run each, Bosun only, against the phase 1 figures above:
+
+| Target | Cases | Requests, before | after | Seconds, before | after |
+|---|---|---|---|---|---|
+| dvwa | 11 of 12 (the new access case found) | 18,669 | 18,869 | 179 | 140 |
+| dvwa-impossible | 0 of 10 safe flagged | 28,649 | 28,563 | 2,230 | 2,197 |
+
+The request counts are the scan's own; the visitor and second-account crawls come on top. On `dvwa-impossible` the
+access checks sent 92 requests and reported four tentative `active-missing-auth` findings outside the listed cases:
+`instructions.php` (twice) and `config/config.inc.php.dist`, which DVWA does serve without a login, and
+`vulnerabilities/bac/log_viewer.php`, which answers 200 with an empty body (noise; not fixed).
+
+### New checks, gap plans phase 3 (2026-12-26)
+
+NoSQL, code injection and remote file inclusion, forged requests (CSRF), served backups and secrets, and three login
+weaknesses. One run each, Bosun only:
+
+| Target | Result | Requests, before | after | Seconds, before | after |
+|---|---|---|---|---|---|
+| OWASP Benchmark | 640 of 1,415 (before: 554), 0 safe flagged | 1,450,000 | 2,402,000 | 4,369 | 4,258 |
+| dvwa | 13 of 14 (CSRF and the default password are the new cases) | 18,869 | 24,626 | 140 | 288 |
+| dvwa-impossible | 0 safe flagged | 28,563 | 35,290 | 2,197 | 2,494 |
+| dvwa-impossible-quick | 0 safe flagged | - | 33,142 | - | 623 |
+
+The Benchmark run sends two thirds more requests; give it `BENCH_SCAN_TIMEOUT=10800`, as the default hour is not
+enough. The only DVWA low miss is the DOM XSS page. The `dvwa` time after was measured while the test suite ran on the
+same machine (170 s on a quiet one).
+
+The first DVWA low run found 12 of 14: a probe that renamed one box of the change-password form made DVWA store an
+empty password for `admin`, so the default password worked only if it was tried first. Every box of such a form now
+gets a value of its own, and a full scan leaves the password as it was.
+
+### DVWA with a real browser (2026-12-24)
+
+`dvwa-browser` is DVWA at low, signed in, crawled with `--browser`. It found 9 of the 11 cases with 16,370 requests
+in 280 s (the plain crawl of `dvwa`: 10 of 11, without the DOM XSS page in its count). The two misses:
+
+- **DOM XSS (`xss_d`)**: `active-dom-xss` is opt-in, so a scan that does not name it never runs it, browser crawl or not.
+- **Open redirect**: the browser crawl follows `source/low.php?redirect=...` and records only where it landed, so the
+  `redirect` parameter is never tested. The plain crawl keeps the link.
+
 ## WebGoat, five runs (2026-12-21, `webgoat-browser`, Bosun at the `wp-72-dvwa-gaps` merge)
 
 The truth path `SqlInjection/attack5a` was wrong (404 on the image); it is `assignment5a`. Five runs after the fix:
@@ -211,3 +281,17 @@ The engine, not `bosun scan`, now turns a crawl into targets. One gate run on th
 | webgoat-browser | 2 of 3 (1 unstable) | 67,252 | 657 |
 
 The OWASP Benchmark has not been re-run on it.
+
+## Gap plans, phase 4 (2026-12-26)
+
+Image built after phase 4 and its follow-ups (the scan engine as merged; the browser work does not take part in these
+targets).
+
+| Target | Detection | False positives | Requests | Time (s) |
+|---|---|---|---|---|
+| OWASP Benchmark | 640/1415 (unchanged) | 0 | 2,428,924 | 4282 |
+| DVWA low | 13/14 (unchanged; DOM XSS needs a browser) | n/a | 24,725 | 175 |
+| DVWA impossible, quick | n/a | 0 | 32,902 | 407 |
+
+On DVWA low the finding count rose from 131 (phase 3) to 248, mostly `cleartext-credentials`, which reports every
+address separately. The browser work (clicks, message and referrer tracing) is not measured yet.

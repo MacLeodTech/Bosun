@@ -1208,3 +1208,649 @@ async fn a_test_system_also_gets_the_checks_that_save_data_unless_checks_are_nam
         );
     }
 }
+
+#[tokio::test]
+async fn nosql_operators_are_found_in_queries_and_json_and_not_in_the_twins() {
+    let (got, ..) = found(
+        &["active-nosqli"],
+        Strength::Medium,
+        &[
+            "/members?name=sam",
+            "/members-safe?name=sam",
+            "/search?q=boat",
+            "/about",
+        ],
+    )
+    .await;
+    assert_eq!(got, want("active-nosqli", "/members", "query:name"));
+}
+
+#[tokio::test]
+async fn code_injection_is_found_and_not_by_a_calculator() {
+    let (got, ..) = found(
+        &["active-code-injection"],
+        Strength::Medium,
+        &["/eval?x=1", "/eval-safe?x=1", "/calc?x=1", "/search?q=boat"],
+    )
+    .await;
+    assert_eq!(got, want("active-code-injection", "/eval", "query:x"));
+}
+
+#[tokio::test]
+async fn remote_file_inclusion_is_found_when_the_data_runs_and_not_in_the_twin() {
+    let (got, ..) = found(
+        &["active-rfi"],
+        Strength::Medium,
+        &["/plugin?page=home", "/plugin-safe?page=home", "/search?q=boat"],
+    )
+    .await;
+    assert_eq!(got, want("active-rfi", "/plugin", "query:page"));
+}
+
+#[tokio::test]
+async fn nosql_operators_are_put_in_place_of_json_values() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let json = |path: &str| Target {
+        method: Some("POST".into()),
+        body: Some(r#"{"name":"sam"}"#.into()),
+        content_type: Some("application/json".into()),
+        ..get(format!("{base}{path}"))
+    };
+    let opts = Options {
+        checks: vec!["active-nosqli".into()],
+        ..Options::default()
+    };
+    let t = [json("/api/members"), json("/api/members-safe")];
+    let r = scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let got: Vec<&str> = r
+        .findings
+        .iter()
+        .map(|f| f.url.strip_prefix(&base).unwrap())
+        .collect();
+    assert_eq!(got, ["/api/members"]);
+}
+
+/// Scans `(method, path, body)` with the CSRF check, sending `header` with every request. `(path, confidence)` of
+/// each finding, sorted.
+async fn forged(
+    header: (&str, &str),
+    test_system: bool,
+    requests: &[(&str, &str, &str)],
+) -> Vec<(String, String)> {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let targets: Vec<Target> = requests
+        .iter()
+        .map(|(method, path, body)| Target {
+            method: Some((*method).into()),
+            body: (!body.is_empty()).then(|| (*body).into()),
+            content_type: (!body.is_empty()).then(|| {
+                if body.starts_with('{') {
+                    "application/json".into()
+                } else {
+                    "application/x-www-form-urlencoded".into()
+                }
+            }),
+            ..get(format!("{base}{path}"))
+        })
+        .collect();
+    let opts = Options {
+        checks: vec!["active-csrf".into()],
+        test_system,
+        headers: vec![(header.0.into(), header.1.into())],
+        ..Options::default()
+    };
+    let r = scan(
+        &engine(tb.addr.port()),
+        &opts,
+        &targets,
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap();
+    let mut got: Vec<(String, String)> = r
+        .findings
+        .iter()
+        .map(|f| {
+            (
+                f.url
+                    .trim_start_matches(&base)
+                    .split('?')
+                    .next()
+                    .unwrap()
+                    .to_string(),
+                format!("{:?}", f.confidence),
+            )
+        })
+        .collect();
+    got.sort();
+    got
+}
+
+const COOKIE: (&str, &str) = ("Cookie", "sid=abcdef0123456789");
+
+const CHANGES: [(&str, &str, &str); 7] = [
+    ("POST", "/settings/email", "email=a%40b.test"),
+    ("POST", "/settings/email-origin", "email=a%40b.test"),
+    (
+        "POST",
+        "/settings/email-token",
+        "email=a%40b.test&csrf_token=abc123",
+    ),
+    ("POST", "/strict/email", "email=a%40b.test"),
+    (
+        "GET",
+        "/settings/password?password_new=a&password_conf=a&Change=Change",
+        "",
+    ),
+    // A login and a search: nothing of the signed-in user's changes.
+    ("POST", "/login", "user=a&password=b"),
+    ("GET", "/search?q=boat", ""),
+];
+
+#[tokio::test]
+async fn a_change_with_no_token_and_a_cross_site_cookie_is_reported_and_not_the_twins() {
+    let paths = |v: Vec<(String, String)>| v.into_iter().map(|(p, c)| format!("{p} {c}")).collect::<Vec<_>>();
+    // Without a test system nothing is re-sent, so a server's own origin check cannot be seen.
+    assert_eq!(
+        paths(forged(COOKIE, false, &CHANGES).await),
+        [
+            "/settings/email Tentative",
+            "/settings/email-origin Tentative",
+            "/settings/password Tentative",
+        ]
+    );
+    // Sent again from a foreign origin: accepted is firm, refused is not a finding.
+    assert_eq!(
+        paths(forged(COOKIE, true, &CHANGES).await),
+        ["/settings/email Firm", "/settings/password Firm"]
+    );
+}
+
+#[tokio::test]
+async fn csrf_needs_a_cookie_login_and_a_request_another_site_can_send() {
+    let bearer = ("Authorization", "Bearer abcdef0123456789");
+    assert!(forged(bearer, true, &CHANGES).await.is_empty());
+    let json = [("POST", "/settings/email", r#"{"email":"a@b.test"}"#)];
+    assert!(forged(COOKIE, true, &json).await.is_empty());
+}
+
+const LOGIN_CHECKS: [&str; 3] = [
+    "active-default-credentials",
+    "active-user-enumeration",
+    "active-no-lockout",
+];
+
+/// What a login scan is told: the second account's name, its own, and the headers it sends.
+#[derive(Default, Clone, Copy)]
+struct Who<'a> {
+    second: Option<&'a str>,
+    own: Option<&'a str>,
+    cookie: Option<&'a str>,
+}
+
+/// Scans the login forms of one server with the three login checks. `check path` of each finding, sorted.
+async fn login_findings(who: Who<'_>, paths: &[&str]) -> Vec<String> {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let targets: Vec<Target> = paths
+        .iter()
+        .map(|p| match p.strip_prefix("POST ") {
+            Some(path) => Target {
+                method: Some("POST".into()),
+                body: Some("user=&pass=".into()),
+                content_type: Some("application/x-www-form-urlencoded".into()),
+                ..get(format!("{base}{path}"))
+            },
+            None => get(format!("{base}{p}")),
+        })
+        .collect();
+    let opts = Options {
+        checks: LOGIN_CHECKS.map(String::from).to_vec(),
+        lockout_user: who.second.map(String::from),
+        own_user: who.own.map(String::from),
+        headers: who
+            .cookie
+            .map(|c| ("Cookie".to_string(), c.to_string()))
+            .into_iter()
+            .collect(),
+        ..Options::default()
+    };
+    let r = scan(
+        &engine(tb.addr.port()),
+        &opts,
+        &targets,
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap();
+    let mut got: Vec<String> = r
+        .findings
+        .iter()
+        .map(|f| {
+            let path = f
+                .url
+                .trim_start_matches(&base)
+                .split('?')
+                .next()
+                .unwrap()
+                .to_string();
+            format!("{} {path}", f.check)
+        })
+        .collect();
+    got.sort();
+    got
+}
+
+const CAROL: Who<'static> = Who {
+    second: Some("carol"),
+    own: None,
+    cookie: None,
+};
+
+#[tokio::test]
+async fn login_weaknesses_are_found_and_not_on_the_hardened_twin() {
+    assert_eq!(
+        login_findings(CAROL, &["POST /portal/login"]).await,
+        [
+            "active-default-credentials /portal/login",
+            "active-no-lockout /portal/login",
+            "active-user-enumeration /portal/login",
+        ]
+    );
+    // A crawler also records the form without its button, which the page ignores.
+    assert_eq!(
+        login_findings(
+            CAROL,
+            &[
+                "/portal/brute?username=&password=",
+                "/portal/brute?username=&password=&Login=Login",
+            ]
+        )
+        .await,
+        [
+            "active-default-credentials /portal/brute",
+            "active-no-lockout /portal/brute"
+        ]
+    );
+    for safe in ["POST /portal-safe/login", "/search?q=boat"] {
+        assert_eq!(
+            login_findings(CAROL, &[safe]).await,
+            Vec::<String>::new(),
+            "{safe}"
+        );
+    }
+}
+
+/// The lockout check locks accounts: it runs only for the second account it is given.
+#[tokio::test]
+async fn without_a_second_account_no_account_is_hammered() {
+    let got = login_findings(Who::default(), &["POST /portal/login"]).await;
+    assert!(!got.iter().any(|f| f.starts_with("active-no-lockout")), "{got:?}");
+}
+
+/// A short well-known password answered by a length rule is not a sign-in.
+#[tokio::test]
+async fn a_minimum_length_message_is_not_a_default_login() {
+    let got = login_findings(Who::default(), &["POST /portal-short/login"]).await;
+    assert_eq!(got, Vec::<String>::new());
+}
+
+/// A form that makes accounts looks like a login form, and trying it would create them.
+#[tokio::test]
+async fn an_add_user_form_is_not_tried() {
+    let got = login_findings(CAROL, &["POST /portal/users"]).await;
+    assert_eq!(got, Vec::<String>::new());
+}
+
+/// Wrong passwords for the account the scan is signed in as could lock it out.
+#[tokio::test]
+async fn the_scans_own_account_is_never_tried() {
+    let who = Who {
+        own: Some("Admin"),
+        ..Who::default()
+    };
+    assert_eq!(
+        login_findings(who, &["POST /portal/login"]).await,
+        Vec::<String>::new()
+    );
+}
+
+/// The attempt limits are for an account, so they cannot start again with every form that signs in to it.
+#[tokio::test]
+async fn one_login_form_of_a_server_is_tried() {
+    let got = login_findings(CAROL, &["POST /portal/login", "POST /portal2/login"]).await;
+    assert_eq!(got.len(), 3, "{got:?}");
+}
+
+/// A login page that sends a signed-in visitor away is tried as a visitor.
+#[tokio::test]
+async fn a_login_is_tried_without_the_scans_session() {
+    let who = Who {
+        cookie: Some("sid=abcdef0123456789"),
+        ..Who::default()
+    };
+    let got = login_findings(who, &["POST /portal-away/login"]).await;
+    assert_eq!(got, ["active-default-credentials /portal-away/login"]);
+}
+
+#[tokio::test]
+async fn a_stale_token_answer_is_not_a_missing_lockout() {
+    let got = login_findings(CAROL, &["POST /portal-stale/login"]).await;
+    assert_eq!(got, Vec::<String>::new());
+}
+
+/// A refusal can be one line of a large page that is otherwise the same.
+#[tokio::test]
+async fn a_forged_request_refused_inside_the_page_is_not_reported() {
+    let got = forged(
+        COOKIE,
+        true,
+        &[("POST", "/settings/email-inline", "email=a%40b.test")],
+    )
+    .await;
+    assert_eq!(got, []);
+}
+
+/// A visitor's own session cookie is not a login.
+#[tokio::test]
+async fn a_scan_that_is_not_signed_in_reports_no_forgery() {
+    let got = forged(
+        ("X-Test", "1"),
+        true,
+        &[("POST", "/settings/email", "email=a%40b.test")],
+    )
+    .await;
+    assert_eq!(got, []);
+}
+
+/// When no visit shows how the session cookie is set, an accepted request is not proof a browser would send it.
+#[tokio::test]
+async fn an_unseen_samesite_stays_tentative() {
+    let got = forged(COOKIE, true, &[("POST", "/quiet/email", "email=a%40b.test")]).await;
+    assert_eq!(got, [("/quiet/email".to_string(), "Tentative".to_string())]);
+}
+
+/// A login form with an anti-forgery token is tried with a fresh one, or every attempt would be refused alike.
+#[tokio::test]
+async fn a_login_behind_an_anti_forgery_token_is_still_tried() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let target = Target {
+        method: Some("POST".into()),
+        body: Some("csrf_token=stale&user=&pass=".into()),
+        content_type: Some("application/x-www-form-urlencoded".into()),
+        headers: vec![("Cookie".into(), "psid=abc".into())],
+        ..get(format!("{base}/portal-token/login"))
+    };
+    let opts = Options {
+        checks: vec!["active-default-credentials".into()],
+        ..Options::default()
+    };
+    let r = scan(
+        &engine(tb.addr.port()),
+        &opts,
+        &[target],
+        Arc::new(()),
+        &Control::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.findings.len(), 1, "{:?}", r.findings);
+    assert_eq!(r.findings[0].payload, "admin / admin");
+}
+
+/// A `SameSite=Lax` cookie is still sent when another site sends its visitor to a `GET` address.
+#[tokio::test]
+async fn a_lax_cookie_protects_a_post_and_not_a_get() {
+    let got = forged(
+        ("Cookie", "sid=abc"),
+        true,
+        &[
+            ("POST", "/lax/email", "email=a%40b.example"),
+            ("GET", "/lax/password?password_new=&password_conf=", ""),
+            (
+                "GET",
+                "/lax/password?password_new=&password_conf=&Change=Change",
+                "",
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(got, [("/lax/password".to_string(), "Firm".to_string())]);
+}
+
+#[tokio::test]
+async fn risky_methods_and_open_consoles_are_reported_once_and_not_their_lookalikes() {
+    let checks = ["active-http-methods", "active-exposed-console"];
+    let scanned = |exposed: bool| async move {
+        let tb = bosun_testbed::start_with_consoles("127.0.0.1:0", exposed)
+            .await
+            .unwrap();
+        let base = format!("http://127.0.0.1:{}", tb.addr.port());
+        let t = vec![get(format!("{base}/about")), get(format!("{base}/search?q=boat"))];
+        let opts = Options {
+            checks: checks.iter().map(|c| (*c).to_string()).collect(),
+            ..Options::default()
+        };
+        let r = scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+            .await
+            .unwrap();
+        let mut got: Vec<(String, String)> = r
+            .findings
+            .iter()
+            .map(|f| (f.check.clone(), f.point.clone()))
+            .collect();
+        got.sort();
+        (got, tb.hits())
+    };
+    let (got, hits) = scanned(true).await;
+    let pair = |c: &str, p: &str| (c.to_string(), p.to_string());
+    assert_eq!(
+        got,
+        vec![
+            pair("active-exposed-console", "console:apache-status"),
+            pair("active-exposed-console", "console:h2"),
+            pair("active-exposed-console", "console:phpmyadmin"),
+            pair("active-exposed-console", "console:prometheus"),
+            pair("active-exposed-console", "console:spring-env"),
+            pair("active-http-methods", "methods:trace"),
+            pair("active-http-methods", "methods:webdav"),
+        ]
+    );
+    // Once per host, and nothing that could change anything.
+    assert_eq!(
+        hits.iter().filter(|h| h.starts_with("TRACE ")).count(),
+        1,
+        "{hits:?}"
+    );
+    assert!(
+        !hits
+            .iter()
+            .any(|h| h.starts_with("PUT ") || h.starts_with("DELETE "))
+    );
+    let (got, _) = scanned(false).await;
+    assert!(got.is_empty(), "{got:?}");
+}
+
+#[tokio::test]
+async fn session_ids_that_count_up_are_reported_and_scattered_ones_are_not() {
+    let (got, r, tb) = found(&["active-predictable-session"], Strength::Medium, &["/ticket"]).await;
+    assert_eq!(got, want("active-predictable-session", "/ticket", "cookie:sid"));
+    assert!(r.requests <= 25, "{}", r.requests);
+    // Once per host: the same cookie from a second page is not sampled again.
+    drop(tb);
+    let (got, ..) = found(
+        &["active-predictable-session"],
+        Strength::Medium,
+        &["/ticket-safe"],
+    )
+    .await;
+    assert!(got.is_empty(), "{got:?}");
+    let (got, r, _) = found(&["active-predictable-session"], Strength::Medium, &["/about"]).await;
+    assert!(got.is_empty() && r.requests <= 2, "{got:?} {}", r.requests);
+}
+
+#[tokio::test]
+async fn includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins() {
+    for (check, flawed, safe, point) in [
+        ("active-ssi", "/ssi?x=sam", "/ssi-safe?x=sam", "query:x"),
+        ("active-el-injection", "/el?x=sam", "/el-safe?x=sam", "query:x"),
+        (
+            "active-xslt",
+            "/transform?style=a",
+            "/transform-safe?style=a",
+            "query:style",
+        ),
+        (
+            "active-parameter-pollution",
+            "/link?from=home",
+            "/link-safe?from=home",
+            "query:from",
+        ),
+        (
+            "active-mail-injection",
+            "/mail?email=a@b.test",
+            "/mail-safe?email=a@b.test",
+            "query:email",
+        ),
+        (
+            "active-csv-injection",
+            "/export?name=sam",
+            "/export-safe?name=sam",
+            "query:name",
+        ),
+    ] {
+        let (got, ..) = found(&[check], Strength::Medium, &[flawed, safe]).await;
+        assert_eq!(
+            got,
+            want(check, flawed.split('?').next().unwrap(), point),
+            "{check}"
+        );
+    }
+}
+
+/// The new probes go only where they could work: nothing extra for a value the page never shows, a name that has
+/// nothing to do with mail or stylesheets, or an answer that is not a CSV download.
+#[tokio::test]
+async fn probes_for_output_flaws_are_not_spent_where_they_cannot_work() {
+    let checks = [
+        "active-ssi",
+        "active-el-injection",
+        "active-xslt",
+        "active-parameter-pollution",
+        "active-mail-injection",
+        "active-csv-injection",
+    ];
+    let (got, _, tb) = found(&checks, Strength::Medium, &["/about?id=1"]).await;
+    assert!(got.is_empty(), "{got:?}");
+    let sent = tb.hits().iter().filter(|h| h.contains("/about?")).count();
+    // The scan's own read of the page, one look for the value coming back, one at the page's type.
+    assert!(sent <= 3, "{sent}: {:?}", tb.hits());
+}
+
+#[tokio::test]
+async fn a_field_that_grants_rights_is_reported_when_the_request_can_set_it() {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let t: Vec<Target> = ["/api/account", "/api/account-safe"]
+        .iter()
+        .map(|path| Target {
+            method: Some("POST".into()),
+            body: Some(r#"{"name":"a"}"#.into()),
+            content_type: Some("application/json".into()),
+            ..get(format!("{base}{path}"))
+        })
+        .collect();
+    let opts = Options {
+        checks: vec!["active-mass-assignment".into()],
+        ..Options::default()
+    };
+    let r = scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let mut got: Vec<(&str, &str)> = r
+        .findings
+        .iter()
+        .map(|f| (f.url.strip_prefix(&base).unwrap(), f.point.as_str()))
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        vec![("/api/account", "field:isAdmin"), ("/api/account", "field:role")]
+    );
+}
+
+/// Scan the testbed's `(method, path, form body)` targets with one check.
+async fn form_findings(check: &str, test_system: bool, targets: &[(&str, &str, &str)]) -> Found {
+    let tb = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let t: Vec<Target> = targets
+        .iter()
+        .map(|(method, path, body)| Target {
+            method: Some((*method).into()),
+            body: (!body.is_empty()).then(|| (*body).into()),
+            content_type: (!body.is_empty()).then(|| "application/x-www-form-urlencoded".into()),
+            ..get(format!("{base}{path}"))
+        })
+        .collect();
+    let opts = Options {
+        checks: vec![check.into()],
+        test_system,
+        ..Options::default()
+    };
+    let r = scan(&engine(tb.addr.port()), &opts, &t, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let mut got: Found = r
+        .findings
+        .iter()
+        .map(|f| {
+            let path = f.url.strip_prefix(&base).unwrap().to_string();
+            (f.check.clone(), path, f.point.clone())
+        })
+        .collect();
+    got.sort();
+    got
+}
+
+#[tokio::test]
+async fn a_saved_formula_is_found_in_the_download_and_only_saved_on_a_test_system() {
+    let targets = [
+        ("POST", "/contacts", "name=sam"),
+        ("GET", "/contacts/export", ""),
+        ("POST", "/contacts-safe", "name=sam"),
+        ("GET", "/contacts-safe/export", ""),
+    ];
+    assert!(
+        form_findings("active-csv-injection", false, &targets)
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        form_findings("active-csv-injection", true, &targets).await,
+        want("active-csv-injection", "/contacts", "form:name")
+    );
+}
+
+#[tokio::test]
+async fn a_form_that_takes_a_field_it_does_not_offer_is_found_by_reading_the_record_back() {
+    let got = form_findings(
+        "active-mass-assignment",
+        false,
+        &[
+            ("POST", "/api/preferences", "name=alice"),
+            ("POST", "/api/preferences-safe", "name=alice"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        got,
+        want("active-mass-assignment", "/api/preferences", "field:isAdmin")
+    );
+}

@@ -450,8 +450,9 @@ pub async fn crawl_recorded<E: BrowserEngine>(
                         let Some(action) = join(&at, &f.action) else {
                             continue;
                         };
-                        let pairs: Vec<(&str, &str)> = f
-                            .fields
+                        let mut filled = f.fields.clone();
+                        bosun_crawl::keep_passwords_apart(&mut filled);
+                        let pairs: Vec<(&str, &str)> = filled
                             .iter()
                             .filter(|x| x.submitted)
                             .map(|x| (x.name.as_str(), x.value.as_str()))
@@ -876,6 +877,34 @@ mod tests {
                 "http://a.test/#/login",
                 "http://a.test/#/wallet"
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_change_password_form_is_not_loaded_with_matching_passwords() {
+        let password = |name: &str| bosun_crawl::Field {
+            name: name.into(),
+            value: String::new(),
+            kind: "password".into(),
+            submitted: true,
+        };
+        let mut home = page(&[]);
+        home.forms = vec![FormSnapshot {
+            action: "http://a.test/change".into(),
+            method: "get".into(),
+            enctype: String::new(),
+            fields: vec![password("new"), password("conf")],
+        }];
+        let engine = MockEngine::new([("http://a.test/".to_string(), home)]);
+        let pool = Pool::new(engine.clone(), 1);
+        let mut o = opts("http://a.test/");
+        o.submit_get_forms = true;
+        crawl(&pool, &gate(&["a.test"]), &o, &Stop::new()).await.unwrap();
+        let nav = engine.navigations();
+        assert!(
+            nav.iter()
+                .any(|u| u.ends_with("/change?new=bosun-1&conf=bosun-2")),
+            "{nav:?}"
         );
     }
 

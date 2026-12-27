@@ -94,6 +94,10 @@ async fn serve() -> u16 {
                          document.body.appendChild(r);fetch('/data.json');</script></body></html>"
                     }
                     "/data.json" => "{\"ok\":true}",
+                    "/change-password" => {
+                        "<html><title>change</title><body><form><input type=password name=new>\
+                         <input type=password name=conf><button>Change</button></form></body></html>"
+                    }
                     "/built-by-script" => "<html><title>script</title><body>ok</body></html>",
                     _ => "<html><title>other</title></html>",
                 };
@@ -253,6 +257,78 @@ async fn crawls_script_built_links_and_resolves_only_what_the_gate_approved() {
     assert!(!pool.running());
 }
 
+/// A form of password boxes only is a change of password: two matching values would change it.
+#[tokio::test]
+async fn a_script_free_change_password_form_is_filled_with_two_different_values() {
+    let Some(bin) = find_browser() else {
+        eprintln!("skipped: no Chromium-family browser found (set BOSUN_BROWSER)");
+        return;
+    };
+    let port = serve().await;
+    let gate = gate();
+    let url = format!("http://app.test:{port}/change-password");
+    let pins = tokio::task::spawn_blocking({
+        let (gate, url) = (gate.clone(), url.clone());
+        move || Pins::resolve(&gate, &[url])
+    })
+    .await
+    .unwrap();
+    let Some(pool) = start(&bin, pins).await else {
+        eprintln!("skipped: the browser would not start here");
+        return;
+    };
+    let mut p = pool.page(Arc::new(Open)).await.unwrap();
+    let sent = p.submit_forms(&url).await.unwrap();
+    assert!(
+        sent.iter().any(|o| o
+            .url
+            .ends_with("/change-password?new=Bosun-Test-1&conf=Bosun-Test-2")),
+        "{:?}",
+        sent.iter().map(|o| &o.url).collect::<Vec<_>>()
+    );
+    drop(p);
+    pool.shutdown().await;
+}
+
+/// Buttons are clicked on a fresh load each, and what they send is reported: not the ones that look destructive, and
+/// a confirmation is declined.
+#[tokio::test]
+async fn buttons_are_clicked_and_their_requests_reported_but_not_destructive_ones() {
+    let Some(bin) = find_browser() else {
+        eprintln!("skipped: no Chromium-family browser found (set BOSUN_BROWSER)");
+        return;
+    };
+    let bed = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+    let url = format!("http://app.test:{}/clicks", bed.addr.port());
+    let gate = gate();
+    let pins = tokio::task::spawn_blocking({
+        let (gate, url) = (gate.clone(), url.clone());
+        move || Pins::resolve(&gate, &[url])
+    })
+    .await
+    .unwrap();
+    let Some(pool) = start(&bin, pins).await else {
+        eprintln!("skipped: the browser would not start here");
+        return;
+    };
+    let mut p = pool.page(Arc::new(Open)).await.unwrap();
+    let sent = p.submit_forms(&url).await.unwrap();
+    let paths: Vec<&str> = sent
+        .iter()
+        .filter_map(|o| o.url.split_once("/clicks/").map(|x| x.1))
+        .collect();
+    for want in ["save", "details", "panel", "after-alert"] {
+        assert!(paths.contains(&want), "{want}: {paths:?}");
+    }
+    for never in ["delete", "logout", "confirmed", "form"] {
+        assert!(!paths.contains(&never), "{never}: {paths:?}");
+    }
+    let save = sent.iter().find(|o| o.url.ends_with("/clicks/save")).unwrap();
+    assert_eq!(save.post_data.as_deref(), Some("secretName=bosun"));
+    drop(p);
+    pool.shutdown().await;
+}
+
 /// DOM XSS against the testbed's pages in the real browser: the injected script sees the sinks, and the payloads
 /// run there. The safe twins have nothing.
 #[tokio::test]
@@ -278,8 +354,30 @@ async fn dom_xss_finds_the_sinks_the_testbed_plants_and_not_their_safe_twins() {
     };
     let scan = |path: &str| {
         let (pool, url) = (pool.clone(), format!("http://app.test:{port}{path}"));
-        async move { scan_url(&pool, Arc::new(Open), &url, 11, Limits::default(), &|| false).await }
+        async move {
+            scan_url(&pool, Arc::new(Open), &url, &[], 11, Limits::default(), &|| false)
+                .await
+                .xss
+        }
     };
+
+    // A page behind a login is reached with the scan's cookie, and not without it.
+    assert!(scan("/dom/private-query?q=x").await.is_empty());
+    let cookie = [("Cookie".to_string(), "s=1".to_string())];
+    let url = format!("http://app.test:{port}/dom/private-query?q=x");
+    let private = scan_url(
+        &pool,
+        Arc::new(Open),
+        &url,
+        &cookie,
+        11,
+        Limits::default(),
+        &|| false,
+    )
+    .await
+    .xss;
+    assert_eq!(private.len(), 1, "{private:?}");
+    assert!(private[0].proven, "{private:?}");
 
     let hash = scan("/dom/hash").await;
     assert_eq!(hash.len(), 1, "{hash:?}");
@@ -297,6 +395,18 @@ async fn dom_xss_finds_the_sinks_the_testbed_plants_and_not_their_safe_twins() {
     );
     assert!(query[0].proven, "{query:?}");
 
+    let select = scan("/dom/select?q=x").await;
+    assert_eq!(select.len(), 1, "{select:?}");
+    assert!(select[0].proven, "{select:?}");
+
+    let route = scan("/dom/route#/search?q=1").await;
+    assert_eq!(route.len(), 1, "{route:?}");
+    assert_eq!(
+        (route[0].source.clone(), route[0].sink.as_str()),
+        (Source::HashQuery("q".into()), "innerHTML")
+    );
+    assert!(route[0].proven, "{route:?}");
+
     let name = scan("/dom/name").await;
     assert_eq!(name.len(), 1, "{name:?}");
     assert_eq!(
@@ -305,7 +415,41 @@ async fn dom_xss_finds_the_sinks_the_testbed_plants_and_not_their_safe_twins() {
     );
     assert!(name[0].proven, "{name:?}");
 
-    for safe in ["/dom/hash-safe", "/dom/query-safe?q=x", "/dom/name-safe"] {
+    let message = scan("/dom/message").await;
+    assert_eq!(message.len(), 1, "{message:?}");
+    assert_eq!(
+        (message[0].source.clone(), message[0].sink.as_str()),
+        (Source::Message, "innerHTML")
+    );
+    assert!(message[0].proven, "{message:?}");
+
+    let referrer = scan("/dom/referrer").await;
+    assert_eq!(referrer.len(), 1, "{referrer:?}");
+    assert_eq!(referrer[0].source, Source::Referrer);
+    assert!(referrer[0].proven, "{referrer:?}");
+
+    let encoded = scan("/dom/referrer-safe").await;
+    assert!(encoded.iter().all(|f| !f.proven), "{encoded:?}");
+
+    let links = scan_url(
+        &pool,
+        Arc::new(Open),
+        &format!("http://app.test:{port}/dom/links"),
+        &[],
+        11,
+        Limits::default(),
+        &|| false,
+    )
+    .await;
+    assert_eq!(links.openers, ["http://other.test/with-opener"], "{links:?}");
+
+    for safe in [
+        "/dom/message-safe",
+        "/dom/hash-safe",
+        "/dom/query-safe?q=x",
+        "/dom/name-safe",
+        "/dom/route-safe#/search?q=1",
+    ] {
         let f = scan(safe).await;
         assert!(f.is_empty(), "{safe}: {f:?}");
     }
@@ -341,18 +485,30 @@ async fn client_side_desync_finds_the_server_that_leaves_the_body_and_not_its_tw
         eprintln!("skipped: the browser would not start here");
         return;
     };
-    let found = scan_url(&pool, Arc::new(Open), &format!("http://app.test:{bp}/app"), 3)
-        .await
-        .unwrap()
-        .expect("the vulnerable server shows the desync");
+    let found = scan_url(
+        &pool,
+        Arc::new(Open),
+        &format!("http://app.test:{bp}/app"),
+        &[],
+        3,
+    )
+    .await
+    .unwrap()
+    .expect("the vulnerable server shows the desync");
     assert_eq!(
         (found.baseline_status, found.poisoned_status),
         (200, 404),
         "{found:?}"
     );
-    let twin = scan_url(&pool, Arc::new(Open), &format!("http://app.test:{gp}/app"), 4)
-        .await
-        .unwrap();
+    let twin = scan_url(
+        &pool,
+        Arc::new(Open),
+        &format!("http://app.test:{gp}/app"),
+        &[],
+        4,
+    )
+    .await
+    .unwrap();
     assert!(twin.is_none(), "{twin:?}");
     pool.shutdown().await;
 }

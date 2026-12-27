@@ -171,7 +171,7 @@ def _retry(what, attempt, tries=40):
     raise SystemExit(f"{what} login failed")
 
 
-def login_dvwa(port, level="low"):
+def login_dvwa(port, level="low", user="admin", password="password"):
     """Create DVWA's database, sign in as admin and set the security level (the `security` cookie). Returns a Cookie
     header value."""
     def token(html):
@@ -181,7 +181,7 @@ def login_dvwa(port, level="low"):
     def attempt():
         jar, call = _session(port)
         call("/setup.php", {"create_db": "Create / Reset Database", "user_token": token(call("/setup.php"))})
-        call("/login.php", {"username": "admin", "password": "password", "Login": "Login",
+        call("/login.php", {"username": user, "password": password, "Login": "Login",
                             "user_token": token(call("/login.php"))})
         sid = {c.name: c.value for c in jar}.get("PHPSESSID")
         # Signed in only if a page behind the login answers (it redirects to login.php otherwise).
@@ -214,7 +214,7 @@ def login_juice_shop(port):
 LOGINS = {"dvwa": login_dvwa, "webgoat": login_webgoat, "juice-shop": login_juice_shop}
 
 
-def scan_bosun(name, t, out, cookie=None):
+def scan_bosun(name, t, out, cookie=None, other=None):
     args = ["scan", "--allow-private", "--fail-on", "none", "--quiet", "--max-requests", MAX_REQUESTS,
             "--max-pages", MAX_PAGES,
             "--timeout", str(SCAN_TIMEOUT), "--post-forms", "--ignore-robots", "--sarif", "/out/bosun.sarif", "--json", "/out/bosun.json",
@@ -225,6 +225,8 @@ def scan_bosun(name, t, out, cookie=None):
         args.insert(1, "--browser")
     if cookie:  # a login gives a cookie, or a whole Authorization header
         args += ["-H", cookie if cookie.startswith("Authorization:") else f"Cookie: {cookie}"]
+    if other:  # a second account: the scan also tests what it can reach of what the first was shown
+        args += ["--other-header", other if other.startswith("Authorization:") else f"Cookie: {other}"]
     for x in t.get("exclude", []):  # URLs that would end the session or reset the target
         args += ["--exclude", x]
     # TLS certificates of the target are not verified unless --verify-tls is given (the Benchmark is self-signed).
@@ -450,13 +452,13 @@ def cmd_baseline(a):
     Review the diff before keeping it: it says what the scan is expected to keep finding."""
     out_root = pathlib.Path(a.out).resolve()
     classes = load_classes()
-    targets = json.loads((HERE / "targets.json").read_text())
+    targets = load_targets()
     names = a.targets.split(",") if a.targets else [n for n in targets if (out_root / n / "bosun.sarif").exists()]
     for name in names:
         t = targets[name]
         out = out_root / name
         truth = (truth_from_csv((out / "expected.csv").read_text()) if "truth_from_container" in t
-                 else json.loads((HERE / t["truth"]).read_text()))
+                 else leave_out(t, json.loads((HERE / t["truth"]).read_text())))
         f = findings_bosun(out / "bosun.sarif", classes)
         exp = [{"class": e["class"], "path": e["path"]} for e in truth.get("vulns", [])
                if any(c == e["class"] and e["path"] in p for c, _r, p in f)]
@@ -467,9 +469,30 @@ def cmd_baseline(a):
         print(f"{name}: {len(exp)} of {len(truth.get('vulns', []))} cases expected -> {dest}")
 
 
-def cmd_run(a):
+def load_targets():
+    """targets.json, with each target's `skip` pages added to what its scan excludes."""
     targets = json.loads((HERE / "targets.json").read_text())
-    names = a.targets.split(",") if a.targets else list(targets)
+    for t in targets.values():
+        if t.get("skip"):
+            t["exclude"] = t.get("exclude", []) + t["skip"]
+    return targets
+
+
+def default_targets(targets):
+    """What a run with no --targets scans: every target but those only worth running when named."""
+    return [n for n, t in targets.items() if not t.get("on_request")]
+
+
+def leave_out(t, truth):
+    """The truth without the cases on pages the target skips: a page not scanned is neither found nor clean."""
+    skip = t.get("skip", [])
+    return {**truth, **{k: [c for c in truth.get(k, []) if not any(s in c["path"] for s in skip)]
+                        for k in ("vulns", "safe")}}
+
+
+def cmd_run(a):
+    targets = load_targets()
+    names = a.targets.split(",") if a.targets else default_targets(targets)
     tools = a.tools.split(",")
     out_root = pathlib.Path(a.out).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
@@ -495,15 +518,18 @@ def cmd_run(a):
                 sh(["docker", "cp", f"{cid}:{t['truth_from_container']}", str(out / "expected.csv")])
                 truth = truth_from_csv((out / "expected.csv").read_text())
             else:
-                truth = json.loads((HERE / t["truth"]).read_text())
+                truth = leave_out(t, json.loads((HERE / t["truth"]).read_text()))
             cookie = (LOGINS[t["login"]](t["port"], **({"level": t["level"]} if "level" in t else {}))
                       if "login" in t else None)
+            other = (LOGINS[t["login"]](t["port"], **({"level": t["level"]} if "level" in t else {}), **t["second_login"])
+                     if "second_login" in t else None)
             res = {"truth_status": truth.get("status", "populated"), "tools": {}}
             for tool in tools:
                 for stale in ("bosun.sarif", "bosun.json", "zap.json"):  # never score an earlier run's output
                     if stale.startswith(tool):
                         (out / stale).unlink(missing_ok=True)
-                secs, rss, heap, code, log = (scan_bosun if tool == "bosun" else scan_zap)(name, t, out, cookie)
+                secs, rss, heap, code, log = (
+                    scan_bosun(name, t, out, cookie, other) if tool == "bosun" else scan_zap(name, t, out, cookie))
                 (out / f"{tool}.log").write_text(log)
                 f = (findings_bosun(out / "bosun.sarif", classes) if tool == "bosun"
                      else findings_zap(out / "zap.json", classes))
@@ -552,14 +578,14 @@ def cmd_score(a):
     out_root = pathlib.Path(a.out).resolve()
     results = json.loads((out_root / "results.json").read_text())
     classes = load_classes()
-    targets = json.loads((HERE / "targets.json").read_text())
+    targets = load_targets()
     for name, res in results["targets"].items():
         if "error" in res:
             continue
         out = out_root / name
         t = targets[name]
         truth = (truth_from_csv((out / "expected.csv").read_text()) if "truth_from_container" in t
-                 else json.loads((HERE / t["truth"]).read_text()))
+                 else leave_out(t, json.loads((HERE / t["truth"]).read_text())))
         for tool, m in res["tools"].items():
             f = (findings_bosun(out / "bosun.sarif", classes) if tool == "bosun"
                  else findings_zap(out / "zap.json", classes))
@@ -576,11 +602,11 @@ def cmd_report(a):
 def cmd_coverage(_a):
     """Print what the truth files measure and what they do not: `python3 bench/run.py coverage`."""
     classes = load_classes()
-    targets = json.loads((HERE / "targets.json").read_text())
+    targets = load_targets()
     truths = {}
     for name, t in targets.items():
         if "truth_from_container" not in t:  # the Benchmark's truth is its own file, read at run time
-            truths[name] = json.loads((HERE / t["truth"]).read_text())
+            truths[name] = leave_out(t, json.loads((HERE / t["truth"]).read_text()))
     src = HERE.parent / "crates" / "bosun-active" / "src"
     checks = sorted({m for f in src.glob("*.rs") for m in re.findall(r'"(active-[a-z0-9-]+)"', f.read_text())})
     c = coverage(truths, classes, checks)

@@ -294,6 +294,15 @@ This document says what is protected, from whom, and how. Code comments refer ba
   returned, logged or written to the audit entry (it holds counts only). A secret with a line break is refused, so a
   vault value cannot inject headers. The replayed requests are recorded as flows like any Repeater send. With `save_issues` the findings become issues that
   point at the probe's recorded flow; they hold labels and account names, no credentials.
+- *Access checks in a scan (WP-97).* A scan given `access` replays requests its own login made: with no credentials,
+  and as a second account. Only `GET` and `HEAD` are replayed (`POST`, `PUT` and `PATCH` only on a test system,
+  `DELETE` never), links that look like sign-out are left alone, and every request goes through the gate and is stored
+  as a flow. An address that carries a session (`?sid=`, `;jsessionid=`) is not replayed, so one account's session is
+  not sent as another's. The replays run before the attacks, within the scan's request limit and rate. Every header the scan or the second account was given is stripped from the request before the other
+  identity's are put on, so one account's token is not sent as another's. The second account's headers and login are
+  part of the queued request, sealed with the data key like the scan's own headers, and are in no log or audit entry
+  (the audit entry says how many identities). `access` is refused on a schedule. What is replayed is worked out by the
+  server; a list sent by a client is discarded.
 - *Advisory feeds (WP-82).* A feed changes what the scanner reports, so it is accepted only with a valid Ed25519
   signature from a key the admin trusts; the keys and the feed are admin-only and audited (a refused feed is audited
   too). The stored feed is verified again every time it is loaded, so editing the project file or changing the
@@ -470,9 +479,12 @@ This document says what is protected, from whom, and how. Code comments refer ba
   impersonate on test devices to the scope's own domains; it relies on the client enforcing the constraint
   (current browsers and OSes do, some embedded TLS stacks do not).
 - *The DOM XSS scan.* `active-dom-xss` loads target pages, with payloads in the URL, in the crawler's browser, so
-  the page's scripts run there. That browser already holds nothing of value (own profile, clean environment, sandbox,
-  only gate-approved addresses resolvable, WebSockets blocked), every request it makes goes through the gate as source
-  `scanner`, and a payload only sets a global. The instrumentation record is written by the page, so it is capped and
+  the page's scripts run there. That browser holds one thing of value, the scan's own login: the scan's headers and the
+  session login's cookie and `Authorization` are set on each page, so the target's scripts act as that user, and a header that is not a cookie goes with every request the page makes to any host in scope.
+  Otherwise it holds nothing (own profile, clean environment, sandbox, only gate-approved addresses resolvable,
+  WebSockets blocked), every request it makes goes through the gate as source `scanner`, and a payload only sets a
+  global. The injected script also sends the page a `message` event and stands in for its referrer; both stay inside
+  the loaded page. The instrumentation record is written by the page, so it is capped and
   parsed as untrusted (fuzzed), and a page cannot claim a payload ran without knowing the canary. The check is opt-in.
 - *The client-side desync scan.* `active-client-side-desync` makes the browser send a `POST` whose body is a
   second, cut-off request, to a server that may read it as one. The page is blank (no origin of the target's), the
@@ -480,7 +492,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
   connection is the browser's own, in a profile used for nothing else, so no other user's request can be hit (that
   is the difference from the server-side smuggling checks). The browser for this check runs with Chromium's Local
   Network Access check off so internal targets can be probed; the gate and the pinned names still decide what can
-  be reached. Opt-in.
+  be reached. It is given the scan's headers too, but its requests are cross-site fetches, which leave out a cookie
+  without `SameSite=None`, as a real victim's browser would. Opt-in.
 - *YAML checks with requests.* A stored check's `requests:` section runs only when a scan names it: opt-in, by `active-custom-yaml` (all
   enabled ones) or by the check's own id. With nothing named it stays quiet. The check is text a user (or an import) wrote, so it is bounded and cannot choose a host:
   the connection and `Host` header come from the scan target, a path must start with `{{BaseURL}}`, `{{RootURL}}`
@@ -904,6 +917,10 @@ This document says what is protected, from whom, and how. Code comments refer ba
   or `PUT` to the target, so it is tied to the same consent as `--post-forms`, goes through the same gate check and
   is named in the audit entry (", forms submitted"). The request it makes is recorded as a call, never replayed by
   the crawler itself. `bosun scan` also posts each form once, to learn the cookies it sets.
+  Under the same consent the crawler clicks up to ten buttons a page that submission does not reach, one load each.
+  A click runs whatever the page's script does with the scan's login, which may change or delete data. Buttons whose
+  text, name, id or label says delete, remove, clear, reset, sign out, pay, buy, order or send are left alone and
+  dialogs are answered "no", but a label list cannot know every destructive button: use a test system.
   *DNS rebinding.* The gate resolves a name and approves the addresses, but a browser resolves on its own, so a
   hostile DNS server could answer the gate with a public address and the browser with `127.0.0.1` or the metadata
   address. Bosun therefore resolves every start-URL host and every literal host of the scope's include rules through
@@ -946,7 +963,8 @@ This document says what is protected, from whom, and how. Code comments refer ba
   included, goes through `Engine::send` and so through the gate as source `crawler` (an automated source: out of
   scope is refused, never prompted). Links are also checked against the scope before they are queued, so an
   out-of-scope link is listed in the report and not requested; the gate stays the guarantee. Redirects are not
-  followed by the engine: a `Location` is a link like the others, so every hop is checked. The target's pages decide
+  followed by the engine: a `Location` is a link like the others, so every hop is checked. A script that names a source map
+  (`sourceMappingURL`) gets that file asked for too, as any other resource it links, when resources are followed. The target's pages decide
   what gets requested, so the crawl is bounded: depth, a page limit (at most 1,000,000), a concurrency of 1 to 32,
   a response cap per page, only `http` and `https` links, and the per-host rate limit is waited out (up to 60
   seconds a request) and never bypassed; the kill switch ends the crawl. `POST` forms are listed and not sent unless
@@ -979,7 +997,7 @@ This document says what is protected, from whom, and how. Code comments refer ba
   under a cache-busting query parameter and reports only if a request without the header gets it back; cache deception
   asks for a made-up `<path>/<marker>.css` as the signed-in scan and then as a stranger (no cookies, no credential
   headers, sent outside the scan's login), so no visitor can be handed a planted or private page, and a public page is
-  never reported. The OAuth check sends a `redirect_uri` on `.invalid` names and reads the `Location`; redirects are never followed, so no code or token goes anywhere. The OIDC check reads one public document per host. The race check changes state (it sends the same POST, PUT, PATCH or DELETE 12 times at once and once more), so it is in the destructive list and runs only when named. Request smuggling is timing only and opt in: a `POST` with `Content-Length` and `Transfer-Encoding`
+  never reported. The OAuth check sends a `redirect_uri` on `.invalid` names and reads the `Location`; redirects are never followed, so no code or token goes anywhere. The OIDC check reads one public document per host. The HTTP method and console checks ask each host once: `OPTIONS /`, `TRACE /` and one `GET` for each of six console addresses, without the scan's cookie or `Authorization`; no method that changes anything is sent. The session id check asks for a page as a new visitor and, when it sets a session cookie, asks 19 more times to judge the ids. The include, expression, stylesheet, link, mail and CSV probes are sent only where the input could carry that flaw; none runs a command or sends mail on its own (the mail probe is a line break and a made-up word, which an application that does send mail would put in the message). With a callback server, the mail check also adds a `Bcc:` address there, so an application with the flaw sends it a copy of one message. On a test system the CSV check saves a formula through each form and JSON field a write takes and then reads up to twenty downloads. Mass assignment changes a record, so it runs only on a test system or when named. The race check changes state (it sends the same POST, PUT, PATCH or DELETE 12 times at once and once more), so it is in the destructive list and runs only when named. Request smuggling is timing only and opt in: a `POST` with `Content-Length` and `Transfer-Encoding`
   that disagree is left unanswered for 4 seconds, twice, between ordinary requests; nothing is smuggled, but a back-end
   connection left waiting can take the first byte of another user's request, which is why TE.CL (and H2.CL, its HTTP/2 form) need high strength and
   the check needs naming. At medium strength and up a CL.TE hang is followed by a confirming request: a `POST` that ends in the start of a request for `/bosun-smuggle-<marker>`, then a `GET` of the page on the same connection (the back end may read the rest of the first body as the head of the next request, which on a shared back-end connection could be another user's; low strength and TE.CL stay timing only). On an https target that negotiates h2 it sends HTTP/2 requests with a `transfer-encoding` or a mismatched `content-length` the same way (a compliant server rejects them at once). A line break
@@ -999,7 +1017,28 @@ This document says what is protected, from whom, and how. Code comments refer ba
   (`active-jwt-jku-oast`) is out of band and only runs with an OAST session: see the OAST client section;
   deserialization probes are cut-off objects that cannot run code; GraphQL probes read `__typename`, the schema, 25 aliases and 25 directives of `__typename`, one query over GET, one as a
   form post, one with a syntax error, 500 aliases and 30 nested inline fragments on the root type to test the cost and depth limits (one request each, and the answer of an unlimited server is small) (never a mutation); prototype pollution (opt-in) sets one inert property with a random name, which stays in the
-  target until it restarts. The TLS check sends bare ClientHello messages (no key exchange) and one ordinary
+  target until it restarts. The NoSQL check sends a value as an operator (`[$ne]`, `[$eq]`), the code injection check
+  an expression that only multiplies and prints two numbers, and the remote file inclusion check a `data:` address
+  holding code that prints a product (no outside host). The CSRF check looks only at requests signed in by a cookie the scan was
+  given. It asks for the page once without the session cookie, to see how it is set; only on a test system does it
+  then send the change three more times, twice as written and once with a foreign `Origin` and `Referer`, which
+  repeats a data-changing request (a `GET` change is also sent once to see that it does something).
+  A scan with discovery (`discover`, on by default on a test system) asks for up to 2,000 guessed names per host, with
+  `GET`, in the directories of its targets, inside the scope, the request limit and the rate, signed in as the scan is;
+  names that sign out are never asked for, and a `GET` that changes data on such a name is a risk of running it.
+  The login checks try passwords, so they run only on a test system or when named, and on one login form of each
+  server: two wrong passwords for a made-up name, `admin` against it (two, and two more for the made-up name if they
+  differ), at most five well-known pairs (where one looks accepted, one more wrong password of the same shape and the
+  pair again), and eleven wrong passwords for the second account. `admin` gets up to about six failed attempts, which
+  can lock it on a server with a low limit, and the lockout check can leave the second account locked. The account
+  the scan signs in with is never tried; when its user name cannot be read from the login, no well-known name is
+  tried and the lockout check does not run. A scan signed in by a header given on the command line cannot know the
+  name, so there `admin` may be the scan's own account: the well-known pairs are still tried. Attempts are made as a
+  visitor, without the scan's session, unless the form is shown only to a signed-in user.
+  A change-password form (password boxes only, three of them, or one for the current password) is filled with a value of its own in each box, none of them empty, by the
+  crawlers and the scan alike, so sending it does not change the password. A form that also asks for a name or an
+  address is a sign-up and is filled as before. Checks that rewrite one box can still make the two match.
+  The TLS check sends bare ClientHello messages (no key exchange) and one ordinary
   handshake that accepts any certificate to read it; both go through `Gate::check` as source `scanner` and count
   against the request cap. Findings of these checks carry a point of their own (`jwt:alg-none`, `tls:rc4`) so that
   separate weaknesses of one URL stay separate issues. Findings become issues with the proving flow attached; the target's

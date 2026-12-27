@@ -5,7 +5,11 @@ import { toasts } from './toasts.svelte';
 import { workspace } from './workspace.svelte';
 import type { components } from './api-types';
 
-type Source = { from_crawl: number; post_forms: boolean } | { from_flows: number[] };
+type Scan = components['schemas']['ScanStartBody'];
+// A crawl's own sign-in and the access checks go with a scan of it.
+type Source =
+  | { from_crawl: number; post_forms: boolean; session?: Scan['session']; session_macro?: Scan['session_macro']; access?: Scan['access'] }
+  | { from_flows: number[] };
 
 export async function startScan(source: Source): Promise<void> {
   const r = await api.post<components['schemas']['ScanInfo']>('/scan/scans', source);

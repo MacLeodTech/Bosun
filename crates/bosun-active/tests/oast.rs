@@ -47,7 +47,7 @@ async fn lookout() -> Env {
         domain: "oast.test".into(),
         public_ipv4: Some("192.0.2.7".parse().unwrap()),
         dns_listen: None,
-        smtp_listen: None,
+        smtp_listen: Some(lo),
         http_listen: Some(lo),
         api_listen: lo,
         clients: vec![ClientCfg {
@@ -536,7 +536,7 @@ async fn a_yaml_request_that_could_leave_the_origin_is_not_sent() {
     );
     let (got, r) = run_custom(
         &[("/".into(), None)],
-        &[],
+        &["active-custom-yaml"],
         Strength::Low,
         Duration::from_secs(1),
         vec![c],
@@ -544,4 +544,45 @@ async fn a_yaml_request_that_could_leave_the_origin_is_not_sent() {
     .await;
     assert!(got.iter().all(|g| g.0 != "yaml-escape"), "{got:?}");
     assert!(r.requests < 10);
+}
+
+/// A mail form that only ever answers "Sent": the extra recipient arriving at the callback server is the proof.
+#[tokio::test]
+async fn a_mail_header_injection_is_proven_by_the_message_arriving() {
+    let env = lookout().await;
+    let (api, smtp) = (env.lookout.addrs.api.unwrap(), env.lookout.addrs.smtp.unwrap());
+    let tb = bosun_testbed::start_with_mail("127.0.0.1:0", smtp).await.unwrap();
+    let gate = gate(&[tb.addr.port(), api.port()]);
+    let client = Oast::connect(&gate, OastConfig::new(format!("http://{api}"), env.key.clone()))
+        .await
+        .unwrap();
+    let engine = Engine::new(gate, MemoryBudget::new(64 << 20));
+    let base = format!("http://127.0.0.1:{}", tb.addr.port());
+    let targets: Vec<Target> = [
+        "/mail-blind?email=a@shop.test",
+        "/mail-blind-safe?email=a@shop.test",
+    ]
+    .iter()
+    .map(|p| target(format!("{base}{p}")))
+    .collect();
+    let opts = Options {
+        checks: vec!["active-mail-injection".into()],
+        oast: Some(OastOptions {
+            client: Arc::new(client),
+            wait: Duration::from_secs(5),
+        }),
+        ..Options::default()
+    };
+    let r = scan(&engine, &opts, &targets, Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    let got: Vec<(&str, &str, bosun_active::Confidence)> = r
+        .findings
+        .iter()
+        .map(|f| (f.url.strip_prefix(&base).unwrap(), f.point.as_str(), f.confidence))
+        .collect();
+    assert_eq!(
+        got,
+        vec![("/mail-blind", "query:email", bosun_active::Confidence::Certain)]
+    );
 }

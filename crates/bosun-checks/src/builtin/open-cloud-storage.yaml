@@ -1,0 +1,20 @@
+version: 1
+id: open-cloud-storage
+info:
+  name: Cloud storage lists its files to anyone
+  severity: medium
+  confidence: firm
+  description: The answer is the file listing of a storage bucket or container (S3, Google Cloud Storage, Azure Blob). Anyone can see the names of everything in it, and often fetch the files.
+  remediation: Turn public listing off, and public reading for anything that is not meant to be public.
+  cwe: [732]
+  owasp: ["A05:2021 Security Misconfiguration"]
+  tags: [disclosure]
+passive:
+  matchers-condition: and
+  matchers:
+    - type: status
+      status: [200]
+    - type: regex
+      part: body
+      regex:
+        - '\A(?:\xEF\xBB\xBF)?\s*(?:<\?xml[^>]*>\s*)?<(?:ListBucketResult[\s>]|EnumerationResults[\s>])'

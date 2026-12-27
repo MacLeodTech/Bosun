@@ -312,6 +312,13 @@ pub async fn add(State(st): State<AppState>, caller: Caller, Json(b): Json<Sched
         }
     };
     let mut scan = b.scan;
+    // Its crawls are of one moment and gone after a restart.
+    if scan.access.is_some() {
+        return Err(reject(
+            StatusCode::BAD_REQUEST,
+            "access checks cannot be scheduled: start them as a scan",
+        ));
+    }
     let from = crate::targets::source_label(&scan);
     // A schedule keeps the list built now: a crawl lives only as long as this run of the server.
     crate::targets::resolve(&st, &mut scan).await?;

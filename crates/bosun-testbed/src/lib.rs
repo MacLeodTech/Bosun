@@ -59,15 +59,21 @@
 mod acme;
 mod auth;
 mod bodies;
+mod eval;
 mod extra;
+mod forms;
 mod found;
 mod h2;
 mod h3;
+mod hosts;
 mod jwtkeys;
 #[cfg(feature = "legacy-tls")]
 mod legacytls;
+mod logins;
+mod markup;
 mod oast;
 mod smuggle;
+mod unlinked;
 pub use h2::{Downgrade, start_secure, start_secure_with};
 pub use h3::start_h3;
 pub use smuggle::{Framing, framing_addr, start_desync, start_framing};
@@ -115,7 +121,18 @@ pub async fn start(bind: &str, external: Option<String>) -> std::io::Result<Test
 
 /// [`start`], and `/.well-known/openid-configuration` answers with a provider document that has weak options.
 pub async fn start_with_oidc(bind: &str) -> std::io::Result<Testbed> {
-    spawn(bind, None, None, true).await
+    spawn(bind, None, None, true, None, None).await
+}
+
+/// [`start`], with a root that allows risky methods and serves management consoles (`exposed`), or with
+/// harmless pages at the same addresses.
+pub async fn start_with_consoles(bind: &str, exposed: bool) -> std::io::Result<Testbed> {
+    spawn(bind, None, None, false, Some(exposed), None).await
+}
+
+/// [`start`], with `/mail-blind?email=` handing its messages to the mail server at `mail_to`.
+pub async fn start_with_mail(bind: &str, mail_to: SocketAddr) -> std::io::Result<Testbed> {
+    spawn(bind, None, None, false, None, Some(mail_to)).await
 }
 
 /// [`start`], with `/fetch?url=` (a blind SSRF) connecting to `fetch_to` for any `http://` URL it is given.
@@ -124,7 +141,7 @@ pub async fn start_with_fetch(
     external: Option<String>,
     fetch_to: Option<SocketAddr>,
 ) -> std::io::Result<Testbed> {
-    spawn(bind, external, fetch_to, false).await
+    spawn(bind, external, fetch_to, false, None, None).await
 }
 
 async fn spawn(
@@ -132,6 +149,8 @@ async fn spawn(
     external: Option<String>,
     fetch_to: Option<SocketAddr>,
     oidc: bool,
+    consoles: Option<bool>,
+    mail_to: Option<SocketAddr>,
 ) -> std::io::Result<Testbed> {
     let l = TcpListener::bind(bind).await?;
     let addr = l.local_addr()?;
@@ -140,6 +159,8 @@ async fn spawn(
     let state = Arc::new(State {
         fetch_to,
         oidc,
+        consoles,
+        mail_to,
         ..State::default()
     });
     tokio::spawn(async move {
@@ -239,8 +260,12 @@ struct State {
     /// Whether `/.well-known/openid-configuration` is served (a weak provider document). Off by default so a
     /// default scan of the testbed does not find it everywhere.
     oidc: bool,
+    /// The host-root pages of `hosts.rs`, and whether they are the exposed ones.
+    consoles: Option<bool>,
     /// When each single-use action was first claimed (the race pages).
     claims: Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    /// Where `/mail-blind` sends its messages; `None`: it sends none.
+    mail_to: Option<SocketAddr>,
     /// Where `/fetch` connects, whatever the name (see `oast.rs`); `None`: it fetches nothing.
     fetch_to: Option<SocketAddr>,
 }
@@ -294,6 +319,20 @@ fn dom_page(name: &str) -> Reply {
         "query" => {
             "var q = new URLSearchParams(location.search).get('q') || ''; document.write('<p>' + q + '</p>');"
         }
+        // The same inside a list: a payload has to leave the `<select>` before its image is one.
+        "select" => {
+            "var q = new URLSearchParams(location.search).get('q') || ''; \
+             document.write('<select><option>' + q + '</option></select>');"
+        }
+        // A parameter of a single-page app's route, `#/search?q=`, into `innerHTML`.
+        "route" => {
+            "var q = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || ''; \
+             document.getElementById('o').innerHTML = q;"
+        }
+        "route-safe" => {
+            "var q = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || ''; \
+             document.getElementById('o').textContent = q;"
+        }
         "query-safe" => {
             "var q = new URLSearchParams(location.search).get('q') || ''; \
              document.getElementById('o').textContent = q;"
@@ -301,10 +340,48 @@ fn dom_page(name: &str) -> Reply {
         // `window.name` into `eval`.
         "name" => "eval('var shown = \\'' + window.name + '\\';');",
         "name-safe" => "document.getElementById('o').textContent = window.name;",
+        // A message from any window into `innerHTML`; the twin listens only to its own origin.
+        "message" => {
+            "addEventListener('message', e => { document.getElementById('o').innerHTML = e.data.html; });"
+        }
+        "message-safe" => {
+            "addEventListener('message', e => { if (e.origin !== location.origin) return; \
+             document.getElementById('o').innerHTML = e.data.html; });"
+        }
+        // The referring page's address into `innerHTML`, decoded; the twin leaves it encoded, so it cannot run.
+        "referrer" => "document.getElementById('o').innerHTML = decodeURIComponent(document.referrer);",
+        "referrer-safe" => "document.getElementById('o').innerHTML = document.referrer;",
+        // Links a script builds: only the first hands the page it opens this tab.
+        "links" => {
+            "for (const [path, rel] of [['with-opener', 'opener'], ['without', 'noopener']]) { \
+             const a = document.createElement('a'); a.href = 'http://other.test/' + path; a.target = '_blank'; \
+             a.rel = rel; a.textContent = path; document.body.appendChild(a); }"
+        }
         _ => return Reply::new(404, "text/plain", "no such page"),
     };
     html(&format!("<div id=\"o\"></div><script>{script}</script>"))
 }
+
+/// Buttons that send requests only when clicked. The first is shaped like the OWASP Benchmark's parameter-name
+/// pages: a plain button in a form that posts elsewhere, and a parameter named after a field's value.
+const CLICKS: &str = r#"<form action="/clicks/form" method="POST">
+<input type="text" id="t" name="t" value="secretName"><input type="text" id="note" name="note">
+<input type="button" id="login-btn" value="Login"></form>
+<button type="button" id="hello">Show details</button>
+<div onclick="fetch('/clicks/panel')">Open panel</div>
+<button type="button" onclick="alert('hi'); fetch('/clicks/after-alert')">Help</button>
+<button type="button" onclick="if (confirm('sure?')) fetch('/clicks/confirmed')">Apply</button>
+<button type="button" onclick="fetch('/clicks/delete')">Delete account</button>
+<button type="button" id="logOutBtn" onclick="fetch('/clicks/logout')">Bye</button>
+<script>
+document.getElementById('login-btn').addEventListener('click', () => {
+  const x = new XMLHttpRequest();
+  x.open('POST', '/clicks/save');
+  x.setRequestHeader('content-type', 'application/x-www-form-urlencoded');
+  x.send(encodeURIComponent(document.getElementById('t').value) + '=' + encodeURIComponent(document.getElementById('note').value));
+});
+document.getElementById('hello').addEventListener('click', () => fetch('/clicks/details'));
+</script>"#;
 
 fn html(body: &str) -> Reply {
     Reply::new(200, "text/html", format!("<html><body>{body}</body></html>"))
@@ -663,6 +740,18 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             html("queued")
         }
         ("GET", "/fetch-safe") => html("queued"),
+        ("GET", "/mail-blind" | "/mail-blind-safe") => {
+            // The flaw: the address is written into the headers as it came. The twin keeps its first line.
+            let value = param(query, "email");
+            let value = match path {
+                "/mail-blind" => value.as_str(),
+                _ => value.lines().next().unwrap_or(""),
+            };
+            if let Some(to) = st.mail_to {
+                tokio::spawn(oast::send_mail(format!("To: {value}"), to));
+            }
+            html("Sent")
+        }
         ("GET", "/blind-cmd") => blind(st, oast::Kind::Command, &param(query, "addr")),
         ("GET", "/blind-sql") => blind(st, oast::Kind::Sql, &param(query, "id")),
         ("POST", "/blind-xml") => blind(st, oast::Kind::Xml, body),
@@ -705,6 +794,12 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
             }
         }
         ("GET", "/safe") => html(&format!("Item {}", escape(&param(query, "id")))),
+        // The same sink as `/dom/query`, behind a login: DOM XSS finds it only when the browser is signed in.
+        ("GET", "/dom/private-query") if !cookie.split(';').any(|c| c.trim() == "s=1") => {
+            Reply::new(403, "text/plain", "sign in first")
+        }
+        ("GET", "/dom/private-query") => dom_page("query"),
+        ("GET", "/clicks") => html(CLICKS),
         ("GET", p) if p.starts_with("/dom/") => dom_page(&p[5..]),
         ("GET", "/prefs") => {
             let theme = cookie
@@ -983,11 +1078,19 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
         ("GET", "/reset-safe") => {
             html("<a href=\"https://testbed.example/reset/confirm?token=abc123\">Reset your password</a>")
         }
-        _ => auth::route(rq, st)
+        _ => st
+            .consoles
+            .and_then(|exposed| hosts::route(rq, exposed))
+            .or_else(|| auth::route(rq, st))
             .or_else(|| extra::route(rq, st))
             .or_else(|| sqlsim::route(rq))
             .or_else(|| bodies::route(rq))
             .or_else(|| found::route(rq))
+            .or_else(|| eval::route(rq))
+            .or_else(|| forms::route(rq))
+            .or_else(|| logins::route(rq))
+            .or_else(|| unlinked::route(rq))
+            .or_else(|| markup::route(rq))
             .unwrap_or_else(|| Reply::new(404, "text/html", "not found")),
     }
 }

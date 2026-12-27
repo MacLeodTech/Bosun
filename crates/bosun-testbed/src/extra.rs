@@ -603,6 +603,25 @@ fn redeem(rq: &Rq<'_>, st: &State, atomic: bool) -> Reply {
     r
 }
 
+/// A page that hands a visitor a session id: counted up, or scattered.
+fn ticket(scattered: bool) -> Reply {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(100_000);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let id = if scattered {
+        // splitmix64: even spread from a counter, which is all a test needs.
+        let mix = |x: u64| {
+            let mut z = x.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        format!("{:016x}{:016x}", mix(n), mix(n ^ u64::MAX))
+    } else {
+        n.to_string()
+    };
+    html("<p>Your ticket</p>").header(format!("Set-Cookie: sid={id}; HttpOnly; SameSite=Lax"))
+}
+
 pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
     let (path, query) = rq.target.split_once('?').unwrap_or((rq.target, ""));
     Some(match (rq.method, path) {
@@ -619,6 +638,8 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
             account(rq, st, false)
         }
         ("GET", "/cached-alt") => cached_alt(rq, st),
+        ("GET", "/ticket") => ticket(false),
+        ("GET", "/ticket-safe") => ticket(true),
         ("POST", "/likes") => counter(rq, st, false),
         ("POST", "/likes-safe") => counter(rq, st, true),
         ("GET", "/oauth2/authorize") => authorize_request(rq, false),
@@ -645,6 +666,23 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
         ("GET", "/api/jwt-kid") => jwt_kid(rq, true),
         ("GET", "/api/jwt-kid-safe") => jwt_kid(rq, false),
         ("POST", "/upload") => upload(rq, &[]),
+        // Takes any file whose part says it is an image, as a handler that trusts the client's word does.
+        ("POST", "/upload-typecheck") if !rq.body.contains("\r\nContent-Type: image/") => {
+            Reply::new(415, "text/plain", "only images")
+        }
+        ("POST", "/upload-typecheck") => upload(rq, &[]),
+        // Refuses everything with a `200`: first by the stated type, then by the name, which it repeats.
+        ("POST", "/upload-polite") if !rq.body.contains("\r\nContent-Type: image/") => {
+            Reply::new(200, "text/plain", "Only images are allowed")
+        }
+        ("POST", "/upload-polite") => {
+            let name = rq
+                .body
+                .split_once("filename=\"")
+                .and_then(|(_, r)| r.split_once('"'))
+                .map_or("", |(n, _)| n);
+            Reply::new(200, "text/plain", format!("{name} is not an allowed file type"))
+        }
         ("POST", "/upload-safe") => upload(rq, &["png", "jpg", "txt"]),
         ("GET", "/api/jwt") => jwt(rq, "secret", true, true),
         ("GET", "/api/jwt-unsigned") => jwt(rq, STRONG_SECRET, false, false),

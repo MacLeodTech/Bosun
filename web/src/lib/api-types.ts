@@ -2908,6 +2908,45 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description The other identities of an access-control test (see [`ScanStartBody::access`]). */
+        AccessSpec: {
+            /**
+             * Format: int64
+             * @description A finished crawl made with the second account: what it was shown is not reported as another user's.
+             */
+            other_crawl?: number | null;
+            /** @description The second account's headers, each `Name: value`. */
+            other_headers?: string[];
+            other_session?: components["schemas"]["SessionSpec"] | null;
+            /** @description Or the name of a saved login macro. */
+            other_session_macro?: string | null;
+            /**
+             * @description Text that belongs to this scan's account (its user name or e-mail address). A finding whose answer holds it
+             *     is `firm`, and an answer without it is not another's data at all.
+             */
+            owner_marker?: string | null;
+            /**
+             * Format: int64
+             * @description A finished crawl of the same start made with no credentials.
+             */
+            visitor_crawl: number;
+        };
+        /** @description What an access-control test compared. */
+        AccessSummary: {
+            /** @description Of those, requests also replayed as the second account. */
+            as_second_account: number;
+            /** @description Answers not reported because the same page answers for something made up. */
+            generic: number;
+            /**
+             * Format: int64
+             * @description Requests these checks sent; they are in the scan's total and count against its limit.
+             */
+            requests: number;
+            /** @description What could not be tested, and why. */
+            warnings: string[];
+            /** @description Requests replayed with no credentials. */
+            without_login: number;
+        };
         AddedCount: {
             /** Format: int64 */
             added: number;
@@ -3887,6 +3926,19 @@ export interface components {
             limit?: number | null;
             /** @description The path below the wordlist directory (see `GET /intruder/wordlists`). */
             name: string;
+        };
+        /** @description What the discovery stage of a scan did. */
+        DiscoverySummary: {
+            /** @description Directories looked in. */
+            directories: number;
+            /** @description Files and pages found that were not among the targets. */
+            found: number;
+            /**
+             * Format: int64
+             * @description Requests it sent; they are in the scan's total and count against its limit.
+             */
+            requests: number;
+            warnings: string[];
         };
         DraftBody: {
             /**
@@ -5620,6 +5672,7 @@ export interface components {
             changed: boolean;
         };
         ScanDetail: components["schemas"]["ScanInfo"] & {
+            access?: components["schemas"]["AccessSummary"] | null;
             /**
              * Format: int64
              * @description Times the scan cut the requests it keeps in flight to a host, and the lowest it went (0: never).
@@ -5640,7 +5693,7 @@ export interface components {
             };
             /**
              * Format: int64
-             * @description Fields that were one of a fixed set (checkbox, radio, select): the boolean, time, XPath and LDAP checks left them out.
+             * @description Fields that were one of a fixed set (checkbox, radio, select): the XPath and LDAP comparisons left them out.
              */
             choice_points: number;
             /**
@@ -5648,6 +5701,7 @@ export interface components {
              * @description Fresh anti-CSRF tokens put into form posts.
              */
             csrf_refreshes: number;
+            discovery?: components["schemas"]["DiscoverySummary"] | null;
             /**
              * Format: int64
              * @description Fields that were a button's label or an anti-forgery token, per their form: no injection check was sent.
@@ -5761,6 +5815,7 @@ export interface components {
             url: string;
         };
         ScanStartBody: {
+            access?: components["schemas"]["AccessSpec"] | null;
             /** @description Check ids (see scan_checks); empty runs the default checks; a destructive check (it saves data in the target), the opt-in prototype pollution and the intrusive SQL injection fingerprint run only when named. */
             checks?: string[];
             /**
@@ -5781,6 +5836,11 @@ export interface components {
              * @description The least time between two request starts in one unit, milliseconds (at most 60000).
              */
             delay_ms?: number | null;
+            /**
+             * @description Look for unlinked files and pages in the directories of the targets first, and test what is found. Default:
+             *     on for a test system.
+             */
+            discover?: boolean | null;
             /**
              * Format: int64
              * @description Test what a finished crawl found: its pages, forms and script requests.
@@ -5850,7 +5910,7 @@ export interface components {
             /**
              * @description What the form this request came from says each field is (`text`, `hidden`, `submit`, `checkbox`, `radio`,
              *     `select`...), by field name. Buttons and anti-forgery tokens get no injection check, and a field that is one
-             *     of a fixed set gets only the cheap ones. Leave it out for a request that did not come from a form.
+             *     of a fixed set gets no XPath or LDAP comparison. Leave it out for a request that did not come from a form.
              */
             fields?: {
                 [key: string]: string;

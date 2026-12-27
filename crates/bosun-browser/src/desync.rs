@@ -113,6 +113,7 @@ pub async fn scan_url<E: BrowserEngine>(
     pool: &Pool<E>,
     policy: Arc<dyn RequestPolicy>,
     url: &str,
+    headers: &[(String, String)],
     seed: u64,
 ) -> Result<Option<Desync>, BrowserError> {
     let path = smuggled_path(&crate::domxss::canary(seed, 1));
@@ -120,6 +121,9 @@ pub async fn scan_url<E: BrowserEngine>(
         return Ok(None);
     };
     let mut page = pool.page(policy).await?;
+    if !headers.is_empty() {
+        page.set_headers(url, headers).await?;
+    }
     let seen = page.fetches(url, &script).await?;
     Ok(classify(&seen, url, &path))
 }
@@ -232,7 +236,7 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         rt.block_on(async {
             let pool = Pool::new(engine(vulnerable), 1);
-            scan_url(&pool, Arc::new(Open), "http://a.test/app", 5)
+            scan_url(&pool, Arc::new(Open), "http://a.test/app", &[], 5)
                 .await
                 .unwrap()
         })
@@ -256,7 +260,7 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let r = rt.block_on(async {
             let pool = Pool::new(engine(true), 1);
-            scan_url(&pool, Arc::new(No), "http://a.test/app", 5).await
+            scan_url(&pool, Arc::new(No), "http://a.test/app", &[], 5).await
         });
         assert!(matches!(r, Err(BrowserError::Navigation(_))), "{r:?}");
     }

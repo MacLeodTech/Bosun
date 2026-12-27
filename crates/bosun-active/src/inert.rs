@@ -29,6 +29,10 @@ struct Log {
     skipped: bool,
     /// A probe, or a second plain request, was answered differently: the point reacts, or the page is not steady.
     reacted: bool,
+    /// Whether a marker sent in a probe has come back in an answer; `None` until a probe carried one.
+    echoed: Option<bool>,
+    /// The `Content-Type` of the unmodified request's answer.
+    content_type: Option<String>,
 }
 
 tokio::task_local! {
@@ -44,6 +48,8 @@ pub(crate) async fn scope<F: std::future::Future>(base_raw: Vec<u8>, work: F) ->
             probes: 0,
             skipped: false,
             reacted: false,
+            echoed: None,
+            content_type: None,
         }),
         work,
     )
@@ -88,6 +94,7 @@ pub(crate) fn observe(raw: &[u8], a: &Answer) {
     let _ = LOG.try_with(|log| {
         let Ok(mut l) = log.lock() else { return };
         if raw == l.base_raw.as_slice() {
+            l.content_type = Some(a.content_type.clone());
             let s = shape(a, "");
             match &l.base {
                 None => l.base = Some(s),
@@ -96,8 +103,11 @@ pub(crate) fn observe(raw: &[u8], a: &Answer) {
             }
             return;
         }
-        let Some(base) = l.base.clone() else { return };
         let probe = inserted(raw, &l.base_raw);
+        if let Some(marker) = marker_in(&probe) {
+            l.echoed = Some(l.echoed.unwrap_or(false) || a.body.contains(marker));
+        }
+        let Some(base) = l.base.clone() else { return };
         // The page may show the value as it came or with its characters turned into entities.
         let got = shape(a, &probe);
         let got = (got.0, decode_entities(&got.1));
@@ -107,6 +117,30 @@ pub(crate) fn observe(raw: &[u8], a: &Answer) {
             l.reacted = true;
         }
     });
+}
+
+/// The first `bsn` marker in a probe (see `Shared::marker`).
+fn marker_in(probe: &str) -> Option<&str> {
+    let at = probe.find("bsn")?;
+    let marker = probe.get(at..at + 13)?;
+    marker[3..]
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit())
+        .then_some(marker)
+}
+
+/// Whether the value sent at this point comes back in the answer, as far as the unit's probes have shown.
+pub(crate) fn echoed() -> Option<bool> {
+    LOG.try_with(|log| log.lock().ok().and_then(|l| l.echoed))
+        .ok()
+        .flatten()
+}
+
+/// The `Content-Type` the unmodified request was answered with, once it has been seen.
+pub(crate) fn content_type() -> Option<String> {
+    LOG.try_with(|log| log.lock().ok().and_then(|l| l.content_type.clone()))
+        .ok()
+        .flatten()
 }
 
 /// Whether the point has shown that its value does not change the answer.

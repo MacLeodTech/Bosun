@@ -113,7 +113,7 @@ struct Stats {
 
 /// Plays a page's scripts for [`BrowserPage::trace`]: given the URL, the canary and the `window.name`, what the
 /// instrumented sinks saw.
-pub type Tracer = dyn Fn(&str, &str, Option<&str>) -> Trace + Send + Sync;
+pub type Tracer = dyn Fn(&crate::domxss::Probe, &str) -> Trace + Send + Sync;
 
 /// Plays a probe page's `fetch` calls for [`BrowserPage::fetches`]: given the target and the script, what the
 /// browser saw.
@@ -173,7 +173,7 @@ impl MockEngine {
     #[must_use]
     pub fn with_tracer(
         mut self,
-        f: impl Fn(&str, &str, Option<&str>) -> Trace + Send + Sync + 'static,
+        f: impl Fn(&crate::domxss::Probe, &str) -> Trace + Send + Sync + 'static,
     ) -> Self {
         self.tracer = TracerSlot(Some(Arc::new(f)));
         self
@@ -318,12 +318,8 @@ impl BrowserPage for MockBrowserPage {
         Ok(f(target, script))
     }
 
-    async fn trace(
-        &mut self,
-        url: &str,
-        canary: &str,
-        window_name: Option<&str>,
-    ) -> Result<Trace, BrowserError> {
+    async fn trace(&mut self, probe: &crate::domxss::Probe, canary: &str) -> Result<Trace, BrowserError> {
+        let url = probe.url.as_str();
         self.engine
             .stats
             .navigations
@@ -337,7 +333,7 @@ impl BrowserPage for MockBrowserPage {
             .0
             .clone()
             .ok_or_else(|| BrowserError::Protocol("this mock has no tracer".into()))?;
-        Ok(f(url, canary, window_name))
+        Ok(f(probe, canary))
     }
 
     async fn navigate(&mut self, url: &str) -> Result<PageSnapshot, BrowserError> {

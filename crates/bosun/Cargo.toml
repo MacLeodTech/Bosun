@@ -22,6 +22,7 @@ bosun-store.workspace = true
 bosun-scope.workspace = true
 bosun-proxy.workspace = true
 bosun-api.workspace = true
+bosun-active.workspace = true
 bosun-client.workspace = true
 bosun-report.workspace = true
 bosun-codec.workspace = true

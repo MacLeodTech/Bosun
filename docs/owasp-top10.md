@@ -2,7 +2,7 @@
 
 Which of the ten categories Bosun scans for, what it cannot see from outside, and what is still to build.
 
-**Status: working draft (2026-12-21).** The "have" lists come from reading the check ids and rule files, not yet from
+**Status: working draft (2026-12-26).** The "have" lists come from reading the check ids and rule files, not yet from
 a measured run. Work package WP-112 checks every line against the code and gives each category at least one measured
 case on a benchmark target. Until then, treat "have" as "the check exists", not "it is proven to find it".
 
@@ -12,34 +12,40 @@ Bosun cannot see something, this page says so instead of implying coverage.
 
 ## A01 Broken Access Control (includes SSRF)
 
-- **Have:** authorisation matrix across accounts, server-side request forgery with out-of-band callback
+- **Have:** access control in a signed-in scan (`active-missing-auth`, `active-broken-access`), cross-site request
+  forgery (`active-csrf`), authorisation matrix across accounts, server-side request forgery with out-of-band callback
   (`active-ssrf-oast`), CORS (`active-cors`), path traversal (`active-path-traversal`), web cache deception
   (`active-cache-deception`), open redirect (`active-open-redirect`).
-- **To build:** IDOR and mass assignment (WP-97), forced browsing of admin and API paths, broken function-level
-  authorisation, GraphQL authorisation through aliases and batching.
+- **Also have:** mass assignment (`active-mass-assignment`), open cloud storage listings (`open-cloud-storage`).
+- **To build:** object ids the crawl never saw, GraphQL authorisation through aliases and batching.
 - **Cannot see:** business rules that are not visible in responses.
 
 ## A02 Security Misconfiguration
 
 - **Have:** header audit (`header-audit`: CSP, HSTS, framing, content-type sniffing, referrer and permissions policy),
   cookie flags, debug pages and phpinfo (`debug-page`), exposed git metadata, directory listing, backend and version
-  disclosure, host header handling (`active-host-header`), TLS (`active-tls`).
-- **To build:** host-level exposures and default consoles (WP-93), default credentials, unneeded HTTP methods, open
-  cloud storage, exposed actuator and metrics endpoints.
+  disclosure, host header handling (`active-host-header`), TLS (`active-tls`), served backups and secrets found by
+  guessing names (`active-exposed-file`), default credentials (`active-default-credentials`).
+- **Also have:** open consoles and metrics (`active-exposed-console`), `TRACE` and WebDAV (`active-http-methods`),
+  takeover pages (`subdomain-takeover`).
+- **To build:** more consoles and host-level exposures (WP-93).
 
 ## A03 Software Supply Chain Failures
 
 - **Have:** known-vulnerable components from response fingerprints with a bundled advisory feed, missing
   subresource integrity (`sri-missing`).
-- **To build:** exposed source maps and package manifests, an inventory of third-party scripts, leaked lockfiles and
-  build artifacts.
+- **Also have:** served source maps and package manifests or lock files (`source-map-disclosure`,
+  `package-file-disclosure`).
+- **To build:** an inventory of third-party scripts and other build artifacts.
 - **Cannot see:** a dependency tree or build pipeline that does not appear in responses. Say so in reports.
 
 ## A04 Cryptographic Failures
 
 - **Have:** TLS configuration, secure and HttpOnly cookie flags, mixed content, AWS access keys in responses
   (`aws-access-key-id`).
-- **To build:** sensitive data served over HTTP, weak hashes and tokens in responses, predictable session ids.
+- **Also have:** credentials over plain HTTP (`cleartext-credentials`), predictable session ids
+  (`active-predictable-session`).
+- **To build:** weak hashes and tokens in responses.
 - The OWASP Benchmark's weak-hash, weak-random, crypto and trust-boundary cases are classes Bosun cannot detect over
   HTTP; the benchmark docs report them separately.
 
@@ -47,23 +53,27 @@ Bosun cannot see something, this page says so instead of implying coverage.
 
 - **Have:** SQL injection (error, boolean, time, out-of-band), reflected, stored, blind and DOM cross-site scripting,
   command injection, path traversal, XXE, server-side template injection, LDAP, XPath, CRLF, deserialization,
-  prototype pollution, file upload, GraphQL, request smuggling.
-- **To build:** error-based and polyglot template injection probes, NoSQL, expression language, XSLT (WP-94);
+  prototype pollution, file upload, GraphQL, request smuggling, NoSQL operators (`active-nosqli`), code injection
+  (`active-code-injection`), remote file inclusion (`active-rfi`).
+- **Also have:** server-side includes (`active-ssi`), expression language (`active-el-injection`), XSLT
+  (`active-xslt`), parameter pollution, mail and CSV formula injection.
+- **To build:** error-based and polyglot template injection probes (WP-94);
   stack-driven payloads to cut request cost (WP-95); DOM taint tracking and browser proof (WP-109).
 
 ## A06 Insecure Design
 
-- **Have:** race conditions (`active-race-condition`), timing hints (`active-timing-hint`).
-- **To build:** missing rate limits and lockouts, skipped workflow steps, price and quantity tampering as opt-in guided
+- **Have:** race conditions (`active-race-condition`), timing hints (`active-timing-hint`), missing login lockout
+  (`active-no-lockout`).
+- **To build:** missing rate limits elsewhere, skipped workflow steps, price and quantity tampering as opt-in guided
   checks.
 - **Cannot see:** design flaws that only a human reading the requirements can judge.
 
 ## A07 Authentication Failures
 
 - **Have:** session handling (`active-session`), JWT (`active-jwt`, `active-jwt-jku-oast`), OAuth and OIDC
-  (`active-oauth-authorization`, `active-oauth-redirect-uri`, `active-oidc-config`), password autocomplete.
-- **To build:** session fixation (WP-96), default and weak credentials, user enumeration, reset-flow weaknesses,
-  multi-factor bypass hints.
+  (`active-oauth-authorization`, `active-oauth-redirect-uri`, `active-oidc-config`), password autocomplete, default
+  credentials, user enumeration and lockout on login forms (test systems).
+- **To build:** session fixation (WP-96), reset-flow weaknesses, multi-factor bypass hints.
 
 ## A08 Software or Data Integrity Failures
 
@@ -90,4 +100,4 @@ Bosun cannot see something, this page says so instead of implying coverage.
 
 1. Every check named above has a truth case on a benchmark or a test app, or the page says why it cannot.
 2. Each category has at least one measured case in `bench/truth/` on Juice Shop, DVWA, WebGoat, VAmPI or crAPI.
-3. The false-positive count on the clean apps (Gitea and one more) does not rise.
+3. The false-positive count on the clean apps (clean applications) does not rise.

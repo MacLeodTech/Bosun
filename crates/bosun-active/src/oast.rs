@@ -106,6 +106,14 @@ fn kind(check: &str) -> Kind {
             remediation: "Escape stored data where it is shown, in every view that shows it, including admin and support tools; send a Content-Security-Policy.",
             cwe: 79,
         },
+        crate::markup::MAIL_INJECTION => Kind {
+            title: "Mail header injection (out-of-band)",
+            title_dns: "Mail header injection, name lookup only (out-of-band)",
+            severity: Severity::High,
+            http_confidence: Confidence::Certain,
+            remediation: "Refuse line breaks in addresses and subjects, and use a mail library that does.",
+            cwe: 93,
+        },
         _ => Kind {
             title: "Server-side request forgery (out-of-band)",
             title_dns: "Server-side name lookup of an injected host (out-of-band)",
@@ -115,6 +123,11 @@ fn kind(check: &str) -> Kind {
             cwe: 918,
         },
     }
+}
+
+/// Whether a callback settles a probe's case: a request to the host, or for a mail probe the message itself.
+fn proves(check: &str, protocol: Protocol) -> bool {
+    protocol == Protocol::Http || (check == crate::markup::MAIL_INJECTION && protocol == Protocol::Smtp)
 }
 
 /// The OAST session a scan uses and how long it waits for callbacks once the probes are sent.
@@ -169,7 +182,7 @@ pub(crate) async fn ssrf(sh: &Shared, req: &Req, point: &Point) {
 }
 
 /// Send one probe and remember which tag went where.
-async fn fire(
+pub(crate) async fn fire(
     sh: &Shared,
     req: &Req,
     check: &'static str,
@@ -480,10 +493,11 @@ pub(crate) async fn collect(sh: &Shared) -> Option<String> {
                     let Some(tag) = h.tag.clone().filter(|t| pending.contains_key(t)) else {
                         continue;
                     };
-                    // Keep the strongest evidence: an HTTP request over a name lookup.
+                    // Keep the strongest evidence: a request or a message over a name lookup.
+                    let check = pending.get(&tag).map_or("", |p| p.check.as_str());
                     let better = seen
                         .get(&tag)
-                        .is_none_or(|old| old.protocol != Protocol::Http && h.protocol == Protocol::Http);
+                        .is_none_or(|old| !proves(check, old.protocol) && proves(check, h.protocol));
                     if better {
                         seen.insert(tag, h);
                     }
@@ -491,7 +505,7 @@ pub(crate) async fn collect(sh: &Shared) -> Option<String> {
                 // A YAML check's probe is settled by any callback (its matchers say which protocol counts).
                 let all = pending.iter().all(|(t, p)| {
                     seen.get(t)
-                        .is_some_and(|h| p.yaml.is_some() || h.protocol == Protocol::Http)
+                        .is_some_and(|h| p.yaml.is_some() || proves(&p.check, h.protocol))
                 });
                 if all {
                     break;
@@ -521,7 +535,12 @@ pub(crate) async fn collect(sh: &Shared) -> Option<String> {
             crate::yaml::report_callback(sh, p, d, h);
             continue;
         }
-        let http = h.protocol == Protocol::Http;
+        let http = proves(&p.check, h.protocol);
+        let how = match h.protocol {
+            Protocol::Smtp if http => "mailed to",
+            _ if http => "requested",
+            _ => "looked up",
+        };
         let k = kind(&p.check);
         sh.report(Finding {
             check: p.check.clone(),
@@ -535,11 +554,7 @@ pub(crate) async fn collect(sh: &Shared) -> Option<String> {
             payload: p.payload.clone(),
             detail: format!(
                 "The host {} sent in {} was {} by {} ({}); nothing else could have sent that name.",
-                h.name,
-                p.point,
-                if http { "requested" } else { "looked up" },
-                h.remote,
-                h.summary
+                h.name, p.point, how, h.remote, h.summary
             ),
             remediation: k.remediation.into(),
             cwe: vec![k.cwe],

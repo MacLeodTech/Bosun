@@ -1,6 +1,6 @@
 {
  "target": "dvwa",
- "source": "item 7 run, 2026-12-23",
+ "source": "item 7 run, 2026-12-23; access case added from the phase 2 run, 2026-12-24",
  "expected": [
   {
    "class": "sqli",
@@ -41,6 +41,10 @@
   {
    "class": "session",
    "path": "/vulnerabilities/weak_id/"
+  },
+  {
+   "class": "access",
+   "path": "/vulnerabilities/authbypass/"
   }
  ]
 }

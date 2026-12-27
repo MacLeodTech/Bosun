@@ -47,6 +47,10 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     if o.enabled(GRAPHQL) {
         crate::checks::boxed(|| graphql(sh, req)).await;
     }
+    crate::checks::boxed(|| crate::login_checks::login_checks(sh, req)).await;
+    if o.enabled(crate::forgery::CSRF) {
+        crate::checks::boxed(|| crate::forgery::csrf_check(sh, req)).await;
+    }
     if o.enabled(SESSION) {
         crate::checks::boxed(|| session(sh, req)).await;
     }
@@ -70,6 +74,18 @@ pub(crate) async fn whole(sh: &Shared, req: &Req) {
     }
     if o.enabled(crate::race::RACE_CONDITION) {
         crate::checks::boxed(|| crate::race::race(sh, req)).await;
+    }
+    if o.enabled(crate::hosts::HTTP_METHODS) {
+        crate::checks::boxed(|| crate::hosts::methods(sh, req)).await;
+    }
+    if o.enabled(crate::hosts::EXPOSED_CONSOLE) {
+        crate::checks::boxed(|| crate::hosts::consoles(sh, req)).await;
+    }
+    if o.enabled(crate::hosts::PREDICTABLE_SESSION) {
+        crate::checks::boxed(|| crate::hosts::predictable_session(sh, req)).await;
+    }
+    if o.enabled(crate::markup::MASS_ASSIGNMENT) {
+        crate::checks::boxed(|| crate::markup::mass_assignment(sh, req)).await;
     }
     if o.enabled(TLS) {
         crate::checks::boxed(|| tls(sh, req)).await;
@@ -314,8 +330,8 @@ async fn xxe_switch(sh: &Shared, req: &Req) {
 
 // ---- file upload -----------------------------------------------------------------------------------------------
 
-/// A multipart body with the first file's name and content replaced.
-fn with_upload(body: &str, name: &str, content: &str) -> Option<String> {
+/// A multipart body with the first file's name and content replaced, and its part's `Content-Type` when one is given.
+fn with_upload(body: &str, name: &str, content: &str, part_type: Option<&str>) -> Option<String> {
     const KEY: &str = "filename=\"";
     let at = body.find(KEY)? + KEY.len();
     let name_end = body[at..].find('"')? + at;
@@ -323,10 +339,49 @@ fn with_upload(body: &str, name: &str, content: &str) -> Option<String> {
     let head = out[at..].find("\r\n\r\n")? + at + 4;
     let tail = out[head..].find("\r\n--")? + head;
     out.replace_range(head..tail, content);
+    if let Some(kind) = part_type {
+        // The part's headers run from the boundary before the name to the blank line.
+        let start = out[..at].rfind("\r\n--").unwrap_or(0);
+        let headers = out[start..head - 4].to_ascii_lowercase();
+        let line = format!("Content-Type: {kind}");
+        match headers.find("\r\ncontent-type:") {
+            Some(i) => {
+                let from = start + i + 2;
+                let to = out[from..].find("\r\n").map_or(head - 4, |e| from + e);
+                out.replace_range(from..to, &line);
+            }
+            None => out.insert_str(head - 4, &format!("\r\n{line}")),
+        }
+    }
     Some(out)
 }
 
-/// A file with a script extension is accepted and the application confirms the name. Destructive: it uploads.
+/// Whether `body` says next to `name` that the file was not taken: a `200` that refuses often repeats the name. Only
+/// the words around the name are read, as an upload page may state its limits elsewhere.
+fn refuses(body: &str, name: &str) -> bool {
+    const NO: &[&str] = &[
+        "not allowed",
+        "not an allowed",
+        "not permitted",
+        "not accepted",
+        "not supported",
+        "not uploaded",
+        "disallowed",
+        "invalid file",
+        "forbidden",
+        "only accept",
+    ];
+    let body = body.to_ascii_lowercase();
+    body.match_indices(&name.to_ascii_lowercase()).any(|(at, _)| {
+        let from = at.saturating_sub(100);
+        let to = (at + name.len() + 100).min(body.len());
+        let near = String::from_utf8_lossy(&body.as_bytes()[from..to]);
+        NO.iter().any(|no| near.contains(no))
+    })
+}
+
+/// A file with a script extension is accepted and the application confirms the name. A refused one is sent once more
+/// claiming to be an image, for a handler that trusts what the client says. Destructive: it uploads.
 async fn file_upload(sh: &Shared, req: &Req) {
     let ct = req.content_type();
     if !ct.to_ascii_lowercase().starts_with("multipart/form-data") || req.method() != "POST" {
@@ -339,14 +394,23 @@ async fn file_upload(sh: &Shared, req: &Req) {
     }
     for ext in exts {
         let name = format!("{}.{ext}", sh.marker());
-        let Some(doc) = with_upload(&body, &name, &format!("bosun upload test {name}")) else {
-            return;
-        };
-        let r = req.with_body("POST", &ct, &doc);
-        let Some(a) = sh.send(&r, r.bytes(None)).await else {
-            return;
-        };
-        if (200..300).contains(&a.status) && a.body.contains(&name) {
+        for claimed in [None, Some("image/png")] {
+            let content = format!("bosun upload test {name}");
+            let Some(doc) = with_upload(&body, &name, &content, claimed) else {
+                return;
+            };
+            let r = req.with_body("POST", &ct, &doc);
+            let Some(a) = sh.send(&r, r.bytes(None)).await else {
+                return;
+            };
+            if !(200..300).contains(&a.status) || !a.body.contains(&name) || refuses(&a.body, &name) {
+                continue;
+            }
+            let how = claimed.map_or_else(String::new, |t| {
+                format!(
+                    " when its part claimed to be `{t}`, so the content type the client states is trusted,"
+                )
+            });
             report_at(
                 sh,
                 req,
@@ -359,12 +423,12 @@ async fn file_upload(sh: &Shared, req: &Req) {
                     confidence: Confidence::Firm,
                     payload: name.clone(),
                     detail: format!(
-                        "A file named {name} was accepted (status {}) and the answer names it: the application \
-                         does not restrict the extension of uploads. The file holds only a line of text.",
+                        "A file named {name} was accepted{how} (status {}) and the answer names it: the \
+                         application does not restrict the extension of uploads. The file holds only a line of text.",
                         a.status
                     ),
-                    remediation: "Allow only the extensions you need, rename files on save, store uploads outside \
-                                  the web root and never run them.",
+                    remediation: "Allow only the extensions you need, check the content and not the stated type, \
+                                  rename files on save, store uploads outside the web root and never run them.",
                     cwe: 434,
                 },
             );
@@ -374,53 +438,6 @@ async fn file_upload(sh: &Shared, req: &Req) {
 }
 
 // ---- JWT -------------------------------------------------------------------------------------------------------
-
-/// Secrets people really use, as the passive check does (a small list: a weak key is found offline, nothing is
-/// sent).
-const WEAK_SECRETS: &[&str] = &[
-    "secret",
-    "password",
-    "123456",
-    "changeme",
-    "jwt",
-    "jwt_secret",
-    "jwtsecret",
-    "key",
-    "admin",
-    "test",
-    "default",
-    "your-256-bit-secret",
-    "supersecret",
-    "s3cr3t",
-    "qwerty",
-    "letmein",
-    "mysecret",
-    "secretkey",
-    "token",
-    "",
-];
-
-/// Whether a token's HMAC signature verifies with a weak secret, and which.
-fn weak_secret(alg: &str, signing_input: &str, sig: &[u8]) -> Option<&'static str> {
-    use hmac::{Hmac, KeyInit, Mac};
-    use sha2::{Sha256, Sha384, Sha512};
-    macro_rules! find {
-        ($h:ty) => {
-            WEAK_SECRETS.iter().copied().find(|s| {
-                <Hmac<$h> as KeyInit>::new_from_slice(s.as_bytes()).is_ok_and(|mut m| {
-                    m.update(signing_input.as_bytes());
-                    m.verify_slice(sig).is_ok()
-                })
-            })
-        };
-    }
-    match alg {
-        "HS256" => find!(Sha256),
-        "HS384" => find!(Sha384),
-        "HS512" => find!(Sha512),
-        _ => None,
-    }
-}
 
 /// How many probe documents and tokens `text` yields (for the fuzz target, which only needs it not to panic).
 pub(crate) fn probe_documents(text: &str) -> usize {
@@ -502,7 +519,7 @@ async fn jwt(sh: &Shared, req: &Req) {
         };
         let alg = head["alg"].as_str().unwrap_or("").to_string();
         if let Some(sig) = B64.decode(s).ok().filter(|s| !s.is_empty())
-            && let Some(secret) = weak_secret(&alg, &format!("{h}.{p}"), &sig)
+            && let Some(secret) = bosun_checks::weak_jwt_secret(&alg, &format!("{h}.{p}"), &sig)
         {
             report_at(
                 sh,
@@ -1088,7 +1105,7 @@ fn cookie(v: &str) -> Option<(String, String, Vec<String>)> {
     ))
 }
 
-fn session_name(n: &str) -> bool {
+pub(crate) fn session_name(n: &str) -> bool {
     let n = n.to_ascii_lowercase();
     ["sess", "token", "auth", "jwt", "login"]
         .iter()
@@ -1103,6 +1120,19 @@ fn cookies(a: &Answer) -> Vec<(String, String, Vec<String>)> {
         .iter()
         .filter(|(k, _)| k == "set-cookie")
         .filter_map(|(_, v)| cookie(v))
+        .collect()
+}
+
+/// `(name, value)` of each cookie the answer sets.
+pub(crate) fn cookie_values(a: &Answer) -> Vec<(String, String)> {
+    cookies(a).into_iter().map(|(n, value, _)| (n, value)).collect()
+}
+
+/// `(name, attributes)` of each cookie the answer sets, attributes lowercased.
+pub(crate) fn cookie_attributes(a: &Answer) -> Vec<(String, Vec<String>)> {
+    cookies(a)
+        .into_iter()
+        .map(|(n, _, attributes)| (n, attributes))
         .collect()
 }
 
@@ -1404,13 +1434,38 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_from_the_public_list_verifies_and_a_random_key_does_not() {
+        let found = |secret: &[u8]| {
+            let sig = hmac_sign("HS256", "h.p", secret).unwrap();
+            bosun_checks::weak_jwt_secret("HS256", "h.p", &sig)
+        };
+        assert_eq!(found(b"random"), Some("random"));
+        assert_eq!(found(b"q8Zr2vLw0xN5mT1hYb7uKc4sPd9eJg3A"), None);
+    }
+
+    #[test]
     fn upload_name_and_content_are_replaced() {
         let b = "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nhello\r\n--B--\r\n";
-        let r = with_upload(b, "x.php", "marker").unwrap();
+        let r = with_upload(b, "x.php", "marker", None).unwrap();
         assert!(
             r.contains("filename=\"x.php\"") && r.contains("\r\n\r\nmarker\r\n--B--"),
             "{r}"
         );
+    }
+
+    #[test]
+    fn the_uploaded_part_can_claim_a_content_type() {
+        let body = |header: &str| {
+            format!(
+                "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"{header}\r\n\r\nhello\r\n--B--\r\n"
+            )
+        };
+        let part = "\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x.php\"\r\nContent-Type: image/png\r\n\r\nm\r\n--B--\r\n";
+        // Replaced where the part had one, added where it had none.
+        for given in ["\r\nContent-Type: text/plain", ""] {
+            let r = with_upload(&body(given), "x.php", "m", Some("image/png")).unwrap();
+            assert_eq!(r, format!("--B{part}"), "{given:?}");
+        }
     }
 
     #[test]

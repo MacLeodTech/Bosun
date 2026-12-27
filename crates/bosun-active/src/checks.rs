@@ -155,7 +155,11 @@ pub(crate) async fn run_check(sh: &Shared, req: &Req, point: &Point, id: &str) {
         }
         OPEN_REDIRECT => step(OPEN_REDIRECT, || open_redirect(sh, req, point)).await,
         CRLF_INJECTION => step(CRLF_INJECTION, || crlf_injection(sh, req, point)).await,
-        _ => {}
+        _ => {
+            if let Some(id) = crate::markup::POINT.iter().find(|m| **m == id) {
+                step(id, || crate::markup::run(sh, req, point, id)).await;
+            }
+        }
     }
 }
 
@@ -205,7 +209,8 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
         sh.count(|a| a.fixed_points += 1);
         return;
     }
-    // One of a fixed set: the comparisons are not spent on it, the single probe that draws a parser error still is.
+    // One of a fixed set: the XPath and LDAP comparisons are not spent on it, the single probe that draws a parser error
+    // still is. SQL injection is tested in full: a server that never checks the list takes any value.
     let choice = o.prune && class == crate::points::FieldClass::Choice;
     if o.enabled(SQLI_ERROR) {
         step(SQLI_ERROR, || sqli_error(sh, req, point)).await;
@@ -213,10 +218,10 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     if o.enabled(XSS_REFLECTED) {
         step(XSS_REFLECTED, || xss_reflected(sh, req, point)).await;
     }
-    if !skip_differential(sh, class) && o.enabled(SQLI_BOOLEAN) {
+    if !skip_differential(sh, crate::points::FieldClass::Free) && o.enabled(SQLI_BOOLEAN) {
         step(SQLI_BOOLEAN, || sqli_boolean(sh, req, point)).await;
     }
-    if !(o.prune && class == crate::points::FieldClass::Choice) && o.enabled(SQLI_TIME) {
+    if o.enabled(SQLI_TIME) {
         step(SQLI_TIME, || sqli_time(sh, req, point)).await;
     }
     if o.enabled(crate::fingerprint::SQLI_FINGERPRINT) {
@@ -237,19 +242,45 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     if o.enabled(PATH_TRAVERSAL) {
         step(PATH_TRAVERSAL, || path_traversal(sh, req, point)).await;
     }
-    let compare = !skip_differential(sh, class);
-    if (compare || choice) && o.enabled(crate::injection::XPATH_INJECTION) {
-        step(crate::injection::XPATH_INJECTION, || {
-            crate::injection::xpath(sh, req, point, compare)
+    if o.enabled(crate::code::NOSQL_INJECTION) {
+        step(crate::code::NOSQL_INJECTION, || {
+            crate::code::nosql(sh, req, point)
         })
         .await;
     }
-    let compare = !skip_differential(sh, class);
-    if (compare || choice) && o.enabled(crate::injection::LDAP_INJECTION) {
-        step(crate::injection::LDAP_INJECTION, || {
-            crate::injection::ldap(sh, req, point, compare)
+    if !choice && o.enabled(crate::code::CODE_INJECTION) {
+        step(crate::code::CODE_INJECTION, || {
+            crate::code::code_injection(sh, req, point)
         })
         .await;
+    }
+    if o.enabled(crate::code::RFI) {
+        step(crate::code::RFI, || crate::code::rfi(sh, req, point)).await;
+    }
+    if o.enabled(crate::injection::XPATH_INJECTION) {
+        let compare = !skip_differential(sh, class);
+        if compare || choice {
+            step(crate::injection::XPATH_INJECTION, || {
+                crate::injection::xpath(sh, req, point, compare)
+            })
+            .await;
+        }
+    }
+    if o.enabled(crate::injection::LDAP_INJECTION) {
+        let compare = !skip_differential(sh, class);
+        if compare || choice {
+            step(crate::injection::LDAP_INJECTION, || {
+                crate::injection::ldap(sh, req, point, compare)
+            })
+            .await;
+        }
+    }
+    // Output flaws, each asking first whether it could work here (see `markup.rs`); after the reflection check,
+    // whose probe answers for them whether the value comes back.
+    for id in crate::markup::POINT {
+        if o.enabled(id) {
+            step(id, || crate::markup::run(sh, req, point, id)).await;
+        }
     }
     if o.enabled(OPEN_REDIRECT) {
         step(OPEN_REDIRECT, || open_redirect(sh, req, point)).await;
@@ -274,8 +305,8 @@ pub(crate) async fn run(sh: &Shared, req: &Req, point: &Point) {
     }
 }
 
-/// Whether the differential checks (boolean SQL injection, XPath, LDAP) leave this point alone: its value has not
-/// changed the page in any answer so far. Counted once per point.
+/// Whether a differential check (boolean SQL injection, XPath, LDAP) leaves this point alone: its value has not
+/// changed the page in any answer so far, or (XPath and LDAP only) it is one of a fixed set. Counted once per point.
 fn skip_differential(sh: &Shared, class: crate::points::FieldClass) -> bool {
     if sh.opts.prune && class == crate::points::FieldClass::Choice {
         // One of a fixed set: the cheap checks cover it. Counted once per point, like an inert one.
@@ -300,6 +331,16 @@ tokio::task_local! {
     pub(crate) static HELD: std::sync::Arc<std::sync::Mutex<Vec<Finding>>>;
 }
 
+/// Whether check `id` has found something at this point, held for its second run or already reported.
+pub(crate) fn already_found(sh: &Shared, req: &Req, point: &Point, id: &str) -> bool {
+    let label = req.label(point);
+    let held = HELD.try_with(|h| {
+        h.lock()
+            .is_ok_and(|h| h.iter().any(|f| f.check == id && f.point == label))
+    });
+    held.unwrap_or(false) || sh.has_finding(req, point, id)
+}
+
 /// Whether [`run_check`] can run the check again on one point.
 fn reproducible(id: &str) -> bool {
     use crate::injection::{LDAP_INJECTION, XPATH_INJECTION};
@@ -315,6 +356,12 @@ fn reproducible(id: &str) -> bool {
         LDAP_INJECTION,
         OPEN_REDIRECT,
         CRLF_INJECTION,
+        crate::markup::SSI,
+        crate::markup::EL_INJECTION,
+        crate::markup::XSLT,
+        crate::markup::PARAMETER_POLLUTION,
+        crate::markup::MAIL_INJECTION,
+        crate::markup::CSV_INJECTION,
     ]
     .contains(&id)
 }
@@ -621,7 +668,7 @@ const CMD_FIX: &str =
     "Do not pass request data to a shell; call the program with an argument list and validate the value.";
 
 /// Two numbers and their product, new for every probe, so the product cannot be on the page by chance.
-fn sum(sh: &Shared) -> (u64, u64, u64) {
+pub(crate) fn sum(sh: &Shared) -> (u64, u64, u64) {
     let n = u64::from_str_radix(sh.marker().trim_start_matches("bsn"), 16).unwrap_or(7);
     let (a, b) = (1000 + n % 9000, 1000 + (n / 9000) % 9000);
     (a, b, a * b)

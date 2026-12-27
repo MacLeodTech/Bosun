@@ -161,22 +161,17 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
         Ok(snap)
     }
 
-    async fn trace(
-        &mut self,
-        url: &str,
-        canary: &str,
-        window_name: Option<&str>,
-    ) -> Result<Trace, BrowserError> {
+    async fn trace(&mut self, probe: &domxss::Probe, canary: &str) -> Result<Trace, BrowserError> {
         // Injected before the page's own scripts, and not subject to its CSP.
         let r = self
             .s
             .call(
                 "Page.addScriptToEvaluateOnNewDocument",
-                json!({"source": domxss::instrument_script(canary, window_name)}),
+                json!({"source": domxss::instrument_script(probe, canary)}),
             )
             .await?;
         let id = str_field(&r, "identifier")?;
-        let loaded = self.load(url).await;
+        let loaded = self.load(&probe.url).await;
         let text = match loaded {
             Ok(()) => self.evaluate(domxss::READ_JS).await,
             Err(e) => Err(e),
@@ -261,9 +256,14 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
                     if n.is_empty() {
                         continue;
                     }
-                    self.s
-                        .call("Network.setCookie", json!({"name": n, "value": val, "url": url}))
-                        .await?;
+                    let mut cookie = json!({"name": n, "value": val, "url": url, "path": "/"});
+                    if url.starts_with("https:") {
+                        // Required of a `__Host-` or `__Secure-` cookie.
+                        cookie["secure"] = json!(true);
+                    }
+                    // A cookie the browser will not take costs that cookie, not the page. A lost connection shows
+                    // at the next call.
+                    let _ = self.s.call("Network.setCookie", cookie).await;
                 }
             } else {
                 extra.insert(k.clone(), Value::String(v.clone()));
@@ -280,29 +280,53 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
     async fn submit_forms(&mut self, url: &str) -> Result<Vec<Observed>, BrowserError> {
         let mut seen = Vec::new();
         for index in 0..login::MAX_SUBMITS {
-            // Loading `#/login` over a page already on the app only changes the fragment: no `load` event comes.
-            self.load("about:blank").await?;
-            self.load(url).await?;
-            let answer = self.evaluate(&login::submit_script(index)).await?;
-            if answer != login::SUBMITTED {
+            if !self
+                .act(url, &login::submit_script(index), login::SUBMITTED, &mut seen)
+                .await?
+            {
                 break;
             }
-            self.s.loaded = false;
-            let end = Instant::now() + self.settle * 2;
-            while Instant::now() < end {
-                match timeout_at(end, self.s.pump()).await {
-                    Err(_) => break,
-                    Ok(r) => r?,
-                }
+        }
+        for index in 0..login::MAX_CLICKS {
+            if !self
+                .act(url, &login::click_script(index), login::CLICKED, &mut seen)
+                .await?
+            {
+                break;
             }
-            self.collect_bodies().await;
-            seen.extend(self.s.rec.take());
         }
         Ok(seen)
     }
 }
 
 impl<T: Transport + 'static> CdpPage<T> {
+    /// Load `url` afresh, run `script`, and if it answers `done` collect what the page sends for a while.
+    async fn act(
+        &mut self,
+        url: &str,
+        script: &str,
+        done: &str,
+        seen: &mut Vec<Observed>,
+    ) -> Result<bool, BrowserError> {
+        // Loading `#/login` over a page already on the app only changes the fragment: no `load` event comes.
+        self.load("about:blank").await?;
+        self.load(url).await?;
+        if self.evaluate(script).await? != done {
+            return Ok(false);
+        }
+        self.s.loaded = false;
+        let end = Instant::now() + self.settle * 2;
+        while Instant::now() < end {
+            match timeout_at(end, self.s.pump()).await {
+                Err(_) => break,
+                Ok(r) => r?,
+            }
+        }
+        self.collect_bodies().await;
+        seen.extend(self.s.rec.take());
+        Ok(true)
+    }
+
     /// Navigate, wait for `load` and for scripts to settle, answering paused requests meanwhile.
     async fn load(&mut self, url: &str) -> Result<(), BrowserError> {
         // The document request is also paused and checked; checking here first saves the round trip and keeps
@@ -722,6 +746,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_cookie_the_browser_refuses_costs_only_itself() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let conn = ScriptedConnector::new({
+            let log = log.clone();
+            move || {
+                let mut inner = browser(log.clone());
+                let log = log.clone();
+                ScriptedTransport::new(move |m| {
+                    if m["method"] == "Network.setCookie" && m["params"]["name"] == "bad" {
+                        log.lock().unwrap().push(m.clone());
+                        let error = json!({"code": -32602, "message": "Sanitizing cookie failed"});
+                        return vec![
+                            json!({"id": m["id"], "sessionId": m["sessionId"], "error": error}).to_string(),
+                        ];
+                    }
+                    inner(m)
+                })
+            }
+        });
+        let mut cfg = CdpConfig::new("ws://127.0.0.1:1/devtools/browser/x");
+        cfg.settle = Duration::ZERO;
+        let engine = CdpEngine::new(conn, cfg);
+        let b = engine.launch().await.unwrap();
+        let mut p = b.new_page(Arc::new(Allow("https://ok.test"))).await.unwrap();
+        p.set_headers(
+            "https://ok.test/app",
+            &[
+                ("Cookie".into(), "bad=1; __Host-sid=abc".into()),
+                ("X-Test".into(), "1".into()),
+            ],
+        )
+        .await
+        .unwrap();
+        let sent = log.lock().unwrap().clone();
+        // A `__Host-` cookie is only taken marked secure and for the whole host.
+        let host = sent.iter().find(|x| x["params"]["name"] == "__Host-sid").unwrap();
+        assert_eq!(host["params"]["secure"], json!(true));
+        assert_eq!(host["params"]["path"], json!("/"));
+        assert!(sent.iter().any(|x| x["method"] == "Network.setExtraHTTPHeaders"));
+    }
+
+    #[tokio::test]
     async fn a_trace_injects_the_script_first_and_reads_the_record_back() {
         let log = Arc::new(Mutex::new(Vec::new()));
         let conn = ScriptedConnector::new({
@@ -752,8 +818,13 @@ mod tests {
         let engine = CdpEngine::new(conn, cfg);
         let b = engine.launch().await.unwrap();
         let mut p = b.new_page(Arc::new(Allow("http://ok.test"))).await.unwrap();
+        let probe = |url: &str, name: Option<&str>| domxss::Probe {
+            url: url.into(),
+            window_name: name.map(String::from),
+            ..Default::default()
+        };
         let t = p
-            .trace("http://ok.test/#bsn1x1", "bsn1x1", Some("bsn1x1"))
+            .trace(&probe("http://ok.test/#bsn1x1", Some("bsn1x1")), "bsn1x1")
             .await
             .unwrap();
         assert_eq!(t.hits.len(), 1);
@@ -770,7 +841,7 @@ mod tests {
             .to_string();
         assert!(src.contains("\"bsn1x1\""));
         // A URL the policy refuses is not loaded.
-        let e = p.trace("http://evil.test/", "c", None).await.unwrap_err();
+        let e = p.trace(&probe("http://evil.test/", None), "c").await.unwrap_err();
         assert!(matches!(e, BrowserError::Navigation(_)));
     }
 

@@ -135,28 +135,43 @@ async fn a_buttons_label_gets_no_injection_check() {
     assert_eq!(r.answers.fixed_points, 0);
 }
 
+/// How often `color` was changed by a scan with these checks, when the form says it is a `kind`.
+async fn changes_of_color(kind: &str, checks: &[&str]) -> (usize, u64) {
+    let (port, seen) = server().await;
+    let t = Target {
+        url: format!("http://127.0.0.1:{port}/f?color=red"),
+        fields: [("color".to_string(), kind.to_string())].into_iter().collect(),
+        ..Target::default()
+    };
+    let o = Options {
+        checks: checks.iter().map(|c| (*c).to_string()).collect(),
+        concurrency: 1,
+        strength: Strength::Medium,
+        ..Options::default()
+    };
+    let r = scan(&engine(port), &o, &[t], Arc::new(()), &Control::new())
+        .await
+        .unwrap();
+    (changed(&seen, "color", "red"), r.answers.choice_points)
+}
+
 #[tokio::test]
-async fn a_field_that_is_one_of_a_fixed_set_gets_only_the_cheap_checks() {
-    let (port, seen) = server().await;
-    let r = run(
-        port,
-        &[("q", "text"), ("submit", "text"), ("color", "select")],
-        Strength::Medium,
-    )
-    .await;
-    let few = changed(&seen, "color", "red");
-    assert_eq!(r.answers.choice_points, 1, "{:?}", r.answers);
-    let (port, seen) = server().await;
-    run(
-        port,
-        &[("q", "text"), ("submit", "text"), ("color", "text")],
-        Strength::Medium,
-    )
-    .await;
-    let many = changed(&seen, "color", "red");
-    // The error-based check still ran on it; the boolean and time checks did not.
+async fn a_field_that_is_one_of_a_fixed_set_still_gets_sql_injection() {
+    let checks = ["active-sqli-error", "active-sqli-boolean", "active-sqli-time"];
+    let (select, left_out) = changes_of_color("select", &checks).await;
+    let (text, _) = changes_of_color("text", &checks).await;
+    assert_eq!(select, text);
+    assert_eq!(left_out, 0);
+}
+
+#[tokio::test]
+async fn a_fixed_set_field_is_still_left_out_of_xpath_and_ldap() {
+    let checks = ["active-xpath-injection", "active-ldap-injection"];
+    let (few, left_out) = changes_of_color("select", &checks).await;
+    let (many, _) = changes_of_color("text", &checks).await;
     assert!(few > 0, "{few}");
     assert!(few * 3 < many, "{few} against {many}");
+    assert_eq!(left_out, 1);
 }
 
 #[tokio::test]

@@ -20,10 +20,16 @@ mod bodies;
 mod cache;
 mod canary;
 mod checks;
+mod code;
 mod csrf;
+mod forgery;
+mod login_checks;
+mod markup;
+pub use csrf::is_token_name;
 mod extra;
 mod fingerprint;
 mod health;
+mod hosts;
 mod inert;
 mod injection;
 mod oast;
@@ -50,14 +56,62 @@ use tokio::task::JoinSet;
 pub use bodies::Layer;
 pub use fingerprint::SQLI_FINGERPRINT;
 pub use oast::{
-    CMDI_OAST, DNS_REBINDING_OAST, JWT_JKU_OAST, OastOptions, SQLI_OAST, SSRF_OAST, XSS_BLIND, XXE_OAST,
-    is_oast_check,
+    CMDI_OAST, DNS_REBINDING_OAST, JWT_JKU_OAST, OAST_CHECKS, OastOptions, SQLI_OAST, SSRF_OAST, XSS_BLIND,
+    XXE_OAST, is_oast_check,
 };
 pub use points::{Point, Req};
 pub use prune::Skipped;
 
 /// The checks this engine has: `(id, what it looks for)`.
 pub const CHECKS: &[(&str, &str)] = &[
+    (
+        markup::SSI,
+        "Server-side include injection: include directives in a value are run, tried where the value comes back",
+    ),
+    (
+        markup::EL_INJECTION,
+        "Expression language injection (`*{..}`, `%{..}`, preprocessing): a product is computed, tried where the value comes back",
+    ),
+    (
+        markup::XSLT,
+        "XSLT injection: a stylesheet element prints a product; tried on XML inputs and inputs that name a stylesheet or template",
+    ),
+    (
+        markup::PARAMETER_POLLUTION,
+        "Parameter pollution: a value written unencoded into a link adds parameters to it",
+    ),
+    (
+        markup::MAIL_INJECTION,
+        "Mail command injection: a line break in an address or subject draws the mail server's error; tried on inputs whose name says mail",
+    ),
+    (
+        markup::CSV_INJECTION,
+        "CSV formula injection: a value starts a cell of a CSV download as written",
+    ),
+    (
+        markup::MASS_ASSIGNMENT,
+        "Mass assignment (changes data: test systems or when named): a role or admin field the answer names can be set by sending it",
+    ),
+    (
+        hosts::PREDICTABLE_SESSION,
+        "Predictable session ids: the session cookie handed to a visitor repeats, counts up or hardly varies over twenty visits (once per host)",
+    ),
+    (
+        hosts::HTTP_METHODS,
+        "Risky HTTP methods: `TRACE /` sends the request back, or `OPTIONS /` allows WebDAV methods (none is tried; once per host)",
+    ),
+    (
+        hosts::EXPOSED_CONSOLE,
+        "Consoles and metrics open to a visitor: Spring Boot environment, Prometheus metrics, Apache server status, Go profiler, H2 console, phpMyAdmin (one GET each, once per host)",
+    ),
+    (
+        MISSING_AUTH,
+        "A request the scan's login made and a visitor was never shown is answered the same without any login (run by a scan that has crawled as a visitor too)",
+    ),
+    (
+        BROKEN_ACCESS,
+        "A request the scan's login made and a second account was never shown is answered the same to that account (run by a scan that was given a second account)",
+    ),
     (
         CUSTOM_YAML,
         "The project's enabled YAML checks that send requests (opt-in): each request template is sent to every target's own origin, through the gate, and its matchers decide the finding",
@@ -97,6 +151,38 @@ pub const CHECKS: &[(&str, &str)] = &[
     (
         checks::CMD_INJECTION,
         "OS command injection: an injected command's output (a computed number) comes back, or an injected sleep delays the answer",
+    ),
+    (
+        EXPOSED_FILE,
+        "Files served that should not be (backups, database dumps, environment files, repository data): found by discovery, which a scan of a test system runs",
+    ),
+    (
+        login_checks::DEFAULT_CREDENTIALS,
+        "Default credentials (tries passwords: test systems or when named): at most five well-known pairs on a login form",
+    ),
+    (
+        login_checks::USER_ENUMERATION,
+        "User enumeration (tries passwords: test systems or when named): a wrong password is answered differently for `admin` and a made-up name",
+    ),
+    (
+        login_checks::NO_LOCKOUT,
+        "No lockout (tries passwords: test systems or when named): eleven wrong passwords for the second account change nothing; it can leave that account locked",
+    ),
+    (
+        forgery::CSRF,
+        "Cross-site request forgery: a change signed in by a cookie that is not SameSite, with no anti-forgery token; on a test system it is sent again as if from another site",
+    ),
+    (
+        code::NOSQL_INJECTION,
+        "NoSQL injection: a value sent as an operator (`name[$ne]`, `{\"$ne\": ..}`) is acted on by the database, or an unknown operator draws its error",
+    ),
+    (
+        code::CODE_INJECTION,
+        "Code injection (PHP, Python, JavaScript): an expression is run by the language and prints products the request does not hold",
+    ),
+    (
+        code::RFI,
+        "Remote file inclusion: a data: address holding code is included and run",
     ),
     (
         checks::PATH_TRAVERSAL,
@@ -224,12 +310,17 @@ pub const CHECKS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Checks that change state in the application (they save data), off unless named in [`Options::checks`].
+/// Checks that change state in the application (they save data, or try passwords and can lock accounts), off unless
+/// named in [`Options::checks`] or the scan is of a test system.
 pub const DESTRUCTIVE: &[&str] = &[
     checks::XSS_STORED,
     checks::FILE_UPLOAD,
     oast::XSS_BLIND,
     race::RACE_CONDITION,
+    login_checks::DEFAULT_CREDENTIALS,
+    login_checks::USER_ENUMERATION,
+    login_checks::NO_LOCKOUT,
+    markup::MASS_ASSIGNMENT,
 ];
 
 pub fn is_destructive(id: &str) -> bool {
@@ -263,8 +354,18 @@ pub const OPT_IN: &[&str] = &[
 /// The project's YAML checks that have a `requests:` section (WP-54), supplied in [`Options::custom`]. Opt-in: a
 /// check is text a person wrote, and its requests can be any method with any body, so it runs only when named:
 /// either this id (every enabled YAML check) or a check's own id.
+pub use code::{CODE_INJECTION, NOSQL_INJECTION, RFI};
+pub use forgery::CSRF;
+pub use login_checks::{DEFAULT_CREDENTIALS, NO_LOCKOUT, USER_ENUMERATION, login_fields};
 pub use timing::TIMING_HINT;
 pub const CUSTOM_YAML: &str = "active-custom-yaml";
+
+/// Access control. Like [`DOM_XSS`] the engine here sends nothing for them: they compare identities, which the
+/// API's scan does from the crawls it was given.
+pub const MISSING_AUTH: &str = "active-missing-auth";
+/// Reported by a scan that runs discovery, not by the engine.
+pub const EXPOSED_FILE: &str = "active-exposed-file";
+pub const BROKEN_ACCESS: &str = "active-broken-access";
 
 /// Client-side desync, found through the browser like [`DOM_XSS`].
 pub const CLIENT_SIDE_DESYNC: &str = "active-client-side-desync";
@@ -360,6 +461,11 @@ pub struct Options {
     /// The target is a test system whose data may be changed: with no checks named, the [`DESTRUCTIVE`] ones run
     /// too. Off by default.
     pub test_system: bool,
+    /// The second account's user name, which the lockout check may try wrong passwords for. Without it that check
+    /// does not run.
+    pub lockout_user: Option<String>,
+    /// The user name the scan signs in with, which the login checks never try.
+    pub own_user: Option<String>,
     /// Put a fresh anti-CSRF token into form posts that carry one. On by default.
     pub csrf: bool,
     /// Report only findings at least this sure (ZAP's alert threshold). `None` reports all; the ones left out are
@@ -404,6 +510,8 @@ impl Default for Options {
             logged_out: None,
             session_poll: None,
             test_system: false,
+            lockout_user: None,
+            own_user: None,
             csrf: true,
             min_confidence: None,
             max_per_check: 0,
@@ -668,8 +776,7 @@ pub struct Answers {
     /// Fields that are a button's label or an anti-forgery token, per their form: no injection check was sent.
     #[serde(default)]
     pub fixed_points: u64,
-    /// Fields that are one of a fixed set (checkbox, radio, select): the boolean, time, XPath and LDAP checks were
-    /// left out.
+    /// Fields that are one of a fixed set (checkbox, radio, select): the XPath and LDAP comparisons were left out.
     #[serde(default)]
     pub choice_points: u64,
     /// Answers that meant the session had ended (a login page, a `401`); none of them reached a check.
@@ -703,6 +810,8 @@ impl Answers {
 
 /// State shared by the units of one scan.
 pub(crate) struct Shared {
+    /// Formulas saved by writes, looked for in the CSV downloads after the units (see `markup.rs`).
+    pub(crate) formulas: Mutex<Vec<markup::SavedFormula>>,
     engine: Engine,
     opts: Options,
     sink: Arc<dyn Sink>,
@@ -1749,6 +1858,7 @@ pub async fn scan_with_session(
             .or_else(|| opts.logged_out.clone()),
         lost_run: AtomicU64::new(0),
         csrf: Mutex::default(),
+        formulas: Mutex::default(),
         came_from: reqs
             .iter()
             .filter_map(|r| Some((r.base_url(), r.referer()?.to_string())))
@@ -1782,6 +1892,11 @@ pub async fn scan_with_session(
         }
         units.push((req.clone(), Point::Whole));
     }
+    let downloads: Vec<Arc<Req>> = units
+        .iter()
+        .filter(|(r, p)| *p == Point::Whole && markup::is_download(r))
+        .map(|(r, _)| r.clone())
+        .collect();
     let total = units.len();
     let mut queue = units.into_iter();
     let mut running: JoinSet<Option<(Arc<Req>, Point)>> = JoinSet::new();
@@ -1846,6 +1961,7 @@ pub async fn scan_with_session(
         Some(c) => c.ended(&shared).await,
         None => None,
     };
+    markup::saved_formulas(&shared, &downloads).await;
     let oast_error = oast::collect(&shared).await;
     let mut refused: Vec<String> = shared
         .refused
@@ -1946,6 +2062,12 @@ async fn run_unit(sh: &Shared, req: Arc<Req>, point: Point, second: bool) -> Opt
 
 /// The checks that send their probes in insertion points (a cookie among them), not once per request.
 const POINT_CHECKS: &[&str] = &[
+    markup::SSI,
+    markup::EL_INJECTION,
+    markup::XSLT,
+    markup::PARAMETER_POLLUTION,
+    markup::MAIL_INJECTION,
+    markup::CSV_INJECTION,
     checks::SQLI_ERROR,
     checks::SQLI_BOOLEAN,
     checks::SQLI_TIME,
@@ -1955,6 +2077,10 @@ const POINT_CHECKS: &[&str] = &[
     checks::SSTI,
     checks::CMD_INJECTION,
     checks::PATH_TRAVERSAL,
+    code::NOSQL_INJECTION,
+    code::CODE_INJECTION,
+    code::RFI,
+    forgery::CSRF,
     checks::OPEN_REDIRECT,
     checks::CRLF_INJECTION,
     injection::XPATH_INJECTION,

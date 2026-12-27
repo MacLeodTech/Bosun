@@ -116,7 +116,11 @@ async fn a_scan_of_the_testbed_pauses_resumes_finds_issues_and_is_audited() {
     assert_eq!(
         destructive,
         [
+            "active-mass-assignment",
             "active-xss-stored",
+            "active-default-credentials",
+            "active-user-enumeration",
+            "active-no-lockout",
             "active-file-upload",
             "active-xss-blind",
             "active-race-condition"

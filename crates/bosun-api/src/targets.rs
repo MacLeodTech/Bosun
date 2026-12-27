@@ -63,6 +63,8 @@ pub(crate) fn source_label(b: &ScanStartBody) -> String {
 pub(crate) async fn resolve(st: &AppState, b: &mut ScanStartBody) -> Result<Option<SourceSummary>, Response> {
     let bad = |m: &str| reject(StatusCode::BAD_REQUEST, m);
     b.since_ms = None;
+    // Only the server says what is replayed as whom.
+    b.access_plan = None;
     let sources = [
         !b.targets.is_empty(),
         b.from_crawl.is_some(),
@@ -273,7 +275,7 @@ pub fn from_request(
 
 /// A script, style sheet, image, font or source map: the browser loads it, but there is nothing in it to attack
 /// (scripts are read for the addresses they name, which the crawler does).
-fn is_static_file(path: &str) -> bool {
+pub(crate) fn is_static_file(path: &str) -> bool {
     let ext = path
         .rsplit('/')
         .next()
@@ -496,8 +498,18 @@ impl Found {
         query.sort();
         fields.sort();
         fields.dedup();
+        // A single-page app's route with parameters is a page of its own, though the server sees one address.
+        let route = bosun_browser::domxss::hash_query_names(&target.url);
+        let route = match bosun_browser::domxss::hash_route(&target.url) {
+            Some((path, _)) if !route.is_empty() => {
+                let mut names = route;
+                names.sort();
+                format!("#{path}?{}", names.join("&"))
+            }
+            _ => String::new(),
+        };
         let key = format!(
-            "{} {}://{}:{}{}?{} [{}]",
+            "{} {}://{}:{}{}?{} [{}] {route}",
             target.method.as_deref().unwrap_or("GET"),
             u.scheme(),
             u.host_str().unwrap_or(""),
@@ -514,7 +526,7 @@ impl Found {
 
 /// What to scan after a crawl: its pages, the requests its scripts made, and its forms filled with their default
 /// values. Requests with a body, forms and script calls alike, only when `post_forms` allows sending them.
-pub fn from_crawl(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
+pub(crate) fn from_crawl(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
     let mut found = Found::default();
     for p in report.pages.iter().filter(|p| is_page(p)) {
         found.add(from_request("GET", &p.url, &[], None, &[]), Vec::new());
@@ -539,7 +551,7 @@ pub fn from_crawl(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
         let method = f.method.to_ascii_uppercase();
         // As a browser sends it: with the one button that was pressed (the first, as Enter presses), never with all.
         let mut pressed = false;
-        let sent: Vec<bosun_crawl::Field> = f
+        let mut sent: Vec<bosun_crawl::Field> = f
             .fields
             .iter()
             .filter(|x| {
@@ -552,6 +564,7 @@ pub fn from_crawl(report: &Report, post_forms: bool) -> Vec<ScanTarget> {
             })
             .cloned()
             .collect();
+        bosun_crawl::keep_passwords_apart(&mut sent);
         let fields: Vec<&bosun_crawl::Field> = sent.iter().collect();
         let pairs: Vec<(&str, &str)> = fields
             .iter()
@@ -632,6 +645,51 @@ mod tests {
             forms,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn hash_routes_with_parameters_are_targets_of_their_own() {
+        let routes = [
+            "/",
+            "/#/search?q=1",
+            "/#/find?q=1",
+            "/#/track?id=1",
+            "/#/user?n=1",
+            "/#/about",
+            "/#top",
+        ];
+        let r = Report {
+            pages: routes
+                .iter()
+                .map(|p| page(&format!("http://x{p}"), "text/html"))
+                .collect(),
+            ..Default::default()
+        };
+        let found = from_crawl(&r, false);
+        let urls: Vec<&str> = found.iter().map(|t| t.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "http://x/",
+                "http://x/#/search?q=1",
+                "http://x/#/find?q=1",
+                "http://x/#/track?id=1",
+                "http://x/#/user?n=1",
+            ]
+        );
+        // Nor does grouping by shape take them for samples of one page.
+        assert_eq!(crate::shapes::group(found, 3).0.len(), 5);
+    }
+
+    #[test]
+    fn routes_that_differ_by_an_id_are_samples_of_one_page() {
+        let r = Report {
+            pages: (1..=10)
+                .map(|n| page(&format!("http://x/#/product/{n}?ref=a"), "text/html"))
+                .collect(),
+            ..Default::default()
+        };
+        assert_eq!(crate::shapes::group(from_crawl(&r, false), 3).0.len(), 3);
     }
 
     #[test]
@@ -724,6 +782,34 @@ mod tests {
         assert_eq!(t[0].url, "http://x/q?q=boat&go=Go");
         assert_eq!(t[0].fields.get("q").map(String::as_str), Some("text"));
         assert_eq!(t[0].fields.get("go").map(String::as_str), Some("submit"));
+    }
+
+    /// Both boxes of a change-password form filled alike would change the signed-in user's password.
+    #[test]
+    fn a_change_password_form_is_never_filled_with_two_matching_passwords() {
+        let password = |n| field(n, "", "password");
+        let t = from_crawl(
+            &forms(vec![
+                form(
+                    "GET",
+                    "http://x/change",
+                    "",
+                    vec![password("new"), password("conf")],
+                    &[],
+                ),
+                // A sign-up needs them to match.
+                form(
+                    "GET",
+                    "http://x/join",
+                    "",
+                    vec![field("user", "", "text"), password("pw"), password("again")],
+                    &[],
+                ),
+            ]),
+            false,
+        );
+        assert_eq!(t[0].url, "http://x/change?new=bosun-1&conf=bosun-2");
+        assert_eq!(t[1].url, "http://x/join?user=&pw=&again=");
     }
 
     /// A browser sends the one button that was pressed. Sending them all presses "Clear" with every "Sign".

@@ -397,9 +397,52 @@ pub fn sitemap_locs(xml: &str) -> (Vec<String>, bool) {
     (out, index)
 }
 
+/// In a form of password boxes only (a change of password), give each box a value of its own, none of them empty:
+/// two matching ones can change the signed-in user's password, and a box left empty matches the other once a check
+/// renames or drops it. A sign-up form, which has a name or address box too, is left alone, because there they have
+/// to match.
+pub fn keep_passwords_apart(fields: &mut [Field]) {
+    let passwords = fields.iter().filter(|f| f.kind == "password");
+    let current = passwords.clone().any(|f| {
+        let n = f.name.to_ascii_lowercase();
+        n.contains("old") || n.contains("current")
+    });
+    if !current
+        && passwords.count() < 3
+        && fields
+            .iter()
+            .any(|f| matches!(f.kind.as_str(), "text" | "email" | "tel" | "textarea"))
+    {
+        return;
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for f in fields.iter_mut().filter(|f| f.kind == "password") {
+        if f.value.is_empty() || seen.contains(&f.value) {
+            f.value = format!("bosun-{}", seen.len() + 1);
+        }
+        seen.push(f.value.clone());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A check that renames or drops one box leaves the other: were it empty, the application would see two
+    /// matching "nothings" and could store an empty password.
+    #[test]
+    fn every_box_of_a_password_change_gets_its_own_value() {
+        let field = |name: &str| Field {
+            name: name.into(),
+            kind: "password".into(),
+            value: String::new(),
+            submitted: true,
+        };
+        let mut fields = vec![field("new"), field("conf")];
+        keep_passwords_apart(&mut fields);
+        let values: Vec<&str> = fields.iter().map(|f| f.value.as_str()).collect();
+        assert_eq!(values, ["bosun-1", "bosun-2"]);
+    }
 
     #[test]
     fn finds_links_resources_base_and_title() {
@@ -507,5 +550,26 @@ mod tests {
         assert_eq!(v, ["http://h/a?x=1&y=2", "http://h/b"]);
         assert!(!idx);
         assert!(sitemap_locs("<sitemapindex><sitemap><loc>http://h/s.xml</loc></sitemap></sitemapindex>").1);
+    }
+
+    /// A current password, or three boxes, is a change of password even when a name box is shown with it.
+    #[test]
+    fn a_change_form_that_shows_the_name_is_still_kept_apart() {
+        for names in [&["old_password", "password"][..], &["a", "b", "c"][..]] {
+            let mut fields = vec![Field {
+                name: "user".into(),
+                value: "sam".into(),
+                kind: "text".into(),
+                submitted: true,
+            }];
+            fields.extend(names.iter().map(|n| Field {
+                name: (*n).into(),
+                value: String::new(),
+                kind: "password".into(),
+                submitted: true,
+            }));
+            keep_passwords_apart(&mut fields);
+            assert_ne!(fields[1].value, fields[2].value, "{names:?}");
+        }
     }
 }

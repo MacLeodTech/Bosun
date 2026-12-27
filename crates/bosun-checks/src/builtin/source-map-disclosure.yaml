@@ -1,0 +1,26 @@
+version: 1
+id: source-map-disclosure
+info:
+  name: Source map served
+  severity: low
+  confidence: firm
+  description: The response is a JavaScript or CSS source map. It gives anyone the original source, often with its comments, file names and unminified logic.
+  remediation: Do not deploy `.map` files to production, or serve them only to the people who debug it.
+  cwe: [540]
+  owasp: ["A05:2021 Security Misconfiguration"]
+  tags: [disclosure]
+passive:
+  matchers-condition: and
+  matchers:
+    - type: regex
+      part: body
+      regex:
+        - '\A(?:\)\]\}''[^\n]*\n)?\s*\{'
+    - type: regex
+      part: body
+      regex:
+        - '"version"\s*:\s*3\s*[,}]'
+    - type: regex
+      part: body
+      regex:
+        - '"sources"\s*:\s*\['

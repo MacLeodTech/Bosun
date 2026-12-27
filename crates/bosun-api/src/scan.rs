@@ -69,6 +69,10 @@ struct Inner {
     findings: Vec<ScanFinding>,
     error: Option<String>,
     report: Option<Report>,
+    access: Option<AccessSummary>,
+    discovery: Option<crate::stage::DiscoverySummary>,
+    /// Targets discovery added.
+    discovered: usize,
     last_event: Option<std::time::Instant>,
 }
 
@@ -233,7 +237,7 @@ pub struct ScanTarget {
     pub content_type: Option<String>,
     /// What the form this request came from says each field is (`text`, `hidden`, `submit`, `checkbox`, `radio`,
     /// `select`...), by field name. Buttons and anti-forgery tokens get no injection check, and a field that is one
-    /// of a fixed set gets only the cheap ones. Leave it out for a request that did not come from a form.
+    /// of a fixed set gets no XPath or LDAP comparison. Leave it out for a request that did not come from a form.
     #[serde(default)]
     pub fields: std::collections::BTreeMap<String, String>,
 }
@@ -354,11 +358,61 @@ pub struct ScanStartBody {
     /// An out-of-band (OAST) server: turns on the blind SSRF check.
     #[serde(default)]
     pub oast: Option<OastSpec>,
+    /// Test access control too: replay what only this scan's login was shown without a login and, given a second
+    /// account, as that account. Needs `from_crawl` and this scan's credentials (`headers` or a login).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<AccessSpec>,
+    /// Look for unlinked files and pages in the directories of the targets first, and test what is found. Default:
+    /// on for a test system.
+    #[serde(default)]
+    pub discover: Option<bool>,
+    /// Set by the server from `access` when the scan starts. Whatever a client sends is replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(ignore)]
+    pub access_plan: Option<crate::access::Candidates>,
     /// The targets (`host:port`) the user confirms for `active-sqli-fingerprint`, the intrusive SQL injection
     /// fingerprint (WP-83). The check is off unless named in `checks`, needs at least one, and never probes a target
     /// that is not listed. It only proves the injection and reads the DBMS, version, database name and user.
     #[serde(default)]
     pub confirm_fingerprint: Vec<String>,
+}
+
+/// The other identities of an access-control test (see [`ScanStartBody::access`]).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AccessSpec {
+    /// A finished crawl of the same start made with no credentials.
+    pub visitor_crawl: u64,
+    /// A finished crawl made with the second account: what it was shown is not reported as another user's.
+    #[serde(default)]
+    pub other_crawl: Option<u64>,
+    /// The second account's headers, each `Name: value`.
+    #[serde(default)]
+    pub other_headers: Vec<String>,
+    /// Or its login, instead of headers.
+    #[serde(default)]
+    pub other_session: Option<crate::sessionspec::SessionSpec>,
+    /// Or the name of a saved login macro.
+    #[serde(default)]
+    pub other_session_macro: Option<String>,
+    /// Text that belongs to this scan's account (its user name or e-mail address). A finding whose answer holds it
+    /// is `firm`, and an answer without it is not another's data at all.
+    #[serde(default)]
+    pub owner_marker: Option<String>,
+}
+
+/// What an access-control test compared.
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+pub struct AccessSummary {
+    /// Requests replayed with no credentials.
+    pub without_login: usize,
+    /// Of those, requests also replayed as the second account.
+    pub as_second_account: usize,
+    /// Requests these checks sent; they are in the scan's total and count against its limit.
+    pub requests: u64,
+    /// Answers not reported because the same page answers for something made up.
+    pub generic: usize,
+    /// What could not be tested, and why.
+    pub warnings: Vec<String>,
 }
 
 /// Out-of-band checks use the project's one OAST session (see `/oast`), shared with Repeater and Intruder. Giving
@@ -536,6 +590,11 @@ pub struct ScanDetail {
     #[serde(flatten)]
     pub info: ScanInfo,
     pub results: Vec<ScanFinding>,
+    /// What the access checks compared and could not; absent when the scan did not ask for them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access: Option<AccessSummary>,
+    /// What discovery did, when the scan ran it.
+    pub discovery: Option<crate::stage::DiscoverySummary>,
     /// Targets the gate refused (outside the scope). Never contacted. Filled when the scan has ended.
     pub refused: Vec<String>,
     /// The request cap ended the scan with work left.
@@ -567,7 +626,7 @@ pub struct ScanDetail {
     pub inert_points: u64,
     /// Fields that were a button's label or an anti-forgery token, per their form: no injection check was sent.
     pub fixed_points: u64,
-    /// Fields that were one of a fixed set (checkbox, radio, select): the boolean, time, XPath and LDAP checks left them out.
+    /// Fields that were one of a fixed set (checkbox, radio, select): the XPath and LDAP comparisons left them out.
     pub choice_points: u64,
     /// Answers that meant the session had ended; they reached no check and their units were run again.
     pub session_lost: u64,
@@ -627,7 +686,7 @@ fn info(j: &Job) -> ScanInfo {
     ScanInfo {
         id: j.id,
         state,
-        targets: j.targets,
+        targets: j.targets + g.discovered,
         created_ms: j.created_ms,
         units_done: g.units_done,
         units_total: g.units_total,
@@ -679,6 +738,8 @@ fn detail(j: &Job) -> ScanDetail {
         capped: r.capped,
         below_threshold: r.below_threshold,
         by_check: r.answers.by_check,
+        access: g.access.clone(),
+        discovery: g.discovery.clone(),
     }
 }
 
@@ -911,7 +972,100 @@ async fn dbms_hints(st: &AppState, confirmed: &[String]) -> Vec<(String, String)
     .unwrap_or_default()
 }
 
-type Prepared = (Options, Vec<Target>, Option<Arc<bosun_auth::Session>>);
+struct Prepared {
+    opts: Options,
+    targets: Vec<Target>,
+    session: Option<Arc<bosun_auth::Session>>,
+    access: Option<Access>,
+    discover: bool,
+}
+
+/// What the access checks replay, and as whom besides the scan's own login.
+struct Access {
+    plan: crate::access::Candidates,
+    other_headers: Vec<(String, String)>,
+    other_session: Option<Arc<bosun_auth::Session>>,
+    marker: Option<String>,
+}
+
+async fn access_of(st: &AppState, b: &ScanStartBody) -> Result<Option<Access>, String> {
+    let (Some(spec), Some(plan)) = (&b.access, &b.access_plan) else {
+        return Ok(None);
+    };
+    let login = match crate::sessionspec::resolve(st, &spec.other_session, &spec.other_session_macro).await {
+        Ok(s) => s,
+        Err(r) => return Err(why(r).await),
+    };
+    let other_session = match &login {
+        Some(s) => match crate::sessionspec::build(st, s).await {
+            Ok(s) => Some(s),
+            Err(r) => return Err(why(r).await),
+        },
+        None => None,
+    };
+    let mut other_headers = Vec::new();
+    for h in &spec.other_headers {
+        match header_pair(h) {
+            Ok(p) => other_headers.push(p),
+            Err(r) => return Err(why(r).await),
+        }
+    }
+    Ok(Some(Access {
+        plan: plan.clone(),
+        other_headers,
+        other_session,
+        marker: spec.owner_marker.clone(),
+    }))
+}
+
+/// The user name a login request sends, when it is written in its body (a form or a JSON object).
+fn user_name(login: &crate::sessionspec::SessionSpec) -> Option<String> {
+    let body = login.login.body.as_deref()?;
+    let fields: Vec<(String, String)> = match serde_json::from_str::<serde_json::Value>(body) {
+        Ok(serde_json::Value::Object(o)) => o
+            .into_iter()
+            .filter_map(|(k, v)| Some((k, v.as_str()?.to_string())))
+            .collect(),
+        _ => url::form_urlencoded::parse(body.as_bytes())
+            .into_owned()
+            .collect(),
+    };
+    let (user, _) = bosun_active::login_fields(&fields)?;
+    fields
+        .into_iter()
+        .find(|(k, v)| *k == user && !v.is_empty() && !v.contains("{{"))
+        .map(|(_, v)| v)
+}
+
+/// The scan's own user name, and the second account's when the lockout check may try it: only when it is known to be
+/// another account than the scan's own.
+async fn login_users(st: &AppState, b: &ScanStartBody) -> (Option<String>, Option<String>) {
+    let own_login = crate::sessionspec::resolve(st, &b.session, &b.session_macro).await;
+    let own = own_login
+        .as_ref()
+        .ok()
+        .and_then(|s| s.as_ref().and_then(user_name));
+    // A login given as headers names nobody.
+    let by_header = b.headers.iter().any(|h| {
+        let name = h.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+        name == "cookie" || name == "authorization"
+    });
+    let signed_in = !matches!(own_login, Ok(None)) || by_header;
+    let Some(spec) = b.access.as_ref() else {
+        return (own, None);
+    };
+    let other = crate::sessionspec::resolve(st, &spec.other_session, &spec.other_session_macro)
+        .await
+        .ok()
+        .flatten()
+        .as_ref()
+        .and_then(user_name);
+    let other = other.filter(|other| match &own {
+        Some(own) => !own.eq_ignore_ascii_case(other),
+        None => !signed_in,
+    });
+    (own, other)
+}
 
 async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
     let custom = custom_active(st).await;
@@ -944,7 +1098,14 @@ async fn prepare(st: &AppState, b: &ScanStartBody) -> Result<Prepared, String> {
         );
         opts.oast = Some(bosun_active::OastOptions { client: view, wait });
     }
-    Ok((opts, targets, session))
+    (opts.own_user, opts.lockout_user) = login_users(st, b).await;
+    Ok(Prepared {
+        opts,
+        targets,
+        session,
+        access: access_of(st, b).await?,
+        discover: b.discover.unwrap_or(b.test_system),
+    })
 }
 
 /// Starts the waiting scans, oldest first, while a running slot is free.
@@ -975,7 +1136,7 @@ async fn launch(st: AppState, job: Arc<Job>) {
         None => Err("the scan's request is missing".into()),
     };
     match prepared {
-        Ok((opts, targets, session)) => {
+        Ok(prepared) => {
             let (p, id) = (job.project.clone(), job.id as i64);
             let _ = tokio::task::spawn_blocking(move || p.scan_queue_mark_running(id)).await;
             st.inner.events.send(ProxyEvent::ScanProgress {
@@ -985,7 +1146,7 @@ async fn launch(st: AppState, job: Arc<Job>) {
                 requests: 0,
                 findings: 0,
             });
-            run(st, job, opts, targets, session).await;
+            run(st, job, prepared).await;
         }
         Err(e) => {
             end_unrun(&st, &job, false, Some(e)).await;
@@ -994,30 +1155,168 @@ async fn launch(st: AppState, job: Arc<Job>) {
     }
 }
 
-async fn run(
-    st: AppState,
-    job: Arc<Job>,
-    opts: Options,
-    targets: Vec<Target>,
-    session: Option<Arc<bosun_auth::Session>>,
-) {
+/// The headers the browser checks send: the scan's own, with the session login's over them as the engine does it (its
+/// identity replaces any `Cookie` and `Authorization` given). The second value says why the session could not be used.
+async fn browser_headers(
+    given: &[(String, String)],
+    session: Option<&bosun_auth::Session>,
+) -> (Vec<(String, String)>, Option<String>) {
+    let Some(session) = session else {
+        return (given.to_vec(), None);
+    };
+    match session.headers().await {
+        Ok((identity, _)) => {
+            let replaced = |name: &str| {
+                name.eq_ignore_ascii_case("cookie")
+                    || name.eq_ignore_ascii_case("authorization")
+                    || identity.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
+            };
+            let mut out: Vec<(String, String)> =
+                given.iter().filter(|(k, _)| !replaced(k)).cloned().collect();
+            out.extend(identity);
+            (out, None)
+        }
+        Err(e) => (given.to_vec(), Some(e.to_string())),
+    }
+}
+
+/// The targets the request checks are sent to: two that differ only in their fragment are one request to the server,
+/// so a single-page app's routes are not each tested again.
+fn without_route_twins(targets: &[Target]) -> Vec<Target> {
+    // By what is sent: whether the first one had a fragment, and where it is in `out`.
+    let mut seen = std::collections::HashMap::<_, (bool, usize)>::new();
+    let mut out: Vec<Target> = Vec::new();
+    for t in targets {
+        let address = t.url.split('#').next().unwrap_or("");
+        let fragment = address.len() != t.url.len();
+        let key = (
+            t.method.clone(),
+            address.to_string(),
+            t.headers.clone(),
+            t.body.clone(),
+            t.content_type.clone(),
+        );
+        match seen.get(&key) {
+            Some(&(first_had_one, at)) if fragment || first_had_one => {
+                // What a form says about the fields is kept, whichever twin came from it.
+                if out[at].fields.is_empty() {
+                    out[at].fields.clone_from(&t.fields);
+                }
+            }
+            _ => {
+                seen.insert(key, (fragment, out.len()));
+                out.push(t.clone());
+            }
+        }
+    }
+    out
+}
+
+async fn run(st: AppState, job: Arc<Job>, prepared: Prepared) {
+    let Prepared {
+        opts,
+        mut targets,
+        session,
+        access,
+        discover,
+    } = prepared;
+    let signed_in = session.clone();
     let sink = Arc::new(ApiSink {
         st: st.clone(),
         job: job.clone(),
     });
-    let mut result = bosun_active::scan_with_session(
-        &st.inner.repeater,
-        &opts,
-        &targets,
-        sink.clone(),
-        &job.ctl,
-        session,
-    )
-    .await;
+    // Discovery first: what it finds is attacked like any other target.
+    let mut stage = crate::stage::Stage::default();
+    if discover && !job.ctl.is_stopped() {
+        stage = crate::stage::discover(&st, &targets, &opts, session.clone(), &job.ctl, sink.as_ref()).await;
+        let added = stage.targets.len();
+        targets.append(&mut stage.targets);
+        let mut g = lock(&job.inner);
+        g.discovered = added;
+        g.discovery = Some(stage.summary.clone());
+        drop(g);
+    }
+    let found_requests = stage.summary.requests;
+    // Access checks go first of the replays: the attacks change the target's data and can end the sessions they compare.
+    let (mut access_found, mut access_requests, mut access_error) = (Vec::new(), 0, None);
+    if let Some(a) = access.filter(|_| !job.ctl.is_stopped()) {
+        let (own, error) = browser_headers(&opts.headers, signed_in.as_deref()).await;
+        let (other, other_error) = browser_headers(&a.other_headers, a.other_session.as_deref()).await;
+        let mut plan = a.plan;
+        let second = a.other_session.is_some() || !a.other_headers.is_empty();
+        let other = match other_error {
+            Some(e) => {
+                plan.skipped
+                    .push(format!("the second account could not sign in: {e}"));
+                None
+            }
+            None => second.then_some(other),
+        };
+        access_error = error;
+        let mut within = opts.clone();
+        if opts.max_requests > 0 {
+            // 0 means no limit, so what is used up is left as a limit of one.
+            within.max_requests = opts.max_requests.saturating_sub(found_requests).max(1);
+        }
+        let accounts = crate::access::Accounts {
+            own,
+            other,
+            marker: a.marker,
+        };
+        let (found, summary) =
+            crate::access::check(&st, &plan, &accounts, &within, &job.ctl, sink.as_ref()).await;
+        access_requests = summary.requests;
+        access_found = found;
+        lock(&job.inner).access = Some(summary);
+    }
+    // What the access checks left of the request limit. 0 means no limit, so a scan that used it all is given
+    // nothing to attack instead.
+    let mut limited = opts.clone();
+    let used = found_requests + access_requests;
+    let spent = opts.max_requests > 0 && used >= opts.max_requests;
+    let mut result = if spent {
+        Ok(bosun_active::Report {
+            truncated: true,
+            ..bosun_active::Report::default()
+        })
+    } else {
+        if opts.max_requests > 0 {
+            limited.max_requests = opts.max_requests - used;
+        }
+        bosun_active::scan_with_session(
+            &st.inner.repeater,
+            &limited,
+            &without_route_twins(&targets),
+            sink.clone(),
+            &job.ctl,
+            session,
+        )
+        .await
+    };
+    if let Ok(r) = &mut result {
+        r.requests += used;
+        r.findings.append(&mut stage.findings);
+        r.findings.append(&mut access_found);
+        r.stopped |= job.ctl.is_stopped();
+        if r.session_error.is_none() {
+            r.session_error = access_error;
+        }
+    }
     // DOM XSS goes through the browser, after the checks that send requests, and only when named.
     if opts.checks.iter().any(|c| bosun_active::is_browser_check(c)) && !job.ctl.is_stopped() {
-        match crate::browsercrawl::browser_checks(&st, &targets, &job.ctl, &opts.checks, opts.verify_tls)
-            .await
+        let (headers, error) = browser_headers(&opts.headers, signed_in.as_deref()).await;
+        if let (Some(e), Ok(r)) = (error, &mut result) {
+            r.session_error.get_or_insert(e);
+        }
+        match crate::browsercrawl::browser_checks(
+            &st,
+            &targets,
+            &job.ctl,
+            &opts.checks,
+            opts.verify_tls,
+            &headers,
+        )
+        .await
         {
             Ok(found) => {
                 for f in &found {
@@ -1104,7 +1403,12 @@ fn evict(jobs: &mut Vec<Arc<Job>>) {
 pub async fn start(State(st): State<AppState>, caller: Caller, Json(mut b): Json<ScanStartBody>) -> R {
     caller.require(Role::Tester)?;
     let from = crate::targets::source_label(&b);
+    // Read before `resolve`, which turns `from_crawl` into targets.
+    let access = crate::access::prepare(&st, &b)?;
     let source = crate::targets::resolve(&st, &mut b).await?;
+    if let Some(a) = access {
+        b.access_plan = Some(a.plan(&b.targets));
+    }
     // Everything is checked now, so a mistake is a 400 and not a failure later in the queue.
     let custom = custom_active(&st).await;
     let (opts, targets) = build(&b, &custom)?;
@@ -1112,6 +1416,20 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(mut b): Json
         crate::sessionspec::build(&st, &s).await?;
     }
     let with_session = b.session.is_some() || b.session_macro.is_some();
+    let access = match &b.access {
+        Some(a) => {
+            let other = crate::sessionspec::resolve(&st, &a.other_session, &a.other_session_macro).await?;
+            if let Some(s) = &other {
+                crate::sessionspec::build(&st, s).await?;
+            }
+            let second = !a.other_headers.is_empty() || other.is_some();
+            format!(
+                ", access checks as a visitor and {} account(s)",
+                1 + usize::from(second)
+            )
+        }
+        None => String::new(),
+    };
     let fingerprint = if opts.checks.iter().any(|c| bosun_active::is_intrusive(c)) {
         format!(
             ", intrusive SQL injection fingerprint (proof only) confirmed for {}",
@@ -1147,7 +1465,7 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(mut b): Json
             &st,
             "scan.start",
             &format!(
-                "scan {}: {} targets{from}{test_system}, strength {:?}, {}{}{}{}",
+                "scan {}: {} targets{from}{test_system}, strength {:?}, {}{}{}{}{access}",
                 id,
                 n_targets,
                 opts.strength,
@@ -1439,6 +1757,121 @@ mod hint_tests {
         // Web servers and generic runtimes say nothing about the database.
         for p in ["nginx", "apache", "express", "java-servlet", "openresty", ""] {
             assert_eq!(dbms_for_product(p), None, "{p}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod browser_header_tests {
+    use super::browser_headers;
+    use bosun_auth::{Capture, Expiry, LoginMacro, Session};
+    use bosun_scope::{Gate, RuleSpec, Scope, ScopeSpec};
+
+    #[tokio::test]
+    async fn the_browser_carries_the_session_over_a_given_cookie() {
+        let bed = bosun_testbed::start("127.0.0.1:0", None).await.unwrap();
+        let port = bed.addr.port();
+        let scope = Scope::compile(ScopeSpec {
+            include: vec![RuleSpec {
+                scheme: None,
+                host: "127.0.0.1".into(),
+                port: Some(port),
+                path: None,
+                allow_private: true,
+            }],
+            exclude: vec![],
+        })
+        .unwrap();
+        let engine =
+            bosun_http::Engine::new(Gate::new(scope), bosun_proxy::budget::MemoryBudget::new(64 << 20));
+        let body = "user=alice&pass=alicepw";
+        let login = LoginMacro {
+            target: bosun_model::Target::new(bosun_model::Scheme::Http, "127.0.0.1", port),
+            request: format!(
+                "POST /login HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\n\
+                 Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes(),
+            capture: Capture::Cookies,
+        };
+        let session = Session::new(engine, login, Expiry::default());
+        let given = [
+            ("cookie".to_string(), "stale=1".to_string()),
+            ("X-Tenant".to_string(), "a".to_string()),
+        ];
+
+        assert_eq!(browser_headers(&given, None).await, (given.to_vec(), None));
+
+        let (headers, error) = browser_headers(&given, Some(&session)).await;
+        assert_eq!(error, None);
+        let cookies: Vec<&str> = headers
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(cookies.len(), 1, "{headers:?}");
+        assert!(!cookies[0].contains("stale"), "{headers:?}");
+        assert!(headers.contains(&given[1]), "{headers:?}");
+    }
+}
+
+#[cfg(test)]
+mod route_twin_tests {
+    use super::without_route_twins;
+    use bosun_active::Target;
+
+    #[test]
+    fn a_route_of_a_page_already_tested_is_not_sent_to_the_server_again() {
+        let target = |url: &str| Target {
+            url: url.into(),
+            ..Default::default()
+        };
+        let targets = [
+            target("http://a/#/search?q=1"),
+            target("http://a/#/find?q=1"),
+            target("http://a/"),
+            target("http://a/x?y=1"),
+        ];
+        let sent: Vec<String> = without_route_twins(&targets).into_iter().map(|t| t.url).collect();
+        assert_eq!(sent, ["http://a/#/search?q=1", "http://a/x?y=1"]);
+    }
+
+    #[test]
+    fn what_a_form_says_about_the_fields_is_kept_from_the_twin_that_has_it() {
+        let plain = Target {
+            url: "http://a/?a=1#/r?x=1".into(),
+            ..Default::default()
+        };
+        let form = Target {
+            url: "http://a/?a=1".into(),
+            fields: [("a".to_string(), "submit".to_string())].into_iter().collect(),
+            ..Default::default()
+        };
+        let sent = without_route_twins(&[plain, form.clone()]);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].fields, form.fields);
+    }
+}
+
+#[cfg(test)]
+mod user_name_tests {
+    use super::user_name;
+
+    #[test]
+    fn a_password_or_a_kind_of_user_is_not_the_user_name() {
+        for (body, want) in [
+            (r#"{"username":"bob","userPassword":"s3cret"}"#, "bob"),
+            (
+                "user_type=customer&email=bob%40x.test&password=s3cret",
+                "bob@x.test",
+            ),
+        ] {
+            let spec: crate::sessionspec::SessionSpec = serde_json::from_value(serde_json::json!({
+                "login": { "url": "http://x.test/login", "body": body }, "capture": { "kind": "cookies" }
+            }))
+            .unwrap();
+            assert_eq!(user_name(&spec).as_deref(), Some(want), "{body}");
         }
     }
 }

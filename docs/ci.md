@@ -35,8 +35,18 @@ bosun scan https://staging.example.com --fail-on high --sarif bosun.sarif
   `--timeout SECONDS` bound the work.
 
 **A test system.** By default no check saves data in the target. `--test-system` says it may: stored XSS, file upload,
-blind XSS (with `--oast`) and race conditions run too, and POST forms are sent. With `--check`, only the named checks
+blind XSS (with `--oast`), race conditions and the login checks below run too, and POST forms are sent. With `--check`, only the named checks
 run. Never use it against data you want to keep. The audit log records it.
+
+**Logins.** On a test system the login forms found are also tried for default credentials and for answers that tell
+user names apart, on one login form of each server. The lockout check needs the second account's user name and, for a
+signed-in scan, the scan's own, so it runs for scans started in the web UI or through the API with two logins
+(`session` and `access.other_session`), not from `--header` and `--other-header`.
+
+**Unlinked files.** `--discover` (on by default with `--test-system`; `--no-discover` turns it off) looks in the
+directories of the crawled pages for names nothing links to: up to 2,000 requests per host, within `--max-requests`
+and `--rate`. What it finds is tested like any page, and a backup, database dump or environment file that is served is
+reported (`active-exposed-file`).
 
 **Passive findings.** What the passive scanner sees on the scanned sites (cookie flags, headers, secrets in pages,
 known-vulnerable components) is part of the result: printed, in `--json` under `passive`, in the SARIF report and
@@ -102,8 +112,9 @@ The scan reads every answer's status, and the summary on stderr (and `--json`) s
   (`dropped, not found again on a second run`); `--no-reverify` reports the first run as it was.
 - **What a form field is.** A target from a crawled form carries each field's input type. A button's label (`submit`,
   `button`, `image`, `reset`) and a hidden anti-forgery token get no injection check (`fixed_points` in the summary);
-  a checkbox, radio or `select` gets only the cheap checks, without boolean and time SQL injection and without the
-  XPath and LDAP true/false conditions (their error probe is still sent) (`choice_points`; `--no-prune` turns this off). Any other hidden field, and anything the scan was given without a form, is tested in
+  a checkbox, radio or `select` is tested like any other field (a server need not check the value against the list)
+  except for the XPath and LDAP true/false conditions, where only the error probe is sent (`choice_points`;
+  `--no-prune` turns this off). Any other hidden field, and anything the scan was given without a form, is tested in
   full. The API takes the same as `fields` on a scan target.
 - **A failure with no message needs a control.** A bare `500` on an odd quote only counts when a value with characters
   that mean nothing to SQL (`^~`) does not fail too; a handler that rejects every odd input is not an injection.
@@ -111,6 +122,29 @@ The scan reads every answer's status, and the summary on stderr (and `--json`) s
   the summary, never silently); `--max-per-check N` stops a check at N findings and counts the rest by check, so a
   false-positive storm cannot bury a report. Both are off by default.
 - `requests by check` in the summary shows which checks cost the most requests.
+
+## Access control
+
+With `--header` (the scan is signed in) a crawled site is crawled once more with no credentials. Requests only the
+signed-in crawl was answered are replayed without a login, and `active-missing-auth` reports those answered the same.
+`--other-header` adds a second account, preferably one with fewer rights: what neither it nor a visitor was shown is
+replayed as it, for `active-broken-access`.
+
+```bash
+bosun scan https://app.example/ -H 'Cookie: sid=ADMIN' --other-header 'Cookie: sid=USER' \
+  --owner-marker admin@example.com --exclude logout
+```
+
+- `--owner-marker` is text belonging to the first account. A finding whose answer to the other identity holds it is
+  `firm`; otherwise it is `tentative`.
+- Only `GET` and `HEAD` are replayed (`POST`, `PUT`, `PATCH` with `--test-system`; `DELETE` never).
+- Not reported: pages with a password field, pages that answer the same for a made-up identifier, static files.
+- Access checks run before the attacks, count against `--max-requests` and follow `--rate`.
+- Not replayed: an address that carries a session (`?sid=...`, `;jsessionid=`).
+- Not tested: a page linked from nowhere the first account's crawl went; anything, when the visitor's crawl stops at
+  `--max-pages` (raise it); the second account, when its crawl does or its session does not work. Each is said.
+- `--no-access-checks` turns it off. A login macro (`session`) can be used through the API; the command line takes
+  headers.
 
 ## Exit codes
 

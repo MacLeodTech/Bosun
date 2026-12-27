@@ -167,6 +167,39 @@ pub(crate) async fn browser_pool(
 /// The most URLs a scan loads in the browser for DOM XSS.
 const MAX_DOM_URLS: usize = 50;
 
+/// The pages a scan opens in the browser: each GET target once, keeping the fragment only when it is a route with
+/// parameters (the rest of a fragment is replaced by the probes).
+fn browser_urls(targets: &[bosun_active::Target]) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    for t in targets {
+        let get = t.method.as_deref().is_none_or(|m| m.eq_ignore_ascii_case("GET"));
+        let plain = t.url.split('#').next().unwrap_or("");
+        let url = if bosun_browser::domxss::hash_query_names(&t.url).is_empty() {
+            plain
+        } else {
+            &t.url
+        };
+        if get
+            && t.body.is_none()
+            && bosun_crawl::parse_url(plain).is_some()
+            && !urls.iter().any(|u| u == url)
+        {
+            urls.push(url.to_string());
+        }
+    }
+    urls.truncate(MAX_DOM_URLS);
+    urls
+}
+
+/// For each URL, whether an earlier one is the same page: its query, fragment and `window.name` are probed once, and
+/// a later route of it only for its own parameters.
+fn probed_before(urls: &[String]) -> Vec<bool> {
+    let mut seen = std::collections::HashSet::new();
+    urls.iter()
+        .map(|u| !seen.insert(u.split('#').next().unwrap_or("")))
+        .collect()
+}
+
 /// Browser-driven checks for a scan (DOM XSS, client-side desync): each GET target is loaded in the browser with canaries in its sources, every request
 /// through the gate as source `scanner`. Needs a browser; an `Err` says why there is none. Findings use the
 /// active scanner's type so they show in the Scans panel, in diffs and as issues.
@@ -176,6 +209,7 @@ pub(crate) async fn browser_checks(
     ctl: &bosun_active::Control,
     checks: &[String],
     verify_tls: bool,
+    headers: &[(String, String)],
 ) -> Result<Vec<bosun_active::Finding>, String> {
     let want = |id: &str| checks.iter().any(|c| c == id);
     let Some(launcher) = st.inner.crawl_browser.as_ref() else {
@@ -184,15 +218,7 @@ pub(crate) async fn browser_checks(
     let Some(bin) = launcher.find() else {
         return Err("DOM XSS needs a browser: no Chromium-based browser found".into());
     };
-    let mut urls: Vec<String> = Vec::new();
-    for t in targets {
-        let get = t.method.as_deref().is_none_or(|m| m.eq_ignore_ascii_case("GET"));
-        let plain = t.url.split('#').next().unwrap_or("").to_string();
-        if get && t.body.is_none() && bosun_crawl::parse_url(&plain).is_some() && !urls.contains(&plain) {
-            urls.push(plain);
-        }
-    }
-    urls.truncate(MAX_DOM_URLS);
+    let urls = browser_urls(targets);
     let pool = browser_pool(
         st,
         &urls,
@@ -213,6 +239,8 @@ pub(crate) async fn browser_checks(
     if want(bosun_active::CLIENT_SIDE_DESYNC) {
         let mut origins: Vec<String> = Vec::new();
         for url in &urls {
+            // The probe compares what it asked for with what the server saw, which has no fragment.
+            let url = url.split('#').next().unwrap_or("");
             let origin = bosun_browser::desync::path_url(url, "/").unwrap_or_default();
             if origins.contains(&origin) {
                 continue;
@@ -223,11 +251,14 @@ pub(crate) async fn browser_checks(
             }
             let seed = seed.wrapping_add(500_000 + origins.len() as u64);
             // A refused or failed probe is no finding.
-            if let Ok(Some(d)) = bosun_browser::desync::scan_url(&pool, policy.clone(), url, seed).await {
+            if let Ok(Some(d)) =
+                bosun_browser::desync::scan_url(&pool, policy.clone(), url, headers, seed).await
+            {
                 out.push(desync_finding(&d));
             }
         }
     }
+    let again = probed_before(&urls);
     for (i, url) in urls.iter().enumerate() {
         if ctl.is_stopped() || !want(bosun_active::DOM_XSS) {
             break;
@@ -236,12 +267,17 @@ pub(crate) async fn browser_checks(
             &pool,
             policy.clone(),
             url,
+            headers,
             seed.wrapping_add(i as u64 * 1_000),
-            bosun_browser::domxss::Limits::default(),
+            bosun_browser::domxss::Limits {
+                routes_only: again[i],
+                ..Default::default()
+            },
             &|| ctl.is_stopped(),
         )
         .await;
-        out.extend(found.iter().map(dom_finding));
+        out.extend(found.xss.iter().map(dom_finding));
+        out.extend(found.openers.iter().map(|to| opener_finding(url, to)));
     }
     pool.shutdown().await;
     Ok(out)
@@ -279,6 +315,25 @@ fn desync_finding(d: &bosun_browser::desync::Desync) -> bosun_active::Finding {
     }
 }
 
+/// A link a script built that hands the site it opens a way back to this tab.
+fn opener_finding(url: &str, to: &str) -> bosun_active::Finding {
+    bosun_active::Finding {
+        check: "reverse-tabnabbing".into(),
+        title: "Link hands the opened site this tab (reverse tabnabbing)".into(),
+        severity: bosun_active::Severity::Low,
+        confidence: bosun_active::Confidence::Firm,
+        url: url.into(),
+        point: format!("link to {to}"),
+        payload: String::new(),
+        detail: "A link to another site opens a new tab with `rel=\"opener\"`: the site it opens can move this tab \
+                 elsewhere, to a copy of the login page for example."
+            .into(),
+        remediation: "Drop `rel=\"opener\"`, or use `rel=\"noopener\"`.".into(),
+        cwe: vec![1022],
+        flow_id: 0,
+    }
+}
+
 /// A DOM XSS result as a scan finding. A payload that ran is certain; a canary in a sink is tentative.
 fn dom_finding(d: &bosun_browser::domxss::DomXss) -> bosun_active::Finding {
     use bosun_active::{Confidence, Severity};
@@ -307,7 +362,7 @@ fn dom_finding(d: &bosun_browser::domxss::DomXss) -> bosun_active::Finding {
             d.probe_url
         ),
         remediation:
-            "Do not pass data from the URL or `window.name` to an HTML, script or navigation sink. Use \
+            "Check `event.origin` in message handlers, and do not pass data from the URL, `window.name`, the referrer or a message to an HTML, script or navigation sink. Use \
                       `textContent` or build elements with the DOM API, and validate what must be a URL."
                 .into(),
         cwe: vec![79],
@@ -413,6 +468,44 @@ pub async fn start(State(st): State<AppState>, caller: Caller, Json(b): Json<Bro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_browser_checks_load_each_route_with_parameters_once_and_no_bare_anchor() {
+        let target = |url: &str| bosun_active::Target {
+            url: url.into(),
+            ..Default::default()
+        };
+        let mut targets = vec![
+            target("http://a/#/search?q=1"),
+            target("http://a/#/find?q=1"),
+            target("http://a/#/search?q=1"),
+            target("http://a/#/about"),
+            target("http://a/#top"),
+            target("http://a/"),
+        ];
+        targets.push(bosun_active::Target {
+            method: Some("POST".into()),
+            ..target("http://a/post")
+        });
+        assert_eq!(
+            browser_urls(&targets),
+            ["http://a/#/search?q=1", "http://a/#/find?q=1", "http://a/"]
+        );
+        let many: Vec<_> = (0..80).map(|n| target(&format!("http://a/p{n}"))).collect();
+        assert_eq!(browser_urls(&many).len(), 50);
+    }
+
+    #[test]
+    fn only_the_first_url_of_a_page_has_the_whole_page_probed() {
+        let urls = [
+            "http://a/#/search?q=1",
+            "http://a/#/find?q=1",
+            "http://a/",
+            "http://a/p?x=1",
+        ]
+        .map(String::from);
+        assert_eq!(probed_before(&urls), [false, true, true, false]);
+    }
 
     #[test]
     fn what_the_browser_exchanged_is_stored_as_a_crawler_flow() {

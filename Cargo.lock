@@ -603,6 +603,7 @@ version = "0.5.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "bosun-active",
  "bosun-api",
  "bosun-ca",
  "bosun-checks",
@@ -650,6 +651,7 @@ dependencies = [
  "bosun-oast",
  "bosun-proxy",
  "bosun-scope",
+ "bosun-sequencer",
  "bosun-testbed",
  "hmac 0.13.0",
  "serde",

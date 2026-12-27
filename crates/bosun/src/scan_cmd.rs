@@ -143,7 +143,8 @@ pub struct ScanArgs {
     #[arg(long)]
     pub post_forms: bool,
     /// The target is a test system whose data may be changed: also run the checks that save data (stored XSS, file
-    /// upload, blind XSS with --oast, race condition) and send POST forms, as --post-forms does. With --check, only
+    /// upload, blind XSS with --oast, race condition) and the ones that try passwords (default credentials, user
+    /// enumeration, lockout), and send POST forms, as --post-forms does. With --check, only
     /// the named checks run.
     #[arg(long)]
     pub test_system: bool,
@@ -209,6 +210,25 @@ pub struct ScanArgs {
     /// Extra header for every request, `Name: value` (repeatable), such as an Authorization header.
     #[arg(short = 'H', long = "header")]
     pub headers: Vec<String>,
+    /// A second account's header, `Name: value` (repeatable), preferably one with fewer rights than `--header`'s. The
+    /// scan then also reports what that account can reach of what only the first was shown.
+    #[arg(long = "other-header", value_name = "HEADER")]
+    pub other_headers: Vec<String>,
+    /// Text that belongs to the `--header` account (its user name or e-mail address): an access finding whose answer
+    /// holds it is `firm`, and an answer without it is not reported.
+    #[arg(long, value_name = "TEXT")]
+    pub owner_marker: Option<String>,
+    /// Do not crawl as a visitor or compare access. With `--header` a crawled site is otherwise also tested for
+    /// pages that need no login.
+    #[arg(long)]
+    pub no_access_checks: bool,
+    /// Look for unlinked files and pages in the directories of the targets, test what is found, and report backups
+    /// and secrets that are served. On by default with `--test-system`.
+    #[arg(long, conflicts_with = "no_discover")]
+    pub discover: bool,
+    /// Do not look for unlinked files, even with `--test-system`.
+    #[arg(long)]
+    pub no_discover: bool,
     /// Let the scope reach loopback and private addresses (needed for a service on localhost or in a CI network).
     #[arg(long)]
     pub allow_private: bool,
@@ -375,6 +395,14 @@ pub async fn run(a: ScanArgs, cfg: Config, data_dir: Option<PathBuf>) -> Result<
             allow_private: a.allow_private,
         });
     }
+    if !a.other_headers.is_empty() {
+        if a.headers.is_empty() {
+            bail!("--other-header needs --header: it is the second account");
+        }
+        if a.import.is_some() || a.no_crawl || a.no_access_checks {
+            bail!("--other-header compares crawls: not with --import, --no-crawl or --no-access-checks");
+        }
+    }
     let imported = match &a.import {
         Some(p) => {
             let (t, notes) = import_targets(&a, p)?;
@@ -417,35 +445,10 @@ async fn scan(
         Some(t) => t,
         None if a.no_crawl => vec![target_json("GET", base.as_str(), &[], None)],
         None => {
-            let started = if a.browser {
-                c.crawl_browser_start(&json!({
-                    "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
-                    "concurrency": a.crawl_concurrency, "submit_get_forms": false,
-                    "submit_forms": (a.post_forms || a.test_system), "headers": a.headers, "exclude": a.exclude,
-                    "verify_tls": a.verify_tls,
-                }))
-                .await?
-            } else {
-                c.crawl_start(&json!({
-                    "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
-                    "submit_post_forms": (a.post_forms || a.test_system), "respect_robots": !a.ignore_robots, "exclude": a.exclude, "headers": a.headers, "rate": a.rate,
-                    "verify_tls": a.verify_tls,
-                }))
-                .await?
-            };
-            let id = started["id"]
-                .as_u64()
-                .context("the engine did not return a crawl id")?;
             if !a.quiet {
                 eprintln!("crawling {base}");
             }
-            let done = wait_crawl(c, id, limit).await?;
-            if done["state"].as_str() == Some("failed") {
-                bail!(
-                    "the crawl failed: {}",
-                    done["error"].as_str().unwrap_or("unknown error")
-                );
-            }
+            let (id, done) = run_crawl(a, c, base, &a.headers, &a.exclude, limit).await?;
             crawl = Some((id, done));
             Vec::new()
         }
@@ -468,6 +471,18 @@ async fn scan(
             sources.len()
         );
     }
+    // The other identities crawl now, before the scan's attacks have changed anything.
+    let access = match &crawl {
+        Some(_) if tests_access(a) => match compare_crawls(a, c, base, limit).await {
+            Ok(access) => Some(access),
+            // The scan itself still has its targets.
+            Err(e) => {
+                eprintln!("warning: access is not tested: {e:#}");
+                None
+            }
+        },
+        _ => None,
+    };
     let mut details = Vec::new();
     let mut ids = Vec::new();
     let mut timed_out = false;
@@ -495,6 +510,15 @@ async fn scan(
         if let Some(url) = &a.session_poll_url {
             body["session_poll"] = json!({ "url": url, "every_secs": a.session_poll_secs });
         }
+        if let Some(access) = &access {
+            body["access"] = access.clone();
+        }
+        // Left out, the server decides by `test_system`. Once is enough for a scan in several batches.
+        if !ids.is_empty() || a.no_discover {
+            body["discover"] = json!(false);
+        } else if a.discover {
+            body["discover"] = json!(true);
+        }
         body["csrf"] = json!(!a.no_csrf_refresh);
         body["min_confidence"] = json!(a.min_confidence);
         body["max_per_check"] = json!(a.max_per_check);
@@ -512,6 +536,96 @@ async fn scan(
     }
     let detail = merge_details(details);
     finish(a, c, &ids, &detail, timed_out).await
+}
+
+/// One crawl of `base` with `headers`, to its end.
+async fn run_crawl(
+    a: &ScanArgs,
+    c: &Client,
+    base: &url::Url,
+    headers: &[String],
+    exclude: &[String],
+    limit: Option<Instant>,
+) -> Result<(u64, Value)> {
+    let started = if a.browser {
+        c.crawl_browser_start(&json!({
+            "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
+            "concurrency": a.crawl_concurrency, "submit_get_forms": false,
+            "submit_forms": (a.post_forms || a.test_system), "headers": headers, "exclude": exclude,
+            "verify_tls": a.verify_tls,
+        }))
+        .await?
+    } else {
+        c.crawl_start(&json!({
+            "start": [base.as_str()], "max_depth": a.max_depth, "max_pages": a.max_pages,
+            "submit_post_forms": (a.post_forms || a.test_system), "respect_robots": !a.ignore_robots, "exclude": exclude, "headers": headers, "rate": a.rate,
+            "verify_tls": a.verify_tls,
+        }))
+        .await?
+    };
+    let id = started["id"]
+        .as_u64()
+        .context("the engine did not return a crawl id")?;
+    let done = wait_crawl(c, id, limit).await?;
+    if done["state"].as_str() == Some("failed") {
+        bail!(
+            "the crawl failed: {}",
+            done["error"].as_str().unwrap_or("unknown error")
+        );
+    }
+    Ok((id, done))
+}
+
+/// The spellings of a sign-out link: the crawler's excludes are matched as written.
+const SIGN_OUT: [&str; 14] = [
+    "logout", "Logout", "LogOut", "log-out", "log_out", "logoff", "Logoff", "LogOff", "signout", "Signout",
+    "SignOut", "sign-out", "sign_out", "sign_off",
+];
+
+/// The checks this scan would have run with an OAST server.
+fn needing_oast(a: &ScanArgs) -> Vec<&'static str> {
+    bosun_active::OAST_CHECKS
+        .iter()
+        .copied()
+        .filter(|id| {
+            if a.checks.is_empty() {
+                !bosun_active::is_opt_in(id) && (a.test_system || !bosun_active::is_destructive(id))
+            } else {
+                a.checks.iter().any(|c| c == id)
+            }
+        })
+        .collect()
+}
+
+/// Crawls as the other identities and says how the scan is to compare them.
+async fn compare_crawls(a: &ScanArgs, c: &Client, base: &url::Url, limit: Option<Instant>) -> Result<Value> {
+    if !a.quiet {
+        eprintln!("crawling again as a visitor, to see what needs no login");
+    }
+    let (visitor, _) = run_crawl(a, c, base, &[], &a.exclude, limit).await?;
+    let mut access = json!({ "visitor_crawl": visitor, "owner_marker": a.owner_marker });
+    if !a.other_headers.is_empty() {
+        if !a.quiet {
+            eprintln!("crawling again as the second account");
+        }
+        // Following a sign-out link would end the session the comparison needs.
+        let mut exclude = a.exclude.clone();
+        exclude.extend(SIGN_OUT.map(String::from));
+        let (other, _) = run_crawl(a, c, base, &a.other_headers, &exclude, limit).await?;
+        access["other_crawl"] = json!(other);
+        access["other_headers"] = json!(a.other_headers);
+    }
+    Ok(access)
+}
+
+/// Whether this scan also compares what other identities can reach.
+fn tests_access(a: &ScanArgs) -> bool {
+    !a.no_access_checks
+        && !a.headers.is_empty()
+        && (a.checks.is_empty()
+            || a.checks
+                .iter()
+                .any(|c| c == "active-missing-auth" || c == "active-broken-access"))
 }
 
 /// Says what the engine built from the crawl, and writes `--trace`.
@@ -598,6 +712,27 @@ fn status_line(d: &Value) -> Option<String> {
 fn summary_lines(d: &Value) -> Vec<String> {
     let mut out: Vec<String> = status_line(d).into_iter().collect();
     let n = |k: &str| d[k].as_u64().unwrap_or(0);
+    if d["discovery"].is_object() {
+        out.push(format!(
+            "discovery: {} unlinked file(s) or page(s) found in {} directory(ies), {} request(s)",
+            d["discovery"]["found"].as_u64().unwrap_or(0),
+            d["discovery"]["directories"].as_u64().unwrap_or(0),
+            d["discovery"]["requests"].as_u64().unwrap_or(0),
+        ));
+        for w in d["discovery"]["warnings"].as_array().into_iter().flatten() {
+            out.push(format!("  warning: {}", w.as_str().unwrap_or("?")));
+        }
+    }
+    if d["access"].is_object() {
+        out.push(format!(
+            "access checks: {} request(s) replayed without a login, {} as a second account",
+            d["access"]["without_login"].as_u64().unwrap_or(0),
+            d["access"]["as_second_account"].as_u64().unwrap_or(0),
+        ));
+        for w in d["access"]["warnings"].as_array().into_iter().flatten() {
+            out.push(format!("  warning: {}", w.as_str().unwrap_or("?")));
+        }
+    }
     if n("retries") + n("backoffs") + n("gave_up") > 0 {
         out.push(format!(
             "the host pushed back: {} request(s) sent again after a refusal, {} gave up, in-flight requests cut {}              time(s) (lowest {})",
@@ -682,7 +817,7 @@ fn summary_lines(d: &Value) -> Vec<String> {
     }
     if n("choice_points") > 0 {
         out.push(format!(
-            "{} point(s) were one of a fixed set (checkbox, radio, select), so the boolean, time, XPath and LDAP checks \
+            "{} point(s) were one of a fixed set (checkbox, radio, select), so the XPath and LDAP checks \
              left them out (--no-prune tests them anyway)",
             n("choice_points")
         ));
@@ -1002,6 +1137,15 @@ async fn finish(a: &ScanArgs, c: &Client, scan_ids: &[u64], d: &Value, timed_out
     for line in summary_lines(d) {
         eprintln!("{line}");
     }
+    if a.oast_url.is_none() {
+        let skipped = needing_oast(a);
+        if !skipped.is_empty() {
+            eprintln!(
+                "not run without --oast-url (they need a callback server): {}",
+                skipped.join(", ")
+            );
+        }
+    }
     if d["truncated"] == true {
         eprintln!(
             "the request limit ended the scan with work left; raise --max-requests or use 0 for no limit"
@@ -1224,5 +1368,29 @@ mod import_tests {
         ]);
         let (t, _) = import_targets(&line.a, &file.path().to_path_buf()).unwrap();
         assert_eq!(t[0]["content_type"], "application/xml");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SIGN_OUT;
+
+    /// Review I3: the crawler's excludes are matched as written, so each spelling a site uses has to be listed.
+    #[test]
+    fn the_second_accounts_crawl_skips_every_spelling_of_sign_out() {
+        for path in [
+            "/logout",
+            "/Logout",
+            "/users/LogOut",
+            "/Account/LogOff",
+            "/log-out",
+            "/sign_out",
+            "/auth/SignOut",
+        ] {
+            assert!(
+                SIGN_OUT.iter().any(|x| path.contains(x)),
+                "{path} would be followed"
+            );
+        }
     }
 }

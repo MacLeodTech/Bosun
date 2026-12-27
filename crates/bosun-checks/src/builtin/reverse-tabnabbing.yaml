@@ -1,0 +1,22 @@
+version: 1
+id: reverse-tabnabbing
+info:
+  name: New tab given control of this window
+  severity: low
+  confidence: firm
+  description: A link to another site opens in a new tab with `rel="opener"`, so that site can replace this page with its own (a fake login, for example). Browsers withhold the opener unless a page asks for it.
+  remediation: Remove `opener` from `rel`, or use `rel="noopener"`.
+  cwe: [1022]
+  owasp: ["A05:2021 Security Misconfiguration"]
+  tags: [html]
+passive:
+  matchers:
+    - type: regex
+      part: body
+      case-insensitive: true
+      regex:
+        - '<a\b'
+      followed-by:
+        - '[^>]*\starget\s*=\s*["'']?_blank'
+        - '[^>]*\srel\s*=\s*(?:["''](?:[^"''>]*\s)?)?opener\b'
+        - '[^>]*\shref\s*=\s*["'']?(?:https?:)?//'

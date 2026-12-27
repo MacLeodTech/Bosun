@@ -18,6 +18,11 @@ const FILES: &[(&str, &str)] = &[
     ("sqli_fingerprint", include_str!("sqli_fingerprint.rs")),
     ("custom_yaml", include_str!("custom_yaml.rs")),
     ("secure_testbed", include_str!("secure_testbed.rs")),
+    ("access", include_str!("../../bosun-api/tests/access.rs")),
+    (
+        "discover_stage",
+        include_str!("../../bosun-api/tests/discover_stage.rs"),
+    ),
     (
         "real_browser",
         include_str!("../../bosun-browser/tests/real_browser.rs"),
@@ -26,6 +31,106 @@ const FILES: &[(&str, &str)] = &[
 
 /// `(check, test that finds it, test that shows its twin quiet)`, each as `file::function`.
 const MATRIX: &[(&str, &str, &str)] = &[
+    (
+        "active-ssi",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+    ),
+    (
+        "active-el-injection",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+    ),
+    (
+        "active-xslt",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+    ),
+    (
+        "active-parameter-pollution",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+    ),
+    (
+        "active-mail-injection",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+    ),
+    (
+        "active-csv-injection",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+        "core_checks::includes_expressions_and_stylesheets_run_by_the_server_are_found_and_not_in_the_twins",
+    ),
+    (
+        "active-mass-assignment",
+        "core_checks::a_field_that_grants_rights_is_reported_when_the_request_can_set_it",
+        "core_checks::a_field_that_grants_rights_is_reported_when_the_request_can_set_it",
+    ),
+    (
+        "active-predictable-session",
+        "core_checks::session_ids_that_count_up_are_reported_and_scattered_ones_are_not",
+        "core_checks::session_ids_that_count_up_are_reported_and_scattered_ones_are_not",
+    ),
+    (
+        "active-http-methods",
+        "core_checks::risky_methods_and_open_consoles_are_reported_once_and_not_their_lookalikes",
+        "core_checks::risky_methods_and_open_consoles_are_reported_once_and_not_their_lookalikes",
+    ),
+    (
+        "active-exposed-console",
+        "core_checks::risky_methods_and_open_consoles_are_reported_once_and_not_their_lookalikes",
+        "core_checks::risky_methods_and_open_consoles_are_reported_once_and_not_their_lookalikes",
+    ),
+    (
+        "active-code-injection",
+        "core_checks::code_injection_is_found_and_not_by_a_calculator",
+        "core_checks::code_injection_is_found_and_not_by_a_calculator",
+    ),
+    (
+        "active-exposed-file",
+        "discover_stage::a_scan_finds_unlinked_files_and_leaves_sign_out_alone",
+        "discover_stage::discovery_adds_nothing_where_every_path_answers_and_is_off_unless_asked",
+    ),
+    (
+        "active-default-credentials",
+        "core_checks::login_weaknesses_are_found_and_not_on_the_hardened_twin",
+        "core_checks::login_weaknesses_are_found_and_not_on_the_hardened_twin",
+    ),
+    (
+        "active-user-enumeration",
+        "core_checks::login_weaknesses_are_found_and_not_on_the_hardened_twin",
+        "core_checks::login_weaknesses_are_found_and_not_on_the_hardened_twin",
+    ),
+    (
+        "active-no-lockout",
+        "core_checks::login_weaknesses_are_found_and_not_on_the_hardened_twin",
+        "core_checks::without_a_second_account_no_account_is_hammered",
+    ),
+    (
+        "active-csrf",
+        "core_checks::a_change_with_no_token_and_a_cross_site_cookie_is_reported_and_not_the_twins",
+        "core_checks::a_change_with_no_token_and_a_cross_site_cookie_is_reported_and_not_the_twins",
+    ),
+    (
+        "active-nosqli",
+        "core_checks::nosql_operators_are_found_in_queries_and_json_and_not_in_the_twins",
+        "core_checks::nosql_operators_are_found_in_queries_and_json_and_not_in_the_twins",
+    ),
+    (
+        "active-rfi",
+        "core_checks::remote_file_inclusion_is_found_when_the_data_runs_and_not_in_the_twin",
+        "core_checks::remote_file_inclusion_is_found_when_the_data_runs_and_not_in_the_twin",
+    ),
+    (
+        "active-broken-access",
+        "access::a_signed_in_scan_reports_what_a_visitor_and_a_second_account_can_reach",
+        "access::a_signed_in_scan_reports_what_a_visitor_and_a_second_account_can_reach",
+    ),
+    (
+        "active-missing-auth",
+        "access::a_signed_in_scan_reports_what_a_visitor_and_a_second_account_can_reach",
+        "access::a_signed_in_scan_reports_what_a_visitor_and_a_second_account_can_reach",
+    ),
     (
         "active-cache-deception",
         "core_checks::cache_deception_is_found_for_a_signed_in_page_and_not_in_the_private_twin",
@@ -274,4 +379,20 @@ fn the_tests_the_matrix_names_exist() {
         gone.is_empty(),
         "tests named in the coverage matrix that do not exist: {gone:#?}"
     );
+}
+
+/// The testing guide page stays honest: a new check has to say which test it answers.
+#[test]
+fn every_check_is_on_the_testing_guide_page() {
+    let page = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/wstg-coverage.md"
+    ))
+    .unwrap();
+    let missing: Vec<&str> = CHECKS
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| !page.contains(&format!("`{id}`")))
+        .collect();
+    assert!(missing.is_empty(), "not on docs/wstg-coverage.md: {missing:?}");
 }

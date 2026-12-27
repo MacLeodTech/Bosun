@@ -3,7 +3,10 @@
 //! - `POST /login` (`user=`, `pass=`) sets `sid=` and redirects to `/app`; users are `alice`/`alicepw`,
 //!   `bob`/`bobpw` and `admin`/`adminpw`. `POST /logout` ends the session; `POST /auth/expire` ends every one (a
 //!   test hook for re-authentication).
-//! - `GET /app` greets the user, or redirects to `/login` without a session.
+//! - `GET /app` greets the user and links to their own first order and the pages below, or redirects to `/login`
+//!   without a session. `/login` links to `/app/help`, which is public.
+//! - `GET /app/report` is private by intent and answers without a session (missing authentication); `/app/report-safe`
+//!   needs one. `GET /app/any/{id}` answers anyone with the same page whatever the id: nothing to report.
 //! - `GET /app/orders/{id}`: orders 1 and 2 are alice's, 3 and 4 are bob's. Any signed-in user can read any (IDOR);
 //!   `/app/orders-safe/{id}` checks the owner.
 //! - `GET /app/admin/users`: needs a session but not the admin role (vertical bypass); `/app/admin-safe/users`
@@ -117,6 +120,25 @@ fn orders(rq: &Rq<'_>, st: &State, id: &str, check_owner: bool) -> Reply {
     html(&format!("Order {id} for {owner}: {what}"))
 }
 
+const REPORT: &str = "Quarterly report for alice: 12 open invoices, 3 overdue, owed by the harbour office.";
+
+const STAFF: &str = "Staff list: harbour master Ines Calder, deck chief Tomas Verne, quartermaster Liv Aas, \
+    purser Noor Haddad, pilot Sam Okafor, rigger Petra Lind, cook Yusuf Demir, surgeon Mara Quint.";
+
+fn home(user: &str) -> Reply {
+    let own = ORDERS.iter().find(|(_, o, _)| *o == user).map_or(1, |(i, ..)| *i);
+    let staff = if user == "alice" {
+        "<a href=\"/app/staff\">staff</a>"
+    } else {
+        ""
+    };
+    html(&format!(
+        "Welcome {user} {staff} <a href=\"/app/orders/{own}\">order</a> <a href=\"/app/orders-safe/{own}\">safe order</a> \
+         <a href=\"/app/report\">report</a> <a href=\"/app/report-safe\">safe report</a> \
+         <a href=\"/app/help\">help</a> <a href=\"/app/any/7\">any</a>"
+    ))
+}
+
 fn admin(rq: &Rq<'_>, st: &State, check_role: bool) -> Reply {
     let Some(me) = user_of(rq, st) else {
         return login_required();
@@ -130,9 +152,9 @@ fn admin(rq: &Rq<'_>, st: &State, check_role: bool) -> Reply {
 pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
     let path = rq.target.split_once('?').map_or(rq.target, |(p, _)| p);
     Some(match (rq.method, path) {
-        ("GET", "/login") => {
-            html("<form method=\"post\" action=\"/login\"><input name=\"user\"><input name=\"pass\"></form>")
-        }
+        ("GET", "/login") => html(
+            "<form method=\"post\" action=\"/login\"><input name=\"user\"><input type=\"password\" name=\"pass\"></form><a href=\"/app/help\">help</a>",
+        ),
         ("POST", "/login") => login(rq, st),
         ("GET", "/csrf/login") => {
             let n = st.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -172,9 +194,23 @@ pub fn route(rq: &Rq<'_>, st: &State) -> Option<Reply> {
         }
         ("POST", "/auth/refresh") => refresh(rq, st),
         ("GET", "/app") => match user_of(rq, st) {
-            Some(u) => html(&format!("Welcome {u}")),
+            Some(u) => home(&u),
             None => login_required(),
         },
+        ("GET", "/app/help") => html("Help: how orders are numbered, and whom to write to."),
+        ("GET", "/app/report") => html(REPORT),
+        ("GET", "/app/report-safe") => match user_of(rq, st) {
+            Some(_) => html(REPORT),
+            None => login_required(),
+        },
+        // Alice's home links it; any signed-in user can read it, under their own name.
+        ("GET", "/app/staff") => match user_of(rq, st) {
+            Some(u) => html(&format!("Signed in as {u}. {STAFF}")),
+            None => login_required(),
+        },
+        ("GET", p) if p.starts_with("/app/any/") => {
+            html("Nothing to see here: the same page for every number.")
+        }
         ("GET", "/api/token") => match user_of(rq, st) {
             Some(_) => html(
                 rq.header("cookie")

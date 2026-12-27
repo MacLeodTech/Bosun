@@ -27,8 +27,8 @@ formulas, form mass assignment) and the first half of phase 5b: button clicks, `
 script-built opener links (`docs/superpowers/specs/2026-12-26-browser-reach-and-tracing-design.md`).
 
 **Next:**
-- Measure the phase 4 build (DVWA, OWASP Benchmark) and the browser work (click-driven Benchmark cases, DVWA and Juice
-  Shop in browser mode); record both in `docs/benchmarks.md`. Last recorded: Benchmark 640/1415, 0 false positives.
+- Measure the browser work (click-driven Benchmark cases, DVWA and Juice Shop in browser mode) and record it in
+  `docs/benchmarks.md`. Phase 4 is measured there: Benchmark 640/1415, 0 false positives; DVWA low 13/14.
 - Phase 5a (APIs; needs its own design), then the rest of 5b (sessions in `localStorage`).
 - Spend requests where there is a sign of a flaw: the measurement is done, the design is not written.
 - Add real applications to the benchmark as each new check matters.

@@ -624,6 +624,8 @@ pub struct ScanDetail {
     pub skipped: Vec<ScanSkipped>,
     /// Points whose value never changed the answer, so the boolean SQL injection, XPath and LDAP checks left them out.
     pub inert_points: u64,
+    /// Points that had shown no reaction and got a shorter set of tests.
+    pub quiet_points: u64,
     /// Fields that were a button's label or an anti-forgery token, per their form: no injection check was sent.
     pub fixed_points: u64,
     /// Fields that were one of a fixed set (checkbox, radio, select): the XPath and LDAP comparisons left them out.
@@ -727,6 +729,7 @@ fn detail(j: &Job) -> ScanDetail {
             })
             .collect(),
         inert_points: r.answers.inert_points,
+        quiet_points: r.answers.quiet_points,
         fixed_points: r.answers.fixed_points,
         choice_points: r.answers.choice_points,
         session_lost: r.answers.session_lost,

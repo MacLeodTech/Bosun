@@ -14,7 +14,7 @@
 use std::sync::Mutex;
 
 use crate::Answer;
-use crate::checks::{decode_entities, shape};
+use crate::checks::{decode_entities, shape, sql_error};
 
 /// Probes that must have been answered like the unmodified request before a point counts as inert.
 const MIN_PROBES: u32 = 3;
@@ -27,12 +27,16 @@ struct Log {
     probes: u32,
     /// The point has been skipped once already (it is counted once).
     skipped: bool,
+    /// A check has given the point its short set already (counted once too).
+    shortened: bool,
     /// A probe, or a second plain request, was answered differently: the point reacts, or the page is not steady.
     reacted: bool,
     /// Whether a marker sent in a probe has come back in an answer; `None` until a probe carried one.
     echoed: Option<bool>,
     /// The `Content-Type` of the unmodified request's answer.
     content_type: Option<String>,
+    /// An answer was a server error or carried a database error.
+    errored: bool,
 }
 
 tokio::task_local! {
@@ -47,9 +51,11 @@ pub(crate) async fn scope<F: std::future::Future>(base_raw: Vec<u8>, work: F) ->
             base: None,
             probes: 0,
             skipped: false,
+            shortened: false,
             reacted: false,
             echoed: None,
             content_type: None,
+            errored: false,
         }),
         work,
     )
@@ -93,6 +99,7 @@ fn inserted(raw: &[u8], base: &[u8]) -> String {
 pub(crate) fn observe(raw: &[u8], a: &Answer) {
     let _ = LOG.try_with(|log| {
         let Ok(mut l) = log.lock() else { return };
+        l.errored = l.errored || a.status >= 500 || sql_error(&a.body).is_some();
         if raw == l.base_raw.as_slice() {
             l.content_type = Some(a.content_type.clone());
             let s = shape(a, "");
@@ -152,6 +159,25 @@ pub(crate) fn is_inert() -> bool {
     .unwrap_or(false)
 }
 
+/// Whether the point is quiet: inert, the value does not come back, and nothing has failed. A quiet point is given
+/// the short set of tests; anything uncertain is not quiet.
+pub(crate) fn is_quiet() -> bool {
+    is_inert()
+        && echoed() != Some(true)
+        && LOG
+            .try_with(|log| log.lock().is_ok_and(|l| !l.errored))
+            .unwrap_or(false)
+}
+
+/// True the first time a check of a unit takes its short set.
+pub(crate) fn first_short() -> bool {
+    LOG.try_with(|log| {
+        log.lock()
+            .is_ok_and(|mut l| !std::mem::replace(&mut l.shortened, true))
+    })
+    .unwrap_or(false)
+}
+
 /// True the first time it is asked of a unit.
 pub(crate) fn first_skip() -> bool {
     LOG.try_with(|log| {
@@ -171,5 +197,61 @@ mod tests {
         let probe = b"GET /s?q=boat%27%22%3C+z&x=1 HTTP/1.1\r\n\r\n";
         assert_eq!(inserted(probe, base), "'\"< z");
         assert_eq!(inserted(base, base), "");
+    }
+
+    const BASE: &[u8] = b"GET /s?q=boat HTTP/1.1\r\n\r\n";
+
+    fn answer(status: u16, body: &str) -> Answer {
+        Answer {
+            status,
+            headers: vec![],
+            elapsed: std::time::Duration::ZERO,
+            content_type: "text/html".into(),
+            body: body.into(),
+            flow_id: 0,
+            tls: None,
+            raw: vec![],
+            session_lost: false,
+        }
+    }
+
+    /// Whether a point is quiet after two plain requests answered `plain` and three probes answered `probes`.
+    async fn quiet(plain: [(u16, &str); 2], probes: [(u16, &str); 3]) -> bool {
+        scope(BASE.to_vec(), async {
+            for (status, body) in plain {
+                observe(BASE, &answer(status, body));
+            }
+            for (n, (status, body)) in probes.into_iter().enumerate() {
+                let probe = format!("GET /s?q=boatbsn000000000{n} HTTP/1.1\r\n\r\n");
+                observe(probe.as_bytes(), &answer(status, body));
+            }
+            is_quiet()
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_steady_page_that_every_probe_gets_is_quiet() {
+        let page = (200, "hello");
+        assert!(quiet([page; 2], [page; 3]).await);
+    }
+
+    #[tokio::test]
+    async fn a_marker_that_comes_back_is_not_quiet() {
+        let page = (200, "hello");
+        assert!(!quiet([page; 2], [(200, "hellobsn0000000000"), page, page]).await);
+    }
+
+    #[tokio::test]
+    async fn a_page_that_always_fails_is_not_quiet() {
+        for page in [(500, "hello"), (200, "You have an error in your SQL syntax")] {
+            assert!(!quiet([page; 2], [page; 3]).await, "{page:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_that_changes_on_its_own_is_not_quiet() {
+        let page = (200, "hello");
+        assert!(!quiet([page, (200, "hello at 12:01")], [page; 3]).await);
     }
 }

@@ -809,6 +809,12 @@ fn summary_lines(d: &Value) -> Vec<String> {
             n("inert_points")
         ));
     }
+    if n("quiet_points") > 0 {
+        out.push(format!(
+            "{} point(s) showed no reaction and got a shorter set of tests (--no-prune tests them in full)",
+            n("quiet_points")
+        ));
+    }
     if n("fixed_points") > 0 {
         out.push(format!(
             "{} point(s) were a button's label or an anti-forgery token, per their form, and got no injection check",
@@ -892,6 +898,7 @@ fn merge_details(mut details: Vec<Value>) -> Value {
         "retried_units",
         "unverified_units",
         "inert_points",
+        "quiet_points",
         "fixed_points",
         "choice_points",
         "session_lost",
@@ -1244,6 +1251,18 @@ mod batch_tests {
             !super::summary_lines(&json!({}))
                 .iter()
                 .any(|l| l.starts_with("WARNING"))
+        );
+    }
+
+    #[test]
+    fn points_given_the_short_set_are_counted_across_batches_and_reported() {
+        let d = super::merge_details(vec![json!({"quiet_points": 2}), json!({"quiet_points": 3})]);
+        let lines = super::summary_lines(&d);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("5 point(s) showed no reaction")),
+            "{lines:?}"
         );
     }
 

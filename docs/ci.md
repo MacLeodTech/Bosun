@@ -71,7 +71,8 @@ The scan reads every answer's status, and the summary on stderr (and `--json`) s
   everything anyway.
 - **Points that ignore their value.** A point whose answer never changed, for the plain request, a quote, a double
   quote and a marker, is not given the boolean SQL injection, XPath and LDAP checks, which can only conclude from a
-  page that changes. The summary counts them (`--no-prune` tests them anyway).
+  page that changes. An input that is also quiet (below) still gets the LDAP error probes, whose brackets no earlier
+  check sends. The summary counts these points (`--no-prune` tests them anyway).
 - **A session that ends.** With a login (`session`), an answer that looks logged out (a `401`, a redirect to a login
   page, or whatever the login's expiry rule says) makes the scan sign in again and send the request once more. A scan
   that carries its own session (`--header 'Cookie: ...'`) has nothing to renew it with, so say what logged out looks
@@ -121,6 +122,10 @@ The scan reads every answer's status, and the summary on stderr (and `--json`) s
 - **Report limits.** `--min-confidence firm|certain` leaves out findings the checks are less sure of (counted in
   the summary, never silently); `--max-per-check N` stops a check at N findings and counts the rest by check, so a
   false-positive storm cannot bury a report. Both are off by default.
+- **A quiet input gets a shorter set of tests.** An input is quiet when the first probes changed nothing, the value
+  did not come back and nothing failed. At medium strength it gets fewer command injection, path traversal and code
+  injection payloads (`quiet_points` in the summary); one that reacts part-way gets the full set from then on.
+  `--no-prune` turns this off.
 - `requests by check` in the summary shows which checks cost the most requests.
 
 ## Access control

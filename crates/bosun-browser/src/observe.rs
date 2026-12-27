@@ -223,6 +223,11 @@ impl Recorder {
         self.dropped
     }
 
+    /// Requests started so far: [`Observed::seq`] of any later one is higher.
+    pub fn started(&self) -> u64 {
+        self.started
+    }
+
     /// Feed one event. Unknown events and odd shapes are ignored.
     pub fn event(&mut self, method: &str, p: &Value) {
         let id = cap(p.get("requestId"));

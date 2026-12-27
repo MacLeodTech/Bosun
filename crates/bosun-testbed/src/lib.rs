@@ -373,6 +373,9 @@ const CLICKS: &str = r#"<form action="/clicks/form" method="POST">
 <button type="button" onclick="if (confirm('sure?')) fetch('/clicks/confirmed')">Apply</button>
 <button type="button" onclick="fetch('/clicks/delete')">Delete account</button>
 <button type="button" id="logOutBtn" onclick="fetch('/clicks/logout')">Bye</button>
+<button type="button" onclick="fetch('/clicks/checkout')">Checkout</button>
+<button type="button" onclick="fetch('/clicks/payment')">Continue to payment</button>
+<button type="button" onclick="fetch('/clicks/deposit')">Deposit</button>
 <script>
 document.getElementById('login-btn').addEventListener('click', () => {
   const x = new XMLHttpRequest();
@@ -382,6 +385,14 @@ document.getElementById('login-btn').addEventListener('click', () => {
 });
 document.getElementById('hello').addEventListener('click', () => fetch('/clicks/details'));
 </script>"#;
+
+/// The same two buttons on each of several pages: one sends the same request wherever it is, one sends a request of
+/// the page's own.
+const TOOLBAR: &str = r#"<button type="button" onclick="fetch('/toolbar/ping')">Refresh</button>
+<button type="button" onclick="fetch(location.pathname + '/data')">Show</button>"#;
+
+const TOOLBAR_INDEX: &str = r#"<a href="/toolbar/1">1</a> <a href="/toolbar/2">2</a> <a href="/toolbar/3">3</a>
+<a href="/toolbar/4">4</a>"#;
 
 fn html(body: &str) -> Reply {
     Reply::new(200, "text/html", format!("<html><body>{body}</body></html>"))
@@ -800,6 +811,8 @@ fn route(rq: &Rq<'_>, st: &State, external: Option<&str>) -> Reply {
         }
         ("GET", "/dom/private-query") => dom_page("query"),
         ("GET", "/clicks") => html(CLICKS),
+        ("GET", "/toolbar") => html(TOOLBAR_INDEX),
+        ("GET", "/toolbar/1" | "/toolbar/2" | "/toolbar/3" | "/toolbar/4") => html(TOOLBAR),
         ("GET", p) if p.starts_with("/dom/") => dom_page(&p[5..]),
         ("GET", "/prefs") => {
             let theme = cookie

@@ -106,9 +106,13 @@ impl<E: BrowserEngine> PooledPage<E> {
 
 impl<E: BrowserEngine> PooledPage<E> {
     /// See [`BrowserPage::submit_forms`].
-    pub async fn submit_forms(&mut self, url: &str) -> Result<Vec<crate::observe::Observed>, BrowserError> {
+    pub async fn submit_forms(
+        &mut self,
+        url: &str,
+        memory: &crate::clicks::ClickMemory,
+    ) -> Result<Vec<crate::observe::Observed>, BrowserError> {
         match self.page.as_mut() {
-            Some(p) => p.submit_forms(url).await,
+            Some(p) => p.submit_forms(url, memory).await,
             None => Err(BrowserError::Protocol("page already released".into())),
         }
     }

@@ -6,6 +6,7 @@
 //! [`RequestPolicy`]: allowed requests continue, refused ones are failed inside the browser. WebSocket requests
 //! (which `Fetch` does not see) are blocked outright with `Network.setBlockedURLs`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
 
 use crate::cdp::{self, Incoming};
+use crate::clicks::ClickMemory;
 use crate::domxss::{self, Trace};
 use crate::engine::{
     Browser, BrowserEngine, BrowserError, BrowserPage, PageSnapshot, RequestPolicy, parse_snapshot,
@@ -132,6 +134,7 @@ impl<C: Connector> Browser for CdpBrowser<C> {
         Ok(CdpPage {
             s,
             settle: self.cfg.settle,
+            at: None,
         })
     }
     async fn close(&self) {}
@@ -147,6 +150,8 @@ fn str_field(v: &Value, k: &str) -> Result<String, BrowserError> {
 pub struct CdpPage<T: Transport> {
     s: Session<T>,
     settle: Duration,
+    /// The URL last loaded, while the page is as that load left it.
+    at: Option<String>,
 }
 
 impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
@@ -277,22 +282,39 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
         Ok(())
     }
 
-    async fn submit_forms(&mut self, url: &str) -> Result<Vec<Observed>, BrowserError> {
+    async fn submit_forms(&mut self, url: &str, memory: &ClickMemory) -> Result<Vec<Observed>, BrowserError> {
+        // The buttons are read from the page as `navigate` left it, so listing them costs no load.
+        if self.at.as_deref() != Some(url) {
+            self.load(url).await?;
+        }
+        let listed = self.evaluate(&login::list_buttons_script()).await?;
+        let buttons: Vec<String> = serde_json::from_str(&listed).unwrap_or_default();
         let mut seen = Vec::new();
         for index in 0..login::MAX_SUBMITS {
-            if !self
-                .act(url, &login::submit_script(index), login::SUBMITTED, &mut seen)
+            let script = login::submit_script(index);
+            let Some(sent) = self
+                .act(url, &script, login::SUBMITTED, memory, &mut seen)
                 .await?
-            {
+            else {
+                break;
+            };
+            memory.learn(&sent);
+        }
+        let mut nth: HashMap<&str, usize> = HashMap::new();
+        let mut clicks = 0;
+        for button in buttons.iter().take(login::MAX_LISTED) {
+            if clicks == login::MAX_CLICKS {
                 break;
             }
-        }
-        for index in 0..login::MAX_CLICKS {
-            if !self
-                .act(url, &login::click_script(index), login::CLICKED, &mut seen)
-                .await?
-            {
-                break;
+            let n = nth.entry(button).or_default();
+            let script = login::click_script(button, *n);
+            *n += 1;
+            if !memory.wanted(button) {
+                continue;
+            }
+            if let Some(sent) = self.act(url, &script, login::CLICKED, memory, &mut seen).await? {
+                memory.clicked(button, url, &sent);
+                clicks += 1;
             }
         }
         Ok(seen)
@@ -300,19 +322,24 @@ impl<T: Transport + 'static> BrowserPage for CdpPage<T> {
 }
 
 impl<T: Transport + 'static> CdpPage<T> {
-    /// Load `url` afresh, run `script`, and if it answers `done` collect what the page sends for a while.
+    /// Load `url` afresh, run `script`, and if it answers `done` collect what the page sends for a while. Returns
+    /// what was sent after the script ran, or `None` when it did not answer `done`; `seen` gets the load's requests
+    /// too.
     async fn act(
         &mut self,
         url: &str,
         script: &str,
         done: &str,
+        memory: &ClickMemory,
         seen: &mut Vec<Observed>,
-    ) -> Result<bool, BrowserError> {
+    ) -> Result<Option<Vec<Observed>>, BrowserError> {
         // Loading `#/login` over a page already on the app only changes the fragment: no `load` event comes.
         self.load("about:blank").await?;
         self.load(url).await?;
+        let loaded = self.s.rec.started();
+        self.at = None;
         if self.evaluate(script).await? != done {
-            return Ok(false);
+            return Ok(None);
         }
         self.s.loaded = false;
         let end = Instant::now() + self.settle * 2;
@@ -323,8 +350,11 @@ impl<T: Transport + 'static> CdpPage<T> {
             }
         }
         self.collect_bodies().await;
-        seen.extend(self.s.rec.take());
-        Ok(true)
+        let all = self.s.rec.take();
+        let (after, before): (Vec<_>, Vec<_>) = all.iter().cloned().partition(|o| o.seq > loaded);
+        memory.learn(&before);
+        seen.extend(all);
+        Ok(Some(after))
     }
 
     /// Navigate, wait for `load` and for scripts to settle, answering paused requests meanwhile.
@@ -343,6 +373,7 @@ impl<T: Transport + 'static> CdpPage<T> {
         self.s.allowed = 0;
         self.s.inflight.clear();
         self.s.rec.clear();
+        self.at = None;
         let r = self.s.call("Page.navigate", json!({"url": url})).await?;
         if let Some(e) = r.get("errorText").and_then(Value::as_str) {
             return Err(BrowserError::Navigation(e.chars().take(200).collect()));
@@ -378,6 +409,7 @@ impl<T: Transport + 'static> CdpPage<T> {
                 break;
             }
         }
+        self.at = Some(url.to_string());
         Ok(())
     }
 

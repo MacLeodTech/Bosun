@@ -14,6 +14,7 @@ use bosun_scope::Gate;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
+use crate::clicks::{ClickMemory, call_key};
 use crate::engine::{BrowserEngine, BrowserError, GatePolicy, PageSnapshot, RequestPolicy};
 use crate::observe::Observed;
 use crate::pool::Pool;
@@ -209,6 +210,8 @@ pub async fn crawl_recorded<E: BrowserEngine>(
     let mut states: HashSet<u64> = HashSet::new();
     let mut form_keys: HashSet<String> = HashSet::new();
     let mut call_keys: HashSet<String> = HashSet::new();
+    // Which buttons have shown they do nothing new, for all the pages of this crawl.
+    let click_memory = ClickMemory::default();
     let mut out_of_scope: HashSet<String> = HashSet::new();
     let mut shapes: HashMap<String, u32> = HashMap::new();
     let mut started: u32 = 0;
@@ -254,6 +257,7 @@ pub async fn crawl_recorded<E: BrowserEngine>(
             let pool = pool.clone();
             let policy = policy.clone();
             let submit = opts.submit_forms;
+            let click_memory = click_memory.clone();
             let headers = opts.headers.clone();
             tasks.spawn(async move {
                 let r = async {
@@ -264,7 +268,10 @@ pub async fn crawl_recorded<E: BrowserEngine>(
                     let snap = page.navigate(&task.url).await?;
                     // A failed submit costs the page nothing it already gave.
                     let sent = if submit {
-                        page.submit_forms(&task.url).await.unwrap_or_default()
+                        click_memory.learn(&snap.observed);
+                        page.submit_forms(&task.url, &click_memory)
+                            .await
+                            .unwrap_or_default()
                     } else {
                         Vec::new()
                     };
@@ -318,26 +325,14 @@ pub async fn crawl_recorded<E: BrowserEngine>(
                 for o in snap.observed.iter().chain(&sent) {
                     on_request(o);
                 }
-                for o in snap
-                    .observed
-                    .iter()
-                    .chain(&sent)
-                    .filter(|o| matches!(o.resource.as_str(), "XHR" | "Fetch"))
-                {
-                    let Some(u) = parse_url(&o.url) else { continue };
+                for o in snap.observed.iter().chain(&sent) {
                     let ctype = o
                         .request_headers
                         .iter()
                         .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
                         .map(|(_, v)| v.clone());
                     // One call per method, path and set of query names: the values change from load to load.
-                    let (path, query) = u.path.split_once('?').unwrap_or((&u.path, ""));
-                    let mut names: Vec<&str> = query
-                        .split('&')
-                        .map(|p| p.split('=').next().unwrap_or(""))
-                        .collect();
-                    names.sort_unstable();
-                    let id = format!("{} {}{path}?{}", o.method, u.authority(), names.join("&"));
+                    let Some(id) = call_key(o) else { continue };
                     if report.calls.len() < MAX_CALLS && call_keys.insert(id) {
                         report.calls.push(Call {
                             page: snap.url.clone(),

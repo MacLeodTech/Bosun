@@ -921,9 +921,13 @@ This document says what is protected, from whom, and how. Code comments refer ba
   is named in the audit entry (", forms submitted"). The request it makes is recorded as a call, never replayed by
   the crawler itself. `bosun scan` also posts each form once, to learn the cookies it sets.
   Under the same consent the crawler clicks up to ten buttons a page that submission does not reach, one load each.
+  A button (the same tag, attributes, text and form target) that has sent nothing new on two pages is not clicked
+  on the pages after them.
   A click runs whatever the page's script does with the scan's login, which may change or delete data. Buttons whose
-  text, name, id or label says delete, remove, clear, reset, sign out, pay, buy, order or send are left alone and
-  dialogs are answered "no", but a label list cannot know every destructive button: use a test system.
+  text, name, id or label says delete, remove, clear, erase, wipe, purge, reset, sign out, pay, payment, checkout,
+  buy, order, purchase, donate, deposit, withdraw, transfer, send, unsubscribe, deactivate, revoke, terminate, shut
+  down or reboot are left alone and dialogs are answered "no", but a label list cannot know every destructive button
+  (and these words are English): use a test system.
   *DNS rebinding.* The gate resolves a name and approves the addresses, but a browser resolves on its own, so a
   hostile DNS server could answer the gate with a public address and the browser with `127.0.0.1` or the metadata
   address. Bosun therefore resolves every start-URL host and every literal host of the scope's include rules through

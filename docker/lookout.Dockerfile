@@ -12,7 +12,7 @@ RUN cargo build --release --locked -p bosun-lookout \
  && install -D -m 0755 target/release/bosun-lookout /out/bosun-lookout \
  && install -d -m 0700 /out/state
 
-FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 LABEL org.opencontainers.image.title="Bosun Lookout" \
       org.opencontainers.image.description="Out-of-band (OAST) interaction server for Bosun: DNS, HTTP(S) and SMTP listeners" \
       org.opencontainers.image.source="https://github.com/MacLeodTech/Bosun" \

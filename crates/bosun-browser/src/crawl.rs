@@ -382,6 +382,29 @@ pub async fn crawl_recorded<E: BrowserEngine>(
                 }
                 let at =
                     parse_url(&snap.url).unwrap_or_else(|| parse_url(&task.url).expect("queued URLs parse"));
+                // A link that redirects is listed where it ended, so its own parameters are kept as a request: the
+                // one that says where to redirect to is otherwise never tested.
+                if let Some(asked) = parse_url(&task.url)
+                    && asked.path.contains('?')
+                    && key(&asked) != key(&at)
+                {
+                    let (path, query) = asked.path.split_once('?').unwrap_or((&asked.path, ""));
+                    let mut names: Vec<&str> = query
+                        .split('&')
+                        .map(|p| p.split('=').next().unwrap_or(""))
+                        .collect();
+                    names.sort_unstable();
+                    let id = format!("GET {}{path}?{}", asked.authority(), names.join("&"));
+                    if report.calls.len() < MAX_CALLS && call_keys.insert(id) {
+                        report.calls.push(Call {
+                            page: task.found_on.clone().unwrap_or_else(|| task.url.clone()),
+                            method: "GET".into(),
+                            url: key(&asked),
+                            content_type: None,
+                            body: None,
+                        });
+                    }
+                }
                 // The page keeps the route it ended on (`#/about`), which the browser reports with the URL.
                 let here = page_key(&at, &snap.url);
                 seen.insert(here.clone());
@@ -1047,6 +1070,36 @@ mod tests {
         let nav = engine.navigations();
         assert!(nav.iter().any(|u| u.ends_with("/ok")));
         assert!(!nav.iter().any(|u| u.ends_with("/logout")), "{nav:?}");
+    }
+
+    #[tokio::test]
+    async fn a_link_that_redirects_keeps_its_parameters_for_the_scan() {
+        let mut out = page(&[]);
+        out.redirect_to = Some("http://a.test/landed".into());
+        let mut plain = page(&[]);
+        plain.redirect_to = Some("http://a.test/landed".into());
+        let engine = MockEngine::new([
+            (
+                "http://a.test/".to_string(),
+                page(&["http://a.test/go?to=landed", "http://a.test/old"]),
+            ),
+            ("http://a.test/go?to=landed".to_string(), out),
+            ("http://a.test/old".to_string(), plain),
+            ("http://a.test/landed".to_string(), page(&[])),
+        ]);
+        let pool = Pool::new(engine, 1);
+        let g = gate(&["a.test"]);
+        let r = crawl(&pool, &g, &opts("http://a.test/"), &Stop::new())
+            .await
+            .unwrap();
+        // The page is listed where it ended; the address with the parameter is kept as a request to test. A redirect
+        // without a parameter leaves nothing to test.
+        let calls: Vec<(&str, &str)> = r
+            .calls
+            .iter()
+            .map(|c| (c.method.as_str(), c.url.as_str()))
+            .collect();
+        assert_eq!(calls, [("GET", "http://a.test/go?to=landed")]);
     }
 
     #[tokio::test]

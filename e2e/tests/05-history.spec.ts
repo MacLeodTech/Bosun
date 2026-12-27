@@ -102,6 +102,48 @@ test('filter bar: terms become chips, a bad term is explained, and filters can b
   await applyFilter('');
 });
 
+test('filter bar: a filter that is slow to check never replaces what came after it', async () => {
+  await layoutMenu('Reset layout');
+  await page.getByRole('navigation').getByRole('button', { name: 'HTTP history' }).click();
+  await applyFilter('');
+
+  // Hold the server's check of one line until something newer has happened.
+  const holdCheck = async (q: string) => {
+    const is = (u: URL) => u.pathname.endsWith('/flows/query') && u.searchParams.get('q') === q;
+    let open = () => {};
+    const gate = new Promise<void>((r) => (open = r));
+    await page.route(is, async (route) => {
+      await gate;
+      await route.continue();
+    });
+    return async () => {
+      const answered = page.waitForResponse((r) => is(new URL(r.url())));
+      open();
+      await answered;
+      await page.waitForTimeout(300); // long enough for a late answer to be acted on
+      await page.unroute(is);
+    };
+  };
+
+  // A newer filter is applied while the older one is still being checked.
+  let release = await holdCheck('method:PUT');
+  await applyFilter('method:PUT');
+  await applyFilter('method:POST');
+  await expect(page.locator('.chip', { hasText: 'method:POST' })).toBeVisible();
+  await release();
+  await expect(filterBox()).toHaveValue('method:POST');
+  await expect(page.locator('.chip', { hasText: 'method:PUT' })).toHaveCount(0);
+
+  // More is typed, not yet applied, while a filter is still being checked.
+  release = await holdCheck('method:HEAD');
+  await applyFilter('method:HEAD');
+  await filterBox().fill('method:HEAD status:2xx');
+  await release();
+  await expect(page.locator('.chip', { hasText: 'method:HEAD' })).toBeVisible();
+  await expect(filterBox()).toHaveValue('method:HEAD status:2xx');
+  await applyFilter('');
+});
+
 test('query bar: or, not and groups run on the server, keys complete, a mistake is refused, saved filters outlive a reload', async () => {
   await viaProxy(PROXY_PORT, `${TARGET}/q-alpha`);
   await viaProxy(PROXY_PORT, `${TARGET}/q-beta`);

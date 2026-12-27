@@ -95,15 +95,24 @@
     }
   }
 
+  let commits = 0;
+
   /** Apply `q` if the server finds nothing wrong with it; otherwise say what is wrong and change nothing. */
   async function commit(q: string): Promise<boolean> {
+    const mine = ++commits;
+    const before = v.draft;
     const c = await check(q.trim());
+    // Checks can come back out of order: a line applied since this one wins.
+    if (mine !== commits) return false;
     if (c && c.errors.length) {
       refused = { ...c, q };
       return false;
     }
     refused = undefined;
+    const typed = v.draft;
     v.setQuery(q.trim());
+    // What was typed while the check ran stays in the box.
+    if (typed !== before) v.draft = typed;
     past = remember(past, q);
     device.set(PAST, past);
     return true;

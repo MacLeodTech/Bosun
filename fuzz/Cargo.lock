@@ -353,6 +353,7 @@ dependencies = [
  "bosun-model",
  "bosun-oast",
  "bosun-scope",
+ "bosun-sequencer",
  "hmac 0.13.0",
  "serde",
  "serde_json",

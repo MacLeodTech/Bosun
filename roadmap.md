@@ -20,24 +20,40 @@ Guiding goals, which apply to every milestone:
 Legend: `[x]` done, `[ ]` to do, `[~]` partly done. Finished work moves to `docs/releases.md`.
 
 ---
-## Where we are (2026-12-26): resume here
+## Where we are (2026-12-27): resume here
 
-Gap plans **phases 1 to 4** are built, with the follow-ups to phase 4 (mail injection proven by delivery, saved CSV
-formulas, form mass assignment) and the first half of phase 5b: button clicks, `postMessage` and referrer tracing, and
-script-built opener links (`docs/superpowers/specs/2026-12-26-browser-reach-and-tracing-design.md`).
+Gap plans **phases 1 to 4** are built, with the follow-ups to phase 4 and the first half of phase 5b. Merged on
+2026-12-27: POST calls from imports need consent (#137), the Debian 13 image base (#136), redirect parameters in the
+browser crawl (#138), cheaper button clicks (#139), connection reuse between probes (#140), shorter tests on inputs
+that show no reaction (#141), a fix for history filters applied out of order (#142) and faster CI (#143).
 
-**Next:**
-- Measure the browser work (click-driven Benchmark cases, DVWA and Juice Shop in browser mode) and record it in
-  `docs/benchmarks.md`. Phase 4 is measured there: Benchmark 640/1415, 0 false positives; DVWA low 13/14.
-- Phase 5a (APIs; needs its own design), then the rest of 5b (sessions in `localStorage`).
-- Spend requests where there is a sign of a flaw: the measurement is done, the design is not written.
-- Add real applications to the benchmark as each new check matters.
+**Pick up here, in this order:**
+1. **Check CI on `main`.** The pull requests were mostly tested one at a time, and the runs on the merged result had not
+   finished. (A `cargo-deny` failure on the #140 merge was a yanked crate, fixed by #142.) The CI speed-up (#143) is
+   new: see how long a pull request takes now that `main` saves the caches.
+2. **Build the page-headers plan** when the owner asks: `docs/superpowers/plans/2026-12-27-page-headers.md` (approved,
+   no code yet), in one session, task by task, with one review of the whole branch at the end.
+
+**Then:**
+- API testing: build steps 2 to 5 of `docs/superpowers/specs/2026-12-27-api-endpoint-list-design.md`, with the OWASP
+  API Top 10 as something to test for.
+- Measure the scanner as it is now on the full Benchmark (only a 140-case slice was run: about 145 s down to about 93 s,
+  same detection) and the click-driven Benchmark cases (never measured). The partial browser numbers are on the branch
+  `browser-measure-notes`, not merged.
+- Phase 5a (APIs), then the rest of 5b (sessions in `localStorage`). Add real applications to the benchmark as each
+  new check matters.
+
+**Known open:**
+- With 8 requests in flight a `sensitive-info-in-url` finding went missing in 2 of 4 runs; the default stays 4 and the
+  cause is not known.
+- The history list's reload does not guard against answers arriving out of order (not seen to fail).
+- **Flaky tests** (pass when rerun): the recorder load test, the two API sign-in backoff tests,
+  `plugin_hooks::...without_its_framing_headers...`, and `probes_for_output_flaws_are_not_spent_where_they_cannot_work`
+  (about 1 run in 20, on unchanged `main` too).
 
 The gap list behind the plans: `docs/scanner-gaps-frameworks-2026-12-23.md`.
 
 **Before each PR:** the bench gate and `scripts/preflight.sh --full`.
-**Known flaky under load** (pass when rerun): the recorder load test (fails on unchanged `main` too), the two API
-sign-in backoff tests, and `plugin_hooks::...without_its_framing_headers...`.
 
 ## Where we were (2026-12-17)
 

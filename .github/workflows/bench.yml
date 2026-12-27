@@ -25,12 +25,20 @@ concurrency:
 
 jobs:
   gate:
-    name: Recall gate
+    name: Recall gate (${{ matrix.shard }})
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # The browser crawl takes longer than the other targets together, so it has a runner of its own. Each shard is
+    # scored against its own targets' expected cases.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {shard: browser, targets: juice-shop-browser}
+          - {shard: others, targets: "vampi,dvwa,juice-shop-api"}
     env:
-      GATE_TARGETS: vampi,dvwa,juice-shop-browser,juice-shop-api
+      GATE_TARGETS: ${{ matrix.targets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: {persist-credentials: false}

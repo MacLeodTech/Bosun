@@ -245,7 +245,10 @@ class GateWorkflow(unittest.TestCase):
         here = pathlib.Path(__file__).resolve().parent
         workflow = (here.parent / ".github/workflows/bench.yml").read_text()
         targets = json.loads((here / "targets.json").read_text())
-        gated = [n for m in re.findall(r"GATE_TARGETS: ([\w,-]+)", workflow) for n in m.split(",")]
+        # The gate is split into shards, each a matrix entry naming its targets.
+        self.assertIn("GATE_TARGETS: ${{ matrix.targets }}", workflow)
+        shards = re.findall(r"- \{shard: [\w-]+, targets: \"?([\w,-]+)\"?\}", workflow)
+        gated = [n for m in shards for n in m.split(",")]
         self.assertGreaterEqual(len(gated), 3)
         for name in gated:
             self.assertIn(name, targets)

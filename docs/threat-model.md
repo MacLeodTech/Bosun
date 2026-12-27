@@ -798,7 +798,9 @@ This document says what is protected, from whom, and how. Code comments refer ba
     and whether the certificate is checked, so a send that asked for checking never rides one made without it.
     Only a connection the last exchange left clean goes back (no `Connection: close`, framed body, no extra
     bytes); idle ones expire after 30 s, are checked for liveness before use and are dropped when a project is
-    opened. A stale one is retried once, for idempotent methods only. The HTTP/2 driver keeps both flow-control
+    opened. A stale one is retried once, for idempotent methods only, and not when the request ran out of time;
+    any other method takes only a connection used within the last second. At most 8 idle connections are kept per
+    target. The scanner's tests reuse connections; a request it sends without the session gets one of its own. The HTTP/2 driver keeps both flow-control
     windows, honours the server's stream limit, reserves response bytes from the memory budget as they arrive,
     cuts off a response over the cap with `RST_STREAM`, cancels streams whose caller gave up, and stops using a
     connection after `GOAWAY`. A batch passes the gate for every `:path` before any byte is written.
@@ -879,7 +881,10 @@ This document says what is protected, from whom, and how. Code comments refer ba
   target URL's host and port (and `--also-scope` hosts) in the scope; `allow_private` is set only by
   `--allow-private`, so a public name that resolves to a local address is still refused. Against a remote engine it
   adds that one rule to the existing scope and removes nothing. Imported requests and crawled links are untrusted:
-  the ones outside the scope are refused by the gate and never sent. `POST` forms are scanned only with
+  the ones outside the scope are refused by the gate and never sent. A file or a
+  recording names writes nobody agreed to, so from `--import` only reads are sent (`GET`, `HEAD`, `OPTIONS`, GraphQL
+  queries); `POST`, `PUT`, `PATCH` and mutations need `--post-forms`, `DELETE` and anything else `--test-system`. The
+  method is what the file says: a server that changes data on a `GET` is not protected by this. `POST` forms are scanned only with
   `--post-forms`. Findings and SARIF are written as text; the exit code comes from the severities of the findings.
   The in-process engine serves no web UI, so the loopback listener offers only the authenticated API. The SARIF is
   asked for by scan id (`/issues/report?scan=`, viewer role like the rest of the report): the issues are picked by
@@ -918,9 +923,13 @@ This document says what is protected, from whom, and how. Code comments refer ba
   is named in the audit entry (", forms submitted"). The request it makes is recorded as a call, never replayed by
   the crawler itself. `bosun scan` also posts each form once, to learn the cookies it sets.
   Under the same consent the crawler clicks up to ten buttons a page that submission does not reach, one load each.
+  A button (the same tag, attributes, text and form target) that has sent nothing new on two pages is not clicked
+  on the pages after them.
   A click runs whatever the page's script does with the scan's login, which may change or delete data. Buttons whose
-  text, name, id or label says delete, remove, clear, reset, sign out, pay, buy, order or send are left alone and
-  dialogs are answered "no", but a label list cannot know every destructive button: use a test system.
+  text, name, id or label says delete, remove, clear, erase, wipe, purge, reset, sign out, pay, payment, checkout,
+  buy, order, purchase, donate, deposit, withdraw, transfer, send, unsubscribe, deactivate, revoke, terminate, shut
+  down or reboot are left alone and dialogs are answered "no", but a label list cannot know every destructive button
+  (and these words are English): use a test system.
   *DNS rebinding.* The gate resolves a name and approves the addresses, but a browser resolves on its own, so a
   hostile DNS server could answer the gate with a public address and the browser with `127.0.0.1` or the metadata
   address. Bosun therefore resolves every start-URL host and every literal host of the scope's include rules through

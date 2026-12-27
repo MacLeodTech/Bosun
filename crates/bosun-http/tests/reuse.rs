@@ -490,3 +490,66 @@ async fn the_gate_is_asked_about_every_path_of_a_batch_before_anything_is_sent()
     assert!(matches!(r, Err(SendError::Refused(_))), "{r:?}");
     assert_eq!(stats.accepted.load(Ordering::SeqCst), 0);
 }
+
+const POST: &[u8] = b"POST /x HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n";
+
+/// A `POST` is not sent again when the connection turns out to be closed, so it only takes a connection that was in
+/// use a moment ago, which the server cannot yet have timed out.
+#[tokio::test]
+async fn a_post_does_not_take_a_connection_that_has_sat_idle() {
+    let (addr, accepted) = keepalive_server(OK, 0).await;
+    let e = engine(None);
+    e.send(&target(addr), GET, &reuse()).await.unwrap();
+    assert!(e.send(&target(addr), POST, &reuse()).await.unwrap().reused);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(!e.send(&target(addr), POST, &reuse()).await.unwrap().reused);
+    assert_eq!(accepted.load(Ordering::SeqCst), 2);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(
+        e.send(&target(addr), GET, &reuse()).await.unwrap().reused,
+        "a GET can be sent again"
+    );
+}
+
+/// A scan keeps 8 requests in flight, so 8 idle connections are kept for a target.
+#[tokio::test]
+async fn as_many_connections_are_kept_as_a_scan_has_requests_in_flight() {
+    let (addr, _) = keepalive_server(OK, 0).await;
+    let e = engine(None);
+    let mut set = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        let e = e.clone();
+        set.spawn(async move { e.send(&target(addr), GET, &reuse()).await.unwrap() });
+    }
+    set.join_all().await;
+    assert_eq!(e.pooled().0, 8);
+}
+
+/// A server that takes too long to answer is not a connection that had gone stale: the request is not sent again.
+#[tokio::test]
+async fn a_request_that_times_out_on_a_reused_connection_is_not_sent_again() {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let n = accepted.clone();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        loop {
+            let Ok((mut s, _)) = l.accept().await else { return };
+            n.fetch_add(1, Ordering::SeqCst);
+            let mut b = [0u8; 1024];
+            let _ = s.read(&mut b).await;
+            let _ = s.write_all(OK).await;
+            held.push(s); // later requests on it are never answered
+        }
+    });
+    let e = engine(None);
+    e.send(&target(addr), GET, &reuse()).await.unwrap();
+    let opts = SendOptions {
+        total_timeout: Duration::from_millis(300),
+        ..reuse()
+    };
+    let _ = e.send(&target(addr), GET, &opts).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(accepted.load(Ordering::SeqCst), 1);
+}

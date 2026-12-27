@@ -91,34 +91,64 @@ const MADE_JS: &str = r#"const made = e => {
 /// Buttons clicked on one page, at most.
 pub const MAX_CLICKS: usize = 10;
 
-/// What [`click_script`] answers when it clicked, and when the page has no button left at that position.
+/// What [`click_script`] answers when it clicked, and when the page has no such button.
 pub const CLICKED: &str = "clicked";
 pub const NO_BUTTON: &str = "no_button";
 
-/// The script that clicks the `index`th button the form submission does not reach: a plain button, or an element with
-/// an `onclick` that is not a link. Buttons that look destructive are left alone, dialogs are answered "no", and the
-/// empty fields of the button's form are filled first (what the page put there is kept; passwords are not typed).
-pub fn click_script(index: usize) -> String {
-    format!(
-        r#"(() => {{
-  window.alert = () => {{}};
-  window.confirm = () => false;
-  window.prompt = () => null;
-  const skipped = ['hidden', 'button', 'submit', 'reset', 'file', 'image', 'checkbox', 'radio', 'password'];
+/// The buttons of one page that are looked at, at most (the page decides how many it has).
+pub const MAX_LISTED: usize = 200;
+
+/// Page script, shared by [`list_buttons_script`] and [`click_script`]: the filled-in field selector, `buttons` (the
+/// ones form submission does not reach: a plain button, or an element with an `onclick` that is not a link, and none
+/// that looks destructive) and `identity(e)`, which is the same for the same button on another page: its tag, where
+/// its form posts, its text without digits, and its attributes. Generated ids and counts differ from load to load,
+/// so digits are left out of those.
+const BUTTONS_JS: &str = r#"const skipped = ['hidden', 'button', 'submit', 'reset', 'file', 'image', 'checkbox', 'radio', 'password'];
   const fillable = c => Array.from(c.querySelectorAll('input,textarea')).filter(e => !skipped.includes(e.type));
-  const risky = /\b(delete|remove|destroy|clear|reset|logout|log ?out|sign ?out|pay|buy|order|send)\b/i;
+  const risky = /\b(delete|remove|destroy|clear|reset|logout|log ?out|sign ?out|pay|payments?|check ?out|deposit|withdraw|transfer|purchase|donate|buy|order|send|unsubscribe|deactivate|revoke|erase|wipe|purge|terminate|shut ?down|reboot)\b/i;
   const words = e => [e.textContent, e.value, e.name, e.id, e.getAttribute('aria-label')]
     .filter(x => typeof x === 'string').join(' ')
     .replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
-  const buttons = Array.from(document.querySelectorAll('button,input[type=button],[onclick]')).filter(e => {{
+  const buttons = Array.from(document.querySelectorAll('button,input[type=button],[onclick]')).filter(e => {
     if (['A', 'AREA', 'FORM', 'BODY', 'HTML'].includes(e.tagName)) return false;
     if (e.type === 'reset' || e.type === 'image') return false;
     if (e.type === 'submit' && (e.form || e.tagName === 'INPUT')) return false;
     // Buttons of a form that script submission already presses.
     if (e.form && !e.form.hasAttribute('action') && fillable(e.form).length) return false;
     return !risky.test(words(e));
-  }});
-  const b = buttons[{index}];
+  });
+  const identity = e => {
+    const form = e.form || e.closest('form');
+    let action = form && form.getAttribute('action');
+    try { if (typeof action === 'string') action = new URL(action, document.baseURI).href.split('#')[0]; } catch (_) {}
+    const attributes = Array.from(e.attributes)
+      .map(a => a.name + '=' + (/^(id|for|aria-.*)$/.test(a.name) ? a.value.replace(/\d+/g, '') : a.value))
+      .sort().join(' ');
+    const text = (e.textContent || '').replace(/\d+/g, '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    return [e.tagName, action || '', text, attributes].join('|').slice(0, 2000);
+  };"#;
+
+/// The script that lists, as JSON, the identity of each button of the page that [`click_script`] can click.
+pub fn list_buttons_script() -> String {
+    format!(
+        r#"(() => {{
+  {BUTTONS_JS}
+  return JSON.stringify(buttons.slice(0, {MAX_LISTED}).map(identity));
+}})()"#
+    )
+}
+
+/// The script that clicks the `nth` button with this identity. Dialogs are answered "no", and the empty fields of the
+/// button's form are filled first (what the page put there is kept; passwords are not typed).
+pub fn click_script(button: &str, nth: usize) -> String {
+    let wanted = serde_json::Value::String(button.to_string());
+    format!(
+        r#"(() => {{
+  window.alert = () => {{}};
+  window.confirm = () => false;
+  window.prompt = () => null;
+  {BUTTONS_JS}
+  const b = buttons.filter(e => identity(e) === {wanted})[{nth}];
   if (!b) return '{NO_BUTTON}';
   const onlyPasswords = false;
   let passwords = 0;

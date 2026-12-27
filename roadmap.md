@@ -48,9 +48,9 @@ sign-in backoff tests, and `plugin_hooks::...without_its_framing_headers...`.
 - **WP-22 (desktop updater):** the check, the engine endpoints, the Settings section, the signed-feed release step
   (#108), the install action, `requireSignedVersion` and the plugin tests against a local server (#111) are merged.
   What is left of WP-22 is in its entry below.
-- **CI base image:** #109 renewed the two Trivy ignores for the distroless libssl3/libc6 CVEs to **2026-12-30**. That is
-  a deadline, not a fix. Re-checked 2026-12-17: the pinned `distroless/cc-debian12:nonroot` digest is still the current
-  upstream one (not rebuilt), so before 2026-12-30 check it again, and bump it or renew the ignores.
+- **CI base image:** both images are on `distroless/cc-debian13:nonroot` since 2026-12-27, and `.trivyignore` is empty.
+  The Debian 12 image was never rebuilt with the libssl3/libc6 fixes the two ignores covered. The build stage is still
+  bookworm: its binaries run on the newer glibc.
 - **Flaky tests (fixed 2026-12-17):** the Lookout tests failed when the TCP port matching the system-picked DNS/UDP port
   was taken (binding is now retried), and `a_proxy_nobody_listens_on_is_refused` used a port freed a moment earlier (it
   now uses `127.0.0.1:1`). Also fixed in #111: a late gRPC decode in the message editor overwrote text typed meanwhile

@@ -68,7 +68,8 @@ pub struct ScanArgs {
     /// The site to scan (`http` or `https`). It is crawled, and its host becomes the scope. Optional with --import
     /// when --base-url is given.
     pub url: Option<String>,
-    /// Scan the requests of this API definition or recording instead of crawling (`-` reads stdin).
+    /// Scan the requests of this API definition or recording instead of crawling (`-` reads stdin). Only reads are
+    /// sent unless --post-forms or --test-system says otherwise.
     #[arg(long)]
     pub import: Option<PathBuf>,
     /// Format of --import.
@@ -119,6 +120,7 @@ pub struct ScanArgs {
     /// `--import`. 0, the default, sets no limit.
     #[arg(long, default_value_t = 0)]
     pub max_requests: u64,
+    /// Requests the tests keep in flight (1 to 32).
     #[arg(long, default_value_t = 4)]
     pub concurrency: u32,
     /// Pages the `--browser` crawl keeps open at once (1 to 8). Separate from `--concurrency`, which sets the
@@ -139,13 +141,14 @@ pub struct ScanArgs {
     /// `BOSUN_BROWSER` or on PATH). `--ignore-robots` does not apply to this crawl.
     #[arg(long)]
     pub browser: bool,
-    /// Also scan POST forms found by the crawl (and let the crawl submit them). They can change data on the target.
+    /// Also scan POST forms found by the crawl (and let the crawl submit them), and send the `POST`, `PUT` and
+    /// `PATCH` requests of `--import`. They can change data on the target.
     #[arg(long)]
     pub post_forms: bool,
     /// The target is a test system whose data may be changed: also run the checks that save data (stored XSS, file
     /// upload, blind XSS with --oast, race condition) and the ones that try passwords (default credentials, user
-    /// enumeration, lockout), and send POST forms, as --post-forms does. With --check, only
-    /// the named checks run.
+    /// enumeration, lockout), and send POST forms, as --post-forms does. It is also what lets `--import` send
+    /// `DELETE`. With --check, only the named checks run.
     #[arg(long)]
     pub test_system: bool,
     /// Crawl pages that `robots.txt` disallows. A scan is of a site you are allowed to test, and a blanket
@@ -340,7 +343,40 @@ fn crawl_trace(done: &Value, targets: &[Value]) -> Value {
     })
 }
 
-fn import_targets(a: &ScanArgs, path: &PathBuf) -> Result<(Vec<Value>, Vec<String>)> {
+/// The flag an imported request needs before it is sent, if the scan was not given it: a file or a recording names
+/// writes that nobody has agreed to yet. Reads go as they are, writes need `--post-forms`, and everything else
+/// (`DELETE` above all) needs `--test-system`. A GraphQL query is a read although it travels as a `POST`.
+fn needs_flag(format: bosun_import::Format, method: &str, body: &[u8], a: &ScanArgs) -> Option<&'static str> {
+    let graphql_query = || {
+        format == bosun_import::Format::Graphql
+            && serde_json::from_slice::<Value>(body)
+                .is_ok_and(|b| b["query"].as_str().is_some_and(|q| q.starts_with("query ")))
+    };
+    match method.to_ascii_uppercase().as_str() {
+        "GET" | "HEAD" | "OPTIONS" => None,
+        _ if a.test_system => None,
+        "POST" if graphql_query() => None,
+        "POST" | "PUT" | "PATCH" => (!a.post_forms).then_some("--post-forms"),
+        _ => Some("--test-system"),
+    }
+}
+
+/// Held requests listed one by one, at most.
+const HELD_LINES: usize = 20;
+
+fn held_lines(held: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = held
+        .iter()
+        .take(HELD_LINES)
+        .map(|h| format!("import: held back: {h}"))
+        .collect();
+    if held.len() > HELD_LINES {
+        out.push(format!("import: held back: {} more", held.len() - HELD_LINES));
+    }
+    out
+}
+
+fn import_targets(a: &ScanArgs, path: &PathBuf) -> Result<(Vec<Value>, Vec<String>, Vec<String>)> {
     let raw = if path.as_os_str() == "-" {
         let mut b = Vec::new();
         std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut b)?;
@@ -353,15 +389,22 @@ fn import_targets(a: &ScanArgs, path: &PathBuf) -> Result<(Vec<Value>, Vec<Strin
         base_url: a.base_url.clone(),
     };
     let got = bosun_import::parse(format, &raw, &opts).context("could not import the file")?;
-    let targets = got
-        .items
-        .iter()
-        .map(|i| {
-            let body = (!i.body.is_empty()).then(|| String::from_utf8_lossy(&i.body).into_owned());
-            target_json(&i.method, &i.url, &i.headers, body)
-        })
-        .collect();
-    Ok((targets, got.notes))
+    let (mut targets, mut held) = (Vec::new(), Vec::new());
+    for i in &got.items {
+        if let Some(flag) = needs_flag(format, &i.method, &i.body, a) {
+            // A GraphQL endpoint has one address for everything: the operation's name says which one this is.
+            let what = if format == bosun_import::Format::Graphql {
+                &i.name
+            } else {
+                &i.url
+            };
+            held.push(format!("{} {what} (needs {flag})", i.method.to_ascii_uppercase()));
+            continue;
+        }
+        let body = (!i.body.is_empty()).then(|| String::from_utf8_lossy(&i.body).into_owned());
+        targets.push(target_json(&i.method, &i.url, &i.headers, body));
+    }
+    Ok((targets, got.notes, held))
 }
 
 async fn wait_crawl(c: &Client, id: u64, limit: Option<Instant>) -> Result<Value> {
@@ -405,9 +448,17 @@ pub async fn run(a: ScanArgs, cfg: Config, data_dir: Option<PathBuf>) -> Result<
     }
     let imported = match &a.import {
         Some(p) => {
-            let (t, notes) = import_targets(&a, p)?;
+            let (t, notes, held) = import_targets(&a, p)?;
             for n in notes {
                 eprintln!("import: skipped: {n}");
+            }
+            for line in held_lines(&held) {
+                eprintln!("{line}");
+            }
+            if t.is_empty() && !held.is_empty() {
+                bail!(
+                    "nothing to scan: every imported request was held back (--post-forms sends writes, --test-system also DELETE)"
+                );
             }
             Some(t)
         }
@@ -1384,9 +1435,114 @@ mod import_tests {
             "har",
             "--base-url",
             "http://x.test",
+            "--post-forms",
         ]);
-        let (t, _) = import_targets(&line.a, &file.path().to_path_buf()).unwrap();
+        let (t, _, _) = import_targets(&line.a, &file.path().to_path_buf()).unwrap();
         assert_eq!(t[0]["content_type"], "application/xml");
+    }
+
+    /// What an OpenAPI file with each method, imported with `flags`, hands to the scan and holds back.
+    fn imported(flags: &[&str]) -> (Vec<String>, Vec<String>) {
+        let ok = json!({"responses": {"200": {"description": "ok"}}});
+        let spec = json!({"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {"/x": {
+            "get": ok, "head": ok, "options": ok, "post": ok, "put": ok, "patch": ok, "delete": ok, "trace": ok}}});
+        run_import("openapi", &spec.to_string(), flags)
+    }
+
+    fn run_import(format: &str, text: &str, flags: &[&str]) -> (Vec<String>, Vec<String>) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), text).unwrap();
+        let mut words = vec![
+            "scan",
+            "--import",
+            "x",
+            "--import-format",
+            format,
+            "--base-url",
+            "http://x.test/g",
+        ];
+        words.extend(flags);
+        let line = Line::parse_from(words);
+        let (t, _, held) = import_targets(&line.a, &file.path().to_path_buf()).unwrap();
+        let mut sent: Vec<String> = t
+            .iter()
+            .map(|t| t["method"].as_str().unwrap().to_string())
+            .collect();
+        sent.sort();
+        (sent, held)
+    }
+
+    #[test]
+    fn without_a_flag_an_import_only_reads() {
+        let (sent, held) = imported(&[]);
+        assert_eq!(sent, ["GET", "HEAD", "OPTIONS"]);
+        assert_eq!(held.len(), 5, "{held:?}");
+        let delete = held.iter().find(|h| h.starts_with("DELETE ")).unwrap();
+        assert!(delete.ends_with("(needs --test-system)"), "{delete}");
+        let post = held.iter().find(|h| h.starts_with("POST ")).unwrap();
+        assert!(post.ends_with("(needs --post-forms)"), "{post}");
+    }
+
+    #[test]
+    fn post_forms_adds_writes_but_not_delete() {
+        let (sent, held) = imported(&["--post-forms"]);
+        assert_eq!(sent, ["GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]);
+        assert_eq!(held.len(), 2, "{held:?}");
+    }
+
+    #[test]
+    fn a_test_system_gets_every_method() {
+        let (sent, held) = imported(&["--test-system"]);
+        assert_eq!(sent.len(), 8, "{sent:?}");
+        assert!(held.is_empty(), "{held:?}");
+    }
+
+    #[test]
+    fn a_graphql_query_is_a_read_and_a_mutation_is_not() {
+        let field =
+            |name: &str| json!({"name": name, "args": [], "type": {"kind": "SCALAR", "name": "String"}});
+        let schema = json!({"data": {"__schema": {
+        "queryType": {"name": "Query"}, "mutationType": {"name": "Mutation"},
+        "types": [
+            {"kind": "OBJECT", "name": "Query", "fields": [field("me")]},
+            {"kind": "OBJECT", "name": "Mutation", "fields": [field("wipe")]},
+        ]}}});
+        let (sent, held) = run_import("graphql", &schema.to_string(), &[]);
+        assert_eq!(sent, ["POST"], "the query");
+        assert_eq!(held.len(), 1, "the mutation: {held:?}");
+    }
+
+    #[test]
+    fn a_recording_follows_the_same_rule_whatever_the_case_of_its_method() {
+        let entry = |method: &str, text: &str| {
+            json!({
+            "startedDateTime": "2026-12-22T00:00:00Z", "time": 1,
+            "request": {"method": method, "url": "http://x.test/api", "httpVersion": "HTTP/1.1", "headers": [],
+                "queryString": [], "cookies": [], "headersSize": -1, "bodySize": text.len(),
+                "postData": {"mimeType": "application/json", "text": text}},
+            "response": {"status": 200, "statusText": "OK", "httpVersion": "HTTP/1.1", "headers": [], "cookies": [],
+                "content": {"size": 0, "mimeType": "text/plain"}, "redirectURL": "", "headersSize": -1,
+                "bodySize": 0},
+            "cache": {}, "timings": {"send": 0, "wait": 1, "receive": 0}})
+        };
+        // A POST that looks like a GraphQL query is not taken for one outside a GraphQL import.
+        let har = json!({"log": {"version": "1.2", "creator": {"name": "t", "version": "1"}, "entries": [
+            entry("delete", ""), entry("post", r#"{"query":"query Me { me }"}"#)]}});
+        let (sent, held) = run_import("har", &har.to_string(), &[]);
+        assert!(sent.is_empty(), "{sent:?}");
+        assert_eq!(held.len(), 2, "{held:?}");
+    }
+
+    #[test]
+    fn a_long_list_of_held_requests_is_cut_with_the_count_of_the_rest() {
+        let held: Vec<String> = (0..25).map(|n| format!("POST /{n}")).collect();
+        let lines = held_lines(&held);
+        assert_eq!(lines.len(), HELD_LINES + 1);
+        assert_eq!(lines[HELD_LINES], "import: held back: 5 more");
+        assert_eq!(
+            held_lines(&held[..2]),
+            ["import: held back: POST /0", "import: held back: POST /1"]
+        );
     }
 }
 

@@ -292,7 +292,11 @@ impl BrowserPage for MockBrowserPage {
         Ok(())
     }
 
-    async fn submit_forms(&mut self, url: &str) -> Result<Vec<Observed>, BrowserError> {
+    async fn submit_forms(
+        &mut self,
+        url: &str,
+        _memory: &crate::clicks::ClickMemory,
+    ) -> Result<Vec<Observed>, BrowserError> {
         self.policy.check(url).map_err(BrowserError::Navigation)?;
         let seen = self
             .engine

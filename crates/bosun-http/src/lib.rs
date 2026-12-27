@@ -206,6 +206,14 @@ pub(crate) struct Opened {
     pub uses: u32,
 }
 
+/// May this request be sent a second time when a pooled connection turns out to be closed?
+fn idempotent(method: &str) -> bool {
+    matches!(
+        method.to_ascii_uppercase().as_str(),
+        "GET" | "HEAD" | "OPTIONS" | "TRACE" | "PUT" | "DELETE"
+    )
+}
+
 /// Sends raw messages. Cheap to clone; clones share the connection pool.
 #[derive(Debug, Clone)]
 pub struct Engine {
@@ -345,9 +353,14 @@ impl Engine {
             ));
         }
         let key = pool::Key::new(target, opts.verify_tls, legacy);
+        let max_idle = if idempotent(&request_line(&req).0) {
+            pool::IDLE_TTL
+        } else {
+            pool::FRESH
+        };
         if reuse
             && !h2
-            && let Some(idle) = self.pool.take_idle(&key, &c.pinned.addrs).await
+            && let Some(idle) = self.pool.take_idle(&key, &c.pinned.addrs, max_idle).await
         {
             let mut ex = Self::blank_exchange(c, target, req, idle.peer);
             ex.tls = idle.tls;
@@ -450,10 +463,7 @@ impl Engine {
         }
         let checked = self.check(target, &gate_path(&path), opts).await?;
         let wants_close = pool::request_closes(&request);
-        let idempotent = matches!(
-            method.to_ascii_uppercase().as_str(),
-            "GET" | "HEAD" | "OPTIONS" | "TRACE" | "PUT" | "DELETE"
-        );
+        let idempotent = idempotent(&method);
         let mut attempt = 0;
         loop {
             let reuse = opts.reuse && !wants_close && attempt == 0;
@@ -472,8 +482,10 @@ impl Engine {
                 .await;
             // A pooled connection the server closed while it sat idle fails before any response byte. For a
             // request that is safe to repeat, try once more on a new connection.
+            // Running out of time is not that: the server has the request.
             let stale = o.ex.reused
                 && idempotent
+                && Instant::now() < deadline
                 && (matches!(r, Err(SendError::Write(_)))
                     || (o.ex.response.is_empty() && o.ex.error.is_some()));
             if stale && attempt == 0 {

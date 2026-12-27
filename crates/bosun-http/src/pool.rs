@@ -17,11 +17,14 @@ use tokio::io::AsyncReadExt;
 use crate::{Io, Opened, TlsInfo, mux};
 
 /// Idle connections kept per target.
-const MAX_IDLE_PER_KEY: usize = 4;
+const MAX_IDLE_PER_KEY: usize = 8;
 /// Idle connections kept in all.
 const MAX_IDLE_TOTAL: usize = 64;
 /// An idle connection older than this is dropped, not reused.
-const IDLE_TTL: Duration = Duration::from_secs(30);
+pub(crate) const IDLE_TTL: Duration = Duration::from_secs(30);
+/// A request that is not sent again when it fails (a `POST`) only takes a connection used this recently, which a
+/// server cannot yet have timed out.
+pub(crate) const FRESH: Duration = Duration::from_secs(1);
 /// A connection is retired after this many requests.
 const MAX_USES: u32 = 200;
 
@@ -73,14 +76,17 @@ impl std::fmt::Debug for Pool {
 }
 
 impl Pool {
-    /// A pooled connection for `key` whose address is in `addrs`, and that is still open.
-    pub async fn take_idle(&self, key: &Key, addrs: &[SocketAddr]) -> Option<Idle> {
+    /// A pooled connection for `key` whose address is in `addrs`, that has been idle for less than `max_idle`, and
+    /// that is still open.
+    pub async fn take_idle(&self, key: &Key, addrs: &[SocketAddr], max_idle: Duration) -> Option<Idle> {
         loop {
             let cand = {
                 let mut m = self.idle.lock().unwrap_or_else(|e| e.into_inner());
                 let v = m.get_mut(key)?;
                 v.retain(|i| i.since.elapsed() < IDLE_TTL);
-                let pos = v.iter().rposition(|i| addrs.contains(&i.peer))?;
+                let pos = v
+                    .iter()
+                    .rposition(|i| addrs.contains(&i.peer) && i.since.elapsed() < max_idle)?;
                 v.remove(pos)
             };
             let mut cand = cand;
